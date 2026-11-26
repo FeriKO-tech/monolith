@@ -8,7 +8,7 @@ import { searchAudiusDirect } from '@/lib/directProviders';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 
 export const HeroSection: React.FC = () => {
-  const { library, setQueue, playTrack, setActivePage, isTheaterMode, streamNodeStatus } =
+  const { library, playTrack, setActivePage, isTheaterMode, streamNodeStatus } =
     useMonolithStore();
   const [isLaunching, setIsLaunching] = useState(false);
 
@@ -16,8 +16,9 @@ export const HeroSection: React.FC = () => {
     if (isLaunching) return;
 
     if (library.length > 0) {
-      const randomTrack = library[Math.floor(Math.random() * library.length)];
-      playTrack(randomTrack);
+      const randIndex = Math.floor(Math.random() * library.length);
+      const randomTrack = library[randIndex];
+      playTrack(randomTrack, randIndex, library);
       return;
     }
 
@@ -40,8 +41,7 @@ export const HeroSection: React.FC = () => {
       }
 
       if (tracks.length > 0) {
-        setQueue(tracks);
-        await playTrack(tracks[0], 0);
+        await playTrack(tracks[0], 0, tracks);
       }
     } catch (err) {
       console.warn('[HERO LAUNCH ERROR]', err);

@@ -367,11 +367,16 @@ interface MonolithState {
   removeFromForYou: (trackId: string) => void;
 
   // Playback Actions
-  playTrack: (track: TrackItem, index?: number) => Promise<void>;
+  playTrack: (
+    track: TrackItem,
+    index?: number,
+    contextQueue?: TrackItem[]
+  ) => Promise<void>;
   crossfadeToTrack: (
     track: TrackItem,
     index?: number,
-    transitionMode?: 'crossfade' | 'gapless'
+    transitionMode?: 'crossfade' | 'gapless',
+    contextQueue?: TrackItem[]
   ) => Promise<void>;
   setCurrentTrack: (track: TrackItem | null) => void;
   setIsPlaying: (playing: boolean) => void;
@@ -733,6 +738,67 @@ function prefetchNextInQueue(queue: TrackItem[], queueIndex: number): void {
 let pendingShufflePick: { fromIndex: number; targetIndex: number; trackId: string } | null = null;
 let isStandbyPreloading = false;
 let isApplyingRemoteJamUpdate = false;
+let playbackRequestToken = 0;
+let autoRadioRequestToken = 0;
+let standbyPreloadToken = 0;
+let pendingJamBroadcastTrackId: string | null = null;
+let pendingJamBroadcastAt = 0;
+
+function cancelStandbyAndPendingRadio(): void {
+  standbyPreloadToken++;
+  isStandbyPreloading = false;
+  autoRadioRequestToken++;
+  isAutoRadioFetching = false;
+}
+
+function resolvePlaybackQueueUpdate(
+  currentQueue: TrackItem[],
+  track: TrackItem,
+  index?: number,
+  contextQueue?: TrackItem[]
+): { queue: TrackItem[]; targetIndex: number; didReplaceQueue: boolean } {
+  // 1. Explicit list context (For You, Search, Playlist, Album, Artist, Library, Radar, Local, Jam)
+  if (Array.isArray(contextQueue) && contextQueue.length > 0) {
+    const nextQueue = [...contextQueue];
+    let targetIndex = -1;
+    if (
+      index !== undefined &&
+      index >= 0 &&
+      index < nextQueue.length &&
+      nextQueue[index]?.id === track.id
+    ) {
+      targetIndex = index;
+    } else {
+      targetIndex = nextQueue.findIndex((t) => t.id === track.id);
+      if (targetIndex === -1) {
+        nextQueue.unshift(track);
+        targetIndex = 0;
+      }
+    }
+    const didReplace =
+      nextQueue.length !== currentQueue.length ||
+      nextQueue.some((t, i) => currentQueue[i]?.id !== t.id);
+    return { queue: nextQueue, targetIndex, didReplaceQueue: didReplace };
+  }
+
+  // 2. Explicit valid index inside current queue (QueuePanel click, Next/Prev, Repeat, Handoff)
+  if (
+    index !== undefined &&
+    index >= 0 &&
+    index < currentQueue.length &&
+    currentQueue[index]?.id === track.id
+  ) {
+    return { queue: currentQueue, targetIndex: index, didReplaceQueue: false };
+  }
+
+  // 3. Standalone single-track launch (CommandPalette, ?track=, History): preserve if already queued, else isolate [track]
+  const existingIndex = currentQueue.findIndex((t) => t.id === track.id);
+  if (existingIndex !== -1) {
+    return { queue: currentQueue, targetIndex: existingIndex, didReplaceQueue: false };
+  }
+
+  return { queue: [track], targetIndex: 0, didReplaceQueue: true };
+}
 
 function buildPreservedJamQueue(
   tracks: TrackItem[],
@@ -781,6 +847,7 @@ async function applyRemoteJamRoomUpdate(
   closedMessage?: string
 ): Promise<void> {
   if (!room) {
+    pendingJamBroadcastTrackId = null;
     useMonolithStore.setState({
       jamRoom: null,
       jamAutoplayBlocked: false,
@@ -798,7 +865,24 @@ async function applyRemoteJamRoomUpdate(
 
   // Avoid re-applying our own write echo unless track drifted
   if (room.updatedByClientId === JAM_CLIENT_ID && localTrackId === remoteTrackId) {
+    if (pendingJamBroadcastTrackId === remoteTrackId) {
+      pendingJamBroadcastTrackId = null;
+    }
     return;
+  }
+
+  // Protect freshly initiated local context/track switches from stale echoes or older snapshots
+  if (
+    pendingJamBroadcastTrackId !== null &&
+    Date.now() - pendingJamBroadcastAt < 8000 &&
+    remoteTrackId !== pendingJamBroadcastTrackId &&
+    (room.updatedByClientId === JAM_CLIENT_ID ||
+      (room.positionUpdatedAt || 0) < pendingJamBroadcastAt)
+  ) {
+    return;
+  }
+  if (remoteTrackId && remoteTrackId === pendingJamBroadcastTrackId) {
+    pendingJamBroadcastTrackId = null;
   }
 
   const hydratedQueue = (room.queue || []).map(hydrateSocialTrack);
@@ -825,12 +909,10 @@ async function applyRemoteJamRoomUpdate(
     const resolvedIdx = matchingIdx >= 0 ? matchingIdx : 0;
 
     if (localTrackId !== remoteTrack.id) {
-      useMonolithStore.setState({
-        queue: queueWithTrack,
-        queueIndex: resolvedIdx,
-      });
-
-      await useMonolithStore.getState().playTrack(remoteTrack, resolvedIdx);
+      pendingJamBroadcastTrackId = null;
+      await useMonolithStore
+        .getState()
+        .playTrack(remoteTrack, resolvedIdx, queueWithTrack);
 
       const postStart = useMonolithStore.getState();
       if (!room.isPlaying) {
@@ -966,6 +1048,7 @@ async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | 
 async function preloadStandbyDeckForNextTrack(): Promise<void> {
   if (isStandbyPreloading) return;
   isStandbyPreloading = true;
+  const preloadGen = ++standbyPreloadToken;
   try {
     const s = useMonolithStore.getState();
     if (!s.isPlaying || s.repeatMode === 'one' || s.sleepTimerMode === 'end-of-track') {
@@ -983,20 +1066,27 @@ async function preloadStandbyDeckForNextTrack(): Promise<void> {
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
       await s.autoFillRadioQueue(s.currentTrack);
+      if (preloadGen !== standbyPreloadToken) return;
       target = resolveUpcomingQueueTarget();
     }
 
-    if (!target) return;
+    if (!target || preloadGen !== standbyPreloadToken) return;
 
     prefetchYoutubeTrack(target.track);
     const url = await resolvePlayableUrlForPreload(target.track);
+    if (preloadGen !== standbyPreloadToken) return;
     if (url) {
       await audioEngine.preloadNextURL(url);
+      if (preloadGen !== standbyPreloadToken) {
+        audioEngine.clearStandbyDeck();
+      }
     }
   } catch (err) {
     console.warn('[PRELOAD STANDBY ERROR]', err);
   } finally {
-    isStandbyPreloading = false;
+    if (preloadGen === standbyPreloadToken) {
+      isStandbyPreloading = false;
+    }
   }
 }
 
@@ -1202,16 +1292,29 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }),
 
   // Actions
-  playTrack: async (track, index) => {
+  playTrack: async (track, index, contextQueue) => {
+    const reqId = ++playbackRequestToken;
     pendingShufflePick = null;
-    const { queue, currentTrack } = get();
-    let targetIndex = index;
-    if (targetIndex === undefined || targetIndex < 0) {
-      targetIndex = queue.findIndex((t) => t.id === track.id);
-      if (targetIndex === -1) {
-        set({ queue: [...queue, track] });
-        targetIndex = queue.length;
-      }
+    cancelStandbyAndPendingRadio();
+    audioEngine.cancelActiveTransition(true);
+    audioEngine.clearStandbyDeck();
+
+    const { queue, currentTrack, jamRoom, authUser } = get();
+    const { queue: resolvedQueue, targetIndex } = resolvePlaybackQueueUpdate(
+      queue,
+      track,
+      index,
+      contextQueue
+    );
+
+    if (
+      !isApplyingRemoteJamUpdate &&
+      jamRoom &&
+      authUser &&
+      (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
+    ) {
+      pendingJamBroadcastTrackId = track.id;
+      pendingJamBroadcastAt = Date.now();
     }
 
     if (currentTrack && currentTrack.id !== track.id) {
@@ -1230,21 +1333,28 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     resetSessionListenTracking(true);
 
+    lastLocalPlaybackStartedAt = Date.now();
+    set({
+      queue: resolvedQueue,
+      queueIndex: targetIndex,
+      currentTrack: track,
+      currentTime: 0,
+      playbackError: null,
+      ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
+    });
+
     // Proactively fill Up Next radio queue if playing an isolated track (only when online)
-    if (get().autoRadio && get().queue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
+    if (get().autoRadio && resolvedQueue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
       get().autoFillRadioQueue(track);
     }
 
     // Warm next YouTube track in queue asynchronously
-    prefetchNextInQueue(get().queue, targetIndex);
-    lastLocalPlaybackStartedAt = Date.now();
-    if (get().handoffCandidate) {
-      set({ handoffCandidate: null });
-    }
+    prefetchNextInQueue(resolvedQueue, targetIndex);
 
     // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
     try {
       const offlineDetails = await getOfflineAudioDetails(track.id);
+      if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
         set({
           currentTrack: track,
@@ -1262,21 +1372,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
         try {
           await audioEngine.playURL(offlineDetails.url, false);
+          if (reqId !== playbackRequestToken) return;
           flushHandoffPlaybackNow();
           broadcastJamTrackChange(track, get().queue);
           return;
         } catch (err) {
+          if (reqId !== playbackRequestToken) return;
           console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
           revokeActiveOfflineAudioUrl();
         }
       }
     } catch (err) {
+      if (reqId !== playbackRequestToken) return;
       console.warn('[OFFLINE CACHE CHECK ERROR]', err);
     }
+
+    if (reqId !== playbackRequestToken) return;
 
     // 1. ONLINE STREAMING PLAYBACK
     if (track.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1290,6 +1406,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const resolvedUrl = resolveStreamUrl(track.streamUrl);
       const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1315,6 +1432,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       try {
         await audioEngine.playURL(resolvedUrl, false);
+        if (reqId !== playbackRequestToken) return;
         set({
           isBuffering: false,
           activeAudioMeta: {
@@ -1325,6 +1443,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
       } catch (err: any) {
+        if (reqId !== playbackRequestToken) return;
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         console.error('Streaming playback error:', err);
         set({
           isPlaying: false,
@@ -1348,22 +1468,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({ isBuffering: true });
       try {
         const fileBlob = await getLocalTrackBlob(track.id);
+        if (reqId !== playbackRequestToken) return;
         if (fileBlob) {
           localMeta.mimeType = fileBlob.type || localMeta.mimeType;
           localMeta.sizeBytes = fileBlob.size;
           activeBuffer = await audioEngine.decodeFile(fileBlob);
+          if (reqId !== playbackRequestToken) return;
           localMeta.sampleRateHz = activeBuffer.sampleRate;
           track.buffer = activeBuffer;
         }
       } catch (err) {
+        if (reqId !== playbackRequestToken) return;
         console.error('Error lazily decoding audio on demand:', err);
       } finally {
-        set({ isBuffering: false });
+        if (reqId === playbackRequestToken) {
+          set({ isBuffering: false });
+        }
       }
     } else if (track.hasStoredAudio && (!localMeta.sizeBytes || !localMeta.mimeType)) {
       getLocalTrackBlob(track.id)
         .then((b) => {
-          if (b && get().currentTrack?.id === track.id) {
+          if (b && reqId === playbackRequestToken && get().currentTrack?.id === track.id) {
             set({
               activeAudioMeta: {
                 ...localMeta,
@@ -1375,6 +1500,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         })
         .catch(() => {});
     }
+
+    if (reqId !== playbackRequestToken) return;
 
     set({
       currentTrack: { ...track, buffer: activeBuffer },
@@ -1392,16 +1519,32 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   // Seamless Dual-Deck Transition Action (Equal-Power Crossfade or 0ms Gapless; IndexedDB first)
-  crossfadeToTrack: async (track, index, transitionMode = 'crossfade') => {
+  crossfadeToTrack: async (track, index, transitionMode = 'crossfade', contextQueue) => {
+    const reqId = ++playbackRequestToken;
     pendingShufflePick = null;
-    const { queue, currentTrack } = get();
-    let targetIndex = index;
-    if (targetIndex === undefined || targetIndex < 0) {
-      targetIndex = queue.findIndex((t) => t.id === track.id);
-      if (targetIndex === -1) {
-        set({ queue: [...queue, track] });
-        targetIndex = queue.length;
-      }
+    standbyPreloadToken++;
+    isStandbyPreloading = false;
+
+    const { queue, currentTrack, jamRoom, authUser } = get();
+    const {
+      queue: resolvedQueue,
+      targetIndex,
+      didReplaceQueue,
+    } = resolvePlaybackQueueUpdate(queue, track, index, contextQueue);
+
+    if (didReplaceQueue) {
+      autoRadioRequestToken++;
+      isAutoRadioFetching = false;
+    }
+
+    if (
+      !isApplyingRemoteJamUpdate &&
+      jamRoom &&
+      authUser &&
+      (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
+    ) {
+      pendingJamBroadcastTrackId = track.id;
+      pendingJamBroadcastAt = Date.now();
     }
 
     if (currentTrack && currentTrack.id !== track.id) {
@@ -1420,15 +1563,21 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     resetSessionListenTracking(true);
 
-    prefetchNextInQueue(get().queue, targetIndex);
     lastLocalPlaybackStartedAt = Date.now();
-    if (get().handoffCandidate) {
-      set({ handoffCandidate: null });
-    }
+    set({
+      queue: resolvedQueue,
+      queueIndex: targetIndex,
+      currentTrack: track,
+      currentTime: 0,
+      playbackError: null,
+      ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
+    });
+    prefetchNextInQueue(resolvedQueue, targetIndex);
 
     // 0. Check Offline Cache first
     try {
       const offlineDetails = await getOfflineAudioDetails(track.id);
+      if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
         set({
           currentTrack: track,
@@ -1444,14 +1593,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           },
         });
         await audioEngine.playURL(offlineDetails.url, transitionMode);
+        if (reqId !== playbackRequestToken) return;
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
         return;
       }
-    } catch {}
+    } catch {
+      if (reqId !== playbackRequestToken) return;
+    }
+
+    if (reqId !== playbackRequestToken) return;
 
     if (track.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1465,6 +1620,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const resolvedUrl = resolveStreamUrl(track.streamUrl);
       const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1490,6 +1646,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       try {
         await audioEngine.playURL(resolvedUrl, transitionMode);
+        if (reqId !== playbackRequestToken) return;
         set({
           isBuffering: false,
           activeAudioMeta: {
@@ -1500,6 +1657,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
       } catch (err: any) {
+        if (reqId !== playbackRequestToken) return;
+        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         console.error('Dual-Deck transition playback error:', err);
         set({ isBuffering: false });
       }
@@ -1515,14 +1674,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       broadcastJamTrackChange(track, get().queue);
     }
 
+    if (reqId !== playbackRequestToken) return;
+
     // Proactive background expansion if approaching end of queue
-    const { autoRadio, streamNodeStatus } = get();
+    const { autoRadio, streamNodeStatus, queue: latestQueue } = get();
     if (
       autoRadio &&
-      queue.length - (targetIndex + 1) <= 2 &&
+      latestQueue.length - (targetIndex + 1) <= 2 &&
       !isAutoRadioFetching &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
+      const radioGen = ++autoRadioRequestToken;
       isAutoRadioFetching = true;
       const expandPromise =
         streamNodeStatus === 'offline'
@@ -1531,6 +1693,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       expandPromise
         .then((data) => {
+          if (radioGen !== autoRadioRequestToken) return;
           if (data?.tracks && Array.isArray(data.tracks)) {
             const currentQ = get().queue;
             const existingIds = new Set(currentQ.map((t) => t.id));
@@ -1544,7 +1707,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         })
         .catch(() => {})
         .finally(() => {
-          isAutoRadioFetching = false;
+          if (radioGen === autoRadioRequestToken) {
+            isAutoRadioFetching = false;
+          }
         });
     }
   },
@@ -1678,12 +1843,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   setQueue: (queue) => {
     pendingShufflePick = null;
+    cancelStandbyAndPendingRadio();
     audioEngine.clearStandbyDeck();
     set({ queue });
   },
   addToQueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
   playNextInQueue: (track) => {
     pendingShufflePick = null;
+    standbyPreloadToken++;
+    isStandbyPreloading = false;
     audioEngine.clearStandbyDeck();
     set((s) => {
       const q = [...s.queue];
@@ -1700,7 +1868,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
   },
   clearQueue: () => {
+    playbackRequestToken++;
     pendingShufflePick = null;
+    cancelStandbyAndPendingRadio();
+    audioEngine.cancelActiveTransition(true);
     audioEngine.clearStandbyDeck();
     set((s) => {
       if (s.currentTrack) {
@@ -1711,6 +1882,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
   removeFromQueue: (index) => {
     pendingShufflePick = null;
+    standbyPreloadToken++;
+    isStandbyPreloading = false;
     audioEngine.clearStandbyDeck();
     set((s) => {
       const nextQueue = s.queue.filter((_, i) => i !== index);
@@ -1725,6 +1898,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
   moveInQueue: (from, to) => {
     pendingShufflePick = null;
+    standbyPreloadToken++;
+    isStandbyPreloading = false;
     audioEngine.clearStandbyDeck();
     set((s) => {
       const q = [...s.queue];
@@ -1785,6 +1960,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           !isAutoRadioFetching &&
           (typeof navigator === 'undefined' || navigator.onLine)
         ) {
+          const radioGen = ++autoRadioRequestToken;
           isAutoRadioFetching = true;
           const query = currentTrack?.genre || currentTrack?.artist || 'phonk dark synthwave';
           const radioPromise =
@@ -1798,6 +1974,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
           radioPromise
             .then((data) => {
+              if (radioGen !== autoRadioRequestToken) return;
               if (data?.tracks && Array.isArray(data.tracks)) {
                 const currentQ = get().queue;
                 const existingIds = new Set([
@@ -1828,12 +2005,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               set({ isPlaying: false });
             })
             .catch((err) => {
+              if (radioGen !== autoRadioRequestToken) return;
               console.warn('[AUTO-RADIO] Failed to fetch next radio tracks:', err);
               audioEngine.pause();
               set({ isPlaying: false });
             })
             .finally(() => {
-              isAutoRadioFetching = false;
+              if (radioGen === autoRadioRequestToken) {
+                isAutoRadioFetching = false;
+              }
             });
           return;
         } else {
@@ -1859,6 +2039,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       !isAutoRadioFetching &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
+      const radioGen = ++autoRadioRequestToken;
       isAutoRadioFetching = true;
       const expandPromise =
         get().streamNodeStatus === 'offline'
@@ -1869,6 +2050,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       expandPromise
         .then((data) => {
+          if (radioGen !== autoRadioRequestToken) return;
           if (data?.tracks && Array.isArray(data.tracks)) {
             const currentQ = get().queue;
             const existingIds = new Set(currentQ.map((t) => t.id));
@@ -1882,7 +2064,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         })
         .catch(() => {})
         .finally(() => {
-          isAutoRadioFetching = false;
+          if (radioGen === autoRadioRequestToken) {
+            isAutoRadioFetching = false;
+          }
         });
     }
   },
@@ -1920,6 +2104,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   startRadioForTrack: async (track) => {
+    const startReqToken = playbackRequestToken;
     try {
       set({ isBuffering: true, autoRadio: true });
 
@@ -1932,19 +2117,22 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         relatedTracks = data?.tracks || [];
       }
 
+      if (playbackRequestToken !== startReqToken) return;
+
       if (Array.isArray(relatedTracks) && relatedTracks.length > 0) {
         const radioQueue = [track, ...relatedTracks.filter((t: TrackItem) => t.id !== track.id)];
-        set({ queue: radioQueue, queueIndex: 0 });
-        prefetchNextInQueue(radioQueue, 0);
-        get().playTrack(track, 0);
+        await get().playTrack(track, 0, radioQueue);
       } else {
-        get().playTrack(track);
+        await get().playTrack(track, 0, [track]);
       }
     } catch (err) {
+      if (playbackRequestToken !== startReqToken) return;
       console.warn('[RADIO FOR TRACK ERROR]', err);
-      get().playTrack(track);
+      await get().playTrack(track, 0, [track]);
     } finally {
-      set({ isBuffering: false });
+      if (playbackRequestToken === startReqToken) {
+        set({ isBuffering: false });
+      }
     }
   },
 
@@ -1992,9 +2180,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         }
       } else if (nextForYou.length > 0) {
         const fallbackTrack = nextForYou[0];
-        set({ queue: [fallbackTrack], queueIndex: 0 });
-        get().playTrack(fallbackTrack, 0);
+        get().playTrack(fallbackTrack, 0, [fallbackTrack]);
       } else {
+        playbackRequestToken++;
+        pendingShufflePick = null;
+        cancelStandbyAndPendingRadio();
+        audioEngine.cancelActiveTransition(true);
+        audioEngine.clearStandbyDeck();
         audioEngine.stop();
         set({ currentTrack: null, isPlaying: false, currentTime: 0 });
       }
@@ -2002,7 +2194,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   autoFillRadioQueue: async (track) => {
-    if (!get().autoRadio) return;
+    if (!get().autoRadio || isAutoRadioFetching) return;
+    const radioGen = ++autoRadioRequestToken;
+    isAutoRadioFetching = true;
     try {
       let candidateTracks: TrackItem[] = [];
       if (get().streamNodeStatus === 'offline') {
@@ -2012,8 +2206,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         const data = await res.json();
         candidateTracks = data?.tracks || [];
       }
+      if (radioGen !== autoRadioRequestToken) return;
       if (Array.isArray(candidateTracks) && candidateTracks.length > 0) {
-        const { queue, queueIndex } = get();
+        const { queue, queueIndex, currentTrack } = get();
+        if (currentTrack && currentTrack.id !== track.id && !queue.some((t) => t.id === track.id)) {
+          return;
+        }
         const existingIds = new Set([...queue.map((t) => t.id), track.id]);
         const additional = candidateTracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 12);
         if (additional.length > 0) {
@@ -2024,6 +2222,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     } catch (err) {
       console.warn('[AUTOFILL RADIO ERROR]', err);
+    } finally {
+      if (radioGen === autoRadioRequestToken) {
+        isAutoRadioFetching = false;
+      }
     }
   },
 
@@ -2290,11 +2492,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({
       handoffCandidate: null,
       handoffDismissedAt: candidate.updatedAt,
-      queue: hydratedQueue,
-      queueIndex: safeIdx,
     });
 
-    await get().playTrack(targetTrack, safeIdx);
+    await get().playTrack(targetTrack, safeIdx, hydratedQueue);
 
     const seekPos = Number(candidate.positionSec || 0);
     if (seekPos > 1) {
@@ -3714,7 +3914,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     try {
       if (jamRoom.currentTrack && (!currentTrack || currentTrack.id !== jamRoom.currentTrack.id)) {
         const trackObj = hydrateSocialTrack(jamRoom.currentTrack);
-        await get().playTrack(trackObj);
+        const jamQueue = (jamRoom.queue || []).map(hydrateSocialTrack);
+        const matchIdx = jamQueue.findIndex((t) => t.id === trackObj.id);
+        const syncQueue = matchIdx >= 0 ? jamQueue : [trackObj, ...jamQueue];
+        await get().playTrack(trackObj, matchIdx >= 0 ? matchIdx : 0, syncQueue);
       } else {
         await audioEngine.resume(currentTrack?.buffer, targetSec);
         if (jamRoom.isPlaying) {

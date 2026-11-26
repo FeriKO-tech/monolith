@@ -53,7 +53,6 @@ export const PulseModal: React.FC = () => {
     library,
     playlists,
     playTrack,
-    setQueue,
     openArtistPage,
   } = useMonolithStore();
 
@@ -105,8 +104,7 @@ export const PulseModal: React.FC = () => {
       .map(toPlayableTrack)
       .filter((t) => Boolean(t.streamUrl || t.buffer || t.isLocal));
     if (playable.length === 0) return;
-    setQueue(playable);
-    playTrack(playable[0], 0);
+    playTrack(playable[0], 0, playable);
     setPulseModalOpen(false);
   };
 

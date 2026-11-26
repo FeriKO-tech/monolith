@@ -181,7 +181,9 @@ export const QueuePanel: React.FC = () => {
           </div>
         ) : (
           queue.map((track, idx) => {
-            const isCurrent = idx === queueIndex || (queueIndex < 0 && currentTrack?.id === track.id);
+            const isCurrent = Boolean(
+              currentTrack && idx === queueIndex && track.id === currentTrack.id
+            );
             const isDropTarget = dropTargetIndex === idx && dragIndex !== null && dragIndex !== idx;
 
             return (

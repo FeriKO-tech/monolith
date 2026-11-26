@@ -30,8 +30,6 @@ export const AlbumView: React.FC = () => {
     albumTargetId,
     goBackFromEntityPage,
     openArtistPage,
-    setQueue,
-    setQueueIndex,
     playTrack,
     addImportedPlaylist,
   } = useMonolithStore();
@@ -82,9 +80,7 @@ export const AlbumView: React.FC = () => {
 
   const handlePlayAlbum = () => {
     if (!album?.tracks?.length) return;
-    setQueue(album.tracks);
-    setQueueIndex(0);
-    playTrack(album.tracks[0], 0);
+    playTrack(album.tracks[0], 0, album.tracks);
   };
 
   const handleSaveAsPlaylist = () => {

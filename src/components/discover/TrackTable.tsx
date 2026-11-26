@@ -63,6 +63,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     setIsPlaying,
     currentTime,
     playTrack,
+    queue,
+    queueIndex,
     likedIds,
     toggleLike,
     addToQueue,
@@ -143,7 +145,14 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   };
 
   const handlePlayTrack = async (track: TrackItem, index: number) => {
-    if (currentTrack?.id === track.id) {
+    const isSameContextPrefix =
+      displayedTracks.length > 0 &&
+      queueIndex === index &&
+      queue[index]?.id === track.id &&
+      queue.length >= displayedTracks.length &&
+      displayedTracks.every((t, i) => queue[i]?.id === t.id);
+
+    if (currentTrack?.id === track.id && isSameContextPrefix) {
       if (isPlaying) {
         audioEngine.pause();
         setIsPlaying(false);
@@ -153,7 +162,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         setIsPlaying(true);
       }
     } else {
-      playTrack(track, index);
+      playTrack(track, index, displayedTracks);
     }
   };
 

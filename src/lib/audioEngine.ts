@@ -453,7 +453,7 @@ class AudioEngine {
     }
   }
 
-  private cancelActiveTransition(clearStandbySrc = true) {
+  cancelActiveTransition(clearStandbySrc = true) {
     if (this._crossfadeTimer) {
       clearTimeout(this._crossfadeTimer);
       this._crossfadeTimer = null;

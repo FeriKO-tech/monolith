@@ -50,8 +50,6 @@ export const ArtistView: React.FC = () => {
     goBackFromEntityPage,
     openAlbumPage,
     openArtistPage,
-    setQueue,
-    setQueueIndex,
     playTrack,
     setAutoRadio,
   } = useMonolithStore();
@@ -104,9 +102,7 @@ export const ArtistView: React.FC = () => {
 
   const handlePlayTopTracks = () => {
     if (!profile?.topTracks?.length) return;
-    setQueue(profile.topTracks);
-    setQueueIndex(0);
-    playTrack(profile.topTracks[0], 0);
+    playTrack(profile.topTracks[0], 0, profile.topTracks);
   };
 
   const handleShuffleArtistRadio = () => {
@@ -117,9 +113,7 @@ export const ArtistView: React.FC = () => {
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
     setAutoRadio(true);
-    setQueue(shuffled);
-    setQueueIndex(0);
-    playTrack(shuffled[0], 0);
+    playTrack(shuffled[0], 0, shuffled);
   };
 
   return (

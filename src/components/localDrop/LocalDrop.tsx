@@ -19,8 +19,19 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { formatTime } from '@/lib/utils';
 
 export const LocalDrop: React.FC = () => {
-  const { library, addToLibrary, addToQueue, currentTrack, isPlaying, setIsPlaying, currentTime, playTrack, deleteTrack } =
-    useMonolithStore();
+  const {
+    library,
+    addToLibrary,
+    addToQueue,
+    queue,
+    queueIndex,
+    currentTrack,
+    isPlaying,
+    setIsPlaying,
+    currentTime,
+    playTrack,
+    deleteTrack,
+  } = useMonolithStore();
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -94,7 +105,16 @@ export const LocalDrop: React.FC = () => {
   };
 
   const handlePlayLocal = async (track: TrackItem) => {
-    if (currentTrack?.id === track.id) {
+    const idx = localTracks.findIndex((t) => t.id === track.id);
+    const isSameContextPrefix =
+      idx >= 0 &&
+      localTracks.length > 0 &&
+      queueIndex === idx &&
+      queue[idx]?.id === track.id &&
+      queue.length >= localTracks.length &&
+      localTracks.every((t, i) => queue[i]?.id === t.id);
+
+    if (currentTrack?.id === track.id && isSameContextPrefix) {
       if (isPlaying) {
         audioEngine.pause();
         setIsPlaying(false);
@@ -104,7 +124,7 @@ export const LocalDrop: React.FC = () => {
         setIsPlaying(true);
       }
     } else {
-      playTrack(track);
+      playTrack(track, idx >= 0 ? idx : 0, localTracks.length > 0 ? localTracks : [track]);
     }
   };
 

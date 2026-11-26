@@ -11,8 +11,18 @@ import { resolveApiUrl } from '@/lib/streamNode';
 import { fetchAudiusMoodDirect } from '@/lib/directProviders';
 
 export const MoodMatrix: React.FC = () => {
-  const { library, currentTrack, isPlaying, setIsPlaying, currentTime, playTrack, setQueue, startRadioForTrack, streamNodeStatus } =
-    useMonolithStore();
+  const {
+    library,
+    currentTrack,
+    isPlaying,
+    setIsPlaying,
+    currentTime,
+    playTrack,
+    queue,
+    queueIndex,
+    startRadioForTrack,
+    streamNodeStatus,
+  } = useMonolithStore();
 
   const matrixRef = useRef<HTMLDivElement | null>(null);
 
@@ -124,7 +134,17 @@ export const MoodMatrix: React.FC = () => {
   }, [activePool, seeker]);
 
   const handlePlayTrack = async (track: TrackItem) => {
-    if (currentTrack?.id === track.id) {
+    const playlist = sortedTracks.map((st) => st.track);
+    const idx = playlist.findIndex((t) => t.id === track.id);
+    const isSameContextPrefix =
+      idx >= 0 &&
+      playlist.length > 0 &&
+      queueIndex === idx &&
+      queue[idx]?.id === track.id &&
+      queue.length >= playlist.length &&
+      playlist.every((t, i) => queue[i]?.id === t.id);
+
+    if (currentTrack?.id === track.id && isSameContextPrefix) {
       if (isPlaying) {
         audioEngine.pause();
         setIsPlaying(false);
@@ -134,15 +154,14 @@ export const MoodMatrix: React.FC = () => {
         setIsPlaying(true);
       }
     } else {
-      playTrack(track);
+      playTrack(track, idx >= 0 ? idx : 0, playlist.length > 0 ? playlist : [track]);
     }
   };
 
   const handlePlayRadarMix = () => {
     if (sortedTracks.length === 0) return;
     const playlist = sortedTracks.map((st) => st.track);
-    setQueue(playlist);
-    playTrack(playlist[0], 0);
+    playTrack(playlist[0], 0, playlist);
   };
 
   return (

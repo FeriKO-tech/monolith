@@ -81,8 +81,6 @@ export const DiscoverSearch: React.FC = () => {
     forYouColdStart,
     setForYouFeed,
     openArtistPage,
-    setQueue,
-    setQueueIndex,
     playTrack,
     addImportedPlaylist,
   } = useMonolithStore();
@@ -241,9 +239,7 @@ export const DiscoverSearch: React.FC = () => {
           setSavedPlaylistIds((prev) => ({ ...prev, [pl.id]: false }));
         }, 2500);
       } else {
-        setQueue(tracks);
-        setQueueIndex(0);
-        playTrack(tracks[0], 0);
+        playTrack(tracks[0], 0, tracks);
       }
     } catch (err) {
       console.warn('[PLAYLIST CARD LOAD ERROR]', err);

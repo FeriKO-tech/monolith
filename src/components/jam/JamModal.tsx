@@ -567,7 +567,13 @@ export const JamModal: React.FC = () => {
                               {canControl && (
                                 <button
                                   type="button"
-                                  onClick={() => playTrack(hydrateSocialTrack(item), idx)}
+                                  onClick={() =>
+                                    playTrack(
+                                      hydrateSocialTrack(item),
+                                      idx,
+                                      jamRoom.queue.map(hydrateSocialTrack)
+                                    )
+                                  }
                                   className="p-1.5 rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
                                   title="Play in Jam Room"
                                 >

@@ -61,7 +61,6 @@ export const PlaylistsView: React.FC = () => {
   const {
     playlists,
     library,
-    setQueue,
     playTrack,
     createPlaylist,
     addImportedPlaylist,
@@ -265,8 +264,7 @@ export const PlaylistsView: React.FC = () => {
 
   const handlePlayPlaylist = (tracks: TrackItem[]) => {
     if (tracks.length === 0) return;
-    setQueue(tracks);
-    playTrack(tracks[0], 0);
+    playTrack(tracks[0], 0, tracks);
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -1112,8 +1110,7 @@ export const PlaylistsView: React.FC = () => {
                         <div
                           key={`collab-row-${ct.id}-${idx}`}
                           onClick={() => {
-                            setQueue(activePlaylist.tracks);
-                            playTrack(activePlaylist.tracks[idx], idx);
+                            playTrack(activePlaylist.tracks[idx], idx, activePlaylist.tracks);
                           }}
                           className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-black/35 hover:bg-white/[0.06] border border-[var(--border-subtle)] text-xs cursor-pointer"
                         >
