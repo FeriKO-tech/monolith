@@ -1,0 +1,230 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Play,
+  FolderPlus,
+  Check,
+  Loader2,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import { resolveApiUrl } from '@/lib/streamNode';
+import { CoverArt } from '@/components/ui/CoverArt';
+import { TrackTable } from './TrackTable';
+
+interface AlbumDetailData {
+  id: string;
+  title: string;
+  artist: string;
+  year?: string;
+  subtitle?: string;
+  coverUrl?: string;
+  tracks: TrackItem[];
+}
+
+export const AlbumView: React.FC = () => {
+  const {
+    albumTargetId,
+    goBackFromEntityPage,
+    openArtistPage,
+    setQueue,
+    setQueueIndex,
+    playTrack,
+    addImportedPlaylist,
+  } = useMonolithStore();
+
+  const [album, setAlbum] = useState<AlbumDetailData | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    if (!albumTargetId) return;
+
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+    setSavedNotice(false);
+
+    async function loadAlbum() {
+      try {
+        const res = await fetch(
+          resolveApiUrl(`/api/music/album?id=${encodeURIComponent(albumTargetId!)}`)
+        );
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.error || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as AlbumDetailData;
+        if (!cancelled) {
+          setAlbum(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to load album');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadAlbum();
+    return () => {
+      cancelled = true;
+    };
+  }, [albumTargetId, retryCount]);
+
+  const handlePlayAlbum = () => {
+    if (!album?.tracks?.length) return;
+    setQueue(album.tracks);
+    setQueueIndex(0);
+    playTrack(album.tracks[0], 0);
+  };
+
+  const handleSaveAsPlaylist = () => {
+    if (!album?.tracks?.length) return;
+    addImportedPlaylist(`${album.title} — ${album.artist}`, album.tracks);
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2500);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Navigation Row */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={goBackFromEntityPage}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/80 hover:text-white transition-all"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back</span>
+        </button>
+
+        <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
+          RELEASE // {album?.title || albumTargetId}
+        </span>
+      </div>
+
+      {isLoading && (
+        <div className="p-8 rounded-[var(--radius-lg)] glass-panel flex items-center justify-center gap-3 text-xs font-mono text-white/70">
+          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+          <span>Loading album tracks &amp; metadata...</span>
+        </div>
+      )}
+
+      {!isLoading && error && (
+        <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-display font-bold text-white">Album Unavailable</h3>
+              <p className="text-xs font-mono text-white/60 mt-1">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRetryCount((c) => c + 1)}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {!isLoading && !error && album && (
+        <>
+          {/* Album Hero Card */}
+          <div className="relative overflow-hidden rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] p-5 sm:p-8 shadow-2xl">
+            {album.coverUrl && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-cover bg-center opacity-20 blur-2xl scale-110 pointer-events-none"
+                style={{ backgroundImage: `url(${album.coverUrl})` }}
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-base)]/95 via-[var(--bg-surface)]/70 to-transparent pointer-events-none" />
+
+            <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-end gap-5 sm:gap-7">
+              <CoverArt
+                seed={album.title.length * 41}
+                coverUrl={album.coverUrl}
+                size={156}
+                className="rounded-[var(--radius-md)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] shrink-0"
+                alt={album.title}
+              />
+
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                  ALBUM / RELEASE
+                </div>
+                <h2 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-white line-clamp-2">
+                  {album.title}
+                </h2>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs font-mono text-white/70">
+                  <button
+                    type="button"
+                    onClick={() => openArtistPage({ name: album.artist })}
+                    className="text-white font-semibold hover:text-[var(--accent)] hover:underline transition-colors"
+                  >
+                    {album.artist}
+                  </button>
+                  {album.year && (
+                    <>
+                      <span className="text-white/30">•</span>
+                      <span>{album.year}</span>
+                    </>
+                  )}
+                  <span className="text-white/30">•</span>
+                  <span>{album.tracks.length} tracks</span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handlePlayAlbum}
+                    disabled={album.tracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play Album</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveAsPlaylist}
+                    disabled={album.tracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
+                  >
+                    {savedNotice ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span className="text-[var(--accent)]">Saved to Playlists</span>
+                      </>
+                    ) : (
+                      <>
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        <span>Save as Playlist</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <TrackTable tracks={album.tracks} title={`${album.title} // Tracklist`} />
+        </>
+      )}
+    </div>
+  );
+};
+
+export default AlbumView;

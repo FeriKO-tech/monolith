@@ -1,0 +1,1029 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Search,
+  Radio,
+  TrendingUp,
+  Flame,
+  Disc3,
+  HardDrive,
+  X,
+  Loader2,
+  Sparkles,
+  RefreshCw,
+  Clock,
+  Users,
+  ListMusic,
+  Play,
+  FolderPlus,
+  Check,
+  Music,
+} from 'lucide-react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import {
+  getRecommendationPayload,
+  getTopSeeds,
+  setSelectedGenres,
+  loadTasteProfile,
+} from '@/lib/tasteEngine';
+import { prefetchYoutubeTrack, resolveApiUrl } from '@/lib/streamNode';
+import {
+  searchAudiusDirect,
+  fetchAudiusForYouDirect,
+} from '@/lib/directProviders';
+import {
+  loadRecentSearchesFromStorage,
+  addRecentSearchToStorage,
+  removeRecentSearchFromStorage,
+  clearRecentSearchesInStorage,
+} from '@/lib/storage';
+import { CoverArt } from '@/components/ui/CoverArt';
+import { TrackTable } from './TrackTable';
+
+export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
+export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
+
+interface SearchArtistItem {
+  id: string;
+  name: string;
+  subscribers?: string;
+  avatarUrl?: string;
+}
+
+interface SearchPlaylistItem {
+  id: string;
+  title: string;
+  author?: string;
+  itemCount?: string;
+  coverUrl?: string;
+}
+
+const FREQUENCY_CHIPS = [
+  'Phonk',
+  'Dark Synthwave',
+  'Cyberpunk Trap',
+  'Drum & Bass',
+  'Industrial Techno',
+  'Lo-Fi',
+  'Dark Ambient',
+  'Alt Rock',
+];
+
+export const DiscoverSearch: React.FC = () => {
+  const {
+    library,
+    likedIds,
+    streamNodeStatus,
+    authUser,
+    forYouTracks,
+    forYouBasedOn,
+    forYouColdStart,
+    setForYouFeed,
+    openArtistPage,
+    setQueue,
+    setQueueIndex,
+    playTrack,
+    addImportedPlaylist,
+  } = useMonolithStore();
+
+  const [activeTab, setActiveTab] = useState<ProviderTab>('youtube');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [resultFilter, setResultFilter] = useState<SearchResultFilter>('all');
+
+  const [onlineResults, setOnlineResults] = useState<TrackItem[]>([]);
+  const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
+  const [searchPlaylists, setSearchPlaylists] = useState<SearchPlaylistItem[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [activeGenres, setActiveGenres] = useState<string[]>([]);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+
+  // Suggestions & Recent Searches dropdown state
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [activeDropdownIdx, setActiveDropdownIdx] = useState(-1);
+
+  // Playlist card interaction state
+  const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
+  const [savedPlaylistIds, setSavedPlaylistIds] = useState<Record<string, boolean>>({});
+
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const suggestTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastManualRefreshRef = useRef<number>(0);
+
+  // Sync active frequency chips & recent search history on mount / account change
+  useEffect(() => {
+    const profile = loadTasteProfile();
+    setActiveGenres(profile.selectedGenres || ['Phonk', 'Dark Synthwave']);
+    setRecentSearches(loadRecentSearchesFromStorage());
+  }, [authUser?.uid]);
+
+  useEffect(() => {
+    const handleArtistSearch = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (typeof detail === 'string' && detail.trim()) {
+        openArtistPage({ name: detail.trim() });
+      }
+    };
+    window.addEventListener('monolith-search-artist', handleArtistSearch);
+    return () => window.removeEventListener('monolith-search-artist', handleArtistSearch);
+  }, [openArtistPage]);
+
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setIsDropdownOpen(false);
+        setActiveDropdownIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  // Debounce main search query by 350ms
+  useEffect(() => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+
+    debounceTimerRef.current = setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 350);
+
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, [searchQuery]);
+
+  // Live Autocomplete Suggestions (~200ms debounce)
+  useEffect(() => {
+    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+
+    const trimmed = searchQuery.trim();
+    if (!trimmed || !isDropdownOpen || activeTab === 'vault') {
+      if (!trimmed) setSuggestions([]);
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (streamNodeStatus === 'offline') return;
+
+    let cancelled = false;
+    suggestTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          resolveApiUrl(`/api/music/suggest?q=${encodeURIComponent(trimmed)}`)
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && Array.isArray(data?.suggestions)) {
+          setSuggestions(data.suggestions.slice(0, 8));
+          setActiveDropdownIdx(-1);
+        }
+      } catch {
+        // Non-fatal suggest lookup failure
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    };
+  }, [searchQuery, isDropdownOpen, activeTab, streamNodeStatus]);
+
+  const executeImmediateSearch = (rawQuery: string) => {
+    const clean = rawQuery.trim();
+    if (!clean) return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    setSearchQuery(clean);
+    setDebouncedQuery(clean);
+    setIsDropdownOpen(false);
+    setActiveDropdownIdx(-1);
+    setRecentSearches(addRecentSearchToStorage(clean));
+  };
+
+  const handleToggleGenreChip = (genre: string) => {
+    let next: string[];
+    if (activeGenres.includes(genre)) {
+      next = activeGenres.filter((g) => g !== genre);
+      if (next.length === 0) next = [genre];
+    } else {
+      next = [...activeGenres, genre];
+    }
+    setActiveGenres(next);
+    setSelectedGenres(next);
+    setRefreshTrigger((prev) => prev + 1);
+  };
+
+  const handleRefreshWave = () => {
+    setRefreshTrigger((prev) => prev + 1);
+  };
+
+  const handlePlaylistAction = async (pl: SearchPlaylistItem, saveOnly = false) => {
+    if (loadingPlaylistId === pl.id) return;
+    setLoadingPlaylistId(pl.id);
+    try {
+      const res = await fetch(
+        resolveApiUrl(`/api/music/playlist?list=${encodeURIComponent(pl.id)}`)
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const tracks = Array.isArray(data?.tracks) ? (data.tracks as TrackItem[]) : [];
+      if (tracks.length === 0) return;
+
+      if (saveOnly) {
+        addImportedPlaylist(pl.title, tracks);
+        setSavedPlaylistIds((prev) => ({ ...prev, [pl.id]: true }));
+        setTimeout(() => {
+          setSavedPlaylistIds((prev) => ({ ...prev, [pl.id]: false }));
+        }, 2500);
+      } else {
+        setQueue(tracks);
+        setQueueIndex(0);
+        playTrack(tracks[0], 0);
+      }
+    } catch (err) {
+      console.warn('[PLAYLIST CARD LOAD ERROR]', err);
+    } finally {
+      setLoadingPlaylistId(null);
+    }
+  };
+
+  // Main track + entity loader
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadTracks() {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsLoading(false);
+        return;
+      }
+
+      if (activeTab === 'vault') {
+        setSearchArtists([]);
+        setSearchPlaylists([]);
+        setIsLoading(false);
+        return;
+      }
+
+      // Active search query takes priority across providers
+      if (debouncedQuery.length > 0) {
+        setIsLoading(true);
+        setHasSearched(true);
+        try {
+          if (streamNodeStatus === 'offline') {
+            const direct =
+              activeTab === 'youtube' ? [] : await searchAudiusDirect(debouncedQuery, 20);
+            if (!isCancelled) {
+              setOnlineResults(direct);
+              setSearchArtists([]);
+              setSearchPlaylists([]);
+            }
+          } else {
+            const providerParam =
+              activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+            const res = await fetch(
+              resolveApiUrl(
+                `/api/music/search?q=${encodeURIComponent(
+                  debouncedQuery
+                )}&provider=${providerParam}&type=${resultFilter}`
+              )
+            );
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled) {
+                setOnlineResults(Array.isArray(data.tracks) ? data.tracks : []);
+                setSearchArtists(Array.isArray(data.artists) ? data.artists : []);
+                setSearchPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Search error, trying direct Audius fallback:', err);
+          if (activeTab !== 'youtube') {
+            try {
+              const direct = await searchAudiusDirect(debouncedQuery, 20);
+              if (!isCancelled) {
+                setOnlineResults(direct);
+                setSearchArtists([]);
+                setSearchPlaylists([]);
+              }
+            } catch {}
+          }
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+        return;
+      }
+
+      // Clear entity strips when search query clears
+      setSearchArtists([]);
+      setSearchPlaylists([]);
+
+      // FOR YOU: Stateless Multi-User Personalized Mix
+      if (activeTab === 'foryou') {
+        const isManualRefresh = refreshTrigger !== lastManualRefreshRef.current;
+        if (isManualRefresh) {
+          lastManualRefreshRef.current = refreshTrigger;
+        }
+
+        const currentStore = useMonolithStore.getState();
+        if (
+          !isManualRefresh &&
+          currentStore.forYouTracks.length > 0 &&
+          !currentStore.forYouStale
+        ) {
+          setIsLoading(false);
+          setHasSearched(false);
+          return;
+        }
+
+        setIsLoading(true);
+        setHasSearched(false);
+        try {
+          if (streamNodeStatus === 'offline') {
+            const { seeds, excludeIds } = getTopSeeds();
+            const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+            if (!isCancelled) {
+              setForYouFeed({
+                tracks: directWave,
+                basedOn: [],
+                coldStart: true,
+              });
+            }
+          } else {
+            const payload = getRecommendationPayload(likedIds);
+            const res = await fetch(resolveApiUrl('/api/music/for-you'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...payload,
+                limit: 20,
+                refresh: isManualRefresh,
+              }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled && Array.isArray(data?.tracks)) {
+                setForYouFeed({
+                  tracks: data.tracks,
+                  basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
+                  coldStart: Boolean(data.coldStart),
+                });
+                if (data.tracks.length > 0) {
+                  prefetchYoutubeTrack(data.tracks[0]);
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Personalized mix error, falling back to Audius Direct:', err);
+          try {
+            const { seeds, excludeIds } = getTopSeeds();
+            const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+            if (!isCancelled) {
+              setForYouFeed({
+                tracks: directWave,
+                basedOn: [],
+                coldStart: true,
+              });
+            }
+          } catch {}
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+        return;
+      }
+
+      // TRENDING
+      if (activeTab === 'trending') {
+        setIsLoading(true);
+        try {
+          if (streamNodeStatus === 'offline') {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) {
+              setOnlineResults(direct);
+              setHasSearched(false);
+            }
+          } else {
+            const res = await fetch(resolveApiUrl('/api/music/search?provider=trending'));
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled && data.tracks) {
+                setOnlineResults(data.tracks);
+                setHasSearched(false);
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to load trending tracks, trying Audius direct:', err);
+          try {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) setOnlineResults(direct);
+          } catch {}
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+        return;
+      }
+
+      // AUDIUS
+      if (activeTab === 'audius') {
+        setIsLoading(true);
+        try {
+          if (streamNodeStatus === 'offline') {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) setOnlineResults(direct);
+          } else {
+            const res = await fetch(resolveApiUrl('/api/music/search?provider=audius'));
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled && data.tracks) {
+                setOnlineResults(data.tracks);
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to load Audius tracks:', err);
+          try {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) setOnlineResults(direct);
+          } catch {}
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+        return;
+      }
+
+      // YOUTUBE
+      if (activeTab === 'youtube') {
+        setIsLoading(true);
+        try {
+          if (streamNodeStatus === 'offline') {
+            if (!isCancelled) setOnlineResults([]);
+          } else {
+            const res = await fetch(resolveApiUrl('/api/music/search?provider=youtube'));
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled && data.tracks) {
+                setOnlineResults(data.tracks);
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to load YouTube tracks:', err);
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+        return;
+      }
+
+      // ALL SOURCES
+      if (activeTab === 'all') {
+        setIsLoading(true);
+        try {
+          if (streamNodeStatus === 'offline') {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) setOnlineResults(direct);
+          } else {
+            const res = await fetch(resolveApiUrl('/api/music/search?provider=all'));
+            if (res.ok) {
+              const data = await res.json();
+              if (!isCancelled && data.tracks) {
+                setOnlineResults(data.tracks);
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to load all streams, trying Audius direct:', err);
+          try {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled) setOnlineResults(direct);
+          } catch {}
+        } finally {
+          if (!isCancelled) setIsLoading(false);
+        }
+      }
+    }
+
+    loadTracks();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeTab, debouncedQuery, resultFilter, refreshTrigger, streamNodeStatus, authUser?.uid]);
+
+  const forYouStatusLabel =
+    !forYouColdStart && forYouBasedOn.length > 0
+      ? `PERSONAL MIX // BASED ON: ${forYouBasedOn.slice(0, 3).join(', ')}`
+      : 'DISCOVERY MIX // LISTEN TO A FEW TRACKS TO TUNE YOUR FEED';
+
+  // Determine what tracks to display
+  let displayedTracks: TrackItem[] = [];
+  let tableTitle = 'Personalized Frequency Wave // Neural Taste Resonance';
+
+  if (activeTab === 'vault') {
+    tableTitle = 'Audio Vault Library';
+    if (debouncedQuery) {
+      const q = debouncedQuery.toLowerCase();
+      displayedTracks = library.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          t.genre.toLowerCase().includes(q)
+      );
+    } else {
+      displayedTracks = library;
+    }
+  } else if (activeTab === 'foryou' && !debouncedQuery) {
+    displayedTracks = forYouTracks;
+    tableTitle = 'Personalized Mix // Dynamic Up Next Graph';
+  } else {
+    displayedTracks = onlineResults;
+    if (debouncedQuery) {
+      tableTitle = `Search Results: "${debouncedQuery}" (${activeTab.toUpperCase()})`;
+    } else if (activeTab === 'foryou') {
+      tableTitle = 'Personalized Frequency Wave // Neural Taste Resonance';
+    } else if (activeTab === 'trending') {
+      tableTitle = 'Global Trending Streams // Audius Network';
+    } else if (activeTab === 'audius') {
+      tableTitle = 'Audius Decentralized Catalog';
+    } else if (activeTab === 'youtube') {
+      tableTitle = 'YouTube Audio Streams // Popular Streams';
+    } else if (activeTab === 'all') {
+      tableTitle = 'Global Frequency Streams // Audius & YouTube';
+    }
+  }
+
+  const tabs: {
+    id: ProviderTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'youtube', label: 'YOUTUBE', icon: TrendingUp },
+    { id: 'foryou', label: 'FOR YOU', icon: Sparkles },
+    { id: 'trending', label: 'TRENDING', icon: Flame },
+    { id: 'all', label: 'ALL SOURCES', icon: Radio },
+    { id: 'audius', label: 'AUDIUS', icon: Disc3 },
+    { id: 'vault', label: 'VAULT', icon: HardDrive },
+  ];
+
+  const filterChips: {
+    id: SearchResultFilter;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'all', label: 'All', icon: Sparkles },
+    { id: 'tracks', label: 'Tracks', icon: Music },
+    { id: 'artists', label: 'Artists', icon: Users },
+    { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  ];
+
+  const isTyping = searchQuery.trim().length > 0;
+  const dropdownItems = isTyping ? suggestions : recentSearches;
+  const showDropdown =
+    isDropdownOpen && activeTab !== 'vault' && dropdownItems.length > 0;
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' && showDropdown) {
+      e.preventDefault();
+      setActiveDropdownIdx((prev) => (prev + 1) % dropdownItems.length);
+      return;
+    }
+    if (e.key === 'ArrowUp' && showDropdown) {
+      e.preventDefault();
+      setActiveDropdownIdx((prev) =>
+        prev <= 0 ? dropdownItems.length - 1 : prev - 1
+      );
+      return;
+    }
+    if (e.key === 'Escape') {
+      setIsDropdownOpen(false);
+      setActiveDropdownIdx(-1);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (showDropdown && activeDropdownIdx >= 0 && dropdownItems[activeDropdownIdx]) {
+        executeImmediateSearch(dropdownItems[activeDropdownIdx]);
+      } else if (searchQuery.trim()) {
+        executeImmediateSearch(searchQuery);
+      }
+    }
+  };
+
+  const showEntityFilters = activeTab !== 'vault' && debouncedQuery.length > 0;
+  const showArtistsSection =
+    showEntityFilters &&
+    (resultFilter === 'artists' || (resultFilter === 'all' && searchArtists.length > 0));
+  const showPlaylistsSection =
+    showEntityFilters &&
+    (resultFilter === 'playlists' || (resultFilter === 'all' && searchPlaylists.length > 0));
+  const showTracksSection =
+    !showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks';
+
+  return (
+    <div className="space-y-6">
+      {/* Live Search & Provider Filter Bar */}
+      <div className="p-4 rounded-[var(--radius-lg)] glass-panel shadow-xl space-y-3.5 relative z-20">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          {/* Search Input + Dropdown */}
+          <div ref={searchBoxRef} className="relative flex-1">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 z-10" />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => setIsDropdownOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsDropdownOpen(true);
+              }}
+              onKeyDown={handleInputKeyDown}
+              placeholder="Search tracks, artists, playlists (Audius, YouTube, Vault)..."
+              className="w-full pl-10 pr-10 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDebouncedQuery('');
+                  setSuggestions([]);
+                  setActiveDropdownIdx(-1);
+                }}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white transition-colors"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Live Suggest / Recent Searches Dropdown */}
+            {showDropdown && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 rounded-[var(--radius-md)] bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-[var(--border-active)] shadow-2xl overflow-hidden z-40">
+                <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)] bg-black/30">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-white/45 flex items-center gap-1.5">
+                    {isTyping ? (
+                      <>
+                        <Search className="w-3 h-3 text-[var(--accent)]" />
+                        <span>Live Suggestions</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="w-3 h-3 text-[var(--accent)]" />
+                        <span>Recent Searches</span>
+                      </>
+                    )}
+                  </span>
+
+                  {!isTyping && recentSearches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearRecentSearchesInStorage();
+                        setRecentSearches([]);
+                        setIsDropdownOpen(false);
+                      }}
+                      className="text-[10px] font-mono text-white/45 hover:text-white transition-colors"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.04]">
+                  {dropdownItems.map((item, idx) => {
+                    const isHighlighted = idx === activeDropdownIdx;
+                    return (
+                      <div
+                        key={`${item}-${idx}`}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono cursor-pointer transition-colors ${
+                          isHighlighted
+                            ? 'bg-[var(--accent)]/20 text-white'
+                            : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                        onMouseEnter={() => setActiveDropdownIdx(idx)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          executeImmediateSearch(item);
+                        }}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {isTyping ? (
+                            <Search className="w-3.5 h-3.5 text-white/35 shrink-0" />
+                          ) : (
+                            <Clock className="w-3.5 h-3.5 text-white/35 shrink-0" />
+                          )}
+                          <span className="truncate">{item}</span>
+                        </div>
+
+                        {!isTyping && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setRecentSearches(removeRecentSearchFromStorage(item));
+                            }}
+                            className="p-1 text-white/35 hover:text-white transition-colors shrink-0"
+                            aria-label={`Remove ${item} from history`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Provider Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-all whitespace-nowrap border ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                      : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Result Type Filter Chips when Searching Online */}
+        {showEntityFilters && (
+          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 mr-1">
+              Filter:
+            </span>
+            {filterChips.map((chip) => {
+              const Icon = chip.icon;
+              const isActive = resultFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setResultFilter(chip.id)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono uppercase tracking-wider transition-all border ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                      : 'bg-white/[0.03] text-white/55 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Personalized Mix Header & Cold-Start Chips (visible on FOR YOU tab) */}
+        {activeTab === 'foryou' && !searchQuery && (
+          <div className="pt-2 border-t border-white/[0.06] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono tracking-widest text-white/60 uppercase flex items-center gap-1.5 min-w-0 truncate">
+                <Sparkles className="w-3 h-3 text-white/75 shrink-0" />
+                <span className="truncate">{forYouStatusLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleRefreshWave}
+                disabled={isLoading}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
+                title="Rebuild personalized mix"
+              >
+                <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Mix</span>
+              </button>
+            </div>
+
+            {forYouColdStart && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {FREQUENCY_CHIPS.map((genre) => {
+                  const isSelected = activeGenres.includes(genre);
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      onClick={() => handleToggleGenreChip(genre)}
+                      className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono transition-all border ${
+                        isSelected
+                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                          : 'bg-white/[0.03] text-white/50 border-[var(--border-subtle)] hover:bg-white/[0.07] hover:text-white'
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Status Line */}
+        <div className="flex items-center justify-between text-[10px] font-mono text-white/40 px-1 pt-1 border-t border-white/[0.04]">
+          <div className="flex items-center gap-2 min-w-0 truncate">
+            {isLoading ? (
+              <span className="flex items-center gap-1.5 text-white/80">
+                <Loader2 className="w-3 h-3 animate-spin text-white shrink-0" />
+                <span>Computing neural resonance &amp; interrogating audio stream nodes...</span>
+              </span>
+            ) : activeTab === 'vault' ? (
+              <span>
+                VAULT STORAGE: <strong className="text-white/70">LOCAL ARCHIVE</strong> //{' '}
+                {displayedTracks.length} tracks in vault
+              </span>
+            ) : activeTab === 'foryou' && !debouncedQuery ? (
+              <span className="truncate">
+                <strong className="text-white/75">{forYouStatusLabel}</strong> //{' '}
+                {displayedTracks.length} tracks
+              </span>
+            ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
+              <span>
+                STREAM NODE: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {displayedTracks.length} tracks
+                {searchArtists.length > 0 ? ` • ${searchArtists.length} artists` : ''}
+                {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} playlists` : ''}
+              </span>
+            ) : (
+              <span className="text-white/50">
+                STREAM NODE: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {hasSearched && debouncedQuery
+                  ? `No online streams found for "${debouncedQuery}"`
+                  : activeTab === 'youtube' && streamNodeStatus === 'offline'
+                  ? 'Home Stream Node offline — connect node or switch to AUDIUS / TRENDING'
+                  : activeTab === 'youtube'
+                  ? 'Awaiting YouTube catalog response...'
+                  : 'Calibrating taste wave...'}
+              </span>
+            )}
+          </div>
+
+          <span className="hidden sm:inline-block">RECOMMENDATION ENGINE // AUTO-RADIO ACTIVE</span>
+        </div>
+      </div>
+
+      {/* Matching Artists Shelf */}
+      {showArtistsSection && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2 px-1">
+            <Users className="w-4 h-4 text-[var(--accent)]" />
+            <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
+              Artists Matching &ldquo;{debouncedQuery}&rdquo;
+            </h3>
+          </div>
+
+          {searchArtists.length === 0 ? (
+            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
+              No artist channels matched &ldquo;{debouncedQuery}&rdquo;. Try another artist name.
+            </div>
+          ) : (
+            <div
+              className={
+                resultFilter === 'artists'
+                  ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3'
+                  : 'flex items-stretch gap-3 overflow-x-auto pb-1 scrollbar-none'
+              }
+            >
+              {searchArtists.map((artist) => (
+                <button
+                  key={artist.id}
+                  type="button"
+                  onClick={() => openArtistPage({ id: artist.id, name: artist.name })}
+                  className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex items-center gap-3 text-left ${
+                    resultFilter === 'artists' ? '' : 'shrink-0 w-60'
+                  }`}
+                >
+                  <CoverArt
+                    seed={artist.name.length * 31}
+                    coverUrl={artist.avatarUrl}
+                    size={48}
+                    className="rounded-full shrink-0 group-hover:scale-105 transition-transform"
+                    alt={artist.name}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                      {artist.name}
+                    </div>
+                    <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                      {artist.subscribers || 'Artist Page'}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Matching Playlists Shelf */}
+      {showPlaylistsSection && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2 px-1">
+            <ListMusic className="w-4 h-4 text-[var(--accent)]" />
+            <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
+              Playlists Matching &ldquo;{debouncedQuery}&rdquo;
+            </h3>
+          </div>
+
+          {searchPlaylists.length === 0 ? (
+            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
+              No public playlists matched &ldquo;{debouncedQuery}&rdquo;.
+            </div>
+          ) : (
+            <div
+              className={
+                resultFilter === 'playlists'
+                  ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'
+                  : 'flex items-stretch gap-3 overflow-x-auto pb-1 scrollbar-none'
+              }
+            >
+              {searchPlaylists.map((pl) => {
+                const isPlLoading = loadingPlaylistId === pl.id;
+                const isSaved = Boolean(savedPlaylistIds[pl.id]);
+                return (
+                  <div
+                    key={pl.id}
+                    onClick={() => handlePlaylistAction(pl, false)}
+                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex items-center gap-3 cursor-pointer ${
+                      resultFilter === 'playlists' ? '' : 'shrink-0 w-72'
+                    }`}
+                  >
+                    <CoverArt
+                      seed={pl.title.length * 17}
+                      coverUrl={pl.coverUrl}
+                      size={50}
+                      className="rounded-[var(--radius-sm)] shrink-0"
+                      alt={pl.title}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                        {pl.title}
+                      </div>
+                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                        {[pl.author, pl.itemCount].filter(Boolean).join(' • ') || 'Playlist'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => handlePlaylistAction(pl, true)}
+                        disabled={isPlLoading}
+                        className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-white/70 hover:text-white transition-colors"
+                        title="Import Playlist into Vault"
+                      >
+                        {isSaved ? (
+                          <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        ) : (
+                          <FolderPlus className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handlePlaylistAction(pl, false)}
+                        disabled={isPlLoading}
+                        className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)]"
+                        title="Play Playlist"
+                      >
+                        {isPlLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Track Table Display */}
+      {showTracksSection && <TrackTable tracks={displayedTracks} title={tableTitle} />}
+    </div>
+  );
+};
+
+export default DiscoverSearch;

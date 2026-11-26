@@ -1,0 +1,119 @@
+// MONOLITH — Strict CORS Helper for Static Hosting & Home Stream Node
+import { NextRequest, NextResponse } from 'next/server';
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://monolith-audio.web.app',
+  'https://monolith-audio.firebaseapp.com',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+];
+
+interface CachedOriginsState {
+  envValue: string;
+  origins: Set<string>;
+}
+
+const globalCorsStore = globalThis as typeof globalThis & {
+  __monolithAllowedOrigins?: CachedOriginsState;
+};
+
+function getAllowedOriginsSet(): Set<string> {
+  const rawEnv = process.env.ALLOWED_ORIGINS ?? '';
+  const cached = globalCorsStore.__monolithAllowedOrigins;
+  if (cached && cached.envValue === rawEnv) {
+    return cached.origins;
+  }
+
+  const next = new Set<string>(DEFAULT_ALLOWED_ORIGINS);
+  for (const part of rawEnv.split(',')) {
+    const normalized = part.trim().replace(/\/+$/, '');
+    // Reject empty entries and wildcards so ALLOWED_ORIGINS can never accidentally open '*'
+    if (!normalized || normalized === '*') continue;
+    next.add(normalized);
+  }
+
+  globalCorsStore.__monolithAllowedOrigins = {
+    envValue: rawEnv,
+    origins: next,
+  };
+  return next;
+}
+
+export function getRequestOrigin(req?: NextRequest | Request): string | null {
+  const raw = req?.headers?.get('origin')?.trim();
+  if (!raw) return null;
+  return raw.replace(/\/+$/, '') || null;
+}
+
+export function isOriginAllowed(origin: string | null): boolean {
+  // Missing Origin (local curl, Docker healthcheck, server calls, direct <audio>) is allowed
+  if (!origin) return true;
+  return getAllowedOriginsSet().has(origin);
+}
+
+export function getCorsHeaders(req?: NextRequest | Request): Record<string, string> {
+  const origin = getRequestOrigin(req);
+  const headers: Record<string, string> = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Retry-After',
+    'Access-Control-Max-Age': '86400',
+  };
+
+  if (origin && isOriginAllowed(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+
+  return headers;
+}
+
+/**
+ * Enforce strict CORS origin validation on incoming API requests.
+ * Returns a 403 Forbidden response without Access-Control-Allow-Origin if an unrecognized Origin is supplied.
+ */
+export function enforceCors(req?: NextRequest | Request): NextResponse | null {
+  const origin = getRequestOrigin(req);
+  if (origin && !isOriginAllowed(origin)) {
+    return NextResponse.json(
+      { error: 'Origin not allowed' },
+      {
+        status: 403,
+        headers: {
+          Vary: 'Origin',
+        },
+      }
+    );
+  }
+  return null;
+}
+
+export function withCors(res: NextResponse, req?: NextRequest): NextResponse {
+  const headers = getCorsHeaders(req);
+  for (const [key, value] of Object.entries(headers)) {
+    res.headers.set(key, value);
+  }
+  return res;
+}
+
+export function corsJson(data: unknown, init?: ResponseInit, req?: NextRequest): NextResponse {
+  const res = NextResponse.json(data, init);
+  return withCors(res, req);
+}
+
+export function corsOptionsResponse(req?: NextRequest): NextResponse {
+  const origin = getRequestOrigin(req);
+  if (origin && !isOriginAllowed(origin)) {
+    return new NextResponse(null, {
+      status: 403,
+      headers: {
+        Vary: 'Origin',
+      },
+    });
+  }
+
+  return new NextResponse(null, {
+    status: 204,
+    headers: getCorsHeaders(req),
+  });
+}

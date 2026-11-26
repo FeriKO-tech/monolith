@@ -1,0 +1,259 @@
+// MONOLITH — Real-Time Collaborative Playlists via Firestore
+'use client';
+
+import {
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+  arrayUnion,
+  arrayRemove,
+  Unsubscribe,
+} from 'firebase/firestore';
+import { db, isFirebaseConfigured } from './firebase';
+import {
+  SocialTrackSnapshot,
+  sanitizeForFirestore,
+  toSocialTrackSnapshot,
+  formatFirestoreSocialError,
+} from './firestoreSocialUtils';
+import type { Playlist, TrackItem } from './store';
+
+export interface CollabPlaylistTrack extends SocialTrackSnapshot {
+  addedByUid: string;
+  addedByName: string;
+  addedAt: number;
+}
+
+export interface CollabPlaylistDoc {
+  id: string;
+  name: string;
+  description?: string;
+  coverUrl?: string;
+  ownerUid: string;
+  ownerName: string;
+  memberUids: string[];
+  memberNames?: Record<string, string>;
+  tracks: CollabPlaylistTrack[];
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+let collabUnsub: Unsubscribe | null = null;
+
+export function buildCollabInviteUrl(collabId: string): string {
+  if (typeof window === 'undefined') return '';
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}?collab=${encodeURIComponent(collabId)}`;
+}
+
+export function stopCollabPlaylistsSubscription(): void {
+  if (collabUnsub) {
+    try {
+      collabUnsub();
+    } catch {}
+    collabUnsub = null;
+  }
+}
+
+export function subscribeUserCollabPlaylists(
+  uid: string,
+  onUpdate: (docs: CollabPlaylistDoc[]) => void,
+  onError: (msg: string) => void
+): void {
+  stopCollabPlaylistsSubscription();
+  if (!isFirebaseConfigured || !db || !uid) {
+    onUpdate([]);
+    return;
+  }
+
+  // Query single array-contains field so no custom Firestore composite index is needed
+  const q = query(
+    collection(db, 'collabPlaylists'),
+    where('memberUids', 'array-contains', uid)
+  );
+
+  collabUnsub = onSnapshot(
+    q,
+    (snap) => {
+      const list: CollabPlaylistDoc[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as CollabPlaylistDoc;
+        if (data && data.active !== false) {
+          list.push({
+            ...data,
+            id: data.id || docSnap.id,
+            tracks: Array.isArray(data.tracks) ? data.tracks : [],
+            memberUids: Array.isArray(data.memberUids) ? data.memberUids : [],
+          });
+        }
+      });
+      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      onUpdate(list);
+    },
+    (err) => {
+      onError(formatFirestoreSocialError(err, 'Collaborative Playlists'));
+    }
+  );
+}
+
+export async function createCollaborativePlaylist(params: {
+  owner: { uid: string; name: string };
+  playlist: Playlist;
+}): Promise<CollabPlaylistDoc> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase is not configured');
+  }
+
+  const now = Date.now();
+  const collabId =
+    params.playlist.collabPlaylistId ||
+    `cpl_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const tracks: CollabPlaylistTrack[] = params.playlist.tracks
+    .map((t) => {
+      const snap = toSocialTrackSnapshot(t);
+      if (!snap) return null;
+      return sanitizeForFirestore({
+        ...snap,
+        addedByUid: params.owner.uid,
+        addedByName: params.owner.name,
+        addedAt: now,
+      });
+    })
+    .filter((t): t is CollabPlaylistTrack => Boolean(t));
+
+  const docPayload: CollabPlaylistDoc = sanitizeForFirestore({
+    id: collabId,
+    name: params.playlist.name || 'Collaborative Playlist',
+    description: params.playlist.description || '',
+    coverUrl: params.playlist.coverUrl,
+    ownerUid: params.owner.uid,
+    ownerName: params.owner.name,
+    memberUids: [params.owner.uid],
+    memberNames: {
+      [params.owner.uid]: params.owner.name,
+    },
+    tracks,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await setDoc(doc(db, 'collabPlaylists', collabId), docPayload);
+  return docPayload;
+}
+
+export async function fetchCollabPlaylistPreview(
+  collabId: string
+): Promise<CollabPlaylistDoc | null> {
+  if (!isFirebaseConfigured || !db || !collabId) return null;
+  const snap = await getDoc(doc(db, 'collabPlaylists', collabId));
+  if (!snap.exists()) return null;
+  const data = snap.data() as CollabPlaylistDoc;
+  if (data.active === false) return null;
+  return {
+    ...data,
+    id: data.id || snap.id,
+    tracks: Array.isArray(data.tracks) ? data.tracks : [],
+    memberUids: Array.isArray(data.memberUids) ? data.memberUids : [],
+  };
+}
+
+export async function joinCollaborativePlaylist(
+  collabId: string,
+  user: { uid: string; name: string }
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase is not configured');
+  }
+  await updateDoc(doc(db, 'collabPlaylists', collabId), {
+    memberUids: arrayUnion(user.uid),
+    [`memberNames.${user.uid}`]: user.name,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function addTrackToCollabPlaylist(
+  docItem: CollabPlaylistDoc,
+  track: TrackItem,
+  actor: { uid: string; name: string }
+): Promise<boolean> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase is not configured');
+  }
+  const snap = toSocialTrackSnapshot(track);
+  if (!snap) {
+    throw new Error('Local files without a stream URL cannot be added to a collaborative playlist.');
+  }
+  if (docItem.tracks.some((t) => t.id === track.id)) {
+    return false;
+  }
+
+  const nextTracks: CollabPlaylistTrack[] = [
+    ...docItem.tracks,
+    sanitizeForFirestore({
+      ...snap,
+      addedByUid: actor.uid,
+      addedByName: actor.name,
+      addedAt: Date.now(),
+    }),
+  ];
+
+  await updateDoc(doc(db, 'collabPlaylists', docItem.id), {
+    tracks: nextTracks,
+    updatedAt: Date.now(),
+  });
+  return true;
+}
+
+export async function removeTrackAtCollabPlaylist(
+  docItem: CollabPlaylistDoc,
+  index: number
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase is not configured');
+  }
+  const nextTracks = docItem.tracks.filter((_, i) => i !== index);
+  await updateDoc(doc(db, 'collabPlaylists', docItem.id), {
+    tracks: nextTracks,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateCollabPlaylistMeta(
+  collabId: string,
+  patch: { name?: string; description?: string; coverUrl?: string }
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) return;
+  await updateDoc(
+    doc(db, 'collabPlaylists', collabId),
+    sanitizeForFirestore({
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+      ...(patch.coverUrl !== undefined ? { coverUrl: patch.coverUrl.trim() || '' } : {}),
+      updatedAt: Date.now(),
+    })
+  );
+}
+
+export async function closeCollaborativePlaylist(collabId: string): Promise<void> {
+  if (!isFirebaseConfigured || !db || !collabId) return;
+  await updateDoc(doc(db, 'collabPlaylists', collabId), {
+    active: false,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function leaveCollaborativePlaylist(collabId: string, uid: string): Promise<void> {
+  if (!isFirebaseConfigured || !db || !collabId || !uid) return;
+  await updateDoc(doc(db, 'collabPlaylists', collabId), {
+    memberUids: arrayRemove(uid),
+    updatedAt: Date.now(),
+  });
+}

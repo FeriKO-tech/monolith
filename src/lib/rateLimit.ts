@@ -1,0 +1,152 @@
+// MONOLITH — Lightweight Sliding-Window IP Rate Limiter (globalThis-backed)
+import { NextRequest, NextResponse } from 'next/server';
+import { corsJson, enforceCors } from './cors';
+
+export const RATE_LIMITS = {
+  search: 60,
+  suggest: 60,
+  artist: 60,
+  album: 60,
+  forYou: 25,
+  recommend: 25,
+  stream: 120,
+  prefetch: 120,
+  playlist: 30,
+  lyrics: 60,
+  health: 120,
+  admin: 15,
+  accessCheck: 60,
+  accessRedeem: 20,
+  importSpotify: 15,
+} as const;
+
+interface RateLimitEntry {
+  timestamps: number[];
+  lastSeen: number;
+}
+
+interface RateLimitStore {
+  entries: Map<string, RateLimitEntry>;
+  lastPruneAt: number;
+}
+
+const DEFAULT_WINDOW_MS = 60_000;
+const STALE_BUCKET_MS = 5 * 60_000;
+const PRUNE_INTERVAL_MS = 120_000;
+const SOFT_MAX_BUCKETS = 2000;
+const HARD_MAX_BUCKETS = 4000;
+
+const globalRateStore = globalThis as typeof globalThis & {
+  __monolithRateLimit?: RateLimitStore;
+};
+
+function getRateLimitStore(): RateLimitStore {
+  if (!globalRateStore.__monolithRateLimit) {
+    globalRateStore.__monolithRateLimit = {
+      entries: new Map<string, RateLimitEntry>(),
+      lastPruneAt: Date.now(),
+    };
+  }
+  return globalRateStore.__monolithRateLimit;
+}
+
+export function getClientIp(req: NextRequest | Request): string {
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) return cfIp;
+
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
+  return '127.0.0.1';
+}
+
+function pruneStoreIfNeeded(store: RateLimitStore, now: number): void {
+  const needsTimePrune = now - store.lastPruneAt >= PRUNE_INTERVAL_MS;
+  const needsSizePrune = store.entries.size > SOFT_MAX_BUCKETS;
+  if (!needsTimePrune && !needsSizePrune) return;
+
+  store.lastPruneAt = now;
+  const expireBefore = now - STALE_BUCKET_MS;
+
+  for (const [key, entry] of store.entries.entries()) {
+    if (entry.lastSeen < expireBefore || entry.timestamps.length === 0) {
+      store.entries.delete(key);
+    }
+  }
+
+  while (store.entries.size > HARD_MAX_BUCKETS) {
+    const oldestKey = store.entries.keys().next().value;
+    if (!oldestKey) break;
+    store.entries.delete(oldestKey);
+  }
+}
+
+export function checkRateLimit(
+  req: NextRequest,
+  scope: string,
+  maxRequests: number,
+  windowMs: number = DEFAULT_WINDOW_MS
+): NextResponse | null {
+  const now = Date.now();
+  const store = getRateLimitStore();
+  pruneStoreIfNeeded(store, now);
+
+  const ip = getClientIp(req);
+  const key = `${scope}:${ip}`;
+  const cutoff = now - windowMs;
+
+  let entry = store.entries.get(key);
+  if (!entry) {
+    entry = { timestamps: [], lastSeen: now };
+  } else {
+    // Refresh insertion order for LRU eviction if memory ceiling is reached
+    store.entries.delete(key);
+    entry.timestamps = entry.timestamps.filter((ts) => ts > cutoff);
+    entry.lastSeen = now;
+  }
+
+  if (entry.timestamps.length >= maxRequests) {
+    const oldest = entry.timestamps[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    store.entries.set(key, entry);
+
+    return corsJson(
+      {
+        error: 'Rate limit exceeded. Please slow down.',
+        retryAfter: retryAfterSec,
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retryAfterSec),
+          'Cache-Control': 'no-store',
+        },
+      },
+      req
+    );
+  }
+
+  entry.timestamps.push(now);
+  store.entries.set(key, entry);
+  return null;
+}
+
+/**
+ * Combined strict CORS + IP sliding-window rate-limit guard for API route handlers.
+ */
+export function guardApiRequest(
+  req: NextRequest,
+  scope: string,
+  maxRequests: number,
+  windowMs: number = DEFAULT_WINDOW_MS
+): NextResponse | null {
+  const corsError = enforceCors(req);
+  if (corsError) return corsError;
+  return checkRateLimit(req, scope, maxRequests, windowMs);
+}

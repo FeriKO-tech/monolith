@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+.git
+.api-export-backup
+*.log
+launcher/service-account.json
+launcher/cloudflared.exe
+launcher/*.log
+launcher/tunnel-url.txt
+cookies.txt
+.env*.local

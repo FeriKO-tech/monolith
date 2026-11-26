@@ -1,0 +1,642 @@
+'use client';
+
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Search,
+  Play,
+  Pause,
+  SkipForward,
+  SkipBack,
+  Shuffle,
+  Repeat,
+  Volume2,
+  VolumeX,
+  Maximize2,
+  Sliders,
+  AlignLeft,
+  ListMusic,
+  Compass,
+  HardDriveDownload,
+  Activity,
+  Disc3,
+  Radio,
+  Loader2,
+  Palette,
+  Keyboard,
+  Heart,
+  Shield,
+} from 'lucide-react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import { THEME_PRESETS } from '@/lib/themeEngine';
+import audioEngine, { DSPPreset } from '@/lib/audioEngine';
+import { formatTime } from '@/lib/utils';
+
+interface CommandItem {
+  id: string;
+  category: 'Tracks' | 'Online Streams' | 'Actions' | 'DSP Presets' | 'Navigation';
+  title: string;
+  subtitle?: string;
+  shortcut?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  action: () => void;
+}
+
+export const CommandPalette: React.FC = () => {
+  const {
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    library,
+    currentTrack,
+    playTrack,
+    isPlaying,
+    setIsPlaying,
+    playNext,
+    playPrevious,
+    toggleShuffle,
+    cycleRepeat,
+    toggleMute,
+    setTheaterMode,
+    isTheaterMode,
+    toggleRightPanel,
+    setActivePage,
+    setDSPPreset,
+    setPlaybackRate,
+    setPreservesPitch,
+    setReverbWet,
+    setIs8D,
+    setEQGains,
+    toggleLike,
+    setThemeStudioOpen,
+    setPulseModalOpen,
+    setShortcutsModalOpen,
+    setAdminModalOpen,
+    setJamModalOpen,
+    applyThemePreset,
+  } = useMonolithStore();
+
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [onlineTracks, setOnlineTracks] = useState<TrackItem[]>([]);
+  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Debounce online search in Command Palette
+  useEffect(() => {
+    if (!commandPaletteOpen || query.trim().length < 2) {
+      setOnlineTracks([]);
+      setIsSearchingOnline(false);
+      return;
+    }
+
+    let isCancelled = false;
+    setIsSearchingOnline(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/music/search?q=${encodeURIComponent(query.trim())}&provider=all`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!isCancelled && data.tracks) {
+            setOnlineTracks(data.tracks.slice(0, 8));
+          }
+        }
+      } catch (err) {
+        console.warn('CommandPalette online search error:', err);
+      } finally {
+        if (!isCancelled) setIsSearchingOnline(false);
+      }
+    }, 350);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, commandPaletteOpen]);
+
+  // Global hotkeys are unified inside src/hooks/useKeyboardShortcuts.ts
+
+  // Focus input when opened
+  useEffect(() => {
+    if (commandPaletteOpen) {
+      setQuery('');
+      setSelectedIndex(0);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
+  }, [commandPaletteOpen]);
+
+  // Build Command List
+  const commands = useMemo<CommandItem[]>(() => {
+    const list: CommandItem[] = [];
+
+    // 1. Core Actions
+    list.push({
+      id: 'act-play-pause',
+      category: 'Actions',
+      title: isPlaying ? 'Pause Playback' : 'Resume Playback',
+      subtitle: currentTrack ? `Current: ${currentTrack.title}` : undefined,
+      shortcut: 'Space',
+      icon: isPlaying ? Pause : Play,
+      action: () => {
+        if (isPlaying) {
+          audioEngine.pause();
+          setIsPlaying(false);
+        } else {
+          audioEngine.resume();
+          setIsPlaying(true);
+        }
+      },
+    });
+
+    list.push({
+      id: 'act-next',
+      category: 'Actions',
+      title: 'Skip to Next Track',
+      shortcut: '⇧→',
+      icon: SkipForward,
+      action: () => playNext(false),
+    });
+
+    list.push({
+      id: 'act-prev',
+      category: 'Actions',
+      title: 'Previous Track (or Restart)',
+      shortcut: '⇧←',
+      icon: SkipBack,
+      action: () => playPrevious(),
+    });
+
+    list.push({
+      id: 'act-seek-forward',
+      category: 'Actions',
+      title: 'Seek Forward 5s',
+      shortcut: '→',
+      icon: SkipForward,
+      action: () => {
+        const state = useMonolithStore.getState();
+        const duration = state.currentTrack?.duration || Infinity;
+        const targetTime = Math.min(duration, state.currentTime + 5);
+        audioEngine.seek(targetTime);
+        state.setCurrentTime(targetTime);
+      },
+    });
+
+    list.push({
+      id: 'act-seek-back',
+      category: 'Actions',
+      title: 'Seek Backward 5s',
+      shortcut: '←',
+      icon: SkipBack,
+      action: () => {
+        const state = useMonolithStore.getState();
+        const targetTime = Math.max(0, state.currentTime - 5);
+        audioEngine.seek(targetTime);
+        state.setCurrentTime(targetTime);
+      },
+    });
+
+    list.push({
+      id: 'act-theater',
+      category: 'Actions',
+      title: isTheaterMode ? 'Exit Theater Mode' : 'Enter Theater Mode',
+      shortcut: 'T',
+      icon: Maximize2,
+      action: () => setTheaterMode(!isTheaterMode),
+    });
+
+    list.push({
+      id: 'act-queue-panel',
+      category: 'Actions',
+      title: 'Toggle Queue Drawer',
+      shortcut: 'Q',
+      icon: ListMusic,
+      action: () => toggleRightPanel('queue'),
+    });
+
+    if (currentTrack) {
+      list.push({
+        id: 'act-like-track',
+        category: 'Actions',
+        title: `Like / Unlike "${currentTrack.title}"`,
+        shortcut: 'L',
+        icon: Heart,
+        action: () => toggleLike(currentTrack.id, currentTrack),
+      });
+    }
+
+    list.push({
+      id: 'act-pulse-stats',
+      category: 'Actions',
+      title: 'Open MONOLITH Pulse (Wrapped Stats)',
+      subtitle: 'Listening time, streak days, top artists & Top Mix',
+      icon: Activity,
+      action: () => setPulseModalOpen(true),
+    });
+
+    list.push({
+      id: 'act-shortcuts-help',
+      category: 'Actions',
+      title: 'Keyboard Shortcuts Reference',
+      shortcut: '?',
+      icon: Keyboard,
+      action: () => setShortcutsModalOpen(true),
+    });
+
+    list.push({
+      id: 'act-mute',
+      category: 'Actions',
+      title: 'Toggle Audio Mute',
+      shortcut: 'M',
+      icon: Volume2,
+      action: () => {
+        toggleMute();
+        audioEngine.toggleMute();
+      },
+    });
+
+    list.push({
+      id: 'act-shuffle',
+      category: 'Actions',
+      title: 'Toggle Shuffle Mode',
+      icon: Shuffle,
+      action: () => toggleShuffle(),
+    });
+
+    list.push({
+      id: 'act-repeat',
+      category: 'Actions',
+      title: 'Cycle Repeat Mode (Off / All / One)',
+      icon: Repeat,
+      action: () => cycleRepeat(),
+    });
+
+    list.push({
+      id: 'act-theme-studio',
+      category: 'Actions',
+      title: 'Open Theme Studio',
+      subtitle: 'Customize colors, glass blur, presets & cover sync',
+      icon: Palette,
+      action: () => setThemeStudioOpen(true),
+    });
+
+    list.push({
+      id: 'act-jam',
+      category: 'Actions',
+      title: 'MONOLITH Jam (Listen Together)',
+      subtitle: 'Start or join a real-time synchronized Jam room',
+      icon: Radio,
+      action: () => setJamModalOpen(true),
+    });
+
+    list.push({
+      id: 'act-node-admin',
+      category: 'Actions',
+      title: 'Node Admin (Server Telemetry & Cookies)',
+      subtitle: 'Inspect Innertube / yt-dlp metrics and hot-reload cookies.txt',
+      shortcut: 'Ctrl+Shift+A',
+      icon: Shield,
+      action: () => setAdminModalOpen(true),
+    });
+
+    THEME_PRESETS.forEach((preset) => {
+      list.push({
+        id: `theme-${preset.id}`,
+        category: 'Actions',
+        title: `Theme: ${preset.name}`,
+        subtitle: preset.tagline,
+        icon: Palette,
+        action: () => applyThemePreset(preset.id),
+      });
+    });
+
+    // 2. Navigation
+    list.push({
+      id: 'nav-discover',
+      category: 'Navigation',
+      title: 'Go to Discover',
+      icon: Compass,
+      action: () => setActivePage('discover'),
+    });
+
+    list.push({
+      id: 'nav-radar',
+      category: 'Navigation',
+      title: 'Go to Sonic Radar Matrix',
+      icon: Activity,
+      action: () => setActivePage('sonic-radar'),
+    });
+
+    list.push({
+      id: 'nav-library',
+      category: 'Navigation',
+      title: 'Go to Vault Library',
+      icon: ListMusic,
+      action: () => setActivePage('library'),
+    });
+
+    list.push({
+      id: 'nav-local',
+      category: 'Navigation',
+      title: 'Go to Local Drop Master',
+      icon: HardDriveDownload,
+      action: () => setActivePage('local-drop'),
+    });
+
+    // 3. DSP Presets
+    const dspList: {
+      id: DSPPreset;
+      label: string;
+      rate: number;
+      pitch: boolean;
+      reverb: number;
+      is8d: boolean;
+      eq: number[];
+    }[] = [
+      {
+        id: 'original',
+        label: 'Apply DSP: Studio Clean (1.0x Flat)',
+        rate: 1.0,
+        pitch: true,
+        reverb: 0,
+        is8d: false,
+        eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      },
+      {
+        id: 'slowed-reverb',
+        label: 'Apply DSP: Slowed + Reverb (0.84x • 38% Space)',
+        rate: 0.84,
+        pitch: false,
+        reverb: 0.38,
+        is8d: false,
+        eq: [2, 2, 1, 0, -1, -1, -2, -3, -4, -4],
+      },
+      {
+        id: 'sped-up',
+        label: 'Apply DSP: Nightcore (1.22x High Energy)',
+        rate: 1.22,
+        pitch: false,
+        reverb: 0,
+        is8d: false,
+        eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      },
+      {
+        id: 'bass-boosted',
+        label: 'Apply DSP: Sub-Bass Boost (+8dB + Limiter)',
+        rate: 1.0,
+        pitch: true,
+        reverb: 0.05,
+        is8d: false,
+        eq: [8, 6.5, 4, 1.5, 0, 0, 0.5, 1.5, 2.5, 2],
+      },
+      {
+        id: '8d-spatial',
+        label: 'Apply DSP: 8D Spatial Panning',
+        rate: 1.0,
+        pitch: true,
+        reverb: 0.2,
+        is8d: true,
+        eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      },
+    ];
+
+    dspList.forEach((d) => {
+      list.push({
+        id: `dsp-${d.id}`,
+        category: 'DSP Presets',
+        title: d.label,
+        icon: Sliders,
+        action: () => {
+          setDSPPreset(d.id);
+          setPlaybackRate(d.rate);
+          setPreservesPitch(d.pitch);
+          setReverbWet(d.reverb);
+          setIs8D(d.is8d);
+          setEQGains(d.eq);
+          audioEngine.applyDSPPreset(d.id);
+        },
+      });
+    });
+
+    // 4. Tracks in Library
+    library.forEach((track) => {
+      list.push({
+        id: `track-${track.id}`,
+        category: 'Tracks',
+        title: track.title,
+        subtitle: `${track.artist} • ${track.genre} • ${track.bpm} BPM`,
+        icon: Disc3,
+        action: () => {
+          playTrack(track);
+        },
+      });
+    });
+
+    // 5. Online Streams (Audius / YouTube)
+    onlineTracks.forEach((track) => {
+      list.push({
+        id: `stream-${track.id}`,
+        category: 'Online Streams',
+        title: track.title,
+        subtitle: `${track.artist} • ${track.source?.toUpperCase() || 'STREAM'} • ${formatTime(track.duration)}`,
+        icon: Radio,
+        action: () => {
+          playTrack(track);
+        },
+      });
+    });
+
+    return list;
+  }, [
+    isPlaying,
+    setIsPlaying,
+    currentTrack,
+    playNext,
+    playPrevious,
+    isTheaterMode,
+    setTheaterMode,
+    toggleMute,
+    toggleShuffle,
+    cycleRepeat,
+    setActivePage,
+    setDSPPreset,
+    setPlaybackRate,
+    setPreservesPitch,
+    setReverbWet,
+    setIs8D,
+    setEQGains,
+    toggleLike,
+    toggleRightPanel,
+    setThemeStudioOpen,
+    setPulseModalOpen,
+    setShortcutsModalOpen,
+    applyThemePreset,
+    library,
+    playTrack,
+    onlineTracks,
+  ]);
+
+  // Filter commands by query
+  const filteredCommands = useMemo(() => {
+    if (!query.trim()) return commands;
+    const q = query.toLowerCase();
+    return commands.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        (c.subtitle && c.subtitle.toLowerCase().includes(q)) ||
+        c.category.toLowerCase().includes(q)
+    );
+  }, [commands, query]);
+
+  // Keyboard navigation inside list
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredCommands.length));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedIndex((prev) =>
+        prev === 0 ? Math.max(0, filteredCommands.length - 1) : prev - 1
+      );
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (filteredCommands[selectedIndex]) {
+        filteredCommands[selectedIndex].action();
+        setCommandPaletteOpen(false);
+      }
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {commandPaletteOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={() => setCommandPaletteOpen(false)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xl flex items-start justify-center pt-24 px-4 select-none"
+        >
+          <motion.div
+            initial={{ scale: 0.96, opacity: 0, y: -10 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.96, opacity: 0, y: -10 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl rounded-2xl bg-[#0d0d0d] border border-white/[0.16] shadow-2xl overflow-hidden flex flex-col"
+          >
+            {/* Search Header */}
+            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
+              {isSearchingOnline ? (
+                <Loader2 className="w-5 h-5 text-white animate-spin" />
+              ) : (
+                <Search className="w-5 h-5 text-white/50" />
+              )}
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder="Search tracks, artists, actions, DSP presets..."
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSelectedIndex(0);
+                }}
+                onKeyDown={handleKeyDown}
+                className="flex-1 bg-transparent text-sm text-white placeholder-white/40 focus:outline-none font-mono"
+              />
+              <kbd className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/50 border border-white/[0.1]">
+                ESC
+              </kbd>
+            </div>
+
+            {/* Results List */}
+            <div className="max-h-[380px] overflow-y-auto p-2 space-y-1">
+              {filteredCommands.length === 0 ? (
+                <div className="py-12 text-center text-xs text-white/40 font-mono">
+                  No matching tracks or commands found.
+                </div>
+              ) : (
+                filteredCommands.map((item, index) => {
+                  const Icon = item.icon;
+                  const isSelected = selectedIndex === index;
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        item.action();
+                        setCommandPaletteOpen(false);
+                      }}
+                      onMouseEnter={() => setSelectedIndex(index)}
+                      className={`flex items-center justify-between px-3 py-2.5 rounded-[var(--radius-md)] cursor-pointer transition-all ${
+                        isSelected
+                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                          : 'text-white/80 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-[var(--radius-sm)] flex items-center justify-center shrink-0 ${
+                            isSelected ? 'bg-black/20 text-[var(--accent-foreground)]' : 'bg-white/[0.06] text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">
+                            {item.title}
+                          </div>
+                          {item.subtitle && (
+                            <div
+                              className={`text-[10px] font-mono truncate ${
+                                isSelected ? 'opacity-75' : 'text-white/40'
+                              }`}
+                            >
+                              {item.subtitle}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[var(--radius-sm)] ${
+                            isSelected
+                              ? 'bg-black/15 text-[var(--accent-foreground)]'
+                              : 'bg-white/[0.05] text-white/40'
+                          }`}
+                        >
+                          {item.category}
+                        </span>
+                        {item.shortcut && (
+                          <kbd
+                            className={`px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[10px] font-mono ${
+                              isSelected
+                                ? 'bg-black/20 text-[var(--accent-foreground)]'
+                                : 'bg-white/[0.08] text-white/60'
+                            }`}
+                          >
+                            {item.shortcut}
+                          </kbd>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer Guide */}
+            <div className="px-4 py-2 border-t border-white/[0.06] bg-black/40 flex items-center justify-between text-[10px] font-mono text-white/40">
+              <span>↑↓ Navigate</span>
+              <span>↵ Select</span>
+              <span>ESC Close</span>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default CommandPalette;

@@ -1,0 +1,245 @@
+@import "tailwindcss";
+
+:root {
+  --background: #000000;
+  --bg-base: #000000;
+  --bg-surface: #080808;
+  --surface-1: #080808;
+  --surface-2: #111111;
+  --surface-glass: rgba(8, 8, 8, 0.82);
+  --surface-header: rgba(0, 0, 0, 0.88);
+  --glass-blur: 24px;
+  --glass-opacity: 0.82;
+  --accent: #ffffff;
+  --accent-rgb: 255, 255, 255;
+  --accent-foreground: #000000;
+  --accent-secondary: #a1a1aa;
+  --accent-secondary-rgb: 161, 161, 170;
+  --border-glow: 0.2;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-active: rgba(255, 255, 255, 0.28);
+  --border-hover: rgba(255, 255, 255, 0.28);
+  --glow-shadow: 0 0 12px rgba(255, 255, 255, 0.16);
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+  --ambient-gradient: none;
+  --text-primary: #ffffff;
+  --text-secondary: #8a8a8a;
+  --text-muted: #444444;
+}
+
+@theme {
+  --color-surface-1: #080808;
+  --color-surface-2: #111111;
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-border-hover: rgba(255, 255, 255, 0.28);
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #8a8a8a;
+  --color-text-muted: #444444;
+  --font-syne: var(--font-syne), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-inter: var(--font-inter), sans-serif;
+  --font-mono: var(--font-mono), monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+  user-select: none;
+  transition: background-color 0.45s ease, color 0.35s ease;
+}
+
+/* Typography Helpers */
+.font-display {
+  font-family: var(--font-syne), sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono), monospace;
+  font-feature-settings: "tnum" on, "zero" on;
+}
+
+/* Glassmorphism Surface */
+.glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border-subtle);
+  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease, backdrop-filter 0.3s ease;
+}
+
+.glass-panel:hover {
+  border-color: var(--border-active);
+}
+
+/* Reusable Theme Studio Helpers */
+.theme-surface {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
+}
+
+.theme-surface-elevated {
+  background-color: var(--surface-2);
+  border-color: var(--border-subtle);
+  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
+}
+
+.theme-accent-btn {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: var(--glow-shadow);
+  transition: background-color 0.4s ease, color 0.3s ease, box-shadow 0.4s ease, transform 0.15s ease, opacity 0.2s ease;
+}
+
+/* Monochrome Cover Art Filter & Hover Color Reveal */
+.monochrome-cover {
+  filter: grayscale(100%) contrast(1.15) brightness(0.95);
+  transition: filter 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease;
+}
+
+.monochrome-cover-hover:hover {
+  filter: grayscale(0%) contrast(1.05) brightness(1.05);
+  transform: scale(1.025);
+  box-shadow: 0 12px 36px rgba(255, 255, 255, 0.08);
+}
+
+/* Film Grain Animated Overlay */
+@keyframes grain-animation {
+  0%, 100% { transform: translate(0, 0); }
+  10% { transform: translate(-3%, -3%); }
+  30% { transform: translate(2%, -2%); }
+  50% { transform: translate(-2%, 2%); }
+  70% { transform: translate(3%, 1%); }
+  90% { transform: translate(-1%, 3%); }
+}
+
+.animate-grain {
+  animation: grain-animation 0.8s steps(6) infinite;
+}
+
+/* Mini Equalizer Bar Animation */
+@keyframes eq-bounce-1 {
+  0%, 100% { height: 4px; }
+  50% { height: 14px; }
+}
+@keyframes eq-bounce-2 {
+  0%, 100% { height: 12px; }
+  50% { height: 6px; }
+}
+@keyframes eq-bounce-3 {
+  0%, 100% { height: 8px; }
+  50% { height: 16px; }
+}
+@keyframes eq-bounce-4 {
+  0%, 100% { height: 14px; }
+  50% { height: 4px; }
+}
+
+.eq-bar-1 { animation: eq-bounce-1 0.75s ease-in-out infinite; }
+.eq-bar-2 { animation: eq-bounce-2 0.65s ease-in-out infinite 0.15s; }
+.eq-bar-3 { animation: eq-bounce-3 0.85s ease-in-out infinite 0.3s; }
+.eq-bar-4 { animation: eq-bounce-4 0.6s ease-in-out infinite 0.05s; }
+
+/* Custom Sliders for DSP and Player */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]:focus {
+  outline: none;
+}
+
+/* Webkit slider thumb */
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.55);
+  margin-top: -4px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.4s ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.25);
+  box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.85);
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 4px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+}
+
+/* Firefox slider */
+input[type="range"]::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.55);
+}
+
+input[type="range"]::-moz-range-track {
+  width: 100%;
+  height: 4px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+}
+
+/* Custom Minimalist Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-base);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-active);
+}
+
+/* Neon-noir subtle glow utilities */
+.glow-white {
+  box-shadow: var(--glow-shadow);
+}
+
+.glow-white-sm {
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.25);
+}
+
+/* Hide scrollbar while keeping scroll */
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

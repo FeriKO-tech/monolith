@@ -1,0 +1,123 @@
+'use client';
+
+import React, { useState } from 'react';
+import { Play, Activity, Radio, Loader2 } from 'lucide-react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
+import { searchAudiusDirect } from '@/lib/directProviders';
+import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
+
+export const HeroSection: React.FC = () => {
+  const { library, setQueue, playTrack, setActivePage, isTheaterMode, streamNodeStatus } =
+    useMonolithStore();
+  const [isLaunching, setIsLaunching] = useState(false);
+
+  const handleStartRadio = async () => {
+    if (isLaunching) return;
+
+    if (library.length > 0) {
+      const randomTrack = library[Math.floor(Math.random() * library.length)];
+      playTrack(randomTrack);
+      return;
+    }
+
+    setIsLaunching(true);
+    try {
+      let tracks: TrackItem[] = [];
+      if (!isLocalOrigin() && streamNodeStatus === 'offline') {
+        tracks = await searchAudiusDirect(undefined, 12);
+      } else {
+        const res = await fetch(resolveApiUrl('/api/music/search?provider=youtube'));
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.tracks)) {
+            tracks = data.tracks;
+          }
+        }
+        if (tracks.length === 0) {
+          tracks = await searchAudiusDirect(undefined, 12);
+        }
+      }
+
+      if (tracks.length > 0) {
+        setQueue(tracks);
+        await playTrack(tracks[0], 0);
+      }
+    } catch (err) {
+      console.warn('[HERO LAUNCH ERROR]', err);
+    } finally {
+      setIsLaunching(false);
+    }
+  };
+
+  return (
+    <div
+      className="relative w-full min-h-[240px] sm:h-80 rounded-[var(--radius-lg)] overflow-hidden border border-[var(--border-subtle)] shadow-2xl flex flex-col justify-between p-5 sm:p-10 select-none gap-4 transition-colors duration-500"
+      style={{
+        background: 'linear-gradient(to bottom, var(--surface-2), var(--bg-base))',
+      }}
+    >
+      {/* Background Audio Visualizer (paused when TheaterMode is open) */}
+      <div className="absolute inset-0 pointer-events-none opacity-25">
+        <AudioVisualizer paused={isTheaterMode} />
+      </div>
+
+      {/* Subtle Noise / Radial Vignette */}
+      <div className="absolute inset-0 bg-radial from-transparent via-black/40 to-black/80 pointer-events-none" />
+
+      {/* Top Meta Tag */}
+      <div className="relative z-10 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[var(--radius-pill)] text-[9px] sm:text-[10px] font-mono tracking-widest uppercase bg-white/[0.08] text-white/90 border border-[var(--border-subtle)] backdrop-blur-md">
+            <Radio
+              className="w-3 h-3 animate-pulse"
+              style={{ color: 'var(--accent)', filter: 'drop-shadow(0 0 6px var(--accent))' }}
+            />
+            <span>DIRECT DSP STREAM • 48 kHz</span>
+          </span>
+        </div>
+
+        <span className="font-mono text-xs text-white/40 hidden sm:inline-block">
+          REV 2.5 // OLED PURE NOIR
+        </span>
+      </div>
+
+      {/* Centerpiece Audio-Reactive Typography */}
+      <div className="relative z-10 space-y-1.5 sm:space-y-2">
+        <h1 className="font-display text-4xl sm:text-7xl font-black tracking-tight text-white leading-none">
+          MONOLITH
+        </h1>
+        <p className="text-white/60 text-xs sm:text-base max-w-lg font-medium">
+          Pure monochrome architecture. Web Audio 10-band DSP studio, real-time
+          oscilloscope physics, and offline vault caching.
+        </p>
+      </div>
+
+      {/* Bottom Action Strip */}
+      <div className="relative z-10 flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+        <button
+          onClick={handleStartRadio}
+          disabled={isLaunching}
+          className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-all hover:scale-105 shadow-[var(--glow-shadow)] disabled:opacity-70"
+        >
+          {isLaunching ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
+          ) : (
+            <Play className="w-3.5 h-3.5 fill-current" />
+          )}
+          <span>{isLaunching ? 'Connecting Stream...' : 'Quick Launch'}</span>
+        </button>
+
+        <button
+          onClick={() => setActivePage('sonic-radar')}
+          className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white text-xs font-medium transition-colors"
+        >
+          <Activity className="w-3.5 h-3.5" />
+          <span>Sonic Radar</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default HeroSection;

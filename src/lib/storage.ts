@@ -1,0 +1,731 @@
+// MONOLITH — Persistent Storage Engine (IndexedDB + localStorage)
+'use client';
+
+import { generateSyntheticWaveform } from '@/lib/waveformUtils';
+
+export interface StoredLocalTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  waveform?: number[];
+  bitrate: string;
+  sampleRate: string;
+  fileBlob: Blob;
+  addedAt: number;
+}
+
+export interface StoredOfflineAudio {
+  id: string;
+  blob: Blob;
+  mimeType: string;
+  sizeBytes: number;
+  savedAt: number;
+}
+
+export interface StoredOnlineTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  waveform?: number[];
+  streamUrl?: string;
+  source?: 'audius' | 'youtube' | 'demo' | 'local';
+  bitrate?: string;
+  sampleRate?: string;
+  savedAt: number;
+}
+
+export interface SerializedPlaylist {
+  id: string;
+  name: string;
+  description?: string;
+  coverUrl?: string;
+  collabPlaylistId?: string;
+  trackIds: string[];
+  cachedTracks?: Omit<StoredOnlineTrack, 'waveform'>[];
+  createdAt: number;
+}
+
+export interface CustomDSPPreset {
+  id: string;
+  name: string;
+  eqGains: number[];
+  playbackRate: number;
+  reverbWet: number;
+  is8D: boolean;
+}
+
+export interface PersistedSettings {
+  dspPreset: string;
+  eqGains: number[];
+  playbackRate: number;
+  reverbWet: number;
+  is8D: boolean;
+  volume: number;
+  visualizerMode: string;
+  isMonochromeCover: boolean;
+  autoRadio?: boolean;
+  crossfadeDuration?: number;
+  autoGain?: boolean;
+  preservesPitch?: boolean;
+}
+
+const DB_NAME = 'monolith-vault';
+const DB_VERSION = 2;
+const STORE_TRACKS = 'localTracks';
+const STORE_OFFLINE = 'offlineAudio';
+
+function isBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+}
+
+function openDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (!isBrowser()) {
+      reject(new Error('IndexedDB not supported or running on server'));
+      return;
+    }
+
+    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+
+    let settled = false;
+    const blockedTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('IndexedDB open request blocked or timed out'));
+      }
+    }, 5000);
+
+    request.onupgradeneeded = (event) => {
+      const db = (event.target as IDBOpenDBRequest).result;
+      if (!db.objectStoreNames.contains(STORE_TRACKS)) {
+        db.createObjectStore(STORE_TRACKS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_OFFLINE)) {
+        db.createObjectStore(STORE_OFFLINE, { keyPath: 'id' });
+      }
+    };
+
+    request.onblocked = () => {
+      console.warn('[INDEXEDDB] Database upgrade blocked by another open tab');
+    };
+
+    request.onsuccess = () => {
+      clearTimeout(blockedTimer);
+      if (settled) {
+        try {
+          request.result.close();
+        } catch {}
+        return;
+      }
+      settled = true;
+      const db = request.result;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {}
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      clearTimeout(blockedTimer);
+      if (!settled) {
+        settled = true;
+        reject(request.error);
+      }
+    };
+  });
+}
+
+// Save local track into IndexedDB
+export async function saveLocalTrack(track: StoredLocalTrack): Promise<void> {
+  if (!isBrowser()) return;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readwrite');
+    const store = tx.objectStore(STORE_TRACKS);
+    const req = store.put(track);
+
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Get all local tracks from IndexedDB (metadata + blob)
+export async function getAllLocalTracks(): Promise<StoredLocalTrack[]> {
+  if (!isBrowser()) return [];
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readonly');
+    const store = tx.objectStore(STORE_TRACKS);
+    const req = store.getAll();
+
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Get just the raw file Blob for lazy decoding on demand
+export async function getLocalTrackBlob(id: string): Promise<Blob | null> {
+  if (!isBrowser()) return null;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readonly');
+    const store = tx.objectStore(STORE_TRACKS);
+    const req = store.get(id);
+
+    req.onsuccess = () => {
+      const item: StoredLocalTrack | undefined = req.result;
+      resolve(item ? item.fileBlob : null);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Delete a local track from IndexedDB
+export async function deleteLocalTrack(id: string): Promise<void> {
+  if (!isBrowser()) return;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_TRACKS, 'readwrite');
+    const store = tx.objectStore(STORE_TRACKS);
+    const req = store.delete(id);
+
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/* ========================================================================= */
+/*                          Offline Audio Cache (IndexedDB)                  */
+/* ========================================================================= */
+
+export async function saveOfflineAudio(id: string, blob: Blob): Promise<void> {
+  if (!isBrowser()) return;
+  const db = await openDB();
+  const record: StoredOfflineAudio = {
+    id,
+    blob,
+    mimeType: blob.type || 'audio/mp4',
+    sizeBytes: blob.size,
+    savedAt: Date.now(),
+  };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readwrite');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.put(record);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getOfflineAudio(id: string): Promise<StoredOfflineAudio | null> {
+  if (!isBrowser()) return null;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readonly');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getAllOfflineIds(): Promise<string[]> {
+  if (!isBrowser()) return [];
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readonly');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.getAllKeys();
+    req.onsuccess = () => resolve((req.result || []).map((k) => String(k)));
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteOfflineAudio(id: string): Promise<void> {
+  if (!isBrowser()) return;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readwrite');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getOfflineStorageSize(): Promise<number> {
+  if (!isBrowser()) return 0;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readonly');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.openCursor();
+    let total = 0;
+
+    req.onsuccess = (event) => {
+      const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
+      if (cursor) {
+        const val = cursor.value as StoredOfflineAudio;
+        total += val.sizeBytes || val.blob?.size || 0;
+        cursor.continue();
+      } else {
+        resolve(total);
+      }
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/* ========================================================================= */
+/*                          LocalStorage Persistence                         */
+/* ========================================================================= */
+
+const LIKED_KEY = 'monolith_liked_vault';
+const PLAYLISTS_KEY = 'monolith_playlists';
+const SETTINGS_KEY = 'monolith_settings';
+const ONLINE_SAVED_KEY = 'monolith_saved_online_tracks';
+const CUSTOM_DSP_PRESETS_KEY = 'monolith_custom_dsp_presets';
+const TASTE_PROFILE_KEY = 'monolith_taste_profile';
+const LAST_UID_KEY = 'monolith_last_auth_uid';
+const DEMO_CLEANUP_VERSION_KEY = 'monolith_demo_cleanup_v1';
+
+export function getLastSignedInUid(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(LAST_UID_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLastSignedInUid(uid: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      localStorage.setItem(LAST_UID_KEY, uid);
+    } else {
+      localStorage.removeItem(LAST_UID_KEY);
+    }
+  } catch {}
+}
+
+/**
+ * Clear per-account synced data from localStorage on logout or user switch
+ * so different accounts never leak preferences or vault items into each other.
+ */
+export function clearAccountSessionStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existingVolume = loadSettingsFromStorage().volume;
+    localStorage.removeItem(LIKED_KEY);
+    localStorage.removeItem(PLAYLISTS_KEY);
+    localStorage.removeItem(ONLINE_SAVED_KEY);
+    localStorage.removeItem(CUSTOM_DSP_PRESETS_KEY);
+    localStorage.removeItem(TASTE_PROFILE_KEY);
+    localStorage.removeItem('monolith_theme_config');
+    localStorage.removeItem('monolith_recent_searches');
+    localStorage.removeItem(SETTINGS_KEY);
+    if (typeof existingVolume === 'number') {
+      saveSettingsToStorage({ volume: existingVolume });
+    }
+    localStorage.removeItem(LAST_UID_KEY);
+  } catch {}
+}
+
+export function isLegacyDemoTrackId(id?: string | null): boolean {
+  if (!id) return false;
+  return /^track-0\d+$/i.test(id) || id.startsWith('track-00');
+}
+
+export function isLegacyDemoTrack(
+  track?: {
+    id?: string | null;
+    source?: string | null;
+    tags?: unknown[] | null;
+  } | null
+): boolean {
+  if (!track) return false;
+  if (isLegacyDemoTrackId(track.id)) return true;
+  const source = String(track.source || '').toLowerCase();
+  if (source === 'demo' || source === 'synth') return true;
+  if (
+    Array.isArray(track.tags) &&
+    track.tags.some((t) => {
+      const tag = String(t).toLowerCase();
+      return tag === 'demo' || tag === 'synth';
+    })
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * One-time migration to purge legacy built-in synthetic demo tracks (track-001..track-010, synth/demo)
+ * from localStorage and IndexedDB caches.
+ */
+export async function cleanupLegacyDemoStorage(): Promise<string[]> {
+  if (typeof window === 'undefined') return [];
+  try {
+    if (localStorage.getItem(DEMO_CLEANUP_VERSION_KEY) === '1') {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+
+  const removedIds = new Set<string>();
+
+  try {
+    // 1. Clean saved online tracks in localStorage
+    const online = loadOnlineTracksFromStorage();
+    const cleanedOnline = online.filter((t) => {
+      if (isLegacyDemoTrack(t)) {
+        if (t?.id) removedIds.add(t.id);
+        return false;
+      }
+      return true;
+    });
+    if (cleanedOnline.length !== online.length) {
+      saveOnlineTracksToStorage(cleanedOnline);
+    }
+
+    // 2. Clean playlists (trackIds + cachedTracks) in localStorage
+    const rawPlaylists = loadPlaylistsFromStorage();
+    let playlistsChanged = false;
+    const cleanedPlaylists = rawPlaylists.map((pl) => {
+      const nextIds = (pl.trackIds || []).filter((id) => {
+        if (isLegacyDemoTrackId(id)) {
+          removedIds.add(id);
+          playlistsChanged = true;
+          return false;
+        }
+        return true;
+      });
+      const nextCached = pl.cachedTracks?.filter((ct) => {
+        if (isLegacyDemoTrack(ct)) {
+          if (ct?.id) removedIds.add(ct.id);
+          playlistsChanged = true;
+          return false;
+        }
+        return true;
+      });
+      return {
+        ...pl,
+        trackIds: nextIds,
+        cachedTracks: nextCached,
+      };
+    });
+    if (playlistsChanged) {
+      localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(cleanedPlaylists));
+    }
+
+    // 3. Clean liked IDs in localStorage
+    const liked = loadLikedFromStorage();
+    let likedChanged = false;
+    const cleanedLiked: Record<string, boolean> = {};
+    for (const [id, val] of Object.entries(liked)) {
+      if (isLegacyDemoTrackId(id)) {
+        removedIds.add(id);
+        likedChanged = true;
+      } else if (val) {
+        cleanedLiked[id] = true;
+      }
+    }
+    if (likedChanged) {
+      saveLikedToStorage(cleanedLiked);
+    }
+
+    // 4. Clean legacy seeds/skips in Taste Profile
+    try {
+      const rawTaste = localStorage.getItem(TASTE_PROFILE_KEY);
+      if (rawTaste) {
+        const parsed = JSON.parse(rawTaste);
+        let tasteChanged = false;
+        if (Array.isArray(parsed.recentSeeds)) {
+          const nextSeeds = parsed.recentSeeds.filter((s: { id?: string }) => !isLegacyDemoTrackId(s?.id));
+          if (nextSeeds.length !== parsed.recentSeeds.length) {
+            parsed.recentSeeds = nextSeeds;
+            tasteChanged = true;
+          }
+        }
+        for (const mapKey of ['dislikedIds', 'recentlySkipped'] as const) {
+          if (Array.isArray(parsed[mapKey])) {
+            const nextArr = parsed[mapKey].filter((k: unknown) => typeof k === 'string' && !isLegacyDemoTrackId(k));
+            if (nextArr.length !== parsed[mapKey].length) {
+              parsed[mapKey] = nextArr;
+              tasteChanged = true;
+            }
+          } else if (parsed[mapKey] && typeof parsed[mapKey] === 'object') {
+            for (const key of Object.keys(parsed[mapKey])) {
+              if (isLegacyDemoTrackId(key)) {
+                delete parsed[mapKey][key];
+                tasteChanged = true;
+              }
+            }
+          }
+        }
+        if (tasteChanged) {
+          localStorage.setItem(TASTE_PROFILE_KEY, JSON.stringify(parsed));
+        }
+      }
+    } catch {}
+
+    // 5. Clean IndexedDB localTracks and offlineAudio caches
+    if (isBrowser()) {
+      try {
+        const localTracks = await getAllLocalTracks();
+        for (const lt of localTracks) {
+          if (isLegacyDemoTrack(lt as unknown as { id?: string })) {
+            removedIds.add(lt.id);
+            await deleteLocalTrack(lt.id);
+          }
+        }
+      } catch {}
+
+      try {
+        const offlineIds = await getAllOfflineIds();
+        for (const oid of offlineIds) {
+          if (isLegacyDemoTrackId(oid) || removedIds.has(oid)) {
+            removedIds.add(oid);
+            await deleteOfflineAudio(oid);
+          }
+        }
+      } catch {}
+    }
+
+    localStorage.setItem(DEMO_CLEANUP_VERSION_KEY, '1');
+  } catch (err) {
+    console.warn('[STORAGE CLEANUP] Non-fatal demo cleanup error:', err);
+  }
+
+  return Array.from(removedIds);
+}
+
+// Guard against localStorage 5MB quota overflow by stripping voluminous waveforms
+export function saveOnlineTracksToStorage(tracks: StoredOnlineTrack[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const stripped = tracks.map(({ waveform, ...rest }) => rest);
+    localStorage.setItem(ONLINE_SAVED_KEY, JSON.stringify(stripped));
+  } catch (err) {
+    console.error('Failed to save online tracks to localStorage:', err);
+  }
+}
+
+export function loadOnlineTracksFromStorage(): StoredOnlineTrack[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const data = localStorage.getItem(ONLINE_SAVED_KEY);
+    if (!data) return [];
+    const parsed = JSON.parse(data);
+    return parsed.map((t: any) => ({
+      ...t,
+      waveform: t.waveform && t.waveform.length > 0 ? t.waveform : generateSyntheticWaveform(t.id, 100),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLikedToStorage(likedIds: Record<string, boolean>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LIKED_KEY, JSON.stringify(likedIds));
+  } catch (err) {
+    console.error('Failed to save likedIds to localStorage:', err);
+  }
+}
+
+export function loadLikedFromStorage(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const data = localStorage.getItem(LIKED_KEY);
+    return data ? JSON.parse(data) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePlaylistsToStorage(
+  playlists: {
+    id: string;
+    name: string;
+    description?: string;
+    coverUrl?: string;
+    collabPlaylistId?: string;
+    tracks: any[];
+  }[]
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized: SerializedPlaylist[] = playlists.map((pl) => ({
+      id: pl.id,
+      name: pl.name,
+      ...(pl.description ? { description: pl.description } : {}),
+      ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+      ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+      trackIds: pl.tracks.map((t) => t.id),
+      // Store compact representation of tracks without waveform/buffer for fast offline recovery
+      cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
+      createdAt: Date.now(),
+    }));
+    localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(serialized));
+  } catch (err) {
+    console.error('Failed to save playlists to localStorage:', err);
+  }
+}
+
+const DEVICE_ID_KEY = 'monolith_device_id';
+
+export function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return 'server';
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing) return existing;
+    const generated = `dev-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    localStorage.setItem(DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return `dev-${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
+
+export function getDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'Web Client';
+  const ua = navigator.userAgent || '';
+  let os = 'Desktop';
+  if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+
+  return `${browser} • ${os}`;
+}
+
+export function loadPlaylistsFromStorage(): SerializedPlaylist[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const data = localStorage.getItem(PLAYLISTS_KEY);
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomDSPPresetsToStorage(presets: CustomDSPPreset[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CUSTOM_DSP_PRESETS_KEY, JSON.stringify(presets));
+  } catch (err) {
+    console.error('Failed to save custom DSP presets to localStorage:', err);
+  }
+}
+
+export function loadCustomDSPPresetsFromStorage(): CustomDSPPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const data = localStorage.getItem(CUSTOM_DSP_PRESETS_KEY);
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSettingsToStorage(settings: Partial<PersistedSettings>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = loadSettingsFromStorage();
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...current, ...settings }));
+  } catch (err) {
+    console.error('Failed to save settings to localStorage:', err);
+  }
+}
+
+export function loadSettingsFromStorage(): Partial<PersistedSettings> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const data = localStorage.getItem(SETTINGS_KEY);
+    return data ? JSON.parse(data) : {};
+  } catch {
+    return {};
+  }
+}
+
+const RECENT_SEARCHES_KEY = 'monolith_recent_searches';
+const MAX_RECENT_SEARCHES = 8;
+
+export function loadRecentSearchesFromStorage(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentSearches(items: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)));
+  } catch {}
+}
+
+export function addRecentSearchToStorage(query: string): string[] {
+  const clean = query.trim();
+  if (!clean) return loadRecentSearchesFromStorage();
+  const existing = loadRecentSearchesFromStorage().filter(
+    (item) => item.toLowerCase() !== clean.toLowerCase()
+  );
+  const next = [clean, ...existing].slice(0, MAX_RECENT_SEARCHES);
+  writeRecentSearches(next);
+  return next;
+}
+
+export function removeRecentSearchFromStorage(query: string): string[] {
+  const clean = query.trim().toLowerCase();
+  const next = loadRecentSearchesFromStorage().filter(
+    (item) => item.toLowerCase() !== clean
+  );
+  writeRecentSearches(next);
+  return next;
+}
+
+export function clearRecentSearchesInStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(RECENT_SEARCHES_KEY);
+  } catch {}
+}

@@ -1,0 +1,1064 @@
+'use client';
+
+import React, { useEffect, useState, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  X,
+  Shield,
+  Activity,
+  RefreshCw,
+  Upload,
+  CheckCircle2,
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  Loader2,
+  Cookie,
+  Cpu,
+  Clock,
+  Database,
+  LogOut,
+  Users,
+  Ticket,
+  Trash2,
+  Copy,
+  Check,
+  Plus,
+  Bell,
+  Send,
+  Globe,
+  Lock,
+} from 'lucide-react';
+import { useMonolithStore } from '@/lib/store';
+import { resolveApiUrl } from '@/lib/streamNode';
+import { buildInviteShareUrl } from '@/lib/accessClient';
+
+interface TelegramTelemetry {
+  configured: boolean;
+  recentDegradationCount10m: number;
+  highMemoryThresholdMb: number;
+  lastSentByType?: Record<string, number>;
+}
+
+interface AdminTelemetry {
+  ok: boolean;
+  uptimeSec: number;
+  nodeVersion?: string;
+  platform?: string;
+  startedAt: number;
+  innertubeHits: number;
+  ytdlpFallbacks: number;
+  streamErrors: number;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  streamCacheSize: number;
+  recommendCacheSize: number;
+  cookiesExists: boolean;
+  cookiesUpdatedAt: number | null;
+  cookiesSizeBytes: number;
+  memoryMb: number;
+  youtubeCookieEntries?: number;
+  telegram?: TelegramTelemetry;
+}
+
+interface AdminInviteItem {
+  code: string;
+  label: string;
+  maxUses: number; // 0 = Unlimited
+  usedCount: number;
+  expiresAt?: number | null;
+  createdAt: number;
+}
+
+interface AdminAccessState {
+  openAccess: boolean;
+  allowedEmails: string[];
+  invites: AdminInviteItem[];
+  superAdminEmails: string[];
+  storePath?: string;
+}
+
+type AdminTab = 'telemetry' | 'access';
+type InviteLimitPreset = '1' | '5' | '0';
+
+const SESSION_TOKEN_KEY = 'monolith_admin_session_token';
+
+function formatUptime(sec: number): string {
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
+  if (mins > 0) return `${mins}m ${rem}s`;
+  return `${rem}s`;
+}
+
+export const NodeAdminModal: React.FC = () => {
+  const { isAdminModalOpen, setAdminModalOpen } = useMonolithStore();
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('telemetry');
+  const [token, setToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [rememberSession, setRememberSession] = useState(true);
+  const [telemetry, setTelemetry] = useState<AdminTelemetry | null>(null);
+  const [isLoadingStatus, setIsLoadingStatus] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  // Cookies Hot-Swap
+  const [cookiesText, setCookiesText] = useState('');
+  const [isUpdatingCookies, setIsUpdatingCookies] = useState(false);
+  const [cookiesMessage, setCookiesMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Telegram Test Alert
+  const [isSendingAlert, setIsSendingAlert] = useState(false);
+  const [alertMessage, setAlertMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Access & Invites State
+  const [accessState, setAccessState] = useState<AdminAccessState | null>(null);
+  const [isLoadingAccess, setIsLoadingAccess] = useState(false);
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessMessage, setAccessMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteLimit, setInviteLimit] = useState<InviteLimitPreset>('1');
+  const [copiedInviteCode, setCopiedInviteCode] = useState<string | null>(null);
+
+  const fetchAccessState = useCallback(async (authToken: string) => {
+    const clean = authToken.trim();
+    if (!clean) return;
+    setIsLoadingAccess(true);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/access'), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${clean}`,
+        },
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setAccessState({
+        openAccess: Boolean(data.openAccess),
+        allowedEmails: Array.isArray(data.allowedEmails) ? data.allowedEmails : [],
+        invites: Array.isArray(data.invites) ? data.invites : [],
+        superAdminEmails: Array.isArray(data.superAdminEmails) ? data.superAdminEmails : [],
+        storePath: typeof data.storePath === 'string' ? data.storePath : undefined,
+      });
+    } catch (err) {
+      setAccessMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load access store.',
+      });
+    } finally {
+      setIsLoadingAccess(false);
+    }
+  }, []);
+
+  const fetchStatus = useCallback(
+    async (authToken: string) => {
+      const clean = authToken.trim();
+      if (!clean) {
+        setStatusError('Enter MONOLITH_ADMIN_TOKEN to inspect node telemetry.');
+        setTelemetry(null);
+        setAccessState(null);
+        return;
+      }
+
+      setIsLoadingStatus(true);
+      setStatusError(null);
+      try {
+        const res = await fetch(resolveApiUrl('/api/admin/status'), {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${clean}`,
+          },
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        setTelemetry(data as AdminTelemetry);
+        if (typeof window !== 'undefined' && rememberSession) {
+          try {
+            sessionStorage.setItem(SESSION_TOKEN_KEY, clean);
+          } catch {}
+        }
+        void fetchAccessState(clean);
+      } catch (err) {
+        setTelemetry(null);
+        setAccessState(null);
+        setStatusError(err instanceof Error ? err.message : 'Failed to authenticate admin node');
+      } finally {
+        setIsLoadingStatus(false);
+      }
+    },
+    [rememberSession, fetchAccessState]
+  );
+
+  useEffect(() => {
+    if (!isAdminModalOpen) return;
+    setCookiesMessage(null);
+    setAlertMessage(null);
+    setAccessMessage(null);
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
+        if (saved && !token) {
+          setToken(saved);
+          fetchStatus(saved);
+          return;
+        }
+      } catch {}
+    }
+    if (token.trim()) {
+      fetchStatus(token);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdminModalOpen]);
+
+  const postAccessAction = async (payload: Record<string, unknown>, successText?: string) => {
+    const cleanToken = token.trim();
+    if (!cleanToken) return null;
+    setAccessBusy(true);
+    setAccessMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/access'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setAccessState({
+        openAccess: Boolean(data.openAccess),
+        allowedEmails: Array.isArray(data.allowedEmails) ? data.allowedEmails : [],
+        invites: Array.isArray(data.invites) ? data.invites : [],
+        superAdminEmails: Array.isArray(data.superAdminEmails) ? data.superAdminEmails : [],
+      });
+      if (successText) {
+        setAccessMessage({ type: 'success', text: successText });
+      }
+      return data;
+    } catch (err) {
+      setAccessMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed updating access rules.',
+      });
+      return null;
+    } finally {
+      setAccessBusy(false);
+    }
+  };
+
+  const handleAddEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newEmailInput.trim().toLowerCase();
+    if (!cleaned) return;
+    const res = await postAccessAction(
+      { action: 'addEmail', email: cleaned },
+      `Added ${cleaned} to dynamic whitelist.`
+    );
+    if (res) {
+      setNewEmailInput('');
+    }
+  };
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await postAccessAction({
+      action: 'createInvite',
+      label: inviteLabel.trim() || 'Friend Invite',
+      maxUses: Number(inviteLimit),
+    });
+    if (res?.createdInvite?.code) {
+      const url = buildInviteShareUrl(res.createdInvite.code);
+      await navigator.clipboard.writeText(url).catch(() => {});
+      setInviteLabel('');
+      setCopiedInviteCode(res.createdInvite.code);
+      setAccessMessage({
+        type: 'success',
+        text: `Invite ${res.createdInvite.code} created & copied to clipboard.`,
+      });
+      setTimeout(() => setCopiedInviteCode(null), 2400);
+    }
+  };
+
+  const handleCopyInvite = async (code: string) => {
+    const url = buildInviteShareUrl(code);
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedInviteCode(code);
+    setTimeout(() => setCopiedInviteCode(null), 2200);
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setCookiesText(text);
+      setCookiesMessage(null);
+    } catch {
+      setCookiesMessage({ type: 'error', text: 'Could not read selected file.' });
+    }
+    e.target.value = '';
+  };
+
+  const handleUploadCookies = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      setCookiesMessage({ type: 'error', text: 'Admin Bearer token is required.' });
+      return;
+    }
+    if (!cookiesText.trim()) {
+      setCookiesMessage({ type: 'error', text: 'Paste or select a valid Netscape cookies.txt file.' });
+      return;
+    }
+
+    setIsUpdatingCookies(true);
+    setCookiesMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/cookies'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanToken}`,
+        },
+        body: JSON.stringify({ cookiesText }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setTelemetry((prev) => ({
+        ...(prev || { uptimeSec: 0 }),
+        ...(data as AdminTelemetry),
+      }));
+      setCookiesText('');
+      setCookiesMessage({
+        type: 'success',
+        text: `Updated ${data.youtubeCookieEntries || 'YouTube'} cookies & reset Innertube/Stream caches.`,
+      });
+    } catch (err) {
+      setCookiesMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Cookies upload failed',
+      });
+    } finally {
+      setIsUpdatingCookies(false);
+    }
+  };
+
+  const handleSendTestAlert = async () => {
+    const cleanToken = token.trim();
+    if (!cleanToken) return;
+    setIsSendingAlert(true);
+    setAlertMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/test-alert'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setAlertMessage({
+        type: 'success',
+        text: data?.message || 'Test alert delivered to Telegram.',
+      });
+    } catch (err) {
+      setAlertMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to send test alert.',
+      });
+    } finally {
+      setIsSendingAlert(false);
+    }
+  };
+
+  const handleDisconnectToken = () => {
+    setToken('');
+    setTelemetry(null);
+    setAccessState(null);
+    setStatusError(null);
+    setCookiesMessage(null);
+    setAlertMessage(null);
+    setAccessMessage(null);
+    try {
+      sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    } catch {}
+  };
+
+  return (
+    <AnimatePresence>
+      {isAdminModalOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={() => setAdminModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-2xl p-5 sm:p-6 space-y-5"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
+                  <Shield className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-bold text-white">
+                    Node Administration, Access &amp; Alerts
+                  </h2>
+                  <p className="text-[10px] font-mono text-white/45">
+                    Target Node: {resolveApiUrl('/api/admin/status')} • Shortcut: Ctrl+Shift+A
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(false)}
+                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                aria-label="Close Node Admin"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Token Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                fetchStatus(token);
+              }}
+              className="space-y-2.5"
+            >
+              <label className="block text-[10px] font-mono uppercase tracking-widest text-white/55">
+                Admin Bearer Token (MONOLITH_ADMIN_TOKEN)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showToken ? 'text' : 'password'}
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="Paste your server MONOLITH_ADMIN_TOKEN..."
+                    autoComplete="off"
+                    className="w-full pl-3 pr-9 py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] focus:outline-none text-xs font-mono text-white placeholder-white/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                    aria-label={showToken ? 'Hide token' : 'Show token'}
+                  >
+                    {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoadingStatus}
+                  className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity disabled:opacity-50 shrink-0"
+                >
+                  {isLoadingStatus ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{telemetry ? 'Refresh' : 'Authenticate'}</span>
+                </button>
+
+                {token && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectToken}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/70 hover:text-white shrink-0"
+                    title="Clear token from session memory"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-[11px] font-mono text-white/50 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberSession}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRememberSession(checked);
+                    if (!checked) {
+                      try {
+                        sessionStorage.removeItem(SESSION_TOKEN_KEY);
+                      } catch {}
+                    }
+                  }}
+                  className="accent-[var(--accent)]"
+                />
+                <span>Keep token in browser tab sessionStorage until tab closes</span>
+              </label>
+            </form>
+
+            {statusError && (
+              <div className="flex items-start gap-2.5 p-3 rounded-[var(--radius-md)] bg-red-500/10 border border-red-500/30 text-xs font-mono text-red-200">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{statusError}</span>
+              </div>
+            )}
+
+            {/* Authenticated Content Tabs */}
+            {telemetry && (
+              <div className="space-y-4">
+                {/* Admin Sub-Tabs */}
+                <div className="flex p-1 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('telemetry')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      activeTab === 'telemetry'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>Telemetry &amp; Cookies</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('access');
+                      if (!accessState && token.trim()) {
+                        fetchAccessState(token);
+                      }
+                    }}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      activeTab === 'access'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Access &amp; Invites</span>
+                  </button>
+                </div>
+
+                {activeTab === 'telemetry' ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+                          <Clock className="w-3 h-3 text-[var(--accent)]" />
+                          <span>Uptime</span>
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-white">
+                          {formatUptime(telemetry.uptimeSec)}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+                          <Cpu className="w-3 h-3 text-[var(--accent)]" />
+                          <span>RSS RAM</span>
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-white">
+                          {telemetry.memoryMb} MB
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+                          <Activity className="w-3 h-3 text-[var(--accent)]" />
+                          <span>Innertube / yt-dlp</span>
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-white">
+                          {telemetry.innertubeHits} / {telemetry.ytdlpFallbacks}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+                          <Database className="w-3 h-3 text-[var(--accent)]" />
+                          <span>Caches (St / Rec)</span>
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-white">
+                          {telemetry.streamCacheSize} / {telemetry.recommendCacheSize}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Telegram Alerts Monitor Card */}
+                    <div className="p-3.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-2.5 text-xs font-mono">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <Bell
+                            className={`w-4 h-4 shrink-0 ${
+                              telemetry.telegram?.configured
+                                ? 'text-emerald-400'
+                                : 'text-white/40'
+                            }`}
+                          />
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-white font-semibold">Telegram Alerts:</span>
+                              <span
+                                className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                                  telemetry.telegram?.configured
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-white/[0.06] text-white/55 border-[var(--border-subtle)]'
+                                }`}
+                              >
+                                {telemetry.telegram?.configured ? 'Configured' : 'Not configured'}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-white/45 mt-0.5">
+                              10m Cookie Errors: {telemetry.telegram?.recentDegradationCount10m ?? 0}{' '}
+                              • RAM Alert Threshold: {telemetry.telegram?.highMemoryThresholdMb ?? 750} MB
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleSendTestAlert}
+                          disabled={isSendingAlert || !telemetry.telegram?.configured}
+                          className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] text-white disabled:opacity-40 shrink-0 transition-colors"
+                        >
+                          {isSendingAlert ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          )}
+                          <span>Send Test Alert</span>
+                        </button>
+                      </div>
+
+                      {alertMessage && (
+                        <div
+                          className={`flex items-start gap-2 p-2 rounded-[var(--radius-sm)] text-[11px] border ${
+                            alertMessage.type === 'success'
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                              : 'bg-red-500/10 border-red-500/30 text-red-200'
+                          }`}
+                        >
+                          {alertMessage.type === 'success' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                          )}
+                          <span>{alertMessage.text}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Cookies & Error Status */}
+                    <div className="p-3.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono">
+                      <div className="flex items-center gap-2">
+                        <Cookie
+                          className={`w-4 h-4 shrink-0 ${
+                            telemetry.cookiesExists ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        />
+                        <div>
+                          <span className="text-white/80 font-semibold">
+                            cookies.txt:{' '}
+                            {telemetry.cookiesExists ? 'ACTIVE' : 'MISSING OR EMPTY'}
+                          </span>
+                          <div className="text-[10px] text-white/45">
+                            {telemetry.cookiesExists
+                              ? `${telemetry.cookiesSizeBytes} bytes • Updated ${
+                                  telemetry.cookiesUpdatedAt
+                                    ? new Date(telemetry.cookiesUpdatedAt).toLocaleString()
+                                    : 'unknown'
+                                }`
+                              : 'Upload fresh Netscape YouTube cookies below'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                            telemetry.streamErrors > 0
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          }`}
+                        >
+                          Stream Errors: {telemetry.streamErrors}
+                        </span>
+                      </div>
+                    </div>
+
+                    {telemetry.lastError && (
+                      <div className="p-2.5 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-200 break-words">
+                        Last Error: {telemetry.lastError}
+                      </div>
+                    )}
+
+                    {/* Hot Cookies Update Form */}
+                    <form
+                      onSubmit={handleUploadCookies}
+                      className="pt-3 border-t border-[var(--border-subtle)] space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-display font-bold text-white">
+                          Hot-Swap YouTube cookies.txt (No SSH Restart Needed)
+                        </span>
+                        <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 cursor-pointer transition-colors">
+                          <Upload className="w-3 h-3" />
+                          <span>Load .txt File</span>
+                          <input
+                            type="file"
+                            accept=".txt,text/plain"
+                            onChange={handleFilePick}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      <textarea
+                        rows={5}
+                        value={cookiesText}
+                        onChange={(e) => setCookiesText(e.target.value)}
+                        placeholder="# Netscape HTTP Cookie File&#10;.youtube.com&#9;TRUE&#9;/&#9;TRUE&#9;...&#9;SAPISID&#9;..."
+                        className="w-full p-3 rounded-[var(--radius-md)] bg-black/70 border border-[var(--border-subtle)] focus:border-[var(--border-active)] focus:outline-none text-[11px] font-mono text-white/85 placeholder-white/25 resize-y"
+                      />
+
+                      {cookiesMessage && (
+                        <div
+                          className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-md)] text-xs font-mono border ${
+                            cookiesMessage.type === 'success'
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                              : 'bg-red-500/10 border-red-500/30 text-red-200'
+                          }`}
+                        >
+                          {cookiesMessage.type === 'success' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                          )}
+                          <span>{cookiesMessage.text}</span>
+                        </div>
+                      )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={isUpdatingCookies || !cookiesText.trim()}
+                          className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity disabled:opacity-50"
+                        >
+                          {isUpdatingCookies ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Cookie className="w-3.5 h-3.5" />
+                          )}
+                          <span>Update Cookies &amp; Reload Innertube</span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                ) : (
+                  /* Access & Invites Tab */
+                  <div className="space-y-4">
+                    {accessMessage && (
+                      <div
+                        className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-md)] text-xs font-mono border ${
+                          accessMessage.type === 'success'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                            : 'bg-red-500/10 border-red-500/30 text-red-200'
+                        }`}
+                      >
+                        {accessMessage.type === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        )}
+                        <span>{accessMessage.text}</span>
+                      </div>
+                    )}
+
+                    {isLoadingAccess && !accessState ? (
+                      <div className="py-10 flex items-center justify-center gap-2 text-xs font-mono text-white/50">
+                        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+                        <span>Loading dynamic access store...</span>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Open Registration Toggle */}
+                        <div className="p-3.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                          <div className="flex items-start gap-2.5">
+                            {accessState?.openAccess ? (
+                              <Globe className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <Lock className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                            )}
+                            <div>
+                              <div className="text-xs font-display font-bold text-white">
+                                Open Registration Mode
+                              </div>
+                              <p className="text-[11px] font-mono text-white/50">
+                                {accessState?.openAccess
+                                  ? 'Anyone can sign in or register without an invite link.'
+                                  : 'Invite-Only: only whitelisted emails, invite redeemers, and super-admins.'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={accessBusy}
+                            onClick={() =>
+                              postAccessAction(
+                                {
+                                  action: 'setOpenAccess',
+                                  openAccess: !accessState?.openAccess,
+                                },
+                                !accessState?.openAccess
+                                  ? 'Open Registration enabled.'
+                                  : 'Switched back to Invite-Only mode.'
+                              )
+                            }
+                            className={`px-3.5 py-1.5 rounded-full text-[11px] font-mono font-bold border transition-colors shrink-0 ${
+                              accessState?.openAccess
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/70 hover:text-white'
+                            }`}
+                          >
+                            {accessState?.openAccess ? 'OPEN' : 'RESTRICTED'}
+                          </button>
+                        </div>
+
+                        {/* Whitelisted Emails */}
+                        <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-display font-bold text-white">
+                              Allowed Emails ({accessState?.allowedEmails.length || 0})
+                            </span>
+                            {accessState?.superAdminEmails &&
+                              accessState.superAdminEmails.length > 0 && (
+                                <span className="text-[10px] font-mono text-[var(--accent)]">
+                                  +{accessState.superAdminEmails.length} Env Super-Admin
+                                </span>
+                              )}
+                          </div>
+
+                          <form onSubmit={handleAddEmail} className="flex gap-2">
+                            <input
+                              type="email"
+                              value={newEmailInput}
+                              onChange={(e) => setNewEmailInput(e.target.value)}
+                              placeholder="friend@mail.ru"
+                              disabled={accessBusy}
+                              className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={accessBusy || !newEmailInput.trim()}
+                              className="flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] disabled:opacity-40"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add Email</span>
+                            </button>
+                          </form>
+
+                          {accessState?.superAdminEmails &&
+                            accessState.superAdminEmails.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {accessState.superAdminEmails.map((em) => (
+                                  <span
+                                    key={`sa-${em}`}
+                                    className="px-2 py-0.5 rounded-full bg-[var(--accent)]/15 border border-[var(--border-active)] text-[10px] font-mono text-[var(--accent)]"
+                                    title="Configured via NEXT_PUBLIC_ALLOWED_EMAILS super-admin fallback"
+                                  >
+                                    {em} (SUPER-ADMIN)
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                          {accessState && accessState.allowedEmails.length > 0 ? (
+                            <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                              {accessState.allowedEmails.map((em) => (
+                                <div
+                                  key={em}
+                                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/40 border border-[var(--border-subtle)] text-xs font-mono"
+                                >
+                                  <span className="text-white/90 truncate">{em}</span>
+                                  <button
+                                    type="button"
+                                    disabled={accessBusy}
+                                    onClick={() =>
+                                      postAccessAction(
+                                        { action: 'removeEmail', email: em },
+                                        `Removed ${em} from whitelist.`
+                                      )
+                                    }
+                                    className="p-1 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
+                                    title="Remove email"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-mono text-white/40">
+                              No dynamic emails added yet. Add an email above or generate an invite link below.
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Invite Links Generator */}
+                        <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-3">
+                          <div className="flex items-center gap-2 text-xs font-display font-bold text-white">
+                            <Ticket className="w-4 h-4 text-[var(--accent)]" />
+                            <span>Invite Links Generator</span>
+                          </div>
+
+                          <form
+                            onSubmit={handleCreateInvite}
+                            className="grid grid-cols-1 sm:grid-cols-12 gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={inviteLabel}
+                              onChange={(e) => setInviteLabel(e.target.value)}
+                              placeholder="Label (e.g. Alex Mail.ru)"
+                              disabled={accessBusy}
+                              className="sm:col-span-5 px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+                            />
+                            <select
+                              value={inviteLimit}
+                              onChange={(e) => setInviteLimit(e.target.value as InviteLimitPreset)}
+                              disabled={accessBusy}
+                              className="sm:col-span-3 px-2.5 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-xs font-mono text-white focus:outline-none"
+                            >
+                              <option value="1">1 use</option>
+                              <option value="5">5 uses</option>
+                              <option value="0">Unlimited</option>
+                            </select>
+                            <button
+                              type="submit"
+                              disabled={accessBusy}
+                              className="sm:col-span-4 flex items-center justify-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] disabled:opacity-40"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Generate Link</span>
+                            </button>
+                          </form>
+
+                          {accessState && accessState.invites.length > 0 ? (
+                            <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                              {accessState.invites.map((inv) => {
+                                const limitLabel =
+                                  inv.maxUses <= 0 ? '∞' : String(inv.maxUses);
+                                const exhausted =
+                                  inv.maxUses > 0 && inv.usedCount >= inv.maxUses;
+                                return (
+                                  <div
+                                    key={inv.code}
+                                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-[var(--radius-sm)] bg-black/40 border border-[var(--border-subtle)] text-xs font-mono"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-bold text-white">{inv.code}</span>
+                                        <span className="text-white/50 truncate">{inv.label}</span>
+                                        <span
+                                          className={`text-[10px] px-1.5 py-0.5 rounded-full border ${
+                                            exhausted
+                                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          }`}
+                                        >
+                                          {inv.usedCount}/{limitLabel}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-white/40 truncate mt-0.5">
+                                        {buildInviteShareUrl(inv.code)}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyInvite(inv.code)}
+                                        className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] text-white"
+                                      >
+                                        {copiedInviteCode === inv.code ? (
+                                          <>
+                                            <Check className="w-3 h-3 text-emerald-400" />
+                                            <span>Copied</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-3 h-3 text-[var(--accent)]" />
+                                            <span>Copy Link</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={accessBusy}
+                                        onClick={() =>
+                                          postAccessAction(
+                                            { action: 'deleteInvite', code: inv.code },
+                                            `Deleted invite ${inv.code}.`
+                                          )
+                                        }
+                                        className="p-1.5 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15"
+                                        title="Delete invite"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-mono text-white/40">
+                              No invite links created yet.
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default NodeAdminModal;

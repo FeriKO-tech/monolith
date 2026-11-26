@@ -1,0 +1,3808 @@
+// MONOLITH — Master Application State & Store
+'use client';
+
+import { create } from 'zustand';
+import {
+  saveLikedToStorage,
+  loadLikedFromStorage,
+  savePlaylistsToStorage,
+  loadPlaylistsFromStorage,
+  saveSettingsToStorage,
+  loadSettingsFromStorage,
+  deleteLocalTrack,
+  getLocalTrackBlob,
+  saveOnlineTracksToStorage,
+  loadOnlineTracksFromStorage,
+  StoredOnlineTrack,
+  CustomDSPPreset,
+  saveCustomDSPPresetsToStorage,
+  loadCustomDSPPresetsFromStorage,
+  cleanupLegacyDemoStorage,
+  isLegacyDemoTrack,
+  isLegacyDemoTrackId,
+  clearAccountSessionStorage,
+  getLastSignedInUid,
+  setLastSignedInUid,
+  getOrCreateDeviceId,
+  getDeviceLabel,
+} from './storage';
+import {
+  downloadTrackOffline as cacheTrackOfflineBinary,
+  getOfflineAudioUrl,
+  getOfflineAudioDetails,
+  revokeActiveOfflineAudioUrl,
+  removeOfflineTrack as removeOfflineTrackFromVault,
+  getOfflineTrackIds,
+  getOfflineStorageStats,
+  clearOfflineCache as wipeOfflineCacheVault,
+} from './offlineCache';
+import {
+  SharedPlaylistSnapshot,
+  hydrateSnapshotTracks,
+  loadSharedPlaylistFromParams,
+} from './shareUtils';
+import audioEngine, { VisualizerMode, DSPPreset } from './audioEngine';
+export type { VisualizerMode, DSPPreset };
+import { generateSyntheticWaveform } from '@/lib/waveformUtils';
+import {
+  recordPlayStart,
+  recordPulsePlayStart,
+  recordListenTimeChunk,
+  recordCompletedListen,
+  recordQuickSkip,
+  recordLike,
+  recordDislike,
+  loadTasteProfile,
+  resetTasteProfile,
+  getRecommendationPayload,
+  extractYtVideoId,
+} from './tasteEngine';
+import {
+  UserThemeConfig,
+  ThemePresetId,
+  DynamicColorOverride,
+  DEFAULT_THEME_CONFIG,
+  getPresetById,
+  normalizeThemeConfig,
+  applyThemeToDocument,
+  loadThemeFromStorage,
+  saveThemeToStorage,
+  clearThemeFromStorage,
+  decodeThemeCode,
+} from './themeEngine';
+export type { UserThemeConfig, ThemePresetId };
+import { subscribeToAuthChanges, isFirebaseConfigured } from './firebase';
+import {
+  getPendingInviteCode,
+  redeemInviteWithNode,
+  setPendingInviteCode,
+} from './accessClient';
+import {
+  startCloudSync,
+  stopCloudSync,
+  scheduleCloudSync,
+  registerCloudSyncHooks,
+  setCloudSyncStatusListener,
+  setHandoffCandidateListener,
+  writePlaybackStateNow,
+  CloudSyncStatus,
+  CloudProfileData,
+  CloudPlaybackState,
+  HandoffTrackSnapshot,
+} from './cloudSync';
+import {
+  StreamNodeStatus,
+  initStreamNodeRouter,
+  subscribeStreamNode,
+  resolveApiUrl,
+  resolveStreamUrl,
+  isLocalOrigin,
+  prefetchYoutubeTrack,
+} from './streamNode';
+import {
+  fetchAudiusRelatedDirect,
+  searchAudiusDirect,
+  getHealthyAudiusHost,
+} from './directProviders';
+import {
+  formatFirestoreSocialError,
+  getDisplayNameForUser,
+  hydrateSocialTrack,
+} from './firestoreSocialUtils';
+import {
+  JamRoomDoc,
+  JamTrackItem,
+  JAM_CLIENT_ID,
+  appendTrackToJamRoom,
+  createJamRoomSession,
+  endJamRoomSession,
+  joinJamRoomSession,
+  leaveJamRoomSession,
+  pushJamPlaybackState,
+  removeTrackFromJamRoom,
+  stopJamRoomListeners,
+  toJamTrackItem,
+} from './jamEngine';
+import {
+  CollabPlaylistDoc,
+  addTrackToCollabPlaylist,
+  buildCollabInviteUrl,
+  closeCollaborativePlaylist,
+  createCollaborativePlaylist,
+  fetchCollabPlaylistPreview,
+  joinCollaborativePlaylist,
+  leaveCollaborativePlaylist,
+  removeTrackAtCollabPlaylist,
+  stopCollabPlaylistsSubscription,
+  subscribeUserCollabPlaylists,
+  updateCollabPlaylistMeta,
+} from './collabPlaylists';
+export type { StreamNodeStatus };
+
+export type MoodTag =
+  | 'dark'
+  | 'aggressive'
+  | 'melancholic'
+  | 'euphoric'
+  | 'ambient'
+  | 'energetic'
+  | 'chill'
+  | 'intense'
+  | 'atmospheric';
+export type Page =
+  | 'discover'
+  | 'sonic-radar'
+  | 'library'
+  | 'playlists'
+  | 'local-drop'
+  | 'artist'
+  | 'album';
+
+export interface ArtistNavTarget {
+  id?: string;
+  name?: string;
+}
+
+interface EntityHistorySnapshot {
+  page: Page;
+  artistTarget: ArtistNavTarget | null;
+  albumTargetId: string | null;
+}
+export type RightPanel = 'queue' | 'lyrics' | 'dsp' | null;
+export type SleepTimerMode = 'off' | '15m' | '30m' | '45m' | '60m' | 'end-of-track';
+
+export interface AuthUserInfo {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+}
+
+export interface TrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: MoodTag[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  waveform?: number[];
+  buffer?: AudioBuffer;
+  streamUrl?: string;
+  source?: 'audius' | 'youtube' | 'demo' | 'local';
+  bitrate?: string;
+  sampleRate?: string;
+  hasStoredAudio?: boolean;
+  isLocal?: boolean;
+  localFile?: File;
+  syncedLyrics?: { time: number; text: string }[];
+  plainLyrics?: string;
+  recommendReason?: string;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description?: string;
+  coverUrl?: string;
+  collabPlaylistId?: string;
+  tracks: TrackItem[];
+}
+
+export interface ActiveAudioMeta {
+  mimeType?: string;
+  sizeBytes?: number;
+  fileExt?: string;
+  sampleRateHz?: number;
+}
+
+export interface PlaylistDownloadState {
+  completed: number;
+  total: number;
+  failed: number;
+}
+
+export interface PlaylistDownloadNotice {
+  message: string;
+  isError?: boolean;
+}
+
+interface MonolithState {
+  // Player
+  currentTrack: TrackItem | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  playbackError: string | null;
+  currentTime: number;
+  volume: number;
+  isMuted: boolean;
+  isShuffled: boolean;
+  repeatMode: 'off' | 'all' | 'one';
+  isTheaterMode: boolean;
+
+  // Queue
+  queue: TrackItem[];
+  queueIndex: number;
+  history: TrackItem[];
+  autoRadio: boolean;
+
+  // Library & Playlists
+  library: TrackItem[];
+  playlists: Playlist[];
+  likedIds: Record<string, boolean>;
+
+  // Offline Vault State
+  isOnline: boolean;
+  offlineTrackIds: string[];
+  downloadingTrackIds: string[];
+  downloadProgress: Record<string, number>;
+  offlineStorageBytes: number;
+  playlistDownloadProgress: Record<string, PlaylistDownloadState>;
+  playlistDownloadNotice: Record<string, PlaylistDownloadNotice>;
+  activeAudioMeta: ActiveAudioMeta | null;
+
+  // Cross-Device Handoff
+  handoffCandidate: CloudPlaybackState | null;
+  handoffDismissedAt: number;
+
+  // Cloud Auth & Sync State
+  authUser: AuthUserInfo | null;
+  cloudSyncStatus: CloudSyncStatus;
+  authRestrictedError: string | null;
+  isAuthModalOpen: boolean;
+  pendingInviteCode: string | null;
+  setPendingInviteCodeState: (code: string | null) => void;
+
+  // Stream Node Router State
+  streamNodeStatus: StreamNodeStatus;
+  streamNodeUrl: string;
+  firestoreNodeUrl: string;
+  customNodeUrl: string;
+  isNodeModalOpen: boolean;
+
+  // DSP & Effects
+  dspPreset: DSPPreset;
+  eqGains: number[];
+  playbackRate: number;
+  reverbWet: number;
+  is8D: boolean;
+  autoGain: boolean;
+  preservesPitch: boolean;
+  crossfadeDuration: number;
+  customDSPPresets: CustomDSPPreset[];
+
+  // Sleep Timer
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndsAt: number | null;
+  sleepTimerRemainingSec: number | null;
+
+  // Visualizer
+  visualizerMode: VisualizerMode;
+
+  // Navigation & UI
+  activePage: Page;
+  artistTarget: ArtistNavTarget | null;
+  albumTargetId: string | null;
+  entityHistory: EntityHistorySnapshot[];
+  libraryFilterTab: 'all' | 'liked' | 'offline';
+  rightPanel: RightPanel;
+  sidebarCollapsed: boolean;
+  commandPaletteOpen: boolean;
+  isMonochromeCover: boolean;
+  tracksLoaded: boolean;
+  isPulseModalOpen: boolean;
+  isShortcutsModalOpen: boolean;
+  isAdminModalOpen: boolean;
+  isShareCardModalOpen: boolean;
+  shareCardLinesSnapshot: string[] | null;
+  incomingSharedPlaylist: SharedPlaylistSnapshot | null;
+
+  // MONOLITH Jam (Listen Together) & Collaborative Playlists
+  isJamModalOpen: boolean;
+  jamRoom: JamRoomDoc | null;
+  jamError: string | null;
+  jamAutoplayBlocked: boolean;
+  pendingJamRoomId: string | null;
+  collabPlaylists: CollabPlaylistDoc[];
+  collabError: string | null;
+  incomingCollabPlaylist: CollabPlaylistDoc | null;
+  pendingCollabId: string | null;
+
+  // Multi-User Theme Studio
+  themeConfig: UserThemeConfig;
+  dynamicCoverColors: DynamicColorOverride | null;
+  isThemeStudioOpen: boolean;
+  setThemeStudioOpen: (open: boolean) => void;
+  setThemeConfig: (patch: Partial<UserThemeConfig>) => void;
+  applyThemePreset: (presetId: Exclude<ThemePresetId, 'custom'>) => void;
+  resetThemeToDefault: () => void;
+  importThemeFromCode: (code: string) => boolean;
+  setDynamicCoverColors: (colors: DynamicColorOverride | null) => void;
+
+  // Personalized FOR YOU Feed Cache & Staleness
+  forYouTracks: TrackItem[];
+  forYouBasedOn: string[];
+  forYouColdStart: boolean;
+  forYouStale: boolean;
+  forYouSignalsSinceFetch: number;
+  setForYouFeed: (payload: {
+    tracks: TrackItem[];
+    basedOn: string[];
+    coldStart: boolean;
+  }) => void;
+  markForYouStale: () => void;
+  removeFromForYou: (trackId: string) => void;
+
+  // Playback Actions
+  playTrack: (track: TrackItem, index?: number) => Promise<void>;
+  crossfadeToTrack: (
+    track: TrackItem,
+    index?: number,
+    transitionMode?: 'crossfade' | 'gapless'
+  ) => Promise<void>;
+  setCurrentTrack: (track: TrackItem | null) => void;
+  setIsPlaying: (playing: boolean) => void;
+  setIsBuffering: (buffering: boolean) => void;
+  setPlaybackError: (error: string | null) => void;
+  setCurrentTime: (time: number) => void;
+  setVolume: (volume: number) => void;
+  toggleMute: () => void;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  setTheaterMode: (open: boolean) => void;
+
+  // Queue Actions
+  setQueue: (queue: TrackItem[]) => void;
+  addToQueue: (track: TrackItem) => void;
+  playNextInQueue: (track: TrackItem) => void;
+  clearQueue: () => void;
+  removeFromQueue: (index: number) => void;
+  moveInQueue: (from: number, to: number) => void;
+  setQueueIndex: (index: number) => void;
+  playNext: (fromNaturalEnd?: boolean) => void;
+  playPrevious: () => void;
+  addToHistory: (track: TrackItem) => void;
+  toggleAutoRadio: () => void;
+  setAutoRadio: (enabled: boolean) => void;
+  startRadioForTrack: (track: TrackItem) => Promise<void>;
+  dislikeTrack: (track: TrackItem) => void;
+  autoFillRadioQueue: (track: TrackItem) => Promise<void>;
+
+  // Offline Cache & Connectivity Actions
+  setIsOnline: (online: boolean) => void;
+  setLibraryFilterTab: (tab: 'all' | 'liked' | 'offline') => void;
+  refreshOfflineStatus: () => Promise<void>;
+  downloadTrackOffline: (track: TrackItem, externalSignal?: AbortSignal) => Promise<boolean>;
+  downloadPlaylistOffline: (playlistId: string, overrideTracks?: TrackItem[]) => Promise<void>;
+  cancelPlaylistDownload: (playlistId: string) => void;
+  removePlaylistOffline: (playlistId: string, overrideTracks?: TrackItem[]) => Promise<void>;
+  removeOfflineTrack: (trackId: string) => Promise<void>;
+  clearAllOfflineCache: () => Promise<void>;
+
+  // Handoff Actions
+  resumeFromHandoff: () => Promise<void>;
+  dismissHandoff: () => void;
+
+  // Auth & Cloud Actions
+  setAuthModalOpen: (open: boolean) => void;
+  setAuthRestrictedError: (err: string | null) => void;
+  setNodeModalOpen: (open: boolean) => void;
+
+  // Playlists & Sharing
+  createPlaylist: (name: string, fromLiked?: boolean) => string;
+  addImportedPlaylist: (
+    name: string,
+    tracks: TrackItem[],
+    meta?: { description?: string; coverUrl?: string }
+  ) => string;
+  updatePlaylistMeta: (
+    playlistId: string,
+    patch: { name?: string; description?: string; coverUrl?: string }
+  ) => void;
+  deletePlaylist: (id: string) => void;
+  addTrackToPlaylist: (playlistId: string, track: TrackItem, forceDuplicate?: boolean) => void;
+  removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  removeTrackAtIndexFromPlaylist: (playlistId: string, index: number) => void;
+  moveTrackInPlaylist: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  saveQueueAsPlaylist: (name: string) => void;
+  rebuildPlaylistsFromLibrary: () => void;
+  setIncomingSharedPlaylist: (snapshot: SharedPlaylistSnapshot | null) => void;
+  handleUrlShareParams: () => Promise<void>;
+
+  // Library & Storage
+  setLibrary: (tracks: TrackItem[]) => void;
+  addToLibrary: (track: TrackItem) => void;
+  saveOnlineTrackToLibrary: (track: TrackItem) => void;
+  isOnlineTrackSaved: (id: string) => boolean;
+  deleteTrack: (trackId: string) => Promise<void>;
+  toggleLike: (id: string, trackMeta?: TrackItem) => void;
+  hydrateStorage: () => Promise<void>;
+
+  // DSP & Preset Actions
+  setDSPPreset: (preset: DSPPreset) => void;
+  setEQGains: (gains: number[]) => void;
+  setPlaybackRate: (rate: number) => void;
+  setReverbWet: (wet: number) => void;
+  setIs8D: (enabled: boolean) => void;
+  setAutoGain: (enabled: boolean) => void;
+  setPreservesPitch: (enabled: boolean) => void;
+  setCrossfadeDuration: (seconds: number) => void;
+  saveCustomDSPPreset: (name: string) => void;
+  deleteCustomDSPPreset: (id: string) => void;
+  applyCustomDSPPreset: (preset: CustomDSPPreset) => void;
+  setVisualizerMode: (mode: VisualizerMode) => void;
+
+  // Sleep Timer Actions
+  setSleepTimer: (mode: SleepTimerMode) => void;
+  cancelSleepTimer: () => void;
+
+  // Navigation & UI
+  setActivePage: (page: Page) => void;
+  openArtistPage: (target: ArtistNavTarget) => void;
+  openAlbumPage: (albumId: string) => void;
+  goBackFromEntityPage: () => void;
+  setAdminModalOpen: (open: boolean) => void;
+  setRightPanel: (panel: RightPanel) => void;
+  toggleRightPanel: (panel: RightPanel) => void;
+  toggleSidebar: () => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setMonochromeCover: (mono: boolean) => void;
+  setTracksLoaded: (loaded: boolean) => void;
+  setPulseModalOpen: (open: boolean) => void;
+  setShortcutsModalOpen: (open: boolean) => void;
+  setShareCardModalOpen: (open: boolean, presetLines?: string[]) => void;
+
+  // MONOLITH Jam & Collaborative Playlists Actions
+  setJamModalOpen: (open: boolean) => void;
+  clearJamError: () => void;
+  clearPendingJamRoom: () => void;
+  startJamSession: () => Promise<void>;
+  joinJamRoom: (roomCode: string) => Promise<void>;
+  leaveJamRoom: () => Promise<void>;
+  endJamSession: () => Promise<void>;
+  toggleJamAllowGuestControl: () => Promise<void>;
+  addTrackToJam: (track: TrackItem) => Promise<boolean>;
+  removeTrackFromJam: (index: number) => Promise<void>;
+  tapToSyncJamAudio: () => Promise<void>;
+
+  makePlaylistCollaborative: (playlistId: string) => Promise<string | null>;
+  joinIncomingCollabPlaylist: () => Promise<void>;
+  dismissIncomingCollabPlaylist: () => void;
+  addTrackToCollab: (collabId: string, track: TrackItem) => Promise<boolean>;
+  removeTrackFromCollab: (collabId: string, index: number) => Promise<void>;
+  closeCollabSharing: (collabId: string) => Promise<void>;
+  leaveCollabPlaylist: (collabId: string) => Promise<void>;
+  clearCollabError: () => void;
+
+  // Derived filter
+  filteredLibrary: (filters: {
+    bpmRange?: [number, number];
+    durationRange?: [number, number];
+    moods?: MoodTag[];
+    genre?: string;
+    search?: string;
+  }) => TrackItem[];
+}
+
+let playbackErrorTimer: NodeJS.Timeout | null = null;
+let isAutoRadioFetching = false;
+let activeListenSeconds = 0;
+let pendingPulseListenSeconds = 0;
+let lastListenTickAt = 0;
+let lastTrackAudioTime = 0;
+let startedPlayingCurrentSession = false;
+let hasRecordedPlayStart = false;
+let hasRecordedCompletionForSession = false;
+let isHydratedSubscriptionsWired = false;
+let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
+let sleepTimerFadeTriggered = false;
+let lastHandoffSyncAt = 0;
+let lastLocalPlaybackStartedAt = 0;
+const playlistDownloadAbortMap = new Map<string, AbortController>();
+
+function toHandoffSnapshot(track: TrackItem): HandoffTrackSnapshot {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album || 'Stream',
+    genre: track.genre || 'Electronic',
+    bpm: track.bpm || 120,
+    duration: track.duration || 0,
+    mood: track.mood || { x: 0, y: 0 },
+    tags: (track.tags || []) as string[],
+    coverSeed: track.coverSeed || 0,
+    coverUrl: track.coverUrl,
+    coverFallbacks: track.coverFallbacks,
+    streamUrl: track.streamUrl,
+    source: track.source,
+    bitrate: track.bitrate,
+    sampleRate: track.sampleRate,
+  };
+}
+
+function buildHandoffPayload(): CloudPlaybackState | null {
+  const s = useMonolithStore.getState();
+  const track = s.currentTrack;
+  if (!track || track.isLocal || track.source === 'local' || !track.streamUrl) {
+    return null;
+  }
+
+  const cleanQueue = s.queue.filter((t) => !t.isLocal && t.source !== 'local' && Boolean(t.streamUrl));
+  let idx = cleanQueue.findIndex((t) => t.id === track.id);
+  let sliceStart = 0;
+  if (cleanQueue.length > 20 && idx >= 0) {
+    sliceStart = Math.max(0, Math.min(cleanQueue.length - 20, idx - 5));
+  }
+  const sliced = cleanQueue.slice(sliceStart, sliceStart + 20);
+  const slicedIdx = Math.max(0, sliced.findIndex((t) => t.id === track.id));
+
+  return {
+    track: toHandoffSnapshot(track),
+    positionSec: Math.max(0, Math.round(s.currentTime || 0)),
+    queueSnapshot: (sliced.length > 0 ? sliced : [track]).map(toHandoffSnapshot),
+    queueIndex: sliced.length > 0 ? slicedIdx : 0,
+    updatedAt: Date.now(),
+    deviceLabel: getDeviceLabel(),
+    deviceId: getOrCreateDeviceId(),
+  };
+}
+
+function flushHandoffPlaybackNow(): void {
+  const s = useMonolithStore.getState();
+  if (!s.authUser?.uid) return;
+  const payload = buildHandoffPayload();
+  if (!payload) return;
+  lastHandoffSyncAt = Date.now();
+  writePlaybackStateNow(payload);
+}
+
+function checkSleepTimer(): void {
+  const state = useMonolithStore.getState();
+  if (
+    state.sleepTimerMode === 'off' ||
+    state.sleepTimerMode === 'end-of-track' ||
+    !state.sleepTimerEndsAt
+  ) {
+    return;
+  }
+
+  const remainingMs = state.sleepTimerEndsAt - Date.now();
+  if (remainingMs <= 5000 && remainingMs > 0 && !sleepTimerFadeTriggered && state.isPlaying) {
+    sleepTimerFadeTriggered = true;
+    audioEngine.rampMasterGain(0, remainingMs / 1000);
+  }
+
+  if (remainingMs <= 0) {
+    if (sleepTimerInterval) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    sleepTimerFadeTriggered = false;
+    flushPulseListenBuffer(state.currentTrack);
+    audioEngine.pause();
+    useMonolithStore.setState({
+      isPlaying: false,
+      sleepTimerMode: 'off',
+      sleepTimerEndsAt: null,
+      sleepTimerRemainingSec: null,
+    });
+    flushHandoffPlaybackNow();
+    setTimeout(() => {
+      audioEngine.rampMasterGain(1, 0.25);
+    }, 180);
+    return;
+  }
+
+  const nextSec = Math.max(1, Math.ceil(remainingMs / 1000));
+  if (nextSec !== state.sleepTimerRemainingSec) {
+    useMonolithStore.setState({ sleepTimerRemainingSec: nextSec });
+  }
+}
+
+function flushPulseListenBuffer(track: TrackItem | null): void {
+  if (track && pendingPulseListenSeconds >= 0.5) {
+    recordListenTimeChunk(track, pendingPulseListenSeconds);
+  }
+  pendingPulseListenSeconds = 0;
+}
+
+function resetSessionListenTracking(startedPlaying = false): void {
+  activeListenSeconds = 0;
+  pendingPulseListenSeconds = 0;
+  lastListenTickAt = 0;
+  lastTrackAudioTime = 0;
+  startedPlayingCurrentSession = startedPlaying;
+  hasRecordedPlayStart = false;
+  hasRecordedCompletionForSession = false;
+}
+
+function buildRelatedRecommendUrl(track: TrackItem, likedIds: Record<string, boolean>): string {
+  const cleanId = track.id.replace(/^(yt-|audius-)/, '');
+  const provider =
+    track.source ||
+    (track.id.startsWith('yt-') ? 'youtube' : track.id.startsWith('audius-') ? 'audius' : 'youtube');
+  const taste = getRecommendationPayload(likedIds);
+  const excludeParam = encodeURIComponent(JSON.stringify(taste.excludeIds.slice(0, 15)));
+  const dislikedParam = encodeURIComponent(JSON.stringify(taste.dislikedIds.slice(0, 50)));
+  return resolveApiUrl(
+    `/api/music/recommend?mode=related&provider=${provider}&id=${cleanId}&artist=${encodeURIComponent(
+      track.artist
+    )}&title=${encodeURIComponent(track.title)}&genre=${encodeURIComponent(
+      track.genre
+    )}&excludeIds=${excludeParam}&dislikedIds=${dislikedParam}`
+  );
+}
+
+function prefetchNextInQueue(queue: TrackItem[], queueIndex: number): void {
+  if (!Array.isArray(queue) || queue.length === 0) return;
+  const nextIndex = queueIndex >= 0 ? queueIndex + 1 : 0;
+  if (nextIndex >= 0 && nextIndex < queue.length) {
+    prefetchYoutubeTrack(queue[nextIndex]);
+  }
+}
+
+let pendingShufflePick: { fromIndex: number; targetIndex: number; trackId: string } | null = null;
+let isStandbyPreloading = false;
+let isApplyingRemoteJamUpdate = false;
+
+function buildPreservedJamQueue(
+  tracks: TrackItem[],
+  existingJamQueue: JamTrackItem[],
+  actor: { uid: string; name: string }
+): JamTrackItem[] {
+  const existingMap = new Map<string, JamTrackItem>();
+  existingJamQueue.forEach((jt) => existingMap.set(jt.id, jt));
+
+  return tracks
+    .map((t) => existingMap.get(t.id) || toJamTrackItem(t, actor))
+    .filter((t): t is JamTrackItem => Boolean(t))
+    .slice(0, 60);
+}
+
+function broadcastJamTrackChange(track: TrackItem, updatedQueue: TrackItem[]): void {
+  if (isApplyingRemoteJamUpdate) return;
+  const s = useMonolithStore.getState();
+  if (!s.jamRoom || !s.authUser) return;
+  const isHost = s.jamRoom.hostUid === s.authUser.uid;
+  if (!isHost && !s.jamRoom.allowGuestControl) return;
+
+  const actor = {
+    uid: s.authUser.uid,
+    name: getDisplayNameForUser(s.authUser),
+  };
+  const existingMatch = s.jamRoom.queue.find((jt) => jt.id === track.id);
+  const jamTrack = existingMatch || toJamTrackItem(track, actor);
+  if (!jamTrack) return;
+
+  const nextQueue = buildPreservedJamQueue(updatedQueue, s.jamRoom.queue, actor);
+  pushJamPlaybackState(s.jamRoom.roomId, {
+    currentTrack: jamTrack,
+    isPlaying: true,
+    positionSec: 0,
+    queue: nextQueue,
+  }).catch((err) => {
+    useMonolithStore.setState({
+      jamError: formatFirestoreSocialError(err, 'MONOLITH Jam'),
+    });
+  });
+}
+
+async function applyRemoteJamRoomUpdate(
+  room: JamRoomDoc | null,
+  closedMessage?: string
+): Promise<void> {
+  if (!room) {
+    useMonolithStore.setState({
+      jamRoom: null,
+      jamAutoplayBlocked: false,
+      pendingJamRoomId: null,
+      ...(closedMessage ? { jamError: closedMessage } : {}),
+    });
+    return;
+  }
+
+  const stateBefore = useMonolithStore.getState();
+  useMonolithStore.setState({ jamRoom: room, jamError: null });
+
+  const localTrackId = stateBefore.currentTrack?.id || null;
+  const remoteTrackId = room.currentTrack?.id || null;
+
+  // Avoid re-applying our own write echo unless track drifted
+  if (room.updatedByClientId === JAM_CLIENT_ID && localTrackId === remoteTrackId) {
+    return;
+  }
+
+  const hydratedQueue = (room.queue || []).map(hydrateSocialTrack);
+  const targetSec = room.isPlaying
+    ? Math.max(0, (room.positionSec || 0) + Math.max(0, Date.now() - (room.positionUpdatedAt || Date.now())) / 1000)
+    : Math.max(0, room.positionSec || 0);
+
+  isApplyingRemoteJamUpdate = true;
+  try {
+    if (!room.currentTrack) {
+      useMonolithStore.setState({
+        queue: hydratedQueue,
+        queueIndex: -1,
+        isPlaying: false,
+      });
+      audioEngine.pause();
+      return;
+    }
+
+    const remoteTrack = hydrateSocialTrack(room.currentTrack);
+    const matchingIdx = hydratedQueue.findIndex((t) => t.id === remoteTrack.id);
+    const queueWithTrack =
+      matchingIdx >= 0 ? hydratedQueue : [remoteTrack, ...hydratedQueue];
+    const resolvedIdx = matchingIdx >= 0 ? matchingIdx : 0;
+
+    if (localTrackId !== remoteTrack.id) {
+      useMonolithStore.setState({
+        queue: queueWithTrack,
+        queueIndex: resolvedIdx,
+      });
+
+      await useMonolithStore.getState().playTrack(remoteTrack, resolvedIdx);
+
+      const postStart = useMonolithStore.getState();
+      if (!room.isPlaying) {
+        audioEngine.pause();
+        useMonolithStore.setState({ isPlaying: false });
+      }
+
+      if (targetSec > 1.2) {
+        const el = audioEngine.activeAudioElement;
+        if (el && el.readyState < 1) {
+          el.addEventListener(
+            'loadedmetadata',
+            () => {
+              if (!useMonolithStore.getState().jamRoom) return;
+              const liveTarget = room.isPlaying
+                ? Math.max(
+                    0,
+                    (room.positionSec || 0) +
+                      Math.max(0, Date.now() - (room.positionUpdatedAt || Date.now())) / 1000
+                  )
+                : targetSec;
+              audioEngine.seek(liveTarget, postStart.currentTrack?.buffer, true);
+              useMonolithStore.setState({ currentTime: liveTarget });
+            },
+            { once: true }
+          );
+        } else {
+          audioEngine.seek(targetSec, postStart.currentTrack?.buffer, true);
+          useMonolithStore.setState({ currentTime: targetSec });
+        }
+      }
+      return;
+    }
+
+    // Same track: update shared queue cleanly and synchronize play/pause & >1.8s drift
+    useMonolithStore.setState({
+      queue: queueWithTrack,
+      queueIndex: resolvedIdx,
+    });
+
+    const curAudioTime = audioEngine.getCurrentTime() || stateBefore.currentTime || 0;
+    const drift = Math.abs(curAudioTime - targetSec);
+
+    if (room.isPlaying && !stateBefore.isPlaying) {
+      if (drift > 1.8) {
+        audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
+        useMonolithStore.setState({ currentTime: targetSec });
+      }
+      await audioEngine.resume(stateBefore.currentTrack?.buffer, targetSec);
+      if (audioEngine.isPlaying) {
+        useMonolithStore.setState({ isPlaying: true, jamAutoplayBlocked: false });
+      }
+    } else if (!room.isPlaying && stateBefore.isPlaying) {
+      audioEngine.pause();
+      useMonolithStore.setState({ isPlaying: false });
+      if (drift > 1.8) {
+        audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
+        useMonolithStore.setState({ currentTime: targetSec });
+      }
+    } else if (room.isPlaying && drift > 1.8) {
+      audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
+      useMonolithStore.setState({ currentTime: targetSec });
+    }
+  } finally {
+    isApplyingRemoteJamUpdate = false;
+  }
+}
+
+function resolveUpcomingQueueTarget(): { track: TrackItem; index: number } | null {
+  const s = useMonolithStore.getState();
+  const { queue, queueIndex, repeatMode, isShuffled, sleepTimerMode } = s;
+  if (!queue.length || repeatMode === 'one' || sleepTimerMode === 'end-of-track') {
+    return null;
+  }
+
+  if (isShuffled) {
+    if (
+      pendingShufflePick &&
+      pendingShufflePick.fromIndex === queueIndex &&
+      queue[pendingShufflePick.targetIndex]?.id === pendingShufflePick.trackId
+    ) {
+      return {
+        track: queue[pendingShufflePick.targetIndex],
+        index: pendingShufflePick.targetIndex,
+      };
+    }
+
+    let targetIndex = Math.floor(Math.random() * queue.length);
+    if (queue.length > 1 && targetIndex === queueIndex) {
+      targetIndex = (queueIndex + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length;
+    }
+    const track = queue[targetIndex];
+    if (!track) return null;
+    pendingShufflePick = {
+      fromIndex: queueIndex,
+      targetIndex,
+      trackId: track.id,
+    };
+    return { track, index: targetIndex };
+  }
+
+  const nextIdx = queueIndex + 1;
+  if (nextIdx >= 0 && nextIdx < queue.length) {
+    return { track: queue[nextIdx], index: nextIdx };
+  }
+  if (repeatMode === 'all' && queue.length > 0) {
+    return { track: queue[0], index: 0 };
+  }
+  return null;
+}
+
+async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | null> {
+  try {
+    const offlineDetails = await getOfflineAudioDetails(track.id);
+    if (offlineDetails?.url) {
+      return offlineDetails.url;
+    }
+  } catch {}
+
+  if (!track.streamUrl) return null;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+
+  const isYt = track.source === 'youtube' || track.id.startsWith('yt-');
+  const nodeStatus = useMonolithStore.getState().streamNodeStatus;
+  if (isYt && !isLocalOrigin() && nodeStatus === 'offline') {
+    return null;
+  }
+
+  const resolved = resolveStreamUrl(track.streamUrl);
+  return resolved || null;
+}
+
+async function preloadStandbyDeckForNextTrack(): Promise<void> {
+  if (isStandbyPreloading) return;
+  isStandbyPreloading = true;
+  try {
+    const s = useMonolithStore.getState();
+    if (!s.isPlaying || s.repeatMode === 'one' || s.sleepTimerMode === 'end-of-track') {
+      return;
+    }
+
+    let target = resolveUpcomingQueueTarget();
+    if (
+      !target &&
+      s.autoRadio &&
+      s.repeatMode === 'off' &&
+      s.currentTrack &&
+      s.queueIndex === s.queue.length - 1 &&
+      !isAutoRadioFetching &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      await s.autoFillRadioQueue(s.currentTrack);
+      target = resolveUpcomingQueueTarget();
+    }
+
+    if (!target) return;
+
+    prefetchYoutubeTrack(target.track);
+    const url = await resolvePlayableUrlForPreload(target.track);
+    if (url) {
+      await audioEngine.preloadNextURL(url);
+    }
+  } catch (err) {
+    console.warn('[PRELOAD STANDBY ERROR]', err);
+  } finally {
+    isStandbyPreloading = false;
+  }
+}
+
+export const useMonolithStore = create<MonolithState>((set, get) => ({
+  // Player
+  currentTrack: null,
+  isPlaying: false,
+  isBuffering: false,
+  playbackError: null,
+  currentTime: 0,
+  volume: 0.8,
+  isMuted: false,
+  isShuffled: false,
+  repeatMode: 'off',
+  isTheaterMode: false,
+
+  // Queue
+  queue: [],
+  queueIndex: -1,
+  history: [],
+  autoRadio: true,
+
+  // Library & Playlists
+  library: [],
+  playlists: [],
+  likedIds: {},
+
+  // Offline Cache
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  offlineTrackIds: [],
+  downloadingTrackIds: [],
+  downloadProgress: {},
+  offlineStorageBytes: 0,
+  playlistDownloadProgress: {},
+  playlistDownloadNotice: {},
+  activeAudioMeta: null,
+
+  // Cross-Device Handoff
+  handoffCandidate: null,
+  handoffDismissedAt: 0,
+
+  // Cloud Auth & Sync
+  authUser: null,
+  cloudSyncStatus: 'idle',
+  authRestrictedError: null,
+  isAuthModalOpen: false,
+  pendingInviteCode: null,
+
+  // Stream Node Router
+  streamNodeStatus: 'local',
+  streamNodeUrl: '',
+  firestoreNodeUrl: '',
+  customNodeUrl: '',
+  isNodeModalOpen: false,
+
+  // DSP & Effects
+  dspPreset: 'original',
+  eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  playbackRate: 1,
+  reverbWet: 0,
+  is8D: false,
+  autoGain: false,
+  preservesPitch: true,
+  crossfadeDuration: 0,
+  customDSPPresets: [],
+
+  // Sleep Timer
+  sleepTimerMode: 'off',
+  sleepTimerEndsAt: null,
+  sleepTimerRemainingSec: null,
+
+  // Visualizer
+  visualizerMode: 'bars',
+
+  // UI
+  activePage: 'discover',
+  artistTarget: null,
+  albumTargetId: null,
+  entityHistory: [],
+  libraryFilterTab: 'all',
+  rightPanel: null,
+  sidebarCollapsed: false,
+  commandPaletteOpen: false,
+  isMonochromeCover: true,
+  tracksLoaded: false,
+  isPulseModalOpen: false,
+  isShortcutsModalOpen: false,
+  isAdminModalOpen: false,
+  isShareCardModalOpen: false,
+  shareCardLinesSnapshot: null,
+  incomingSharedPlaylist: null,
+
+  // MONOLITH Jam & Collaborative Playlists
+  isJamModalOpen: false,
+  jamRoom: null,
+  jamError: null,
+  jamAutoplayBlocked: false,
+  pendingJamRoomId: null,
+  collabPlaylists: [],
+  collabError: null,
+  incomingCollabPlaylist: null,
+  pendingCollabId: null,
+
+  // Theme Studio Default State
+  themeConfig: { ...DEFAULT_THEME_CONFIG },
+  dynamicCoverColors: null,
+  isThemeStudioOpen: false,
+  setThemeStudioOpen: (open) => set({ isThemeStudioOpen: open }),
+  setThemeConfig: (patch) => {
+    const prev = get().themeConfig;
+    const visualKeys: (keyof UserThemeConfig)[] = [
+      'accent',
+      'accentSecondary',
+      'bgBase',
+      'bgSurface',
+      'borderGlow',
+      'glassBlur',
+      'glassOpacity',
+      'radius',
+      'ambientBg',
+    ];
+    const hasVisualPatch = visualKeys.some((k) => k in patch);
+    const next = normalizeThemeConfig({
+      ...prev,
+      ...patch,
+      presetId:
+        patch.presetId ?? (hasVisualPatch ? 'custom' : prev.presetId),
+    });
+    const nextDynamic = next.adaptiveCover ? get().dynamicCoverColors : null;
+    set({
+      themeConfig: next,
+      ...(next.adaptiveCover ? {} : { dynamicCoverColors: null }),
+    });
+    saveThemeToStorage(next);
+    applyThemeToDocument(next, nextDynamic);
+    scheduleCloudSync();
+  },
+  applyThemePreset: (presetId) => {
+    const preset = getPresetById(presetId);
+    if (!preset) return;
+    const prev = get().themeConfig;
+    const next = normalizeThemeConfig({
+      ...preset.config,
+      compactMode: prev.compactMode,
+      adaptiveCover: false,
+    });
+    set({ themeConfig: next, dynamicCoverColors: null });
+    saveThemeToStorage(next);
+    applyThemeToDocument(next, null);
+    scheduleCloudSync();
+  },
+  resetThemeToDefault: () => {
+    const next = { ...DEFAULT_THEME_CONFIG };
+    set({ themeConfig: next, dynamicCoverColors: null });
+    saveThemeToStorage(next);
+    applyThemeToDocument(next, null);
+    scheduleCloudSync();
+  },
+  importThemeFromCode: (code) => {
+    const decoded = decodeThemeCode(code);
+    if (!decoded) return false;
+    set({ themeConfig: decoded, dynamicCoverColors: null });
+    saveThemeToStorage(decoded);
+    applyThemeToDocument(decoded, null);
+    scheduleCloudSync();
+    return true;
+  },
+  setDynamicCoverColors: (colors) => {
+    set({ dynamicCoverColors: colors });
+    const cfg = get().themeConfig;
+    applyThemeToDocument(cfg, cfg.adaptiveCover ? colors : null);
+  },
+
+  // FOR YOU Feed State
+  forYouTracks: [],
+  forYouBasedOn: [],
+  forYouColdStart: true,
+  forYouStale: true,
+  forYouSignalsSinceFetch: 0,
+  setForYouFeed: ({ tracks, basedOn, coldStart }) =>
+    set({
+      forYouTracks: tracks,
+      forYouBasedOn: basedOn,
+      forYouColdStart: coldStart,
+      forYouStale: false,
+      forYouSignalsSinceFetch: 0,
+    }),
+  markForYouStale: () => set({ forYouStale: true }),
+  removeFromForYou: (trackId) =>
+    set((s) => {
+      const targetClean = extractYtVideoId(trackId) || trackId;
+      return {
+        forYouTracks: s.forYouTracks.filter((t) => {
+          const tClean = extractYtVideoId(t.id) || t.id;
+          return t.id !== trackId && tClean !== targetClean;
+        }),
+      };
+    }),
+
+  // Actions
+  playTrack: async (track, index) => {
+    pendingShufflePick = null;
+    const { queue, currentTrack } = get();
+    let targetIndex = index;
+    if (targetIndex === undefined || targetIndex < 0) {
+      targetIndex = queue.findIndex((t) => t.id === track.id);
+      if (targetIndex === -1) {
+        set({ queue: [...queue, track] });
+        targetIndex = queue.length;
+      }
+    }
+
+    if (currentTrack && currentTrack.id !== track.id) {
+      flushPulseListenBuffer(currentTrack);
+      if (
+        !hasRecordedCompletionForSession &&
+        startedPlayingCurrentSession &&
+        activeListenSeconds >= 1 &&
+        activeListenSeconds < 15 &&
+        !get().playbackError
+      ) {
+        recordQuickSkip(currentTrack);
+        scheduleCloudSync();
+      }
+      get().addToHistory(currentTrack);
+    }
+    resetSessionListenTracking(true);
+
+    // Proactively fill Up Next radio queue if playing an isolated track (only when online)
+    if (get().autoRadio && get().queue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
+      get().autoFillRadioQueue(track);
+    }
+
+    // Warm next YouTube track in queue asynchronously
+    prefetchNextInQueue(get().queue, targetIndex);
+    lastLocalPlaybackStartedAt = Date.now();
+    if (get().handoffCandidate) {
+      set({ handoffCandidate: null });
+    }
+
+    // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
+    try {
+      const offlineDetails = await getOfflineAudioDetails(track.id);
+      if (offlineDetails?.url) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          currentTime: 0,
+          isPlaying: true,
+          isBuffering: false,
+          playbackError: null,
+          activeAudioMeta: {
+            mimeType: offlineDetails.mimeType,
+            sizeBytes: offlineDetails.sizeBytes,
+            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+          },
+        });
+
+        try {
+          await audioEngine.playURL(offlineDetails.url, false);
+          flushHandoffPlaybackNow();
+          broadcastJamTrackChange(track, get().queue);
+          return;
+        } catch (err) {
+          console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
+          revokeActiveOfflineAudioUrl();
+        }
+      }
+    } catch (err) {
+      console.warn('[OFFLINE CACHE CHECK ERROR]', err);
+    }
+
+    // 1. ONLINE STREAMING PLAYBACK
+    if (track.streamUrl) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          isPlaying: false,
+          isBuffering: false,
+        });
+        get().setPlaybackError('Track not cached offline — reconnect to stream');
+        return;
+      }
+
+      const resolvedUrl = resolveStreamUrl(track.streamUrl);
+      const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
+      if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          isPlaying: false,
+          isBuffering: false,
+        });
+        get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+        return;
+      }
+
+      set({
+        currentTrack: track,
+        queueIndex: targetIndex,
+        currentTime: 0,
+        isPlaying: true,
+        isBuffering: true,
+        playbackError: null,
+        activeAudioMeta: {
+          mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+          sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+        },
+      });
+
+      try {
+        await audioEngine.playURL(resolvedUrl, false);
+        set({
+          isBuffering: false,
+          activeAudioMeta: {
+            mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+          },
+        });
+        flushHandoffPlaybackNow();
+        broadcastJamTrackChange(track, get().queue);
+      } catch (err: any) {
+        console.error('Streaming playback error:', err);
+        set({
+          isPlaying: false,
+          isBuffering: false,
+        });
+        get().setPlaybackError('Stream unavailable — try another source or Audius');
+      }
+      return;
+    }
+
+    // 2. BUFFER / LOCAL FILE PLAYBACK
+    let activeBuffer = track.buffer;
+    let localMeta: ActiveAudioMeta = {
+      mimeType: track.localFile?.type || 'AUDIO',
+      sizeBytes: track.localFile?.size,
+      fileExt: track.localFile?.name?.split('.').pop()?.toUpperCase(),
+      sampleRateHz: activeBuffer?.sampleRate || audioEngine.getStreamTelemetry().sampleRateHz,
+    };
+
+    if (!activeBuffer && track.hasStoredAudio) {
+      set({ isBuffering: true });
+      try {
+        const fileBlob = await getLocalTrackBlob(track.id);
+        if (fileBlob) {
+          localMeta.mimeType = fileBlob.type || localMeta.mimeType;
+          localMeta.sizeBytes = fileBlob.size;
+          activeBuffer = await audioEngine.decodeFile(fileBlob);
+          localMeta.sampleRateHz = activeBuffer.sampleRate;
+          track.buffer = activeBuffer;
+        }
+      } catch (err) {
+        console.error('Error lazily decoding audio on demand:', err);
+      } finally {
+        set({ isBuffering: false });
+      }
+    } else if (track.hasStoredAudio && (!localMeta.sizeBytes || !localMeta.mimeType)) {
+      getLocalTrackBlob(track.id)
+        .then((b) => {
+          if (b && get().currentTrack?.id === track.id) {
+            set({
+              activeAudioMeta: {
+                ...localMeta,
+                mimeType: b.type || localMeta.mimeType,
+                sizeBytes: b.size,
+              },
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    set({
+      currentTrack: { ...track, buffer: activeBuffer },
+      queueIndex: targetIndex,
+      currentTime: 0,
+      isPlaying: true,
+      isBuffering: false,
+      activeAudioMeta: localMeta,
+    });
+
+    if (activeBuffer) {
+      audioEngine.playBuffer(activeBuffer, 0);
+      broadcastJamTrackChange(track, get().queue);
+    }
+  },
+
+  // Seamless Dual-Deck Transition Action (Equal-Power Crossfade or 0ms Gapless; IndexedDB first)
+  crossfadeToTrack: async (track, index, transitionMode = 'crossfade') => {
+    pendingShufflePick = null;
+    const { queue, currentTrack } = get();
+    let targetIndex = index;
+    if (targetIndex === undefined || targetIndex < 0) {
+      targetIndex = queue.findIndex((t) => t.id === track.id);
+      if (targetIndex === -1) {
+        set({ queue: [...queue, track] });
+        targetIndex = queue.length;
+      }
+    }
+
+    if (currentTrack && currentTrack.id !== track.id) {
+      flushPulseListenBuffer(currentTrack);
+      if (
+        !hasRecordedCompletionForSession &&
+        startedPlayingCurrentSession &&
+        activeListenSeconds >= 1 &&
+        activeListenSeconds < 15 &&
+        !get().playbackError
+      ) {
+        recordQuickSkip(currentTrack);
+        scheduleCloudSync();
+      }
+      get().addToHistory(currentTrack);
+    }
+    resetSessionListenTracking(true);
+
+    prefetchNextInQueue(get().queue, targetIndex);
+    lastLocalPlaybackStartedAt = Date.now();
+    if (get().handoffCandidate) {
+      set({ handoffCandidate: null });
+    }
+
+    // 0. Check Offline Cache first
+    try {
+      const offlineDetails = await getOfflineAudioDetails(track.id);
+      if (offlineDetails?.url) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          currentTime: 0,
+          isPlaying: true,
+          isBuffering: false,
+          playbackError: null,
+          activeAudioMeta: {
+            mimeType: offlineDetails.mimeType,
+            sizeBytes: offlineDetails.sizeBytes,
+            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+          },
+        });
+        await audioEngine.playURL(offlineDetails.url, transitionMode);
+        flushHandoffPlaybackNow();
+        broadcastJamTrackChange(track, get().queue);
+        return;
+      }
+    } catch {}
+
+    if (track.streamUrl) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          isPlaying: false,
+          isBuffering: false,
+        });
+        get().setPlaybackError('Track not cached offline — reconnect to stream');
+        return;
+      }
+
+      const resolvedUrl = resolveStreamUrl(track.streamUrl);
+      const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
+      if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        set({
+          currentTrack: track,
+          queueIndex: targetIndex,
+          isPlaying: false,
+          isBuffering: false,
+        });
+        get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+        return;
+      }
+
+      set({
+        currentTrack: track,
+        queueIndex: targetIndex,
+        currentTime: 0,
+        isPlaying: true,
+        isBuffering: !audioEngine.isStandbyReady(resolvedUrl),
+        playbackError: null,
+        activeAudioMeta: {
+          mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+          sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+        },
+      });
+
+      try {
+        await audioEngine.playURL(resolvedUrl, transitionMode);
+        set({
+          isBuffering: false,
+          activeAudioMeta: {
+            mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+          },
+        });
+        flushHandoffPlaybackNow();
+        broadcastJamTrackChange(track, get().queue);
+      } catch (err: any) {
+        console.error('Dual-Deck transition playback error:', err);
+        set({ isBuffering: false });
+      }
+    } else if (track.buffer) {
+      set({
+        currentTrack: track,
+        queueIndex: targetIndex,
+        currentTime: 0,
+        isPlaying: true,
+        isBuffering: false,
+      });
+      audioEngine.playBuffer(track.buffer, 0);
+      broadcastJamTrackChange(track, get().queue);
+    }
+
+    // Proactive background expansion if approaching end of queue
+    const { autoRadio, streamNodeStatus } = get();
+    if (
+      autoRadio &&
+      queue.length - (targetIndex + 1) <= 2 &&
+      !isAutoRadioFetching &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      isAutoRadioFetching = true;
+      const expandPromise =
+        streamNodeStatus === 'offline'
+          ? fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 8).then((list) => ({ tracks: list }))
+          : fetch(buildRelatedRecommendUrl(track, get().likedIds)).then((r) => r.json());
+
+      expandPromise
+        .then((data) => {
+          if (data?.tracks && Array.isArray(data.tracks)) {
+            const currentQ = get().queue;
+            const existingIds = new Set(currentQ.map((t) => t.id));
+            const fresh = data.tracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 8);
+            if (fresh.length > 0) {
+              const updatedQueue = [...currentQ, ...fresh];
+              set({ queue: updatedQueue });
+              prefetchNextInQueue(updatedQueue, get().queueIndex);
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          isAutoRadioFetching = false;
+        });
+    }
+  },
+
+  setCurrentTrack: (track) => {
+    set({ currentTrack: track });
+    if (track) {
+      prefetchNextInQueue(get().queue, get().queueIndex);
+    }
+  },
+  setIsPlaying: (playing) => {
+    if (!playing) {
+      flushPulseListenBuffer(get().currentTrack);
+      lastListenTickAt = 0;
+      set({ isPlaying: false });
+      flushHandoffPlaybackNow();
+    } else {
+      lastLocalPlaybackStartedAt = Date.now();
+      set({ isPlaying: true, handoffCandidate: null, jamAutoplayBlocked: false });
+    }
+
+    if (!isApplyingRemoteJamUpdate) {
+      const s = get();
+      if (s.jamRoom && s.authUser) {
+        const isHost = s.jamRoom.hostUid === s.authUser.uid;
+        if (isHost || s.jamRoom.allowGuestControl) {
+          pushJamPlaybackState(s.jamRoom.roomId, {
+            isPlaying: playing,
+            positionSec: Math.max(0, audioEngine.getCurrentTime() || s.currentTime || 0),
+          }).catch((err) => {
+            set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+          });
+        }
+      }
+    }
+  },
+  setIsBuffering: (buffering) => set({ isBuffering: buffering }),
+  setPlaybackError: (error) => {
+    if (playbackErrorTimer) clearTimeout(playbackErrorTimer);
+    set({ playbackError: error });
+    if (error) {
+      playbackErrorTimer = setTimeout(() => {
+        set({ playbackError: null });
+      }, 4500);
+    }
+  },
+  setCurrentTime: (time) => {
+    checkSleepTimer();
+    const { isPlaying, currentTrack, forYouSignalsSinceFetch } = get();
+    if (isPlaying && currentTrack) {
+      const now = Date.now();
+      if (now - lastHandoffSyncAt >= 10000) {
+        flushHandoffPlaybackNow();
+      }
+      if (lastListenTickAt === 0) {
+        lastListenTickAt = now;
+        lastTrackAudioTime = time;
+      } else {
+        const wallDelta = Math.max(0, (now - lastListenTickAt) / 1000);
+        const audioDelta = time - lastTrackAudioTime;
+        lastListenTickAt = now;
+        lastTrackAudioTime = time;
+
+        // Ignore large manual seeks so scrubbing doesn't forge a 30s listen
+        if (Math.abs(audioDelta) <= 10 && wallDelta > 0) {
+          const delta = Math.min(wallDelta, 10);
+          activeListenSeconds += delta;
+          pendingPulseListenSeconds += delta;
+        }
+      }
+
+      if (pendingPulseListenSeconds >= 5) {
+        flushPulseListenBuffer(currentTrack);
+      }
+
+      if (!hasRecordedPlayStart && (time >= 0.25 || activeListenSeconds >= 0.25)) {
+        hasRecordedPlayStart = true;
+        recordPlayStart(currentTrack);
+        recordPulsePlayStart(currentTrack);
+        scheduleCloudSync();
+      }
+
+      const dur = currentTrack.duration || 0;
+      const reachedCompletion =
+        activeListenSeconds >= 30 || (dur > 0 && activeListenSeconds >= dur * 0.5);
+      if (!hasRecordedCompletionForSession && reachedCompletion) {
+        hasRecordedCompletionForSession = true;
+        recordCompletedListen(currentTrack);
+        const nextSignals = forYouSignalsSinceFetch + 1;
+        set({
+          forYouSignalsSinceFetch: nextSignals,
+          ...(nextSignals >= 3 ? { forYouStale: true } : {}),
+        });
+        scheduleCloudSync();
+      }
+    } else {
+      lastListenTickAt = 0;
+    }
+    set({ currentTime: time });
+  },
+
+  setVolume: (volume) => {
+    set({ volume });
+    saveSettingsToStorage({ volume });
+  },
+
+  toggleMute: () => set((s) => ({ isMuted: !s.isMuted })),
+  toggleShuffle: () => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set((s) => ({ isShuffled: !s.isShuffled }));
+  },
+  cycleRepeat: () => {
+    pendingShufflePick = null;
+    set((s) => {
+      const nextMode = s.repeatMode === 'off' ? 'all' : s.repeatMode === 'all' ? 'one' : 'off';
+      if (nextMode === 'one') audioEngine.clearStandbyDeck();
+      return { repeatMode: nextMode };
+    });
+  },
+  setTheaterMode: (open) => set({ isTheaterMode: open }),
+
+  setQueue: (queue) => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set({ queue });
+  },
+  addToQueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
+  playNextInQueue: (track) => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set((s) => {
+      const q = [...s.queue];
+      let nextIdx = s.queueIndex;
+      const existingIdx = q.findIndex((t, i) => t.id === track.id && i !== s.queueIndex);
+      if (existingIdx !== -1) {
+        q.splice(existingIdx, 1);
+        if (existingIdx < nextIdx) nextIdx--;
+      }
+      const insertAt = nextIdx >= 0 ? Math.min(q.length, nextIdx + 1) : 0;
+      q.splice(insertAt, 0, track);
+      prefetchYoutubeTrack(track);
+      return { queue: q, queueIndex: nextIdx };
+    });
+  },
+  clearQueue: () => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set((s) => {
+      if (s.currentTrack) {
+        return { queue: [s.currentTrack], queueIndex: 0 };
+      }
+      return { queue: [], queueIndex: -1 };
+    });
+  },
+  removeFromQueue: (index) => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set((s) => {
+      const nextQueue = s.queue.filter((_, i) => i !== index);
+      let nextIndex = index < s.queueIndex ? s.queueIndex - 1 : s.queueIndex;
+      if (nextQueue.length === 0) {
+        nextIndex = -1;
+      } else if (nextIndex >= nextQueue.length) {
+        nextIndex = nextQueue.length - 1;
+      }
+      return { queue: nextQueue, queueIndex: nextIndex };
+    });
+  },
+  moveInQueue: (from, to) => {
+    pendingShufflePick = null;
+    audioEngine.clearStandbyDeck();
+    set((s) => {
+      const q = [...s.queue];
+      const [item] = q.splice(from, 1);
+      q.splice(to, 0, item);
+      let newIndex = s.queueIndex;
+      if (s.queueIndex === from) newIndex = to;
+      else if (from < s.queueIndex && to >= s.queueIndex) newIndex--;
+      else if (from > s.queueIndex && to <= s.queueIndex) newIndex++;
+      return { queue: q, queueIndex: newIndex };
+    });
+  },
+  setQueueIndex: (index) => set({ queueIndex: index }),
+
+  playNext: (fromNaturalEnd = false) => {
+    const {
+      queue,
+      queueIndex,
+      repeatMode,
+      isShuffled,
+      currentTrack,
+      autoRadio,
+      crossfadeDuration,
+      sleepTimerMode,
+    } = get();
+
+    if (fromNaturalEnd === true && sleepTimerMode === 'end-of-track') {
+      flushPulseListenBuffer(currentTrack);
+      audioEngine.pause();
+      set({
+        isPlaying: false,
+        sleepTimerMode: 'off',
+        sleepTimerRemainingSec: null,
+      });
+      audioEngine.rampMasterGain(1, 0.25);
+      return;
+    }
+
+    if (queue.length === 0) return;
+    if (repeatMode === 'one' && currentTrack) {
+      set({ currentTime: 0 });
+      get().playTrack(currentTrack, queueIndex);
+      return;
+    }
+    let nextIndex: number;
+    if (isShuffled) {
+      const picked = resolveUpcomingQueueTarget();
+      nextIndex = picked ? picked.index : Math.floor(Math.random() * queue.length);
+      pendingShufflePick = null;
+    } else {
+      nextIndex = queueIndex + 1;
+      if (nextIndex >= queue.length) {
+        if (repeatMode === 'all') {
+          nextIndex = 0;
+        } else if (
+          repeatMode === 'off' &&
+          autoRadio &&
+          !isAutoRadioFetching &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          isAutoRadioFetching = true;
+          const query = currentTrack?.genre || currentTrack?.artist || 'phonk dark synthwave';
+          const radioPromise =
+            get().streamNodeStatus === 'offline'
+              ? searchAudiusDirect(query, 10).then((list) => ({ tracks: list }))
+              : currentTrack
+              ? fetch(buildRelatedRecommendUrl(currentTrack, get().likedIds)).then((r) => r.json())
+              : fetch(resolveApiUrl(`/api/music/search?q=${encodeURIComponent(query)}&provider=all`)).then((r) =>
+                  r.json()
+                );
+
+          radioPromise
+            .then((data) => {
+              if (data?.tracks && Array.isArray(data.tracks)) {
+                const currentQ = get().queue;
+                const existingIds = new Set([
+                  ...currentQ.map((t) => t.id),
+                  ...get().history.map((t) => t.id),
+                  ...(currentTrack ? [currentTrack.id] : []),
+                ]);
+                const newTracks: TrackItem[] = data.tracks
+                  .filter((t: TrackItem) => !existingIds.has(t.id))
+                  .slice(0, 6);
+
+                if (newTracks.length > 0) {
+                  const updatedQueue = [...currentQ, ...newTracks];
+                  const newIdx = currentQ.length;
+                  const nextTrack = newTracks[0];
+                  set({ queue: updatedQueue, queueIndex: newIdx });
+                  if (crossfadeDuration > 0) {
+                    get().crossfadeToTrack(nextTrack, newIdx, 'crossfade');
+                  } else if (fromNaturalEnd) {
+                    get().crossfadeToTrack(nextTrack, newIdx, 'gapless');
+                  } else {
+                    get().playTrack(nextTrack, newIdx);
+                  }
+                  return;
+                }
+              }
+              audioEngine.pause();
+              set({ isPlaying: false });
+            })
+            .catch((err) => {
+              console.warn('[AUTO-RADIO] Failed to fetch next radio tracks:', err);
+              audioEngine.pause();
+              set({ isPlaying: false });
+            })
+            .finally(() => {
+              isAutoRadioFetching = false;
+            });
+          return;
+        } else {
+          audioEngine.pause();
+          set({ isPlaying: false });
+          return;
+        }
+      }
+    }
+    const nextTrack = queue[nextIndex];
+    if (crossfadeDuration > 0) {
+      get().crossfadeToTrack(nextTrack, nextIndex, 'crossfade');
+    } else if (fromNaturalEnd && audioEngine.isStandbyReady()) {
+      get().crossfadeToTrack(nextTrack, nextIndex, 'gapless');
+    } else {
+      get().playTrack(nextTrack, nextIndex);
+    }
+
+    // Proactive background expansion if approaching the end of queue (<= 2 tracks left)
+    if (
+      autoRadio &&
+      queue.length - (nextIndex + 1) <= 2 &&
+      !isAutoRadioFetching &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      isAutoRadioFetching = true;
+      const expandPromise =
+        get().streamNodeStatus === 'offline'
+          ? fetchAudiusRelatedDirect(nextTrack.artist || nextTrack.genre, nextTrack.id, 8).then((list) => ({
+              tracks: list,
+            }))
+          : fetch(buildRelatedRecommendUrl(nextTrack, get().likedIds)).then((r) => r.json());
+
+      expandPromise
+        .then((data) => {
+          if (data?.tracks && Array.isArray(data.tracks)) {
+            const currentQ = get().queue;
+            const existingIds = new Set(currentQ.map((t) => t.id));
+            const fresh = data.tracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 8);
+            if (fresh.length > 0) {
+              const updatedQueue = [...currentQ, ...fresh];
+              set({ queue: updatedQueue });
+              prefetchNextInQueue(updatedQueue, get().queueIndex);
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          isAutoRadioFetching = false;
+        });
+    }
+  },
+
+  playPrevious: () => {
+    const { queue, queueIndex, currentTime, currentTrack } = get();
+    if (currentTime > 3 && currentTrack) {
+      set({ currentTime: 0 });
+      get().playTrack(currentTrack, queueIndex);
+      return;
+    }
+    if (queue.length === 0) return;
+    const prevIndex = queueIndex - 1 >= 0 ? queueIndex - 1 : queue.length - 1;
+    const prevTrack = queue[prevIndex];
+    get().playTrack(prevTrack, prevIndex);
+  },
+
+  addToHistory: (track) =>
+    set((s) => ({
+      history: [track, ...s.history.filter((t) => t.id !== track.id)].slice(0, 50),
+    })),
+
+  toggleAutoRadio: () =>
+    set((s) => {
+      const next = !s.autoRadio;
+      saveSettingsToStorage({ autoRadio: next });
+      scheduleCloudSync();
+      return { autoRadio: next };
+    }),
+
+  setAutoRadio: (enabled) => {
+    set({ autoRadio: enabled });
+    saveSettingsToStorage({ autoRadio: enabled });
+    scheduleCloudSync();
+  },
+
+  startRadioForTrack: async (track) => {
+    try {
+      set({ isBuffering: true, autoRadio: true });
+
+      let relatedTracks: TrackItem[] = [];
+      if (get().streamNodeStatus === 'offline') {
+        relatedTracks = await fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 14);
+      } else {
+        const res = await fetch(buildRelatedRecommendUrl(track, get().likedIds));
+        const data = await res.json();
+        relatedTracks = data?.tracks || [];
+      }
+
+      if (Array.isArray(relatedTracks) && relatedTracks.length > 0) {
+        const radioQueue = [track, ...relatedTracks.filter((t: TrackItem) => t.id !== track.id)];
+        set({ queue: radioQueue, queueIndex: 0 });
+        prefetchNextInQueue(radioQueue, 0);
+        get().playTrack(track, 0);
+      } else {
+        get().playTrack(track);
+      }
+    } catch (err) {
+      console.warn('[RADIO FOR TRACK ERROR]', err);
+      get().playTrack(track);
+    } finally {
+      set({ isBuffering: false });
+    }
+  },
+
+  dislikeTrack: (track) => {
+    recordDislike(track);
+    const { queue, queueIndex, currentTrack, forYouTracks } = get();
+    const isCurrent = currentTrack?.id === track.id;
+    const targetClean = extractYtVideoId(track.id, track.source) || track.id;
+    const removedIdx = queue.findIndex((t) => t.id === track.id);
+
+    const newQueue = queue.filter((t) => {
+      const tClean = extractYtVideoId(t.id, t.source) || t.id;
+      return t.id !== track.id && tClean !== targetClean;
+    });
+    const nextForYou = forYouTracks.filter((t) => {
+      const tClean = extractYtVideoId(t.id, t.source) || t.id;
+      return t.id !== track.id && tClean !== targetClean;
+    });
+
+    let newIndex = queueIndex;
+    if (newQueue.length === 0) {
+      newIndex = -1;
+    } else if (removedIdx !== -1 && removedIdx < queueIndex) {
+      newIndex = queueIndex - 1;
+    } else {
+      newIndex = Math.min(queueIndex, newQueue.length - 1);
+    }
+
+    set({
+      queue: newQueue,
+      queueIndex: newIndex,
+      forYouTracks: nextForYou,
+    });
+    scheduleCloudSync();
+
+    if (isCurrent) {
+      if (newQueue.length > 0) {
+        const nextIdx =
+          removedIdx !== -1 && removedIdx < newQueue.length ? removedIdx : 0;
+        const candidate = newQueue[nextIdx];
+        if (get().crossfadeDuration > 0) {
+          get().crossfadeToTrack(candidate, nextIdx);
+        } else {
+          get().playTrack(candidate, nextIdx);
+        }
+      } else if (nextForYou.length > 0) {
+        const fallbackTrack = nextForYou[0];
+        set({ queue: [fallbackTrack], queueIndex: 0 });
+        get().playTrack(fallbackTrack, 0);
+      } else {
+        audioEngine.stop();
+        set({ currentTrack: null, isPlaying: false, currentTime: 0 });
+      }
+    }
+  },
+
+  autoFillRadioQueue: async (track) => {
+    if (!get().autoRadio) return;
+    try {
+      let candidateTracks: TrackItem[] = [];
+      if (get().streamNodeStatus === 'offline') {
+        candidateTracks = await fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 12);
+      } else {
+        const res = await fetch(buildRelatedRecommendUrl(track, get().likedIds));
+        const data = await res.json();
+        candidateTracks = data?.tracks || [];
+      }
+      if (Array.isArray(candidateTracks) && candidateTracks.length > 0) {
+        const { queue, queueIndex } = get();
+        const existingIds = new Set([...queue.map((t) => t.id), track.id]);
+        const additional = candidateTracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 12);
+        if (additional.length > 0) {
+          const updatedQueue = [...queue, ...additional];
+          set({ queue: updatedQueue });
+          prefetchNextInQueue(updatedQueue, queueIndex);
+        }
+      }
+    } catch (err) {
+      console.warn('[AUTOFILL RADIO ERROR]', err);
+    }
+  },
+
+  /* ========================================================================= */
+  /*                          Offline Vault Operations                         */
+  /* ========================================================================= */
+
+  refreshOfflineStatus: async () => {
+    try {
+      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
+      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+    } catch (err) {
+      console.warn('[OFFLINE STATUS REFRESH ERROR]', err);
+    }
+  },
+
+  setIsOnline: (online) => set({ isOnline: online }),
+  setLibraryFilterTab: (tab) => set({ libraryFilterTab: tab }),
+
+  downloadTrackOffline: async (track, externalSignal) => {
+    const { offlineTrackIds, downloadingTrackIds, streamNodeStatus } = get();
+    if (offlineTrackIds.includes(track.id)) return true;
+    if (downloadingTrackIds.includes(track.id)) return false;
+    if (!track.streamUrl) return false;
+    if (externalSignal?.aborted) return false;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      get().setPlaybackError('No internet connection');
+      return false;
+    }
+
+    const downloadUrl = resolveStreamUrl(track.streamUrl, { download: true });
+    const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
+    if (!downloadUrl || (isYoutubeTrack && !isLocalOrigin() && streamNodeStatus === 'offline')) {
+      get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+      return false;
+    }
+
+    set((s) => ({
+      downloadingTrackIds: [...s.downloadingTrackIds, track.id],
+      downloadProgress: { ...s.downloadProgress, [track.id]: 0 },
+    }));
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
+
+    try {
+      // Ensure metadata persists in Vault even offline
+      get().saveOnlineTrackToLibrary(track);
+
+      await cacheTrackOfflineBinary(
+        track,
+        downloadUrl,
+        (ratio) => {
+          const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+          set((s) => ({
+            downloadProgress: { ...s.downloadProgress, [track.id]: pct },
+          }));
+        },
+        controller.signal
+      );
+
+      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
+      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+      return true;
+    } catch (err: any) {
+      if (!externalSignal?.aborted) {
+        console.warn('[OFFLINE DOWNLOAD ERROR]', track.title, err);
+        const msg =
+          err?.name === 'AbortError'
+            ? `Download timed out for "${track.title}"`
+            : `Failed to cache "${track.title}" offline`;
+        get().setPlaybackError(msg);
+      }
+      return false;
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      set((s) => {
+        const nextProgress = { ...s.downloadProgress };
+        delete nextProgress[track.id];
+        return {
+          downloadingTrackIds: s.downloadingTrackIds.filter((id) => id !== track.id),
+          downloadProgress: nextProgress,
+        };
+      });
+    }
+  },
+
+  downloadPlaylistOffline: async (playlistId, overrideTracks) => {
+    if (playlistDownloadAbortMap.has(playlistId)) return;
+
+    const pl = get().playlists.find((p) => p.id === playlistId);
+    const sourceTracks = overrideTracks || pl?.tracks || [];
+    const { offlineTrackIds } = get();
+    const candidates = sourceTracks.filter(
+      (t) => Boolean(t.streamUrl) && !offlineTrackIds.includes(t.id)
+    );
+
+    if (candidates.length === 0) return;
+
+    const controller = new AbortController();
+    playlistDownloadAbortMap.set(playlistId, controller);
+
+    set((s) => {
+      const nextNotice = { ...s.playlistDownloadNotice };
+      delete nextNotice[playlistId];
+      return {
+        playlistDownloadProgress: {
+          ...s.playlistDownloadProgress,
+          [playlistId]: { completed: 0, total: candidates.length, failed: 0 },
+        },
+        playlistDownloadNotice: nextNotice,
+      };
+    });
+
+    let completedCount = 0;
+    let failedCount = 0;
+    let successCount = 0;
+    const CONCURRENCY = 2;
+
+    try {
+      for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+        if (controller.signal.aborted) break;
+        const batch = candidates.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          batch.map(async (t) => {
+            if (controller.signal.aborted) return;
+            const ok = await get().downloadTrackOffline(t, controller.signal);
+            completedCount++;
+            if (ok) successCount++;
+            else if (!controller.signal.aborted) failedCount++;
+            set((s) => ({
+              playlistDownloadProgress: {
+                ...s.playlistDownloadProgress,
+                [playlistId]: {
+                  completed: completedCount,
+                  total: candidates.length,
+                  failed: failedCount,
+                },
+              },
+            }));
+          })
+        );
+      }
+    } finally {
+      playlistDownloadAbortMap.delete(playlistId);
+      const wasCancelled = controller.signal.aborted;
+      const summary = wasCancelled
+        ? `Download cancelled (${successCount} cached)`
+        : failedCount > 0
+        ? `Cached ${successCount}/${candidates.length} tracks (${failedCount} failed)`
+        : `All ${successCount} tracks cached offline`;
+
+      set((s) => {
+        const nextProg = { ...s.playlistDownloadProgress };
+        delete nextProg[playlistId];
+        return {
+          playlistDownloadProgress: nextProg,
+          playlistDownloadNotice: {
+            ...s.playlistDownloadNotice,
+            [playlistId]: { message: summary, isError: failedCount > 0 },
+          },
+        };
+      });
+
+      setTimeout(() => {
+        set((s) => {
+          const next = { ...s.playlistDownloadNotice };
+          delete next[playlistId];
+          return { playlistDownloadNotice: next };
+        });
+      }, 5000);
+    }
+  },
+
+  cancelPlaylistDownload: (playlistId) => {
+    const controller = playlistDownloadAbortMap.get(playlistId);
+    if (controller) {
+      controller.abort();
+      playlistDownloadAbortMap.delete(playlistId);
+    }
+    set((s) => {
+      const nextProg = { ...s.playlistDownloadProgress };
+      delete nextProg[playlistId];
+      return { playlistDownloadProgress: nextProg };
+    });
+  },
+
+  removePlaylistOffline: async (playlistId, overrideTracks) => {
+    const pl = get().playlists.find((p) => p.id === playlistId);
+    const tracks = overrideTracks || pl?.tracks || [];
+    const { offlineTrackIds } = get();
+    const targets = tracks.filter((t) => offlineTrackIds.includes(t.id));
+    if (targets.length === 0) return;
+
+    await Promise.all(targets.map((t) => removeOfflineTrackFromVault(t.id)));
+    const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
+    set((s) => ({
+      offlineTrackIds: ids,
+      offlineStorageBytes: stats.bytes,
+      playlistDownloadNotice: {
+        ...s.playlistDownloadNotice,
+        [playlistId]: { message: `Removed ${targets.length} offline tracks` },
+      },
+    }));
+
+    setTimeout(() => {
+      set((s) => {
+        const next = { ...s.playlistDownloadNotice };
+        delete next[playlistId];
+        return { playlistDownloadNotice: next };
+      });
+    }, 4000);
+  },
+
+  resumeFromHandoff: async () => {
+    const candidate = get().handoffCandidate;
+    if (!candidate?.track?.id) return;
+
+    const hydrateSnap = (s: HandoffTrackSnapshot): TrackItem => ({
+      ...s,
+      tags: (s.tags || ['stream']) as MoodTag[],
+      waveform: generateSyntheticWaveform(s.id, 100),
+    });
+
+    const targetTrack = hydrateSnap(candidate.track);
+    const hydratedQueue =
+      candidate.queueSnapshot && candidate.queueSnapshot.length > 0
+        ? candidate.queueSnapshot.map(hydrateSnap)
+        : [targetTrack];
+    const safeIdx = Math.max(
+      0,
+      Math.min(hydratedQueue.length - 1, candidate.queueIndex ?? 0)
+    );
+
+    set({
+      handoffCandidate: null,
+      handoffDismissedAt: candidate.updatedAt,
+      queue: hydratedQueue,
+      queueIndex: safeIdx,
+    });
+
+    await get().playTrack(targetTrack, safeIdx);
+
+    const seekPos = Number(candidate.positionSec || 0);
+    if (seekPos > 1) {
+      const el = audioEngine.activeAudioElement;
+      if (el && el.readyState < 1) {
+        const applyDelayedSeek = () => {
+          audioEngine.seek(seekPos, targetTrack.buffer);
+          get().setCurrentTime(seekPos);
+        };
+        el.addEventListener('loadedmetadata', applyDelayedSeek, { once: true });
+      } else {
+        audioEngine.seek(seekPos, targetTrack.buffer);
+        get().setCurrentTime(seekPos);
+      }
+    }
+  },
+
+  dismissHandoff: () => {
+    const candidate = get().handoffCandidate;
+    set({
+      handoffCandidate: null,
+      handoffDismissedAt: candidate?.updatedAt || Date.now(),
+    });
+  },
+
+  removeOfflineTrack: async (trackId) => {
+    try {
+      await removeOfflineTrackFromVault(trackId);
+      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
+      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+    } catch (err) {
+      console.warn('[OFFLINE REMOVE ERROR]', err);
+    }
+  },
+
+  clearAllOfflineCache: async () => {
+    try {
+      await wipeOfflineCacheVault();
+      set({ offlineTrackIds: [], offlineStorageBytes: 0 });
+    } catch (err) {
+      console.warn('[OFFLINE CLEAR ALL ERROR]', err);
+    }
+  },
+
+  /* ========================================================================= */
+  /*                           Auth & Modal Control                            */
+  /* ========================================================================= */
+
+  setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
+  setAuthRestrictedError: (err) => set({ authRestrictedError: err }),
+  setPendingInviteCodeState: (code) => {
+    const clean = code ? code.trim().toUpperCase() : null;
+    setPendingInviteCode(clean);
+    set({ pendingInviteCode: clean || null });
+  },
+  setNodeModalOpen: (open) => set({ isNodeModalOpen: open }),
+  setIncomingSharedPlaylist: (snapshot) => set({ incomingSharedPlaylist: snapshot }),
+
+  handleUrlShareParams: async () => {
+    if (typeof window === 'undefined') return;
+    const search = window.location.search;
+    const hash = window.location.hash;
+    if (!search && !hash) return;
+
+    const params = new URLSearchParams(search);
+    const sharedTrackParam = params.get('track')?.trim();
+    const sharedPlaylistParam = params.get('playlist')?.trim();
+    const jamParam = params.get('jam')?.trim();
+    const collabParam = params.get('collab')?.trim();
+    const inviteParam = params.get('invite')?.trim();
+    const hasHashShare = hash.includes('share=');
+
+    if (inviteParam) {
+      const normalizedCode = inviteParam.toUpperCase();
+      setPendingInviteCode(normalizedCode);
+      set({ pendingInviteCode: normalizedCode, authRestrictedError: null });
+      window.history.replaceState({}, '', window.location.pathname);
+
+      const signedEmail = get().authUser?.email;
+      if (signedEmail) {
+        const res = await redeemInviteWithNode(normalizedCode, signedEmail);
+        if (res.ok) {
+          setPendingInviteCode(null);
+          set({ pendingInviteCode: null });
+        }
+      } else {
+        set({ isAuthModalOpen: true });
+      }
+      if (!jamParam && !collabParam && !sharedPlaylistParam && !sharedTrackParam && !hasHashShare) {
+        return;
+      }
+    }
+
+    if (jamParam) {
+      window.history.replaceState({}, '', window.location.pathname);
+      if (get().authUser) {
+        set({ isJamModalOpen: true });
+        await get().joinJamRoom(jamParam);
+      } else {
+        set({ pendingJamRoomId: jamParam, isJamModalOpen: true });
+      }
+      return;
+    }
+
+    if (collabParam) {
+      window.history.replaceState({}, '', window.location.pathname);
+      set({ activePage: 'playlists', pendingCollabId: collabParam, collabError: null });
+      try {
+        const preview = await fetchCollabPlaylistPreview(collabParam);
+        if (preview) {
+          set({ incomingCollabPlaylist: preview });
+        } else {
+          set({ collabError: 'Collaborative playlist not found or sharing was closed.' });
+        }
+      } catch (err) {
+        set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+      }
+      return;
+    }
+
+    if (sharedPlaylistParam || hasHashShare) {
+      const snapshot = await loadSharedPlaylistFromParams(search, hash);
+      if (snapshot && snapshot.tracks.length > 0) {
+        set({ incomingSharedPlaylist: snapshot, activePage: 'playlists' });
+      }
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+
+    if (sharedTrackParam) {
+      const cleanParam = sharedTrackParam;
+      const inVault =
+        get().library.find((t) => t.id === cleanParam) ||
+        get().playlists.flatMap((p) => p.tracks).find((t) => t.id === cleanParam);
+
+      if (inVault) {
+        get().playTrack(inVault);
+        window.history.replaceState({}, '', window.location.pathname);
+        return;
+      }
+
+      const sharedTitle = params.get('title')?.trim();
+      const sharedArtist = params.get('artist')?.trim();
+      const ytVid = extractYtVideoId(cleanParam);
+
+      if (ytVid) {
+        const trackId = `yt-${ytVid}`;
+        let resolvedTrack: TrackItem = {
+          id: trackId,
+          title: sharedTitle || `YouTube Stream (${ytVid})`,
+          artist: sharedArtist || 'Shared Track',
+          album: 'Shared Stream',
+          genre: 'YouTube',
+          bpm: 120,
+          duration: 0,
+          mood: { x: 0.5, y: 0.5 },
+          tags: ['energetic'],
+          coverSeed: ytVid.split('').reduce((a, c) => a + c.charCodeAt(0), 0),
+          coverUrl: `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`,
+          coverFallbacks: [`https://i.ytimg.com/vi/${ytVid}/mqdefault.jpg`],
+          waveform: generateSyntheticWaveform(trackId, 100),
+          streamUrl: `/api/music/youtube/stream?v=${ytVid}`,
+          source: 'youtube',
+          bitrate: '160 kbps OPUS',
+          sampleRate: '48.0 kHz',
+        };
+        get().playTrack(resolvedTrack);
+        window.history.replaceState({}, '', window.location.pathname);
+
+        // Enrich shared track metadata async if query didn't specify title
+        if (!sharedTitle && (isLocalOrigin() || get().streamNodeStatus !== 'offline')) {
+          fetch(resolveApiUrl(`/api/music/search?q=${encodeURIComponent(ytVid)}&provider=youtube`))
+            .then((r) => r.json())
+            .then((data) => {
+              const hit = Array.isArray(data?.tracks)
+                ? data.tracks.find((t: TrackItem) => t.id === trackId) || data.tracks[0]
+                : null;
+              if (hit && get().currentTrack?.id === trackId) {
+                set({ currentTrack: { ...resolvedTrack, ...hit, id: trackId } });
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (cleanParam.startsWith('audius-')) {
+        const rawAudiusId = cleanParam.replace(/^audius-/, '');
+        try {
+          const host = await getHealthyAudiusHost();
+          const res = await fetch(`${host}/v1/tracks/${encodeURIComponent(rawAudiusId)}`);
+          const json = await res.json();
+          const t = json?.data;
+          if (t?.id) {
+            const trackObj: TrackItem = {
+              id: `audius-${t.id}`,
+              title: t.title || sharedTitle || 'Audius Track',
+              artist: t.user?.name || sharedArtist || 'Audius Artist',
+              album: 'Audius Decentralized',
+              genre: t.genre || 'Electronic',
+              bpm: t.bpm || 120,
+              duration: Number(t.duration) || 180,
+              mood: { x: 0.5, y: 0.5 },
+              tags: ['energetic'],
+              coverSeed: 42,
+              coverUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'],
+              waveform: generateSyntheticWaveform(`audius-${t.id}`, 100),
+              streamUrl: `${host}/v1/tracks/${t.id}/stream`,
+              source: 'audius',
+              bitrate: '320 kbps MP3',
+              sampleRate: '48.0 kHz',
+            };
+            get().playTrack(trackObj);
+          }
+        } catch {}
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    }
+  },
+
+  /* ========================================================================= */
+  /*                            Playlist Management                            */
+  /* ========================================================================= */
+
+  createPlaylist: (name, fromLiked = false) => {
+    const { library, likedIds, playlists } = get();
+    const tracks = fromLiked ? library.filter((t) => likedIds[t.id]) : [];
+    const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPl: Playlist = { id: newId, name: name.trim() || 'Untitled Playlist', tracks };
+    const updated = [...playlists, newPl];
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+    return newId;
+  },
+
+  addImportedPlaylist: (name, tracks, meta) => {
+    const { playlists, library } = get();
+    const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPl: Playlist = {
+      id: newId,
+      name: name.trim() || 'Imported Playlist',
+      ...(meta?.description ? { description: meta.description.trim() } : {}),
+      ...(meta?.coverUrl ? { coverUrl: meta.coverUrl.trim() } : {}),
+      tracks,
+    };
+    const updatedPlaylists = [...playlists, newPl];
+
+    const existingIds = new Set(library.map((t) => t.id));
+    const newToLibrary = tracks.filter((t) => !existingIds.has(t.id));
+    const updatedLibrary = [...newToLibrary, ...library];
+
+    set({ playlists: updatedPlaylists, library: updatedLibrary });
+    savePlaylistsToStorage(updatedPlaylists);
+
+    const currentSaved = loadOnlineTracksFromStorage();
+    const toSave: StoredOnlineTrack[] = newToLibrary.map((t) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      genre: t.genre,
+      bpm: t.bpm,
+      duration: t.duration,
+      mood: t.mood,
+      tags: t.tags as string[],
+      coverSeed: t.coverSeed,
+      coverUrl: t.coverUrl,
+      coverFallbacks: t.coverFallbacks,
+      streamUrl: t.streamUrl,
+      source: t.source,
+      bitrate: t.bitrate || '320 kbps',
+      sampleRate: t.sampleRate || '48.0 kHz',
+      savedAt: Date.now(),
+    }));
+    saveOnlineTracksToStorage([...toSave, ...currentSaved]);
+    scheduleCloudSync();
+    return newId;
+  },
+
+  updatePlaylistMeta: (playlistId, patch) => {
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      return {
+        ...pl,
+        ...(patch.name !== undefined ? { name: patch.name.trim() || pl.name } : {}),
+        ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+        ...(patch.coverUrl !== undefined ? { coverUrl: patch.coverUrl.trim() || undefined } : {}),
+      };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  deletePlaylist: (id) => {
+    const updated = get().playlists.filter((p) => p.id !== id);
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  addTrackToPlaylist: (playlistId, track, forceDuplicate = false) => {
+    // Ensure online track is preserved in Saved Online Tracks for cross-device cloud sync
+    if (track.streamUrl && !get().isOnlineTrackSaved(track.id)) {
+      get().saveOnlineTrackToLibrary(track);
+    }
+
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      if (!forceDuplicate && pl.tracks.some((t) => t.id === track.id)) return pl;
+      return { ...pl, tracks: [...pl.tracks, track] };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  removeTrackFromPlaylist: (playlistId, trackId) => {
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  removeTrackAtIndexFromPlaylist: (playlistId, index) => {
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      return { ...pl, tracks: pl.tracks.filter((_, i) => i !== index) };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  moveTrackInPlaylist: (playlistId, fromIndex, toIndex) => {
+    if (fromIndex === toIndex) return;
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= pl.tracks.length ||
+        toIndex >= pl.tracks.length
+      ) {
+        return pl;
+      }
+      const next = [...pl.tracks];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return { ...pl, tracks: next };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  saveQueueAsPlaylist: (name) => {
+    const queue = get().queue;
+    queue.forEach((t) => {
+      if (t.streamUrl && !get().isOnlineTrackSaved(t.id)) {
+        get().saveOnlineTrackToLibrary(t);
+      }
+    });
+    const newPl: Playlist = { id: `playlist-${Date.now()}`, name, tracks: [...queue] };
+    const updated = [...get().playlists, newPl];
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  rebuildPlaylistsFromLibrary: () => {
+    const serialized = loadPlaylistsFromStorage();
+    const { library } = get();
+    if (serialized.length === 0) return;
+
+    const rebuilt: Playlist[] = serialized.map((sp) => ({
+      id: sp.id,
+      name: sp.name,
+      ...(sp.description ? { description: sp.description } : {}),
+      ...(sp.coverUrl ? { coverUrl: sp.coverUrl } : {}),
+      ...(sp.collabPlaylistId ? { collabPlaylistId: sp.collabPlaylistId } : {}),
+      tracks: (sp.trackIds || [])
+        .filter((id) => !isLegacyDemoTrackId(id))
+        .map((id) => {
+          const inLib = library.find((t) => t.id === id && !isLegacyDemoTrack(t));
+          if (inLib) return inLib;
+          const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
+          if (cached) {
+            return {
+              ...cached,
+              tags: cached.tags as any,
+              waveform: generateSyntheticWaveform(cached.id, 100),
+            };
+          }
+          return null;
+        })
+        .filter((t): t is TrackItem => Boolean(t)),
+    }));
+    set({ playlists: rebuilt });
+  },
+
+  /* ========================================================================= */
+  /*                        Library & Storage Actions                          */
+  /* ========================================================================= */
+
+  setLibrary: (tracks) => set({ library: tracks }),
+  addToLibrary: (track) => set((s) => ({ library: [...s.library, track] })),
+
+  saveOnlineTrackToLibrary: (track) => {
+    const { library } = get();
+    const savedList = loadOnlineTracksFromStorage();
+
+    if (!library.some((t) => t.id === track.id)) {
+      const updated = [track, ...library];
+      set({ library: updated });
+    }
+
+    if (!savedList.some((s) => s.id === track.id)) {
+      const storedItem: StoredOnlineTrack = {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        genre: track.genre,
+        bpm: track.bpm,
+        duration: track.duration,
+        mood: track.mood,
+        tags: track.tags as string[],
+        coverSeed: track.coverSeed,
+        coverUrl: track.coverUrl,
+        coverFallbacks: track.coverFallbacks,
+        streamUrl: track.streamUrl,
+        source: track.source,
+        bitrate: track.bitrate || '320 kbps',
+        sampleRate: track.sampleRate || '48.0 kHz',
+        savedAt: Date.now(),
+      };
+      saveOnlineTracksToStorage([storedItem, ...savedList.filter((s) => s.id !== track.id)]);
+      scheduleCloudSync();
+    }
+  },
+
+  isOnlineTrackSaved: (id) => {
+    return get().library.some((t) => t.id === id);
+  },
+
+  deleteTrack: async (trackId) => {
+    const { library, queue, playlists, likedIds, currentTrack } = get();
+    try {
+      await deleteLocalTrack(trackId);
+      await removeOfflineTrackFromVault(trackId);
+    } catch (err) {
+      console.warn('Failed to delete from IndexedDB:', err);
+    }
+
+    const currentOnlineSaved = loadOnlineTracksFromStorage();
+    if (currentOnlineSaved.some((t) => t.id === trackId)) {
+      saveOnlineTracksToStorage(currentOnlineSaved.filter((t) => t.id !== trackId));
+    }
+
+    if (currentTrack?.id === trackId) {
+      audioEngine.stop();
+      set({ currentTrack: null, isPlaying: false, currentTime: 0 });
+    }
+
+    const newLib = library.filter((t) => t.id !== trackId);
+    const newQueue = queue.filter((t) => t.id !== trackId);
+    const newPlaylists = playlists.map((pl) => ({
+      ...pl,
+      tracks: pl.tracks.filter((t) => t.id !== trackId),
+    }));
+    const newLiked = { ...likedIds };
+    delete newLiked[trackId];
+
+    set({
+      library: newLib,
+      queue: newQueue,
+      playlists: newPlaylists,
+      likedIds: newLiked,
+    });
+
+    saveLikedToStorage(newLiked);
+    savePlaylistsToStorage(newPlaylists);
+    get().refreshOfflineStatus();
+    scheduleCloudSync();
+  },
+
+  toggleLike: (id, trackMeta) => {
+    const state = get();
+    const next = { ...state.likedIds, [id]: !state.likedIds[id] };
+
+    if (next[id]) {
+      const resolvedTrack =
+        trackMeta ||
+        (state.currentTrack?.id === id ? state.currentTrack : undefined) ||
+        state.forYouTracks.find((t) => t.id === id) ||
+        state.queue.find((t) => t.id === id) ||
+        state.library.find((t) => t.id === id) ||
+        state.playlists.flatMap((pl) => pl.tracks).find((t) => t.id === id);
+
+      if (resolvedTrack) {
+        recordLike(resolvedTrack);
+      }
+
+      const nextSignals = state.forYouSignalsSinceFetch + 1;
+      set({
+        likedIds: next,
+        forYouSignalsSinceFetch: nextSignals,
+        ...(nextSignals >= 3 ? { forYouStale: true } : {}),
+      });
+    } else {
+      set({ likedIds: next });
+    }
+
+    saveLikedToStorage(next);
+    scheduleCloudSync();
+  },
+
+  hydrateStorage: async () => {
+    if (typeof window === 'undefined') return;
+
+    // Wire AudioEngine Error, Autoplay Blocked, User Seek, Pre-buffering, Gapless & Equal-Power Crossfade Triggers
+    audioEngine.setOnError((msg) => {
+      set({ isPlaying: false, isBuffering: false });
+      get().setPlaybackError(msg);
+    });
+
+    audioEngine.setOnAutoplayBlocked(() => {
+      set({
+        isPlaying: false,
+        isBuffering: false,
+        ...(get().jamRoom ? { jamAutoplayBlocked: true } : {}),
+      });
+    });
+
+    audioEngine.setOnUserSeek((timeSec) => {
+      if (isApplyingRemoteJamUpdate) return;
+      const s = get();
+      if (!s.jamRoom || !s.authUser) return;
+      const isHost = s.jamRoom.hostUid === s.authUser.uid;
+      if (!isHost && !s.jamRoom.allowGuestControl) return;
+      pushJamPlaybackState(s.jamRoom.roomId, {
+        positionSec: Math.max(0, timeSec),
+        isPlaying: s.isPlaying,
+      }).catch((err) => {
+        set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      });
+    });
+
+    audioEngine.setOnPreloadTrigger(() => {
+      preloadStandbyDeckForNextTrack();
+    });
+
+    audioEngine.setOnGaplessTrigger(() => {
+      const s = useMonolithStore.getState();
+      if (
+        !s.isPlaying ||
+        s.crossfadeDuration !== 0 ||
+        s.repeatMode === 'one' ||
+        s.sleepTimerMode === 'end-of-track'
+      ) {
+        return;
+      }
+      const target = resolveUpcomingQueueTarget();
+      if (target) {
+        pendingShufflePick = null;
+        s.crossfadeToTrack(target.track, target.index, 'gapless');
+      }
+    });
+
+    audioEngine.setOnCrossfadeTrigger(() => {
+      const s = useMonolithStore.getState();
+      if (
+        !s.isPlaying ||
+        s.crossfadeDuration <= 0 ||
+        s.repeatMode === 'one' ||
+        s.sleepTimerMode === 'end-of-track'
+      ) {
+        return;
+      }
+      const target = resolveUpcomingQueueTarget();
+      if (target) {
+        pendingShufflePick = null;
+        s.crossfadeToTrack(target.track, target.index, 'crossfade');
+      }
+    });
+
+    // One-time purge of legacy synthetic demo tracks across localStorage, IndexedDB, and store
+    await cleanupLegacyDemoStorage();
+    {
+      const state = get();
+      const cleanedQueue = state.queue.filter((t) => !isLegacyDemoTrack(t));
+      const cleanedHistory = state.history.filter((t) => !isLegacyDemoTrack(t));
+      const cleanedLibrary = state.library.filter((t) => !isLegacyDemoTrack(t));
+      const cleanedLiked: Record<string, boolean> = {};
+      for (const [id, val] of Object.entries(state.likedIds)) {
+        if (val && !isLegacyDemoTrackId(id)) cleanedLiked[id] = true;
+      }
+      const isCurrentLegacy = isLegacyDemoTrack(state.currentTrack);
+      if (isCurrentLegacy) {
+        audioEngine.stop();
+      }
+      set({
+        library: cleanedLibrary,
+        queue: cleanedQueue,
+        history: cleanedHistory,
+        likedIds: cleanedLiked,
+        ...(isCurrentLegacy ? { currentTrack: null, isPlaying: false, currentTime: 0, queueIndex: -1 } : {}),
+      });
+    }
+
+    // Hydrate Offline Audio Cache status
+    await get().refreshOfflineStatus();
+
+    // 0. Hydrate saved online tracks into library
+    const savedOnline = loadOnlineTracksFromStorage().filter((so) => !isLegacyDemoTrack(so));
+    if (savedOnline.length > 0) {
+      const { library } = get();
+      const existingIds = new Set(library.map((t) => t.id));
+      const newItems: TrackItem[] = savedOnline
+        .filter((so) => !existingIds.has(so.id))
+        .map((so) => ({
+          ...so,
+          tags: so.tags as any,
+          waveform: so.waveform || generateSyntheticWaveform(so.id, 100),
+        }));
+      if (newItems.length > 0) {
+        set({ library: [...newItems, ...library] });
+      }
+    }
+
+    // 1. Hydrate liked IDs
+    const liked = loadLikedFromStorage();
+    if (Object.keys(liked).length > 0) {
+      set({ likedIds: liked });
+    }
+
+    // 2. Hydrate custom DSP presets
+    const customPresets = loadCustomDSPPresetsFromStorage();
+    if (customPresets.length > 0) {
+      set({ customDSPPresets: customPresets });
+    }
+
+    // 3. Hydrate DSP, Theme and UI settings
+    const savedTheme = loadThemeFromStorage();
+    set({ themeConfig: savedTheme });
+    applyThemeToDocument(savedTheme, null);
+
+    const settings = loadSettingsFromStorage();
+    if (settings.volume !== undefined) {
+      set({ volume: settings.volume });
+      audioEngine.setVolume(settings.volume);
+    }
+    if (settings.isMonochromeCover !== undefined) {
+      set({ isMonochromeCover: settings.isMonochromeCover });
+    }
+    if (settings.visualizerMode) {
+      set({ visualizerMode: settings.visualizerMode as VisualizerMode });
+    }
+    if (settings.playbackRate !== undefined) {
+      set({ playbackRate: settings.playbackRate });
+      audioEngine.setPlaybackRate(settings.playbackRate);
+    }
+    if (settings.reverbWet !== undefined) {
+      set({ reverbWet: settings.reverbWet });
+      audioEngine.setReverbWet(settings.reverbWet);
+    }
+    if (settings.is8D !== undefined) {
+      set({ is8D: settings.is8D });
+      audioEngine.toggle8D(settings.is8D);
+    }
+    if (settings.dspPreset) {
+      set({ dspPreset: settings.dspPreset as DSPPreset });
+      audioEngine.applyDSPPreset(settings.dspPreset as DSPPreset);
+    }
+    if (settings.eqGains && settings.eqGains.length === 10) {
+      set({ eqGains: settings.eqGains });
+      settings.eqGains.forEach((g, i) => audioEngine.setEQBand(i, g));
+    }
+    if (settings.autoRadio !== undefined) {
+      set({ autoRadio: settings.autoRadio });
+    }
+    if (settings.autoGain !== undefined) {
+      set({ autoGain: settings.autoGain });
+      audioEngine.setAutoGain(settings.autoGain);
+    }
+    if (settings.preservesPitch !== undefined) {
+      set({ preservesPitch: settings.preservesPitch });
+      audioEngine.setPreservesPitch(settings.preservesPitch);
+    }
+    if (settings.crossfadeDuration !== undefined) {
+      const clampedXfade = Math.max(0, Math.min(8, settings.crossfadeDuration));
+      set({ crossfadeDuration: clampedXfade });
+      audioEngine.setCrossfadeDuration(clampedXfade);
+    }
+
+    // 4. Wire Firebase Auth, Stream Node Router & Firestore Cloud Sync Subscriptions (once)
+    if (!isHydratedSubscriptionsWired) {
+      isHydratedSubscriptionsWired = true;
+
+      // Subscribe & start Home Stream Node Router
+      subscribeStreamNode((nodeState) => {
+        set({
+          streamNodeStatus: nodeState.status,
+          streamNodeUrl: nodeState.activeUrl,
+          firestoreNodeUrl: nodeState.firestoreUrl,
+          customNodeUrl: nodeState.customUrl,
+        });
+      });
+      initStreamNodeRouter();
+
+      // Pre-warm live Audius discovery gateway if online for zero-latency 24/7 fallback
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        getHealthyAudiusHost().catch(() => {});
+      }
+
+      window.addEventListener('monolith-taste-updated', () => {
+        scheduleCloudSync();
+      });
+
+      set({ isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true });
+      window.addEventListener('online', () => set({ isOnline: true }));
+      window.addEventListener('offline', () => set({ isOnline: false }));
+
+      window.addEventListener('pagehide', () => {
+        flushPulseListenBuffer(get().currentTrack);
+        flushHandoffPlaybackNow();
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          flushPulseListenBuffer(get().currentTrack);
+          flushHandoffPlaybackNow();
+        } else if (document.visibilityState === 'visible') {
+          checkSleepTimer();
+        }
+      });
+
+      setHandoffCandidateListener((remotePlayback) => {
+        if (!remotePlayback?.track?.id) return;
+        if (remotePlayback.deviceId === getOrCreateDeviceId()) return;
+        const s = get();
+        if (s.isPlaying) return;
+        if (Date.now() - remotePlayback.updatedAt > 24 * 60 * 60 * 1000) return;
+        if (remotePlayback.updatedAt <= s.handoffDismissedAt) return;
+        if (remotePlayback.updatedAt <= lastLocalPlaybackStartedAt) return;
+        set({ handoffCandidate: remotePlayback });
+      });
+
+      setCloudSyncStatusListener((status) => {
+        set({ cloudSyncStatus: status });
+      });
+
+      registerCloudSyncHooks({
+        collectLocalState: (): CloudProfileData => {
+          const s = get();
+          return {
+            likedIds: s.likedIds,
+            playlists: s.playlists.map((pl) => ({
+              id: pl.id,
+              name: pl.name,
+              ...(pl.description ? { description: pl.description } : {}),
+              ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+              ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+              trackIds: pl.tracks.map((t) => t.id),
+            })),
+            savedOnlineTracks: loadOnlineTracksFromStorage().map(({ waveform, ...rest }) => rest),
+            customDspPresets: s.customDSPPresets,
+            tasteProfile: loadTasteProfile(),
+            dspPreset: s.dspPreset,
+            eqGains: s.eqGains,
+            crossfadeDuration: s.crossfadeDuration,
+            autoRadio: s.autoRadio,
+            autoGain: s.autoGain,
+            preservesPitch: s.preservesPitch,
+            themeConfig: s.themeConfig,
+          };
+        },
+        applyCloudState: (cloudData: CloudProfileData) => {
+          const currentLib = get().library.filter((t) => !isLegacyDemoTrack(t));
+          const libMap = new Map<string, TrackItem>();
+          currentLib.forEach((t) => libMap.set(t.id, t));
+
+          for (const so of cloudData.savedOnlineTracks || []) {
+            if (so?.id && !isLegacyDemoTrack(so) && !libMap.has(so.id)) {
+              libMap.set(so.id, {
+                ...so,
+                tags: (so.tags || ['online']) as MoodTag[],
+                waveform: generateSyntheticWaveform(so.id, 100),
+              });
+            }
+          }
+
+          const updatedLibrary = Array.from(libMap.values());
+          const existingPlaylistsMap = new Map<string, Playlist>();
+          get().playlists.forEach((p) => existingPlaylistsMap.set(p.id, p));
+
+          const rebuiltPlaylists: Playlist[] = (cloudData.playlists || []).map((cp) => {
+            const oldPl = existingPlaylistsMap.get(cp.id);
+            const resolvedTracks = (cp.trackIds || [])
+              .filter((tid) => !isLegacyDemoTrackId(tid))
+              .map(
+                (tid) =>
+                  libMap.get(tid) || oldPl?.tracks.find((ot) => ot.id === tid) || null
+              )
+              .filter((t): t is TrackItem => Boolean(t));
+            return {
+              id: cp.id,
+              name: cp.name,
+              ...(cp.description !== undefined ? { description: cp.description } : oldPl?.description ? { description: oldPl.description } : {}),
+              ...(cp.coverUrl !== undefined ? { coverUrl: cp.coverUrl } : oldPl?.coverUrl ? { coverUrl: oldPl.coverUrl } : {}),
+              ...(cp.collabPlaylistId !== undefined
+                ? { collabPlaylistId: cp.collabPlaylistId }
+                : oldPl?.collabPlaylistId
+                ? { collabPlaylistId: oldPl.collabPlaylistId }
+                : {}),
+              tracks: resolvedTracks,
+            };
+          });
+
+          const cleanLikedIds: Record<string, boolean> = {};
+          for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
+            if (liked && !isLegacyDemoTrackId(id)) cleanLikedIds[id] = true;
+          }
+
+          savePlaylistsToStorage(rebuiltPlaylists);
+
+          const cloudDislikedSet = new Set(
+            Array.isArray(cloudData.tasteProfile?.dislikedIds)
+              ? cloudData.tasteProfile.dislikedIds
+              : Object.keys(cloudData.tasteProfile?.dislikedIds || {})
+          );
+
+          const resolvedTheme = normalizeThemeConfig(
+            cloudData.themeConfig || loadThemeFromStorage()
+          );
+
+          set((s) => ({
+            likedIds: cleanLikedIds,
+            library: updatedLibrary,
+            playlists: rebuiltPlaylists,
+            customDSPPresets: cloudData.customDspPresets || [],
+            dspPreset: (cloudData.dspPreset as DSPPreset) || 'original',
+            eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            crossfadeDuration: Math.max(0, Math.min(8, cloudData.crossfadeDuration ?? 0)),
+            autoRadio: cloudData.autoRadio ?? true,
+            autoGain: cloudData.autoGain ?? false,
+            preservesPitch: cloudData.preservesPitch ?? true,
+            themeConfig: resolvedTheme,
+            forYouStale: true,
+            forYouTracks: s.forYouTracks.filter((t) => {
+              const cid = extractYtVideoId(t.id, t.source) || t.id;
+              return !cloudDislikedSet.has(cid) && !cloudDislikedSet.has(t.id);
+            }),
+          }));
+
+          applyThemeToDocument(
+            resolvedTheme,
+            resolvedTheme.adaptiveCover ? get().dynamicCoverColors : null
+          );
+
+          audioEngine.setCrossfadeDuration(Math.max(0, Math.min(8, cloudData.crossfadeDuration ?? 0)));
+          audioEngine.setAutoGain(cloudData.autoGain ?? false);
+          audioEngine.setPreservesPitch(cloudData.preservesPitch ?? true);
+          if (cloudData.dspPreset) {
+            audioEngine.applyDSPPreset(cloudData.dspPreset as DSPPreset);
+          }
+          if (cloudData.eqGains && cloudData.eqGains.length === 10) {
+            cloudData.eqGains.forEach((g, i) => audioEngine.setEQBand(i, g));
+          }
+        },
+      });
+
+      const resetAccountSessionInStore = () => {
+        const activeJam = get().jamRoom;
+        const activeUid = get().authUser?.uid;
+        if (activeJam && activeUid) {
+          leaveJamRoomSession(activeJam.roomId, activeUid).catch(() => {});
+        } else {
+          stopJamRoomListeners();
+        }
+        stopCollabPlaylistsSubscription();
+        get().cancelSleepTimer();
+        clearAccountSessionStorage();
+        clearThemeFromStorage();
+        resetTasteProfile(true);
+        const defaultTheme = { ...DEFAULT_THEME_CONFIG };
+        applyThemeToDocument(defaultTheme, null);
+        audioEngine.applyDSPPreset('original');
+        audioEngine.setAutoGain(false);
+        audioEngine.setPreservesPitch(true);
+        audioEngine.setCrossfadeDuration(0);
+        set((s) => ({
+          likedIds: {},
+          playlists: [],
+          library: s.library.filter((t) => t.isLocal || t.source === 'local'),
+          customDSPPresets: [],
+          dspPreset: 'original',
+          eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          playbackRate: 1,
+          reverbWet: 0,
+          is8D: false,
+          autoGain: false,
+          preservesPitch: true,
+          crossfadeDuration: 0,
+          themeConfig: defaultTheme,
+          dynamicCoverColors: null,
+          isThemeStudioOpen: false,
+          isPulseModalOpen: false,
+          isShortcutsModalOpen: false,
+          isAdminModalOpen: false,
+          isShareCardModalOpen: false,
+          shareCardLinesSnapshot: null,
+          incomingSharedPlaylist: null,
+          isJamModalOpen: false,
+          jamRoom: null,
+          jamError: null,
+          jamAutoplayBlocked: false,
+          pendingJamRoomId: null,
+          collabPlaylists: [],
+          collabError: null,
+          incomingCollabPlaylist: null,
+          pendingCollabId: null,
+          artistTarget: null,
+          albumTargetId: null,
+          entityHistory: [],
+          activePage:
+            s.activePage === 'artist' || s.activePage === 'album' ? 'discover' : s.activePage,
+          handoffCandidate: null,
+          handoffDismissedAt: 0,
+          activeAudioMeta: null,
+          forYouTracks: [],
+          forYouBasedOn: [],
+          forYouColdStart: true,
+          forYouStale: true,
+          forYouSignalsSinceFetch: 0,
+        }));
+      };
+
+      const detectedPendingInvite = getPendingInviteCode();
+      if (detectedPendingInvite) {
+        set({ pendingInviteCode: detectedPendingInvite });
+      }
+
+      if (isFirebaseConfigured) {
+        subscribeToAuthChanges((user, restrictedError) => {
+          const previousUid = get().authUser?.uid || getLastSignedInUid();
+
+          if (restrictedError) {
+            stopCloudSync();
+            if (previousUid) {
+              resetAccountSessionInStore();
+            }
+            set({
+              authUser: null,
+              authRestrictedError: restrictedError,
+              isAuthModalOpen: true,
+            });
+            return;
+          }
+
+          if (user) {
+            // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
+            if (previousUid && previousUid !== user.uid) {
+              stopCloudSync();
+              resetAccountSessionInStore();
+            }
+            setLastSignedInUid(user.uid);
+            set({
+              authUser: {
+                uid: user.uid,
+                email: user.email,
+                displayName: user.displayName,
+                photoURL: user.photoURL,
+              },
+              authRestrictedError: null,
+              isAuthModalOpen: false,
+              pendingInviteCode: getPendingInviteCode(),
+            });
+            startCloudSync(user.uid);
+            subscribeUserCollabPlaylists(
+              user.uid,
+              (docs) => set({ collabPlaylists: docs, collabError: null }),
+              (errMsg) => set({ collabError: errMsg })
+            );
+
+            const queuedJamCode = get().pendingJamRoomId;
+            if (queuedJamCode) {
+              set({ pendingJamRoomId: null });
+              get().joinJamRoom(queuedJamCode);
+            }
+
+            const queuedCollabId = get().pendingCollabId;
+            if (queuedCollabId && !get().incomingCollabPlaylist) {
+              fetchCollabPlaylistPreview(queuedCollabId)
+                .then((preview) => {
+                  if (preview) set({ incomingCollabPlaylist: preview });
+                })
+                .catch((err) => {
+                  set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+                });
+            }
+          } else {
+            stopCloudSync();
+            stopJamRoomListeners();
+            stopCollabPlaylistsSubscription();
+            if (previousUid) {
+              resetAccountSessionInStore();
+            }
+            set({ authUser: null, jamRoom: null, collabPlaylists: [] });
+          }
+        });
+      }
+    }
+  },
+
+  setDSPPreset: (preset) => {
+    set({ dspPreset: preset });
+    saveSettingsToStorage({ dspPreset: preset });
+    scheduleCloudSync();
+  },
+
+  setEQGains: (gains) => {
+    set({ eqGains: gains });
+    saveSettingsToStorage({ eqGains: gains });
+    scheduleCloudSync();
+  },
+
+  setPlaybackRate: (rate) => {
+    set({ playbackRate: rate });
+    saveSettingsToStorage({ playbackRate: rate });
+  },
+
+  setReverbWet: (wet) => {
+    set({ reverbWet: wet });
+    saveSettingsToStorage({ reverbWet: wet });
+  },
+
+  setIs8D: (enabled) => {
+    set({ is8D: enabled });
+    saveSettingsToStorage({ is8D: enabled });
+  },
+
+  setAutoGain: (enabled) => {
+    set({ autoGain: enabled });
+    audioEngine.setAutoGain(enabled);
+    saveSettingsToStorage({ autoGain: enabled });
+    scheduleCloudSync();
+  },
+
+  setPreservesPitch: (enabled) => {
+    set({ preservesPitch: enabled });
+    audioEngine.setPreservesPitch(enabled);
+    saveSettingsToStorage({ preservesPitch: enabled });
+    scheduleCloudSync();
+  },
+
+  setCrossfadeDuration: (seconds) => {
+    const val = Math.max(0, Math.min(8, seconds));
+    set({ crossfadeDuration: val });
+    audioEngine.setCrossfadeDuration(val);
+    saveSettingsToStorage({ crossfadeDuration: val });
+    scheduleCloudSync();
+  },
+
+  setSleepTimer: (mode) => {
+    if (sleepTimerInterval) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    sleepTimerFadeTriggered = false;
+    audioEngine.rampMasterGain(1, 0.25);
+
+    if (mode === 'off') {
+      set({ sleepTimerMode: 'off', sleepTimerEndsAt: null, sleepTimerRemainingSec: null });
+      return;
+    }
+
+    if (mode === 'end-of-track') {
+      set({ sleepTimerMode: 'end-of-track', sleepTimerEndsAt: null, sleepTimerRemainingSec: null });
+      return;
+    }
+
+    const minutesMap: Record<'15m' | '30m' | '45m' | '60m', number> = {
+      '15m': 15 * 60,
+      '30m': 30 * 60,
+      '45m': 45 * 60,
+      '60m': 60 * 60,
+    };
+    const totalSec = minutesMap[mode];
+    const endsAt = Date.now() + totalSec * 1000;
+    set({ sleepTimerMode: mode, sleepTimerEndsAt: endsAt, sleepTimerRemainingSec: totalSec });
+
+    sleepTimerInterval = setInterval(() => {
+      checkSleepTimer();
+    }, 1000);
+  },
+
+  cancelSleepTimer: () => {
+    if (sleepTimerInterval) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    sleepTimerFadeTriggered = false;
+    audioEngine.rampMasterGain(1, 0.25);
+    set({ sleepTimerMode: 'off', sleepTimerEndsAt: null, sleepTimerRemainingSec: null });
+  },
+
+  saveCustomDSPPreset: (name) => {
+    const { eqGains, playbackRate, reverbWet, is8D, customDSPPresets } = get();
+    const newPreset: CustomDSPPreset = {
+      id: `dsp-${Date.now()}`,
+      name: name.trim() || 'Custom Preset',
+      eqGains: [...eqGains],
+      playbackRate,
+      reverbWet,
+      is8D,
+    };
+    const updated = [...customDSPPresets, newPreset];
+    set({ customDSPPresets: updated, dspPreset: 'custom' });
+    saveCustomDSPPresetsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  deleteCustomDSPPreset: (id) => {
+    const updated = get().customDSPPresets.filter((p) => p.id !== id);
+    set({ customDSPPresets: updated });
+    saveCustomDSPPresetsToStorage(updated);
+    scheduleCloudSync();
+  },
+
+  applyCustomDSPPreset: (preset) => {
+    set({
+      dspPreset: 'custom',
+      eqGains: [...preset.eqGains],
+      playbackRate: preset.playbackRate,
+      reverbWet: preset.reverbWet,
+      is8D: preset.is8D,
+    });
+    audioEngine.setPlaybackRate(preset.playbackRate);
+    audioEngine.setReverbWet(preset.reverbWet);
+    audioEngine.toggle8D(preset.is8D);
+    preset.eqGains.forEach((g, i) => audioEngine.setEQBand(i, g));
+    saveSettingsToStorage({
+      dspPreset: 'custom',
+      eqGains: preset.eqGains,
+      playbackRate: preset.playbackRate,
+      reverbWet: preset.reverbWet,
+      is8D: preset.is8D,
+    });
+    scheduleCloudSync();
+  },
+
+  setVisualizerMode: (mode) => {
+    set({ visualizerMode: mode });
+    saveSettingsToStorage({ visualizerMode: mode });
+  },
+
+  // Navigation & UI
+  setActivePage: (page) =>
+    set((s) => ({
+      activePage: page,
+      ...(page !== 'artist' && page !== 'album' ? { entityHistory: [] } : {}),
+    })),
+  openArtistPage: (target) => {
+    const cleanName = target.name?.trim();
+    const cleanId = target.id?.trim();
+    if (!cleanName && !cleanId) return;
+    set((s) => ({
+      entityHistory: [
+        ...s.entityHistory.slice(-19),
+        {
+          page: s.activePage,
+          artistTarget: s.artistTarget,
+          albumTargetId: s.albumTargetId,
+        },
+      ],
+      activePage: 'artist',
+      artistTarget: {
+        id: cleanId || undefined,
+        name: cleanName || undefined,
+      },
+    }));
+  },
+  openAlbumPage: (albumId) => {
+    const cleanId = albumId?.trim();
+    if (!cleanId) return;
+    set((s) => ({
+      entityHistory: [
+        ...s.entityHistory.slice(-19),
+        {
+          page: s.activePage,
+          artistTarget: s.artistTarget,
+          albumTargetId: s.albumTargetId,
+        },
+      ],
+      activePage: 'album',
+      albumTargetId: cleanId,
+    }));
+  },
+  goBackFromEntityPage: () =>
+    set((s) => {
+      if (s.entityHistory.length === 0) {
+        return { activePage: 'discover', artistTarget: null, albumTargetId: null };
+      }
+      const nextHistory = [...s.entityHistory];
+      const prev = nextHistory.pop()!;
+      return {
+        entityHistory: nextHistory,
+        activePage: prev.page,
+        artistTarget: prev.artistTarget,
+        albumTargetId: prev.albumTargetId,
+      };
+    }),
+  setAdminModalOpen: (open) => set({ isAdminModalOpen: open }),
+  setRightPanel: (panel) => set({ rightPanel: panel }),
+  toggleRightPanel: (panel) =>
+    set((s) => ({ rightPanel: s.rightPanel === panel ? null : panel })),
+  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setMonochromeCover: (mono) => {
+    set({ isMonochromeCover: mono });
+    saveSettingsToStorage({ isMonochromeCover: mono });
+  },
+  setTracksLoaded: (loaded) => set({ tracksLoaded: loaded }),
+  setPulseModalOpen: (open) => set({ isPulseModalOpen: open }),
+  setShortcutsModalOpen: (open) => set({ isShortcutsModalOpen: open }),
+  setShareCardModalOpen: (open, presetLines) =>
+    set({
+      isShareCardModalOpen: open,
+      shareCardLinesSnapshot: open ? presetLines ?? null : null,
+    }),
+
+  /* ========================================================================= */
+  /*               MONOLITH Jam (Listen Together) Actions                      */
+  /* ========================================================================= */
+
+  setJamModalOpen: (open) => set({ isJamModalOpen: open }),
+  clearJamError: () => set({ jamError: null }),
+  clearPendingJamRoom: () => set({ pendingJamRoomId: null }),
+
+  startJamSession: async () => {
+    const { authUser, currentTrack, isPlaying, currentTime, queue } = get();
+    if (!authUser) {
+      set({ isAuthModalOpen: true, jamError: 'Sign in first to host a MONOLITH Jam session.' });
+      return;
+    }
+
+    set({ jamError: null });
+    try {
+      const room = await createJamRoomSession({
+        host: {
+          uid: authUser.uid,
+          name: getDisplayNameForUser(authUser),
+          ...(authUser.photoURL ? { photoURL: authUser.photoURL } : {}),
+        },
+        currentTrack,
+        isPlaying,
+        positionSec: currentTime,
+        queue,
+        allowGuestControl: false,
+        onRoomUpdate: (updatedRoom, closedMsg) => {
+          applyRemoteJamRoomUpdate(updatedRoom, closedMsg);
+        },
+        onError: (errMsg) => set({ jamError: errMsg }),
+      });
+      set({ jamRoom: room, jamError: null, pendingJamRoomId: null });
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  joinJamRoom: async (roomCode) => {
+    const { authUser } = get();
+    if (!authUser) {
+      set({
+        pendingJamRoomId: roomCode.trim(),
+        isAuthModalOpen: true,
+        jamError: 'Sign in first to join this MONOLITH Jam room.',
+      });
+      return;
+    }
+
+    set({ jamError: null });
+    try {
+      const room = await joinJamRoomSession({
+        roomCode,
+        participant: {
+          uid: authUser.uid,
+          name: getDisplayNameForUser(authUser),
+          ...(authUser.photoURL ? { photoURL: authUser.photoURL } : {}),
+        },
+        onRoomUpdate: (updatedRoom, closedMsg) => {
+          applyRemoteJamRoomUpdate(updatedRoom, closedMsg);
+        },
+        onError: (errMsg) => set({ jamError: errMsg }),
+      });
+      set({ jamRoom: room, pendingJamRoomId: null });
+      await applyRemoteJamRoomUpdate(room);
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  leaveJamRoom: async () => {
+    const { jamRoom, authUser } = get();
+    if (jamRoom && authUser) {
+      await leaveJamRoomSession(jamRoom.roomId, authUser.uid);
+    } else {
+      stopJamRoomListeners();
+    }
+    set({
+      jamRoom: null,
+      jamError: null,
+      jamAutoplayBlocked: false,
+      pendingJamRoomId: null,
+    });
+  },
+
+  endJamSession: async () => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser || jamRoom.hostUid !== authUser.uid) return;
+    try {
+      await endJamRoomSession(jamRoom.roomId);
+      set({
+        jamRoom: null,
+        jamError: null,
+        jamAutoplayBlocked: false,
+      });
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  toggleJamAllowGuestControl: async () => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser || jamRoom.hostUid !== authUser.uid) return;
+    try {
+      const nextVal = !jamRoom.allowGuestControl;
+      await pushJamPlaybackState(jamRoom.roomId, { allowGuestControl: nextVal });
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  addTrackToJam: async (track) => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser) return false;
+    try {
+      await appendTrackToJamRoom(jamRoom.roomId, jamRoom.queue, track, {
+        uid: authUser.uid,
+        name: getDisplayNameForUser(authUser),
+      });
+      set({ jamError: null });
+      return true;
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      return false;
+    }
+  },
+
+  removeTrackFromJam: async (index) => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser) return;
+    const targetItem = jamRoom.queue[index];
+    const isHost = jamRoom.hostUid === authUser.uid;
+    if (!isHost && targetItem?.addedByUid !== authUser.uid && !jamRoom.allowGuestControl) return;
+    try {
+      await removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  tapToSyncJamAudio: async () => {
+    const { jamRoom, currentTrack } = get();
+    if (!jamRoom) return;
+    set({ jamAutoplayBlocked: false });
+
+    if (!audioEngine.isInitialized) {
+      await audioEngine.init();
+    }
+
+    const targetSec = jamRoom.isPlaying
+      ? Math.max(
+          0,
+          (jamRoom.positionSec || 0) +
+            Math.max(0, Date.now() - (jamRoom.positionUpdatedAt || Date.now())) / 1000
+        )
+      : Math.max(0, jamRoom.positionSec || 0);
+
+    isApplyingRemoteJamUpdate = true;
+    try {
+      if (jamRoom.currentTrack && (!currentTrack || currentTrack.id !== jamRoom.currentTrack.id)) {
+        const trackObj = hydrateSocialTrack(jamRoom.currentTrack);
+        await get().playTrack(trackObj);
+      } else {
+        await audioEngine.resume(currentTrack?.buffer, targetSec);
+        if (jamRoom.isPlaying) {
+          set({ isPlaying: true });
+        }
+      }
+
+      if (targetSec > 0.5) {
+        audioEngine.seek(targetSec, get().currentTrack?.buffer, true);
+        set({ currentTime: targetSec });
+      }
+      if (!jamRoom.isPlaying) {
+        audioEngine.pause();
+        set({ isPlaying: false });
+      }
+    } finally {
+      isApplyingRemoteJamUpdate = false;
+    }
+  },
+
+  /* ========================================================================= */
+  /*                    Collaborative Playlists Actions                        */
+  /* ========================================================================= */
+
+  clearCollabError: () => set({ collabError: null }),
+
+  makePlaylistCollaborative: async (playlistId) => {
+    const { authUser, playlists, collabPlaylists } = get();
+    if (!authUser) {
+      set({
+        isAuthModalOpen: true,
+        collabError: 'Sign in first to share a Collaborative Playlist.',
+      });
+      return null;
+    }
+
+    const targetPl = playlists.find((p) => p.id === playlistId);
+    if (!targetPl) return null;
+
+    // If already linked and active in Firestore, return existing invite URL immediately
+    if (
+      targetPl.collabPlaylistId &&
+      collabPlaylists.some((c) => c.id === targetPl.collabPlaylistId)
+    ) {
+      return buildCollabInviteUrl(targetPl.collabPlaylistId);
+    }
+
+    set({ collabError: null });
+    try {
+      const created = await createCollaborativePlaylist({
+        owner: {
+          uid: authUser.uid,
+          name: getDisplayNameForUser(authUser),
+        },
+        playlist: targetPl,
+      });
+
+      const updatedPlaylists = playlists.map((p) =>
+        p.id === playlistId ? { ...p, collabPlaylistId: created.id } : p
+      );
+      set({ playlists: updatedPlaylists });
+      savePlaylistsToStorage(updatedPlaylists);
+      scheduleCloudSync();
+
+      return buildCollabInviteUrl(created.id);
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+      return null;
+    }
+  },
+
+  joinIncomingCollabPlaylist: async () => {
+    const { authUser, incomingCollabPlaylist } = get();
+    if (!incomingCollabPlaylist) return;
+    if (!authUser) {
+      set({
+        isAuthModalOpen: true,
+        collabError: 'Sign in first to join this collaborative playlist.',
+      });
+      return;
+    }
+
+    try {
+      await joinCollaborativePlaylist(incomingCollabPlaylist.id, {
+        uid: authUser.uid,
+        name: getDisplayNameForUser(authUser),
+      });
+      set({ incomingCollabPlaylist: null, pendingCollabId: null, collabError: null });
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+    }
+  },
+
+  dismissIncomingCollabPlaylist: () =>
+    set({ incomingCollabPlaylist: null, pendingCollabId: null }),
+
+  addTrackToCollab: async (collabId, track) => {
+    const { authUser, collabPlaylists } = get();
+    if (!authUser) {
+      set({ isAuthModalOpen: true });
+      return false;
+    }
+    const targetDoc = collabPlaylists.find((c) => c.id === collabId);
+    if (!targetDoc) return false;
+    try {
+      const added = await addTrackToCollabPlaylist(targetDoc, track, {
+        uid: authUser.uid,
+        name: getDisplayNameForUser(authUser),
+      });
+      set({ collabError: null });
+      return added;
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+      return false;
+    }
+  },
+
+  removeTrackFromCollab: async (collabId, index) => {
+    const { authUser, collabPlaylists } = get();
+    if (!authUser) return;
+    const targetDoc = collabPlaylists.find((c) => c.id === collabId);
+    if (!targetDoc) return;
+    const item = targetDoc.tracks[index];
+    if (targetDoc.ownerUid !== authUser.uid && item?.addedByUid !== authUser.uid) {
+      return;
+    }
+    try {
+      await removeTrackAtCollabPlaylist(targetDoc, index);
+      set({ collabError: null });
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+    }
+  },
+
+  closeCollabSharing: async (collabId) => {
+    const { authUser, collabPlaylists, playlists } = get();
+    if (!authUser) return;
+    const targetDoc = collabPlaylists.find((c) => c.id === collabId);
+    if (!targetDoc || targetDoc.ownerUid !== authUser.uid) return;
+    try {
+      await closeCollaborativePlaylist(collabId);
+      const updated = playlists.map((pl) => {
+        if (pl.collabPlaylistId !== collabId) return pl;
+        const { collabPlaylistId: _, ...rest } = pl;
+        return {
+          ...rest,
+          tracks: targetDoc.tracks.map(hydrateSocialTrack),
+        };
+      });
+      set({ playlists: updated, collabError: null });
+      savePlaylistsToStorage(updated);
+      scheduleCloudSync();
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+    }
+  },
+
+  leaveCollabPlaylist: async (collabId) => {
+    const { authUser } = get();
+    if (!authUser) return;
+    try {
+      await leaveCollaborativePlaylist(collabId, authUser.uid);
+      set({ collabError: null });
+    } catch (err) {
+      set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+    }
+  },
+
+  // Derived filter
+  filteredLibrary: (filters) => {
+    const { library } = get();
+    return library.filter((track) => {
+      if (
+        filters.bpmRange &&
+        (track.bpm < filters.bpmRange[0] || track.bpm > filters.bpmRange[1])
+      ) {
+        return false;
+      }
+      if (
+        filters.durationRange &&
+        (track.duration < filters.durationRange[0] ||
+          track.duration > filters.durationRange[1])
+      ) {
+        return false;
+      }
+      if (filters.moods && filters.moods.length > 0) {
+        const hasMood = filters.moods.some((m) => track.tags.includes(m));
+        if (!hasMood) return false;
+      }
+      if (
+        filters.genre &&
+        track.genre.toLowerCase() !== filters.genre.toLowerCase()
+      ) {
+        return false;
+      }
+      if (filters.search) {
+        const query = filters.search.toLowerCase();
+        const matchTitle = track.title.toLowerCase().includes(query);
+        const matchArtist = track.artist.toLowerCase().includes(query);
+        const matchAlbum = track.album.toLowerCase().includes(query);
+        if (!matchTitle && !matchArtist && !matchAlbum) return false;
+      }
+      return true;
+    });
+  },
+}));
+
+export default useMonolithStore;

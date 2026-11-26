@@ -1,0 +1,65 @@
+'use client';
+
+import React from 'react';
+import {
+  Compass,
+  Activity,
+  Library,
+  ListMusic,
+  HardDriveDownload,
+} from 'lucide-react';
+import { useMonolithStore, Page } from '@/lib/store';
+
+export const MobileNav: React.FC = () => {
+  const { activePage, setActivePage } = useMonolithStore();
+
+  const navItems: {
+    id: Page;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }[] = [
+    { id: 'discover', label: 'Discover', icon: Compass },
+    { id: 'sonic-radar', label: 'Radar', icon: Activity },
+    { id: 'library', label: 'Library', icon: Library },
+    { id: 'playlists', label: 'Playlists', icon: ListMusic },
+    { id: 'local-drop', label: 'Local', icon: HardDriveDownload },
+  ];
+
+  return (
+    <nav
+      aria-label="Mobile Navigation"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--surface-glass)] backdrop-blur-[var(--glass-blur)] border-t border-[var(--border-subtle)] pb-[env(safe-area-inset-bottom)] select-none"
+    >
+      <div className="flex items-center justify-around h-14 px-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activePage === item.id;
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActivePage(item.id)}
+              className={`flex flex-col items-center justify-center flex-1 h-full gap-1 transition-colors relative ${
+                isActive ? 'text-[var(--accent)]' : 'text-white/40 hover:text-white/75'
+              }`}
+            >
+              {isActive && (
+                <span
+                  className="absolute top-0 w-8 h-0.5 bg-[var(--accent)] rounded-full"
+                  style={{ boxShadow: '0 0 8px var(--accent)' }}
+                />
+              )}
+              <Icon className="w-4 h-4" strokeWidth={isActive ? 2 : 1.5} />
+              <span className="text-[10px] font-mono tracking-tight">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+};
+
+export default MobileNav;

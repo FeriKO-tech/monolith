@@ -1,0 +1,374 @@
+'use client';
+
+import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ListMusic,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Save,
+  History,
+  Check,
+  Radio,
+  Trash2,
+  GripVertical,
+} from 'lucide-react';
+import { useMonolithStore } from '@/lib/store';
+import { CoverArt } from '@/components/ui/CoverArt';
+import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
+import { formatTime } from '@/lib/utils';
+
+export const QueuePanel: React.FC = () => {
+  const {
+    queue,
+    queueIndex,
+    history,
+    currentTrack,
+    isPlaying,
+    playTrack,
+    removeFromQueue,
+    moveInQueue,
+    clearQueue,
+    saveQueueAsPlaylist,
+    autoRadio,
+    toggleAutoRadio,
+  } = useMonolithStore();
+
+  const [saveName, setSaveName] = useState('');
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // Drag-and-drop state
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+
+  const handleSaveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = saveName.trim();
+    if (!cleanName || queue.length === 0) return;
+    saveQueueAsPlaylist(cleanName);
+    setSaveName('');
+    setShowSaveForm(false);
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const upcomingCount = Math.max(0, queue.length - Math.max(0, queueIndex + 1));
+
+  return (
+    <div className="flex flex-col h-full select-none">
+      {/* Header Toolbar */}
+      <div className="p-4 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <ListMusic className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <h3 className="font-display font-bold text-sm text-white truncate">
+              Play Queue
+            </h3>
+            <span className="font-mono text-[11px] text-white/40 shrink-0">
+              ({queue.length})
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {queue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSaveForm((v) => !v)}
+                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors"
+                title="Save Queue as Playlist"
+              >
+                {savedNotice ? (
+                  <>
+                    <Check className="w-3 h-3 text-[var(--accent)]" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3 h-3" />
+                    <span>Save</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {upcomingCount > 0 && (
+              <button
+                type="button"
+                onClick={clearQueue}
+                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors"
+                title="Clear Upcoming Queue"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Save Queue Inline Form */}
+        <AnimatePresence>
+          {showSaveForm && (
+            <motion.form
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              onSubmit={handleSaveSubmit}
+              className="flex items-center gap-2 overflow-hidden"
+            >
+              <input
+                type="text"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                placeholder="Playlist name..."
+                autoFocus
+                className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+              />
+              <button
+                type="submit"
+                disabled={!saveName.trim()}
+                className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-40"
+              >
+                Save
+              </button>
+            </motion.form>
+          )}
+        </AnimatePresence>
+
+        {/* Infinite Auto-Radio Toggle */}
+        <div className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2">
+            <Radio
+              className={`w-3.5 h-3.5 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/40'}`}
+            />
+            <div>
+              <div className="text-[11px] font-semibold text-white">Infinite Auto-Radio</div>
+              <div className="text-[9px] font-mono text-white/40">
+                Continues queue cleanly after end
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleAutoRadio}
+            className={`w-9 h-5 rounded-full transition-colors p-0.5 ${
+              autoRadio ? 'bg-[var(--accent)]' : 'bg-white/15'
+            }`}
+            aria-label="Toggle Infinite Auto-Radio"
+          >
+            <div
+              className={`w-4 h-4 rounded-full transition-transform ${
+                autoRadio
+                  ? 'translate-x-4 bg-[var(--accent-foreground)]'
+                  : 'translate-x-0 bg-white'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Queue List */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+        {queue.length === 0 ? (
+          <div className="py-12 text-center space-y-2">
+            <ListMusic className="w-7 h-7 text-white/20 mx-auto" />
+            <p className="text-xs font-mono text-white/40">
+              Queue is empty. Add tracks from Discover or Search.
+            </p>
+          </div>
+        ) : (
+          queue.map((track, idx) => {
+            const isCurrent = idx === queueIndex || (queueIndex < 0 && currentTrack?.id === track.id);
+            const isDropTarget = dropTargetIndex === idx && dragIndex !== null && dragIndex !== idx;
+
+            return (
+              <div
+                key={`${track.id}-${idx}`}
+                draggable
+                onDragStart={(e) => {
+                  setDragIndex(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  try {
+                    e.dataTransfer.setData('text/plain', String(idx));
+                  } catch {}
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropTargetIndex !== idx) {
+                    setDropTargetIndex(idx);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIndex !== null && dragIndex !== idx) {
+                    moveInQueue(dragIndex, idx);
+                  }
+                  setDragIndex(null);
+                  setDropTargetIndex(null);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDropTargetIndex(null);
+                }}
+                onClick={() => playTrack(track, idx)}
+                className={`group flex items-center gap-2 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all ${
+                  isDropTarget
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/10 scale-[1.01]'
+                    : isCurrent
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                    : 'bg-white/[0.02] border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)] text-white'
+                }`}
+              >
+                {/* Drag Handle */}
+                <span
+                  className={`cursor-grab active:cursor-grabbing shrink-0 ${
+                    isCurrent ? 'opacity-65' : 'text-white/25 group-hover:text-white/60'
+                  }`}
+                  onClick={(e) => e.stopPropagation()}
+                  title="Drag to reorder"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
+
+                {/* Cover */}
+                <div className="relative shrink-0">
+                  <CoverArt
+                    seed={track.coverSeed}
+                    coverUrl={track.coverUrl}
+                    coverFallbacks={track.coverFallbacks}
+                    size={36}
+                    className="rounded-[var(--radius-sm)]"
+                  />
+                  {isCurrent && (
+                    <div className="absolute inset-0 bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center">
+                      <MiniEqualizer isPlaying={isPlaying} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Title & Artist */}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold truncate">{track.title}</div>
+                  <div
+                    className={`text-[10px] truncate flex items-center gap-1.5 ${
+                      isCurrent ? 'opacity-75' : 'text-white/45'
+                    }`}
+                  >
+                    <span className="truncate">{track.artist}</span>
+                    {track.duration > 0 && (
+                      <span className="font-mono shrink-0">• {formatTime(track.duration)}</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Accessible Up / Down / Remove Controls (Always visible on mobile, subtle on desktop) */}
+                <div
+                  className="flex items-center gap-0.5 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveInQueue(idx, idx - 1)}
+                    className={`p-1 rounded transition-colors disabled:opacity-20 ${
+                      isCurrent
+                        ? 'hover:bg-black/15'
+                        : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title="Move Up"
+                    aria-label="Move track up"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === queue.length - 1}
+                    onClick={() => moveInQueue(idx, idx + 1)}
+                    className={`p-1 rounded transition-colors disabled:opacity-20 ${
+                      isCurrent
+                        ? 'hover:bg-black/15'
+                        : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title="Move Down"
+                    aria-label="Move track down"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeFromQueue(idx)}
+                    className={`p-1 rounded transition-colors ${
+                      isCurrent
+                        ? 'hover:bg-black/15'
+                        : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
+                    }`}
+                    title="Remove from Queue"
+                    aria-label="Remove track from queue"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {/* Collapsible History Drawer */}
+        {history.length > 0 && (
+          <div className="pt-3 mt-2 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] font-mono text-white/50 hover:text-white transition-colors"
+            >
+              <span className="flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5" />
+                <span>RECENTLY PLAYED ({history.length})</span>
+              </span>
+              <span>{showHistory ? 'HIDE' : 'SHOW'}</span>
+            </button>
+
+            <AnimatePresence>
+              {showHistory && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="space-y-1 pt-1 overflow-hidden"
+                >
+                  {history.slice(0, 15).map((item, idx) => (
+                    <button
+                      key={`hist-${item.id}-${idx}`}
+                      type="button"
+                      onClick={() => playTrack(item)}
+                      className="w-full flex items-center gap-2.5 p-1.5 rounded-[var(--radius-sm)] hover:bg-white/[0.04] text-left transition-colors"
+                    >
+                      <CoverArt
+                        seed={item.coverSeed}
+                        coverUrl={item.coverUrl}
+                        size={28}
+                        className="rounded-[var(--radius-sm)] shrink-0 opacity-75"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium text-white/75 truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[10px] text-white/40 truncate">{item.artist}</div>
+                      </div>
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default QueuePanel;

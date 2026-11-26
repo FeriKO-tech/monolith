@@ -1,0 +1,222 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { X, Server, RefreshCw, CheckCircle2, AlertCircle, RotateCcw } from 'lucide-react';
+import { useMonolithStore } from '@/lib/store';
+import {
+  setCustomNodeUrl,
+  clearCustomNodeUrl,
+  recheckStreamNodeHealth,
+  isLocalOrigin,
+} from '@/lib/streamNode';
+
+export const StreamNodeModal: React.FC = () => {
+  const {
+    isNodeModalOpen,
+    setNodeModalOpen,
+    streamNodeStatus,
+    streamNodeUrl,
+    firestoreNodeUrl,
+    customNodeUrl,
+  } = useMonolithStore();
+
+  const [inputUrl, setInputUrl] = useState(customNodeUrl || '');
+  const [isTesting, setIsTesting] = useState(false);
+
+  useEffect(() => {
+    if (isNodeModalOpen) {
+      setInputUrl(customNodeUrl || '');
+    }
+  }, [isNodeModalOpen, customNodeUrl]);
+
+  const handleSaveAndTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsTesting(true);
+    try {
+      await setCustomNodeUrl(inputUrl);
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const handleClearOverride = async () => {
+    setIsTesting(true);
+    try {
+      setInputUrl('');
+      await clearCustomNodeUrl();
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const handleRecheck = async () => {
+    setIsTesting(true);
+    try {
+      await recheckStreamNodeHealth();
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const localMode = typeof window !== 'undefined' ? isLocalOrigin() : true;
+
+  return (
+    <AnimatePresence>
+      {isNodeModalOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl select-none">
+          <motion.div
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.94, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="w-full max-w-md p-6 rounded-2xl bg-[#090909] border border-white/[0.14] shadow-2xl space-y-5"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-sm bg-white text-black font-black text-xs flex items-center justify-center">
+                  <Server className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display font-bold text-base text-white tracking-tight">
+                    HOME STREAM NODE
+                  </h3>
+                  <p className="text-[10px] font-mono text-white/40 uppercase tracking-wider">
+                    Cloudflare Tunnel & 24/7 Fallback Router
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNodeModalOpen(false)}
+                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Status Summary */}
+            <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-white/50">
+                  CURRENT STATUS
+                </span>
+                <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      streamNodeStatus === 'local' || streamNodeStatus === 'online'
+                        ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
+                        : streamNodeStatus === 'checking'
+                        ? 'bg-white/60 animate-ping'
+                        : 'bg-white/25'
+                    }`}
+                  />
+                  <span className="uppercase text-white">{streamNodeStatus}</span>
+                </div>
+              </div>
+
+              {localMode ? (
+                <p className="text-[11px] font-mono text-white/50">
+                  Running directly on localhost Node server (/api/*). YouTube, Audius, Playlist Import & Fast Download active.
+                </p>
+              ) : streamNodeStatus === 'online' ? (
+                <div className="text-[11px] font-mono text-white/70 space-y-1">
+                  <div className="flex items-center gap-1.5 text-white">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Connected to Home Stream Node</span>
+                  </div>
+                  <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
+                </div>
+              ) : (
+                <div className="text-[11px] font-mono text-white/60 space-y-1">
+                  <div className="flex items-center gap-1.5 text-white/80">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Home Node Offline — 24/7 Direct Mode</span>
+                  </div>
+                  <p className="text-[10px] text-white/40">
+                    Audius streams, LRCLIB lyrics, and Offline Vault work natively without your PC.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {!localMode && (
+              <>
+                <div className="text-[11px] font-mono space-y-1">
+                  <span className="text-white/40 uppercase text-[10px]">
+                    Cloud Firestore Tunnel Address:
+                  </span>
+                  <div className="p-2 rounded-lg bg-black/60 border border-white/[0.08] text-white/70 truncate">
+                    {firestoreNodeUrl || 'No active tunnel published in system/streamNode'}
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveAndTest} className="space-y-3">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1.5">
+                      Manual Tunnel URL Override (LocalStorage)
+                    </label>
+                    <input
+                      type="url"
+                      value={inputUrl}
+                      onChange={(e) => setInputUrl(e.target.value)}
+                      placeholder="https://xxxx.trycloudflare.com"
+                      className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.12] text-xs font-mono text-white placeholder-white/25 focus:outline-none focus:border-white transition-colors"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={isTesting}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
+                      <span>Save & Check Health</span>
+                    </button>
+
+                    {customNodeUrl && (
+                      <button
+                        type="button"
+                        onClick={handleClearOverride}
+                        disabled={isTesting}
+                        className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/60 hover:text-white transition-colors"
+                        title="Reset to Auto Cloud URL"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </>
+            )}
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={handleRecheck}
+                disabled={isTesting}
+                className="flex items-center gap-1.5 text-[11px] font-mono text-white/60 hover:text-white transition-colors"
+              >
+                <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+                <span>Ping /api/health</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNodeModalOpen(false)}
+                className="px-4 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-white transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default StreamNodeModal;

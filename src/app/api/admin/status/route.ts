@@ -1,0 +1,37 @@
+import { NextRequest } from 'next/server';
+import { corsJson, corsOptionsResponse } from '@/lib/cors';
+import { verifyAdminRequest } from '@/lib/adminAuth';
+import { getRecommendCacheSize } from '@/lib/yt-recommend';
+import { getResolverTelemetry } from '@/lib/yt-stream-resolver';
+import { getTelegramAlertStatus } from '@/lib/telegramAlerts';
+
+export async function OPTIONS(req: NextRequest) {
+  return corsOptionsResponse(req);
+}
+
+export async function GET(req: NextRequest) {
+  const denied = verifyAdminRequest(req, 'admin-status');
+  if (denied) return denied;
+
+  const telemetry = getResolverTelemetry(getRecommendCacheSize());
+  const telegram = getTelegramAlertStatus();
+  const uptimeSec = Math.max(0, Math.round((Date.now() - telemetry.startedAt) / 1000));
+
+  return corsJson(
+    {
+      ok: true,
+      uptimeSec,
+      nodeVersion: process.version,
+      platform: process.platform,
+      ...telemetry,
+      telegram,
+    },
+    {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    },
+    req
+  );
+}

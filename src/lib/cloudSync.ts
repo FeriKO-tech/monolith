@@ -1,0 +1,714 @@
+// MONOLITH — Real-Time Firestore Cloud Sync & Smart Conflict Merging
+'use client';
+
+import {
+  doc,
+  setDoc,
+  onSnapshot,
+  serverTimestamp,
+  disableNetwork,
+  enableNetwork,
+  Unsubscribe,
+} from 'firebase/firestore';
+import { db, isFirebaseConfigured } from './firebase';
+import {
+  CustomDSPPreset,
+  StoredOnlineTrack,
+  loadLikedFromStorage,
+  saveLikedToStorage,
+  loadOnlineTracksFromStorage,
+  saveOnlineTracksToStorage,
+  loadCustomDSPPresetsFromStorage,
+  saveCustomDSPPresetsToStorage,
+  loadSettingsFromStorage,
+  saveSettingsToStorage,
+  loadPlaylistsFromStorage,
+  isLegacyDemoTrack,
+  isLegacyDemoTrackId,
+} from './storage';
+import {
+  RecentPlay,
+  TasteProfile,
+  PulseStats,
+  createDefaultPulseStats,
+  loadTasteProfile,
+  normalizeTasteProfile,
+  saveTasteProfile,
+} from './tasteEngine';
+import {
+  UserThemeConfig,
+  DEFAULT_THEME_CONFIG,
+  THEME_STORAGE_KEY,
+  loadThemeFromStorage,
+  normalizeThemeConfig,
+  saveThemeToStorage,
+} from './themeEngine';
+
+export interface CloudPlaylistRef {
+  id: string;
+  name: string;
+  description?: string;
+  coverUrl?: string;
+  collabPlaylistId?: string;
+  trackIds: string[];
+}
+
+export interface HandoffTrackSnapshot {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  streamUrl?: string;
+  source?: 'audius' | 'youtube' | 'demo' | 'local';
+  bitrate?: string;
+  sampleRate?: string;
+}
+
+export interface CloudPlaybackState {
+  track: HandoffTrackSnapshot;
+  positionSec: number;
+  queueSnapshot: HandoffTrackSnapshot[];
+  queueIndex: number;
+  updatedAt: number;
+  deviceLabel: string;
+  deviceId: string;
+}
+
+export interface CloudProfileData {
+  likedIds: Record<string, boolean>;
+  playlists: CloudPlaylistRef[];
+  savedOnlineTracks: Omit<StoredOnlineTrack, 'waveform'>[];
+  customDspPresets: CustomDSPPreset[];
+  tasteProfile: TasteProfile;
+  dspPreset: string;
+  eqGains: number[];
+  crossfadeDuration: number;
+  autoRadio: boolean;
+  autoGain?: boolean;
+  preservesPitch?: boolean;
+  themeConfig?: UserThemeConfig;
+  playbackState?: CloudPlaybackState | null;
+  clientUpdatedAt?: number;
+  clientId?: string;
+}
+
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+const CLIENT_ID =
+  typeof window !== 'undefined'
+    ? `client-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`
+    : 'server';
+
+let activeUid: string | null = null;
+let unsubscribeSnapshot: Unsubscribe | null = null;
+let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let statusListener: ((status: CloudSyncStatus) => void) | null = null;
+let handoffListener: ((state: CloudPlaybackState | null) => void) | null = null;
+let remoteApplyCallback: ((data: CloudProfileData) => void) | null = null;
+let stateCollectorCallback: (() => CloudProfileData | null) | null = null;
+let hasCompletedInitialMerge = false;
+let isApplyingRemote = false;
+
+export function setCloudSyncStatusListener(cb: (status: CloudSyncStatus) => void) {
+  statusListener = cb;
+}
+
+export function setHandoffCandidateListener(cb: (state: CloudPlaybackState | null) => void) {
+  handoffListener = cb;
+}
+
+function sanitizeForFirestore<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizeForFirestore(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = sanitizeForFirestore(v);
+      }
+    }
+    return out as T;
+  }
+  return input;
+}
+
+function emitStatus(status: CloudSyncStatus) {
+  statusListener?.(status);
+}
+
+export function registerCloudSyncHooks(hooks: {
+  collectLocalState: () => CloudProfileData;
+  applyCloudState: (data: CloudProfileData) => void;
+}) {
+  stateCollectorCallback = hooks.collectLocalState;
+  remoteApplyCallback = hooks.applyCloudState;
+}
+
+function stripWaveforms(
+  tracks: StoredOnlineTrack[]
+): Omit<StoredOnlineTrack, 'waveform'>[] {
+  return tracks.map(({ waveform, ...rest }) => rest);
+}
+
+function mergeNumberMaps(
+  cloudMap: Record<string, number> = {},
+  localMap: Record<string, number> = {}
+): Record<string, number> {
+  const merged: Record<string, number> = { ...cloudMap };
+  for (const [k, v] of Object.entries(localMap)) {
+    if (merged[k] === undefined || Math.abs(v) > Math.abs(merged[k])) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function mergeArtistWeightsWithTimestamps(
+  cloudWeights: Record<string, number> = {},
+  cloudUpdated: Record<string, number> = {},
+  localWeights: Record<string, number> = {},
+  localUpdated: Record<string, number> = {}
+): { artistWeights: Record<string, number>; artistUpdatedAt: Record<string, number> } {
+  const artistWeights: Record<string, number> = { ...cloudWeights };
+  const artistUpdatedAt: Record<string, number> = { ...cloudUpdated };
+
+  for (const [k, v] of Object.entries(localWeights)) {
+    const localTs = localUpdated[k] || 0;
+    const cloudTs = artistUpdatedAt[k] || 0;
+    if (
+      artistWeights[k] === undefined ||
+      localTs > cloudTs ||
+      (localTs === cloudTs && Math.abs(v) > Math.abs(artistWeights[k]))
+    ) {
+      artistWeights[k] = v;
+      if (localTs > 0) artistUpdatedAt[k] = localTs;
+    }
+  }
+
+  return { artistWeights, artistUpdatedAt };
+}
+
+function mergeTasteProfiles(
+  rawCloud: Partial<TasteProfile> | undefined,
+  rawLocal: TasteProfile
+): TasteProfile {
+  const local = normalizeTasteProfile(rawLocal);
+  if (!rawCloud) return local;
+  const cloud = normalizeTasteProfile(rawCloud);
+
+  // Merge recentPlays by videoId keeping cumulative max metrics & freshest timestamp
+  const playMap = new Map<string, RecentPlay>();
+  for (const p of [...cloud.recentPlays, ...local.recentPlays]) {
+    const prev = playMap.get(p.videoId);
+    if (!prev) {
+      playMap.set(p.videoId, { ...p });
+    } else {
+      const newer = p.lastPlayedAt >= prev.lastPlayedAt ? p : prev;
+      playMap.set(p.videoId, {
+        videoId: p.videoId,
+        title: newer.title,
+        artist: newer.artist,
+        playCount: Math.max(prev.playCount, p.playCount),
+        completedCount: Math.max(prev.completedCount, p.completedCount),
+        skipCount: Math.max(prev.skipCount, p.skipCount),
+        lastPlayedAt: Math.max(prev.lastPlayedAt, p.lastPlayedAt),
+      });
+    }
+  }
+  const recentPlays = Array.from(playMap.values())
+    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+    .slice(0, 50);
+
+  // Merge recentSeeds
+  const seedMap = new Map<string, TasteProfile['recentSeeds'][number]>();
+  for (const s of [...cloud.recentSeeds, ...local.recentSeeds]) {
+    if (!s?.id) continue;
+    const prev = seedMap.get(s.id);
+    if (!prev || s.timestamp > prev.timestamp) {
+      seedMap.set(s.id, s);
+    }
+  }
+  const mergedSeeds = Array.from(seedMap.values())
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, 30);
+
+  const dislikedIds = Array.from(
+    new Set([...local.dislikedIds, ...cloud.dislikedIds])
+  ).slice(0, 200);
+
+  const dislikedArtists = Array.from(
+    new Set([...local.dislikedArtists, ...cloud.dislikedArtists])
+  ).slice(0, 100);
+
+  const dislikeArtistCounts: Record<string, number> = { ...cloud.dislikeArtistCounts };
+  for (const [k, v] of Object.entries(local.dislikeArtistCounts)) {
+    dislikeArtistCounts[k] = Math.max(dislikeArtistCounts[k] || 0, v);
+  }
+
+  const { artistWeights, artistUpdatedAt } = mergeArtistWeightsWithTimestamps(
+    cloud.artistWeights,
+    cloud.artistUpdatedAt,
+    local.artistWeights,
+    local.artistUpdatedAt
+  );
+
+  const genreSet = new Set<string>([
+    ...(cloud.selectedGenres || []),
+    ...(local.selectedGenres || []),
+  ]);
+
+  // Merge Pulse analytics keeping cumulative peaks cleanly across devices
+  const cp = cloud.pulseStats || createDefaultPulseStats();
+  const lp = local.pulseStats || createDefaultPulseStats();
+  const mergedTrackStats = { ...cp.topTrackStats };
+  for (const [id, lStat] of Object.entries(lp.topTrackStats || {})) {
+    const cStat = mergedTrackStats[id];
+    if (!cStat) {
+      mergedTrackStats[id] = lStat;
+    } else {
+      const newer = (lStat.lastPlayedAt || 0) >= (cStat.lastPlayedAt || 0) ? lStat : cStat;
+      mergedTrackStats[id] = {
+        ...newer,
+        plays: Math.max(cStat.plays || 0, lStat.plays || 0),
+        listenSeconds: Math.max(cStat.listenSeconds || 0, lStat.listenSeconds || 0),
+        lastPlayedAt: Math.max(cStat.lastPlayedAt || 0, lStat.lastPlayedAt || 0),
+      };
+    }
+  }
+
+  const mergedArtistSeconds = { ...cp.topArtistSeconds };
+  for (const [k, lArt] of Object.entries(lp.topArtistSeconds || {})) {
+    const cArt = mergedArtistSeconds[k];
+    if (!cArt) {
+      mergedArtistSeconds[k] = lArt;
+    } else {
+      mergedArtistSeconds[k] = {
+        name: lArt.name || cArt.name,
+        seconds: Math.max(cArt.seconds || 0, lArt.seconds || 0),
+        plays: Math.max(cArt.plays || 0, lArt.plays || 0),
+      };
+    }
+  }
+
+  const latestActiveDate =
+    (lp.lastActiveDate || '') >= (cp.lastActiveDate || '') ? lp.lastActiveDate : cp.lastActiveDate;
+  const mergedStreak =
+    lp.lastActiveDate === cp.lastActiveDate
+      ? Math.max(lp.streakDays || 0, cp.streakDays || 0)
+      : (lp.lastActiveDate || '') > (cp.lastActiveDate || '')
+      ? Math.max(lp.streakDays || 0, cp.streakDays || 0)
+      : cp.streakDays || lp.streakDays || 0;
+
+  const mergedPulse: PulseStats = {
+    totalListenSeconds: Math.max(cp.totalListenSeconds || 0, lp.totalListenSeconds || 0),
+    tracksPlayedCount: Math.max(cp.tracksPlayedCount || 0, lp.tracksPlayedCount || 0),
+    streakDays: mergedStreak,
+    lastActiveDate: latestActiveDate || '',
+    timeBuckets: {
+      morning: Math.max(cp.timeBuckets?.morning || 0, lp.timeBuckets?.morning || 0),
+      afternoon: Math.max(cp.timeBuckets?.afternoon || 0, lp.timeBuckets?.afternoon || 0),
+      evening: Math.max(cp.timeBuckets?.evening || 0, lp.timeBuckets?.evening || 0),
+      night: Math.max(cp.timeBuckets?.night || 0, lp.timeBuckets?.night || 0),
+    },
+    topTrackStats: mergedTrackStats,
+    topArtistSeconds: mergedArtistSeconds,
+  };
+
+  return normalizeTasteProfile({
+    artistWeights,
+    artistUpdatedAt,
+    genreWeights: mergeNumberMaps(cloud.genreWeights, local.genreWeights),
+    recentPlays,
+    recentSeeds: mergedSeeds,
+    dislikedIds,
+    dislikedArtists,
+    dislikeArtistCounts,
+    recentlySkipped: {
+      ...cloud.recentlySkipped,
+      ...local.recentlySkipped,
+    },
+    selectedGenres: Array.from(genreSet).slice(0, 8),
+    pulseStats: mergedPulse,
+  });
+}
+
+function mergeLocalAndCloud(
+  cloud: Partial<CloudProfileData> | undefined,
+  local: CloudProfileData
+): CloudProfileData {
+  if (!cloud) return local;
+
+  // 1. Merge Liked IDs (union of positive likes, excluding legacy demo IDs)
+  const mergedLiked: Record<string, boolean> = {};
+  for (const [id, liked] of Object.entries(cloud.likedIds || {})) {
+    if (liked && !isLegacyDemoTrackId(id)) mergedLiked[id] = true;
+  }
+  for (const [id, liked] of Object.entries(local.likedIds || {})) {
+    if (liked && !isLegacyDemoTrackId(id)) mergedLiked[id] = true;
+  }
+
+  // 2. Merge Saved Online Tracks (deduplicated, without waveform)
+  const tracksMap = new Map<string, Omit<StoredOnlineTrack, 'waveform'>>();
+  for (const t of cloud.savedOnlineTracks || []) {
+    if (t?.id && !isLegacyDemoTrack(t)) tracksMap.set(t.id, t);
+  }
+  for (const t of local.savedOnlineTracks || []) {
+    if (t?.id && !isLegacyDemoTrack(t)) tracksMap.set(t.id, t);
+  }
+  const mergedTracks = stripWaveforms(Array.from(tracksMap.values()));
+
+  // 3. Merge Playlists by ID cleanly preserving custom metadata (description, coverUrl) and order
+  const playlistMap = new Map<string, CloudPlaylistRef>();
+  for (const pl of cloud.playlists || []) {
+    if (pl?.id) {
+      playlistMap.set(pl.id, {
+        id: pl.id,
+        name: pl.name,
+        ...(pl.description ? { description: pl.description } : {}),
+        ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+        ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+        trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
+      });
+    }
+  }
+  for (const pl of local.playlists || []) {
+    if (pl?.id) {
+      const cleanLocalIds = (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id));
+      const existing = playlistMap.get(pl.id);
+      if (existing) {
+        const mergedIds = [...existing.trackIds];
+        cleanLocalIds.forEach((id) => {
+          if (!mergedIds.includes(id)) mergedIds.push(id);
+        });
+        existing.trackIds = mergedIds;
+        if (pl.name) existing.name = pl.name;
+        if (pl.description !== undefined) existing.description = pl.description;
+        if (pl.coverUrl !== undefined) existing.coverUrl = pl.coverUrl;
+        if (pl.collabPlaylistId !== undefined) existing.collabPlaylistId = pl.collabPlaylistId;
+      } else {
+        playlistMap.set(pl.id, {
+          id: pl.id,
+          name: pl.name,
+          ...(pl.description ? { description: pl.description } : {}),
+          ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+          ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+          trackIds: cleanLocalIds,
+        });
+      }
+    }
+  }
+
+  // 4. Merge Custom DSP Presets by ID
+  const presetMap = new Map<string, CustomDSPPreset>();
+  for (const p of cloud.customDspPresets || []) {
+    if (p?.id) presetMap.set(p.id, p);
+  }
+  for (const p of local.customDspPresets || []) {
+    if (p?.id) presetMap.set(p.id, p);
+  }
+
+  // 5. Merge Taste Profile
+  const mergedTaste = mergeTasteProfiles(cloud.tasteProfile, local.tasteProfile);
+
+  // 6. Settings: Prefer cloud on fresh device if local is unset/default, otherwise respect cloud if present
+  const localRawSettings = loadSettingsFromStorage();
+  const hasLocalSettings = Object.keys(localRawSettings).length > 0;
+  const hasSavedLocalTheme =
+    typeof window !== 'undefined' && Boolean(localStorage.getItem(THEME_STORAGE_KEY));
+  const localTheme = normalizeThemeConfig(local.themeConfig || DEFAULT_THEME_CONFIG);
+  const isLocalDefaultTheme =
+    JSON.stringify(localTheme) === JSON.stringify(DEFAULT_THEME_CONFIG);
+  const mergedTheme = normalizeThemeConfig(
+    cloud.themeConfig && (!hasSavedLocalTheme || isLocalDefaultTheme)
+      ? cloud.themeConfig
+      : local.themeConfig || cloud.themeConfig || DEFAULT_THEME_CONFIG
+  );
+
+  return {
+    likedIds: mergedLiked,
+    playlists: Array.from(playlistMap.values()),
+    savedOnlineTracks: mergedTracks,
+    customDspPresets: Array.from(presetMap.values()),
+    tasteProfile: mergedTaste,
+    dspPreset:
+      hasLocalSettings && local.dspPreset !== 'original'
+        ? local.dspPreset
+        : cloud.dspPreset || local.dspPreset || 'original',
+    eqGains:
+      hasLocalSettings && local.eqGains.some((g) => g !== 0)
+        ? local.eqGains
+        : cloud.eqGains && cloud.eqGains.length === 10
+        ? cloud.eqGains
+        : local.eqGains,
+    crossfadeDuration:
+      hasLocalSettings && localRawSettings.crossfadeDuration !== undefined
+        ? local.crossfadeDuration
+        : cloud.crossfadeDuration ?? local.crossfadeDuration ?? 0,
+    autoRadio:
+      hasLocalSettings && localRawSettings.autoRadio !== undefined
+        ? local.autoRadio
+        : cloud.autoRadio ?? local.autoRadio ?? true,
+    autoGain:
+      hasLocalSettings && localRawSettings.autoGain !== undefined
+        ? local.autoGain
+        : cloud.autoGain ?? local.autoGain ?? false,
+    preservesPitch:
+      hasLocalSettings && localRawSettings.preservesPitch !== undefined
+        ? local.preservesPitch
+        : cloud.preservesPitch ?? local.preservesPitch ?? true,
+    themeConfig: mergedTheme,
+  };
+}
+
+function collectFallbackFromStorage(): CloudProfileData {
+  const settings = loadSettingsFromStorage();
+  const rawPlaylists = loadPlaylistsFromStorage();
+  return {
+    likedIds: loadLikedFromStorage(),
+    playlists: rawPlaylists.map((p) => ({
+      id: p.id,
+      name: p.name,
+      ...(p.description ? { description: p.description } : {}),
+      ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
+      ...(p.collabPlaylistId ? { collabPlaylistId: p.collabPlaylistId } : {}),
+      trackIds: p.trackIds || [],
+    })),
+    savedOnlineTracks: stripWaveforms(loadOnlineTracksFromStorage()),
+    customDspPresets: loadCustomDSPPresetsFromStorage(),
+    tasteProfile: loadTasteProfile(),
+    dspPreset: settings.dspPreset || 'original',
+    eqGains: settings.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    crossfadeDuration: settings.crossfadeDuration ?? 0,
+    autoRadio: settings.autoRadio ?? true,
+    autoGain: settings.autoGain ?? false,
+    preservesPitch: settings.preservesPitch ?? true,
+    themeConfig: loadThemeFromStorage(),
+  };
+}
+
+async function writeProfileToFirestore(uid: string, payload: CloudProfileData): Promise<void> {
+  if (!db) return;
+  emitStatus('syncing');
+  const profileRef = doc(db, 'users', uid, 'profile', 'main');
+  try {
+    await setDoc(
+      profileRef,
+      sanitizeForFirestore({
+        likedIds: payload.likedIds,
+        playlists: payload.playlists,
+        savedOnlineTracks: stripWaveforms(payload.savedOnlineTracks as StoredOnlineTrack[]),
+        customDspPresets: payload.customDspPresets,
+        tasteProfile: payload.tasteProfile,
+        dspPreset: payload.dspPreset,
+        eqGains: payload.eqGains,
+        crossfadeDuration: payload.crossfadeDuration,
+        autoRadio: payload.autoRadio,
+        autoGain: Boolean(payload.autoGain),
+        preservesPitch: payload.preservesPitch ?? true,
+        themeConfig: normalizeThemeConfig(payload.themeConfig || DEFAULT_THEME_CONFIG),
+        clientId: CLIENT_ID,
+        clientUpdatedAt: Date.now(),
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    );
+    emitStatus('synced');
+  } catch (err) {
+    console.warn('[CLOUD SYNC] Firestore write error:', err);
+    emitStatus('error');
+  }
+}
+
+export async function writePlaybackStateNow(playbackState: CloudPlaybackState): Promise<void> {
+  if (!activeUid || !db || !isFirebaseConfigured || !hasCompletedInitialMerge) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  const profileRef = doc(db, 'users', activeUid, 'profile', 'main');
+  try {
+    await setDoc(
+      profileRef,
+      sanitizeForFirestore({
+        playbackState,
+        clientId: CLIENT_ID,
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('[CLOUD SYNC] Playback handoff write error:', err);
+  }
+}
+
+let isNetworkListenersBound = false;
+
+function bindFirestoreNetworkListeners() {
+  if (typeof window === 'undefined' || !db || isNetworkListenersBound) return;
+  isNetworkListenersBound = true;
+
+  if (!navigator.onLine) {
+    disableNetwork(db).catch(() => {});
+  }
+
+  window.addEventListener('offline', () => {
+    if (db) {
+      disableNetwork(db).catch(() => {});
+    }
+  });
+
+  window.addEventListener('online', () => {
+    if (db) {
+      enableNetwork(db).catch(() => {});
+    }
+  });
+}
+
+export function startCloudSync(uid: string): void {
+  if (!isFirebaseConfigured || !db) return;
+  bindFirestoreNetworkListeners();
+  if (activeUid === uid && unsubscribeSnapshot) return;
+
+  stopCloudSync();
+  activeUid = uid;
+  hasCompletedInitialMerge = false;
+  emitStatus('syncing');
+
+  const profileRef = doc(db, 'users', uid, 'profile', 'main');
+
+  unsubscribeSnapshot = onSnapshot(
+    profileRef,
+    async (snapshot) => {
+      const localState = stateCollectorCallback?.() || collectFallbackFromStorage();
+
+      if (!snapshot.exists()) {
+        hasCompletedInitialMerge = true;
+        await writeProfileToFirestore(uid, localState);
+        return;
+      }
+
+      const cloudData = snapshot.data() as CloudProfileData | undefined;
+      if (!cloudData) return;
+
+      // Skip echoes from our own local writes after initial merge
+      if (hasCompletedInitialMerge && cloudData.clientId === CLIENT_ID) {
+        return;
+      }
+
+      if (!hasCompletedInitialMerge) {
+        hasCompletedInitialMerge = true;
+        const merged = mergeLocalAndCloud(cloudData, localState);
+
+        // Apply merged profile locally without re-triggering sync loop
+        isApplyingRemote = true;
+        try {
+          persistMergedLocally(merged);
+          remoteApplyCallback?.(merged);
+          if (cloudData.playbackState?.track?.id) {
+            handoffListener?.(cloudData.playbackState);
+          }
+        } finally {
+          isApplyingRemote = false;
+        }
+
+        // Write merged snapshot up to Firestore so cloud gets any local additions
+        await writeProfileToFirestore(uid, merged);
+        return;
+      }
+
+      // Real-time update received from another device!
+      if (snapshot.metadata.hasPendingWrites) return;
+
+      isApplyingRemote = true;
+      try {
+        const cleanLiked: Record<string, boolean> = {};
+        for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
+          if (liked && !isLegacyDemoTrackId(id)) cleanLiked[id] = true;
+        }
+        const normalized: CloudProfileData = {
+          likedIds: cleanLiked,
+          playlists: (cloudData.playlists || []).map((pl) => ({
+            ...pl,
+            trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
+          })),
+          savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
+          customDspPresets: cloudData.customDspPresets || [],
+          tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
+          dspPreset: cloudData.dspPreset || 'original',
+          eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          crossfadeDuration: cloudData.crossfadeDuration ?? 0,
+          autoRadio: cloudData.autoRadio ?? true,
+          autoGain: cloudData.autoGain ?? false,
+          preservesPitch: cloudData.preservesPitch ?? true,
+          themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
+        };
+        persistMergedLocally(normalized);
+        remoteApplyCallback?.(normalized);
+        if (cloudData.playbackState?.track?.id) {
+          handoffListener?.(cloudData.playbackState);
+        }
+        emitStatus('synced');
+      } finally {
+        isApplyingRemote = false;
+      }
+    },
+    (error) => {
+      console.warn('[CLOUD SYNC] Snapshot listener error:', error);
+      emitStatus('error');
+    }
+  );
+}
+
+function persistMergedLocally(data: CloudProfileData) {
+  saveLikedToStorage(data.likedIds);
+  saveOnlineTracksToStorage(data.savedOnlineTracks as StoredOnlineTrack[]);
+  saveCustomDSPPresetsToStorage(data.customDspPresets);
+  saveTasteProfile(data.tasteProfile, true);
+  if (data.themeConfig) {
+    saveThemeToStorage(data.themeConfig);
+  }
+  saveSettingsToStorage({
+    dspPreset: data.dspPreset,
+    eqGains: data.eqGains,
+    crossfadeDuration: data.crossfadeDuration,
+    autoRadio: data.autoRadio,
+    autoGain: data.autoGain,
+    preservesPitch: data.preservesPitch,
+  });
+}
+
+export function scheduleCloudSync(): void {
+  if (!activeUid || !db || !isFirebaseConfigured || isApplyingRemote || !hasCompletedInitialMerge) {
+    return;
+  }
+
+  if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+  emitStatus('syncing');
+
+  syncDebounceTimer = setTimeout(() => {
+    if (!activeUid) return;
+    const payload = stateCollectorCallback?.() || collectFallbackFromStorage();
+    writeProfileToFirestore(activeUid, payload);
+  }, 3500);
+}
+
+export function stopCloudSync(): void {
+  if (syncDebounceTimer) {
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = null;
+  }
+  if (unsubscribeSnapshot) {
+    unsubscribeSnapshot();
+    unsubscribeSnapshot = null;
+  }
+  activeUid = null;
+  hasCompletedInitialMerge = false;
+  emitStatus('idle');
+}

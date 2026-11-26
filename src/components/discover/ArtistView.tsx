@@ -1,0 +1,351 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Play,
+  Shuffle,
+  Disc3,
+  Users,
+  Loader2,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import { resolveApiUrl } from '@/lib/streamNode';
+import { CoverArt } from '@/components/ui/CoverArt';
+import { TrackTable } from './TrackTable';
+
+interface ArtistAlbumItem {
+  id: string;
+  title: string;
+  artist: string;
+  year?: string;
+  type?: string;
+  coverUrl?: string;
+}
+
+interface RelatedArtistItem {
+  id: string;
+  name: string;
+  subscribers?: string;
+  avatarUrl?: string;
+}
+
+interface ArtistProfileData {
+  id: string;
+  name: string;
+  description?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  subscribers?: string;
+  topTracks: TrackItem[];
+  albums: ArtistAlbumItem[];
+  relatedArtists: RelatedArtistItem[];
+}
+
+export const ArtistView: React.FC = () => {
+  const {
+    artistTarget,
+    goBackFromEntityPage,
+    openAlbumPage,
+    openArtistPage,
+    setQueue,
+    setQueueIndex,
+    playTrack,
+    setAutoRadio,
+  } = useMonolithStore();
+
+  const [profile, setProfile] = useState<ArtistProfileData | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [expandBio, setExpandBio] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    if (!artistTarget?.id && !artistTarget?.name) return;
+
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+    setExpandBio(false);
+
+    async function loadArtist() {
+      try {
+        const params = new URLSearchParams();
+        if (artistTarget?.id) params.set('id', artistTarget.id);
+        if (artistTarget?.name) params.set('name', artistTarget.name);
+
+        const res = await fetch(resolveApiUrl(`/api/music/artist?${params.toString()}`));
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.error || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as ArtistProfileData;
+        if (!cancelled) {
+          setProfile(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to load artist profile');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadArtist();
+    return () => {
+      cancelled = true;
+    };
+  }, [artistTarget?.id, artistTarget?.name, retryCount]);
+
+  const handlePlayTopTracks = () => {
+    if (!profile?.topTracks?.length) return;
+    setQueue(profile.topTracks);
+    setQueueIndex(0);
+    playTrack(profile.topTracks[0], 0);
+  };
+
+  const handleShuffleArtistRadio = () => {
+    if (!profile?.topTracks?.length) return;
+    const shuffled = [...profile.topTracks];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    setAutoRadio(true);
+    setQueue(shuffled);
+    setQueueIndex(0);
+    playTrack(shuffled[0], 0);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Navigation Row */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={goBackFromEntityPage}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/80 hover:text-white transition-all"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back</span>
+        </button>
+
+        {artistTarget?.name && (
+          <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
+            ARTIST NODE // {artistTarget.name}
+          </span>
+        )}
+      </div>
+
+      {/* Loading Skeleton */}
+      {isLoading && (
+        <div className="p-8 rounded-[var(--radius-lg)] glass-panel flex items-center justify-center gap-3 text-xs font-mono text-white/70">
+          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+          <span>Loading artist catalog &amp; discography...</span>
+        </div>
+      )}
+
+      {/* Error State */}
+      {!isLoading && error && (
+        <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-display font-bold text-white">Artist Profile Unavailable</h3>
+              <p className="text-xs font-mono text-white/60 mt-1">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRetryCount((c) => c + 1)}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {/* Artist Content */}
+      {!isLoading && !error && profile && (
+        <>
+          {/* Hero Card */}
+          <div className="relative overflow-hidden rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] p-5 sm:p-8 shadow-2xl">
+            {(profile.bannerUrl || profile.avatarUrl) && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-cover bg-center opacity-20 blur-2xl scale-110 pointer-events-none"
+                style={{ backgroundImage: `url(${profile.bannerUrl || profile.avatarUrl})` }}
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-base)]/95 via-[var(--bg-surface)]/70 to-transparent pointer-events-none" />
+
+            <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-end gap-5 sm:gap-7">
+              <div className="shrink-0">
+                <CoverArt
+                  seed={profile.name.length * 37}
+                  coverUrl={profile.avatarUrl}
+                  size={136}
+                  className="rounded-full border-2 border-[var(--border-active)] shadow-[var(--glow-shadow)]"
+                  alt={profile.name}
+                />
+              </div>
+
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                  VERIFIED ARTIST FREQUENCY
+                </div>
+                <h2 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
+                  {profile.name}
+                </h2>
+                {profile.subscribers && (
+                  <p className="text-xs font-mono text-white/60">{profile.subscribers}</p>
+                )}
+
+                {profile.description && (
+                  <div className="max-w-2xl">
+                    <p
+                      className={`text-xs text-white/65 leading-relaxed ${
+                        expandBio ? '' : 'line-clamp-2'
+                      }`}
+                    >
+                      {profile.description}
+                    </p>
+                    {profile.description.length > 140 && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandBio((b) => !b)}
+                        className="mt-1 text-[10px] font-mono uppercase text-[var(--accent)] hover:underline"
+                      >
+                        {expandBio ? 'Show less' : 'Read bio'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handlePlayTopTracks}
+                    disabled={profile.topTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play Top Tracks</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleShuffleArtistRadio}
+                    disabled={profile.topTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>Shuffle Artist Radio</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Top Tracks */}
+          {profile.topTracks.length > 0 && (
+            <TrackTable
+              tracks={profile.topTracks}
+              title={`Top Tracks // ${profile.name}`}
+            />
+          )}
+
+          {/* Albums & Singles Shelf */}
+          {profile.albums.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 px-1">
+                <Disc3 className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="font-display text-sm font-bold tracking-wide text-white uppercase">
+                  Albums &amp; Singles
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {profile.albums.map((album) => (
+                  <button
+                    key={album.id}
+                    type="button"
+                    onClick={() => openAlbumPage(album.id)}
+                    className="group text-left p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex flex-col gap-2.5"
+                  >
+                    <div className="w-full aspect-square flex items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-black/50">
+                      <CoverArt
+                        seed={album.title.length * 19}
+                        coverUrl={album.coverUrl}
+                        size={160}
+                        className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                        alt={album.title}
+                      />
+                    </div>
+                    <div className="min-w-0 w-full">
+                      <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                        {album.title}
+                      </div>
+                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                        {[album.year, album.type].filter(Boolean).join(' • ') || 'Release'}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Related Artists Shelf */}
+          {profile.relatedArtists.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 px-1">
+                <Users className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="font-display text-sm font-bold tracking-wide text-white uppercase">
+                  Fans Also Listen To
+                </h3>
+              </div>
+
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 scrollbar-none">
+                {profile.relatedArtists.map((rel) => (
+                  <button
+                    key={rel.id}
+                    type="button"
+                    onClick={() => openArtistPage({ id: rel.id, name: rel.name })}
+                    className="group shrink-0 w-36 p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex flex-col items-center text-center gap-2"
+                  >
+                    <CoverArt
+                      seed={rel.name.length * 23}
+                      coverUrl={rel.avatarUrl}
+                      size={88}
+                      className="rounded-full group-hover:scale-105 transition-transform duration-300"
+                      alt={rel.name}
+                    />
+                    <div className="w-full min-w-0">
+                      <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)]">
+                        {rel.name}
+                      </div>
+                      {rel.subscribers && (
+                        <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                          {rel.subscribers}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+export default ArtistView;

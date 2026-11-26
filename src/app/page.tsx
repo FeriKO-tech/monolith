@@ -1,0 +1,298 @@
+'use client';
+
+import React, { useEffect } from 'react';
+import { useMonolithStore, TrackItem } from '@/lib/store';
+import audioEngine from '@/lib/audioEngine';
+
+// Components
+import { FilmGrain } from '@/components/ui/FilmGrain';
+import { Sidebar } from '@/components/layout/Sidebar';
+import { Header } from '@/components/layout/Header';
+import { RightPanel } from '@/components/layout/RightPanel';
+import { DockPlayer } from '@/components/player/DockPlayer';
+import { HandoffBanner } from '@/components/player/HandoffBanner';
+import { TheaterMode } from '@/components/player/TheaterMode';
+import { CommandPalette } from '@/components/commandPalette/CommandPalette';
+import { HeroSection } from '@/components/discover/HeroSection';
+import { DiscoverSearch } from '@/components/discover/DiscoverSearch';
+import { ArtistView } from '@/components/discover/ArtistView';
+import { AlbumView } from '@/components/discover/AlbumView';
+import { MoodMatrix } from '@/components/sonicRadar/MoodMatrix';
+import { LocalDrop } from '@/components/localDrop/LocalDrop';
+import { PlaylistsView } from '@/components/playlists/PlaylistsView';
+import { LibraryView } from '@/components/library/LibraryView';
+import { MobileNav } from '@/components/layout/MobileNav';
+import { AuthModal } from '@/components/auth/AuthModal';
+import { StreamNodeModal } from '@/components/node/StreamNodeModal';
+import { NodeAdminModal } from '@/components/node/NodeAdminModal';
+import { ThemeStudioModal } from '@/components/theme/ThemeStudioModal';
+import { PulseModal } from '@/components/pulse/PulseModal';
+import { KeyboardShortcutsModal } from '@/components/shortcuts/KeyboardShortcutsModal';
+import { ShareCardModal } from '@/components/share/ShareCardModal';
+import { JamModal } from '@/components/jam/JamModal';
+import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
+import { importAudioFile } from '@/lib/audioImporter';
+import { useMediaSession } from '@/hooks/useMediaSession';
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { extractDominantCoverColors } from '@/lib/themeEngine';
+
+export default function Home() {
+  const {
+    activePage,
+    tracksLoaded,
+    setTracksLoaded,
+    setLibrary,
+    setQueue,
+    setCurrentTrack,
+    addToLibrary,
+    addToQueue,
+    currentTrack,
+    themeConfig,
+    setDynamicCoverColors,
+  } = useMonolithStore();
+
+  // System OS integration: Media Session API, hardware keys & Global Hotkeys
+  useMediaSession();
+  useKeyboardShortcuts();
+
+  // Adaptive Cover Sync: dynamically extract cover colors when enabled
+  useEffect(() => {
+    let isCancelled = false;
+
+    if (!themeConfig.adaptiveCover || !currentTrack?.coverUrl) {
+      setDynamicCoverColors(null);
+      return;
+    }
+
+    extractDominantCoverColors(currentTrack.coverUrl)
+      .then((colors) => {
+        if (!isCancelled) {
+          setDynamicCoverColors(colors);
+        }
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setDynamicCoverColors(null);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [themeConfig.adaptiveCover, currentTrack?.coverUrl, setDynamicCoverColors]);
+
+  // Production Service Worker registration for PWA App Shell & Offline support
+  useEffect(() => {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator
+    ) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .catch((err) => console.warn('[SW REGISTRATION ERROR]', err));
+    }
+  }, []);
+
+  // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function initVault() {
+      try {
+        await useMonolithStore.getState().hydrateStorage();
+        if (isCancelled) return;
+
+        const storedLocal = await getAllLocalTracks();
+        if (isCancelled) return;
+
+        const hydratedLocal: TrackItem[] = storedLocal
+          .filter((st) => !isLegacyDemoTrack(st as unknown as { id?: string }))
+          .map((st) => ({
+            id: st.id,
+            title: st.title,
+            artist: st.artist,
+            album: st.album,
+            genre: st.genre,
+            bpm: st.bpm,
+            duration: st.duration,
+            mood: st.mood,
+            tags: st.tags as any,
+            coverSeed: st.coverSeed,
+            coverUrl: st.coverUrl,
+            waveform: st.waveform,
+            hasStoredAudio: true,
+            isLocal: true,
+            source: 'local',
+            bitrate: st.bitrate,
+            sampleRate: st.sampleRate,
+          }));
+
+        const savedOnline = useMonolithStore
+          .getState()
+          .library.filter((t) => !isLegacyDemoTrack(t));
+        const localIds = new Set(hydratedLocal.map((t) => t.id));
+        const allTracks = [
+          ...hydratedLocal,
+          ...savedOnline.filter((t) => !localIds.has(t.id)),
+        ];
+
+        setLibrary(allTracks);
+        setQueue(allTracks);
+        useMonolithStore.getState().rebuildPlaylistsFromLibrary();
+
+        if (allTracks.length > 0 && !useMonolithStore.getState().currentTrack) {
+          setCurrentTrack(allTracks[0]);
+          useMonolithStore.getState().setQueueIndex(0);
+        }
+        setTracksLoaded(true);
+
+        if (!isCancelled) {
+          await useMonolithStore.getState().handleUrlShareParams();
+        }
+      } catch (err) {
+        console.error('Vault hydration failed:', err);
+        setTracksLoaded(true);
+      }
+    }
+
+    if (!tracksLoaded) {
+      initVault();
+    }
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [tracksLoaded, setLibrary, setQueue, setCurrentTrack, setTracksLoaded]);
+
+  // Global window drag-and-drop listener for audio files
+  useEffect(() => {
+    const handleWindowDragOver = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
+    const handleWindowDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      if (!e.dataTransfer?.files?.length) return;
+
+      const files = Array.from(e.dataTransfer.files);
+      const audioFiles = files.filter(
+        (f) => f.type.includes('audio') || f.name.match(/\.(mp3|wav|ogg|flac)$/i)
+      );
+
+      if (audioFiles.length === 0) return;
+
+      if (!audioEngine.isInitialized) await audioEngine.init();
+
+      for (let i = 0; i < audioFiles.length; i++) {
+        const file = audioFiles[i];
+        try {
+          const newTrack = await importAudioFile(file);
+          addToLibrary(newTrack);
+          addToQueue(newTrack);
+          useMonolithStore.getState().playTrack(newTrack);
+        } catch (err) {
+          console.error('Error importing dropped audio:', err);
+        }
+      }
+    };
+
+    window.addEventListener('dragover', handleWindowDragOver);
+    window.addEventListener('drop', handleWindowDrop);
+
+    return () => {
+      window.removeEventListener('dragover', handleWindowDragOver);
+      window.removeEventListener('drop', handleWindowDrop);
+    };
+  }, [addToLibrary, addToQueue, setCurrentTrack]);
+
+  return (
+    <div className="relative flex h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
+      {/* 0. Theme Ambient Gradient Backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 transition-all duration-700"
+        style={{ backgroundImage: 'var(--ambient-gradient)' }}
+      />
+
+      {/* 1. Subtle Animated Grain Layer */}
+      <FilmGrain />
+
+      {/* 2. Collapsible Left Sidebar */}
+      <Sidebar />
+
+      {/* 3. Main Stage Container (Centers DockPlayer and flexes around RightPanel) */}
+      <div className="relative flex-1 flex flex-col h-screen overflow-hidden min-w-0">
+        {/* Sticky Glass Header */}
+        <Header />
+
+        {/* Scrollable Center Body Area (with guaranteed DockPlayer clearance) */}
+        <main className="flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 pb-[calc(10.5rem+env(safe-area-inset-bottom))] md:pb-36 scroll-smooth">
+          {/* Active Dynamic Route */}
+          <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
+            {activePage === 'discover' && (
+              <>
+                <HeroSection />
+                <DiscoverSearch />
+              </>
+            )}
+
+            {activePage === 'sonic-radar' && <MoodMatrix />}
+
+            {activePage === 'library' && <LibraryView />}
+
+            {activePage === 'playlists' && <PlaylistsView />}
+
+            {activePage === 'local-drop' && <LocalDrop />}
+
+            {activePage === 'artist' && <ArtistView />}
+
+            {activePage === 'album' && <AlbumView />}
+          </div>
+        </main>
+
+        {/* Cross-Device Handoff Resume Suggestion */}
+        <HandoffBanner />
+
+        {/* 5. Floating Bottom Dock Player (Desktop) / Mini-Player (Mobile) */}
+        <DockPlayer />
+
+        {/* Mobile Bottom Tab Navigation (< md) */}
+        <MobileNav />
+      </div>
+
+      {/* 4. Sliding Context Right Drawer (Queue / Lyrics / DSP Studio) */}
+      <RightPanel />
+
+      {/* 6. Fullscreen Theater / Zen Mode */}
+      <TheaterMode />
+
+      {/* 7. Raycast-style Command Palette (Cmd+K / Ctrl+K) */}
+      <CommandPalette />
+
+      {/* 8. Cloud Sync & Authentication Modal */}
+      <AuthModal />
+
+      {/* 9. Home Stream Node Configuration Modal */}
+      <StreamNodeModal />
+
+      {/* 9b. Protected Node Web Admin Modal (Telemetry & Hot Cookies) */}
+      <NodeAdminModal />
+
+      {/* 10. Multi-User Theme Studio Drawer */}
+      <ThemeStudioModal />
+
+      {/* 11. MONOLITH Pulse Personal Wrapped Modal */}
+      <PulseModal />
+
+      {/* 12. Global Keyboard Shortcuts Overlay (?) */}
+      <KeyboardShortcutsModal />
+
+      {/* 13. PNG Share Quote Card Generator Modal */}
+      <ShareCardModal />
+
+      {/* 14. MONOLITH Jam Listen Together Modal */}
+      <JamModal />
+    </div>
+  );
+}

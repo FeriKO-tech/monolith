@@ -1,0 +1,808 @@
+import { Innertube, Log } from 'youtubei.js';
+import ytSearch from 'yt-search';
+import { generateSyntheticWaveform } from './waveformUtils';
+import { getInnertube, isValidYtVideoId } from './yt-stream-resolver';
+
+export interface RecommendedTrack {
+  id: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl: string;
+  coverFallbacks: string[];
+  waveform: number[];
+  streamUrl: string;
+  source: 'youtube';
+  bitrate: string;
+  sampleRate: string;
+  recommendReason?: string;
+}
+
+export interface ForYouSeedInput {
+  id: string;
+  weight?: number;
+  title?: string;
+  artist?: string;
+}
+
+export interface BuildForYouParams {
+  seeds?: ForYouSeedInput[];
+  excludeIds?: string[];
+  dislikedIds?: string[];
+  dislikedArtists?: string[];
+  favoriteArtists?: string[];
+  limit?: number;
+  refresh?: boolean;
+}
+
+export interface BuildForYouResult {
+  tracks: RecommendedTrack[];
+  basedOn: string[];
+  coldStart: boolean;
+  generatedAt: number;
+}
+
+interface CacheEntry {
+  tracks: RecommendedTrack[];
+  expiresAt: number;
+}
+
+interface MonolithYtRecommendState {
+  cache: Map<string, CacheEntry>;
+  inflight: Map<string, Promise<RecommendedTrack[]>>;
+  anonInnertubePromise: Promise<Innertube> | null;
+}
+
+const RECOMMEND_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_RECOMMEND_CACHE_ENTRIES = 500;
+const SEED_TIMEOUT_MS = 6000;
+const MIN_DURATION_SEC = 35;
+const MAX_DURATION_SEC = 720;
+const NON_MUSIC_TITLE_RE =
+  /\b(?:[1-9]\d*\s*hours?|full\s*album|live\s*stream|10\s*hours|podcast\s*episode)\b/i;
+
+const COLD_START_QUERIES = [
+  'top music hits',
+  'trending pop electronic songs',
+  'popular synthwave indie tracks',
+  'top chart songs',
+];
+
+const globalRecommendStore = globalThis as typeof globalThis & {
+  __monolithYtRecommend?: MonolithYtRecommendState;
+};
+
+function getRecommendState(): MonolithYtRecommendState {
+  if (!globalRecommendStore.__monolithYtRecommend) {
+    globalRecommendStore.__monolithYtRecommend = {
+      cache: new Map<string, CacheEntry>(),
+      inflight: new Map<string, Promise<RecommendedTrack[]>>(),
+      anonInnertubePromise: null,
+    };
+  }
+  return globalRecommendStore.__monolithYtRecommend;
+}
+
+export function getRecommendCacheSize(): number {
+  return getRecommendState().cache.size;
+}
+
+/**
+ * Anonymous Innertube singleton WITHOUT cookies.txt.
+ * Keeps owner account cookies isolated from recommendation graph queries.
+ */
+export async function getAnonymousInnertube(): Promise<Innertube> {
+  const state = getRecommendState();
+  if (state.anonInnertubePromise) {
+    return state.anonInnertubePromise;
+  }
+
+  Log.setLevel(Log.Level.ERROR);
+
+  const creationPromise = Innertube.create({
+    retrieve_player: false,
+    generate_session_locally: true,
+  }).catch((err) => {
+    state.anonInnertubePromise = null;
+    throw err;
+  });
+
+  state.anonInnertubePromise = creationPromise;
+  return creationPromise;
+}
+
+export function cleanArtistName(rawArtist?: string | null): string {
+  const cleaned = (rawArtist || '')
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'YouTube Artist';
+}
+
+export function normalizeArtistKey(rawArtist?: string | null): string {
+  return cleanArtistName(rawArtist).toLowerCase();
+}
+
+export function extractCleanVideoId(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/^yt-/, '');
+  return isValidYtVideoId(trimmed) ? trimmed : null;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallbackValue), ms);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function buildRecommendedTrack(params: {
+  videoId: string;
+  title?: string | null;
+  artist?: string | null;
+  duration: number;
+  thumbnailUrl?: string | null;
+  album?: string;
+  tags?: string[];
+}): RecommendedTrack | null {
+  const { videoId, duration } = params;
+  if (!isValidYtVideoId(videoId)) return null;
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  if (duration < MIN_DURATION_SEC || duration > MAX_DURATION_SEC) return null;
+
+  const cleanTitle = (params.title || '').replace(/\s+/g, ' ').trim();
+  if (!cleanTitle || NON_MUSIC_TITLE_RE.test(cleanTitle)) return null;
+
+  const artist = cleanArtistName(params.artist);
+  const hqThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const mqThumb = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+  const zeroThumb = `https://img.youtube.com/vi/${videoId}/0.jpg`;
+  const rawThumb = params.thumbnailUrl?.trim();
+  const coverUrl =
+    rawThumb && rawThumb.startsWith('http') ? rawThumb : hqThumb;
+  const coverFallbacks = [hqThumb, mqThumb, zeroThumb].filter((u) => u !== coverUrl);
+
+  let seed = 0;
+  for (let i = 0; i < videoId.length; i++) {
+    seed += videoId.charCodeAt(i);
+  }
+
+  return {
+    id: `yt-${videoId}`,
+    videoId,
+    title: cleanTitle,
+    artist,
+    album: params.album || 'YouTube Radio Mix',
+    genre: 'Stream Audio',
+    bpm: 120 + (seed % 28) - 10,
+    duration: Math.round(duration),
+    mood: { x: 0.1, y: 0.05 },
+    tags: params.tags || ['youtube', 'mix'],
+    coverSeed: Math.abs(seed),
+    coverUrl,
+    coverFallbacks,
+    waveform: generateSyntheticWaveform(videoId, 100),
+    streamUrl: `/api/music/stream?provider=youtube&id=${videoId}`,
+    source: 'youtube',
+    bitrate: '256 kbps',
+    sampleRate: '48.0 kHz',
+  };
+}
+
+function getTextString(val: unknown): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val;
+  if (typeof val === 'object') {
+    const obj = val as { toString?: () => string; text?: string };
+    if (typeof obj.text === 'string' && obj.text.length > 0) return obj.text;
+    if (typeof obj.toString === 'function') {
+      const s = obj.toString();
+      if (s && s !== '[object Object]') return s;
+    }
+  }
+  return '';
+}
+
+function extractUpNextFromPanel(panel: unknown, seedVideoId: string): RecommendedTrack[] {
+  const contents = (panel as { contents?: unknown[] })?.contents;
+  if (!Array.isArray(contents)) return [];
+
+  const results: RecommendedTrack[] = [];
+  const seen = new Set<string>([seedVideoId]);
+
+  for (const rawNode of contents) {
+    if (!rawNode || typeof rawNode !== 'object') continue;
+    const node = rawNode as Record<string, unknown>;
+    const item =
+      node.primary && typeof node.primary === 'object'
+        ? (node.primary as Record<string, unknown>)
+        : node;
+
+    const videoId = typeof item.video_id === 'string' ? item.video_id : null;
+    if (!videoId || seen.has(videoId) || !isValidYtVideoId(videoId)) continue;
+
+    const durationObj = item.duration as { seconds?: number } | undefined;
+    const duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+
+    const artistsArr = Array.isArray(item.artists)
+      ? (item.artists as { name?: string }[])
+          .map((a) => a?.name?.trim())
+          .filter((name): name is string => Boolean(name))
+      : [];
+    const artist = artistsArr.length > 0 ? artistsArr.join(', ') : getTextString(item.author);
+
+    const thumbs = Array.isArray(item.thumbnail)
+      ? (item.thumbnail as { url?: string }[])
+      : [];
+    const thumbUrl = thumbs[0]?.url || thumbs[thumbs.length - 1]?.url || null;
+
+    const albumObj = item.album as { name?: string } | undefined;
+    const built = buildRecommendedTrack({
+      videoId,
+      title: getTextString(item.title),
+      artist,
+      duration,
+      thumbnailUrl: thumbUrl,
+      album: albumObj?.name || 'YouTube Music Mix',
+      tags: ['youtube', 'ytmusic', 'mix'],
+    });
+
+    if (built) {
+      seen.add(videoId);
+      results.push(built);
+    }
+  }
+
+  return results;
+}
+
+function extractFromWatchNextFeed(feed: unknown, seedVideoId: string): RecommendedTrack[] {
+  if (!Array.isArray(feed)) return [];
+
+  const results: RecommendedTrack[] = [];
+  const seen = new Set<string>([seedVideoId]);
+
+  for (const rawNode of feed) {
+    if (!rawNode || typeof rawNode !== 'object') continue;
+    const node = rawNode as Record<string, unknown>;
+    const nodeType = (node.constructor as { type?: string } | undefined)?.type || (node.type as string | undefined);
+
+    let videoId: string | null = null;
+    let title = '';
+    let artist = '';
+    let duration = 0;
+    let thumbnailUrl: string | null = null;
+    let isLive = Boolean(node.is_live);
+
+    if (nodeType === 'LockupView' || 'content_id' in node) {
+      const contentType = String(node.content_type || 'VIDEO');
+      if (contentType !== 'VIDEO' && contentType !== 'UNSPECIFIED') continue;
+      videoId = typeof node.content_id === 'string' ? node.content_id : null;
+      const metadata = node.metadata as Record<string, unknown> | null | undefined;
+      title = getTextString(metadata?.title);
+      const contentMetadata = metadata?.metadata as
+        | { metadata_rows?: { metadata_parts?: { text?: unknown }[] }[] }
+        | null
+        | undefined;
+      artist = getTextString(contentMetadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text);
+      const durationObj = node.duration as { seconds?: number } | undefined;
+      duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+      const contentImage = node.content_image as
+        | { image?: { url?: string }[]; primary_thumbnail?: { image?: { url?: string }[] } }
+        | null
+        | undefined;
+      const imgs = contentImage?.image || contentImage?.primary_thumbnail?.image || [];
+      thumbnailUrl = imgs[0]?.url || null;
+    } else {
+      videoId = typeof node.video_id === 'string' ? node.video_id : null;
+      title = getTextString(node.title);
+      const authorObj = node.author as { name?: string } | string | undefined;
+      artist =
+        typeof authorObj === 'string'
+          ? authorObj
+          : authorObj?.name || getTextString(node.short_byline_text);
+      const durationObj = node.duration as { seconds?: number } | undefined;
+      duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+      const thumbs = Array.isArray(node.thumbnails)
+        ? (node.thumbnails as { url?: string }[])
+        : [];
+      thumbnailUrl = thumbs[0]?.url || null;
+    }
+
+    if (isLive || !videoId || seen.has(videoId) || !isValidYtVideoId(videoId)) continue;
+
+    const built = buildRecommendedTrack({
+      videoId,
+      title,
+      artist,
+      duration,
+      thumbnailUrl,
+      album: 'YouTube Related',
+      tags: ['youtube', 'related'],
+    });
+
+    if (built) {
+      seen.add(videoId);
+      results.push(built);
+    }
+  }
+
+  return results;
+}
+
+function setCachedRecommendations(videoId: string, tracks: RecommendedTrack[]): void {
+  if (tracks.length === 0) return;
+  const { cache } = getRecommendState();
+
+  if (cache.has(videoId)) {
+    cache.delete(videoId);
+  }
+  while (cache.size >= MAX_RECOMMEND_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (!oldestKey) break;
+    cache.delete(oldestKey);
+  }
+
+  cache.set(videoId, {
+    tracks,
+    expiresAt: Date.now() + RECOMMEND_TTL_MS,
+  });
+}
+
+async function queryInnertubeRelated(yt: Innertube, videoId: string): Promise<RecommendedTrack[]> {
+  // Primary: YouTube Music Automix / Up Next
+  try {
+    const panel = await yt.music.getUpNext(videoId, true);
+    const upNext = extractUpNextFromPanel(panel, videoId);
+    if (upNext.length > 0) {
+      return upNext;
+    }
+  } catch {
+    // Fall through to getInfo watch_next_feed
+  }
+
+  // Fallback: standard YouTube watch_next_feed
+  try {
+    const info = await yt.getInfo(videoId);
+    const watchNext = extractFromWatchNextFeed(info.watch_next_feed, videoId);
+    if (watchNext.length > 0) {
+      return watchNext;
+    }
+  } catch {
+    // Caller handles next fallback tier
+  }
+
+  return [];
+}
+
+/**
+ * Fetch sanitized YouTube related tracks for a single 11-char video ID.
+ * Uses anonymous Innertube first (cookie-free) with 6h LRU cache and auth Innertube last-resort fallback.
+ */
+export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedTrack[]> {
+  const videoId = extractCleanVideoId(rawVideoId);
+  if (!videoId) return [];
+
+  const { cache, inflight } = getRecommendState();
+  const cached = cache.get(videoId);
+  if (cached) {
+    if (Date.now() < cached.expiresAt) {
+      cache.delete(videoId);
+      cache.set(videoId, cached);
+      return cached.tracks;
+    }
+    cache.delete(videoId);
+  }
+
+  const existing = inflight.get(videoId);
+  if (existing) {
+    return existing;
+  }
+
+  const job = (async (): Promise<RecommendedTrack[]> => {
+    // 1. Primary + Fallback 1: Anonymous Innertube (strictly cookie-free)
+    try {
+      const anonYt = await getAnonymousInnertube();
+      const anonTracks = await queryInnertubeRelated(anonYt, videoId);
+      if (anonTracks.length > 0) {
+        setCachedRecommendations(videoId, anonTracks);
+        return anonTracks;
+      }
+    } catch {
+      // Fall through to authenticated fallback if datacenter IP blocks anonymous Innertube
+    }
+
+    // 2. Fallback 2: Authenticated Innertube only when anonymous path returned empty/errored
+    try {
+      const authYt = await getInnertube();
+      const authTracks = await queryInnertubeRelated(authYt, videoId);
+      if (authTracks.length > 0) {
+        setCachedRecommendations(videoId, authTracks);
+        return authTracks;
+      }
+    } catch (err) {
+      console.warn(
+        `[YT RECOMMEND] Related lookup failed for ${videoId}:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+
+    return [];
+  })();
+
+  inflight.set(videoId, job);
+  try {
+    return await job;
+  } finally {
+    inflight.delete(videoId);
+  }
+}
+
+async function fetchNeutralColdStartTracks(
+  refresh: boolean,
+  excludeSet: Set<string>,
+  dislikedSet: Set<string>,
+  dislikedArtistSet: Set<string>,
+  limit: number
+): Promise<RecommendedTrack[]> {
+  const queryIdx = refresh
+    ? Math.floor(Math.random() * COLD_START_QUERIES.length)
+    : 0;
+  const query = COLD_START_QUERIES[queryIdx];
+
+  let rawCandidates: RecommendedTrack[] = [];
+  const seenColdIds = new Set<string>();
+
+  // 1. Primary neutral discovery: anonymous YTMusic song search (pure individual tracks, zero cookies)
+  try {
+    const anonYt = await getAnonymousInnertube();
+    const musicSearch = await withTimeout(
+      anonYt.music.search(query, { type: 'song' }),
+      4500,
+      null as Awaited<ReturnType<typeof anonYt.music.search>> | null
+    );
+    const items = musicSearch?.songs?.contents || [];
+    for (const rawNode of items) {
+      if (!rawNode || typeof rawNode !== 'object') continue;
+      const item = rawNode as unknown as {
+        id?: string;
+        title?: string;
+        duration?: { seconds?: number };
+        artists?: { name?: string }[];
+        authors?: { name?: string }[];
+        author?: { name?: string };
+        album?: { name?: string };
+        thumbnails?: { url?: string }[];
+      };
+      const videoId = item.id;
+      if (!videoId || seenColdIds.has(videoId) || !isValidYtVideoId(videoId)) continue;
+      const artistName =
+        item.artists?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
+        item.authors?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
+        item.author?.name ||
+        '';
+      const built = buildRecommendedTrack({
+        videoId,
+        title: item.title,
+        artist: artistName,
+        duration: typeof item.duration?.seconds === 'number' ? item.duration.seconds : 0,
+        thumbnailUrl: item.thumbnails?.[0]?.url || null,
+        album: item.album?.name || 'Discovery Mix',
+        tags: ['youtube', 'discovery'],
+      });
+      if (built) {
+        built.recommendReason = 'Discovery Mix • Popular Audio';
+        seenColdIds.add(videoId);
+        rawCandidates.push(built);
+      }
+    }
+  } catch (err) {
+    console.warn('[YT RECOMMEND] Cold-start YTMusic search fallback:', err instanceof Error ? err.message : err);
+  }
+
+  // 2. Fallback / supplement with yt-search if YTMusic returned fewer than target limit
+  if (rawCandidates.length < limit) {
+    try {
+      const searchRes = await withTimeout<ytSearch.SearchResult | null>(
+        ytSearch(`${query} official audio`),
+        4500,
+        null
+      );
+      const videos = searchRes?.videos || [];
+      for (const v of videos) {
+        if (!v?.videoId || seenColdIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
+        const duration = typeof v.seconds === 'number' ? v.seconds : 0;
+        const built = buildRecommendedTrack({
+          videoId: v.videoId,
+          title: v.title,
+          artist: v.author?.name,
+          duration,
+          thumbnailUrl: v.thumbnail || v.image,
+          album: 'Discovery Mix',
+          tags: ['youtube', 'discovery'],
+        });
+        if (built) {
+          built.recommendReason = 'Discovery Mix • Popular Audio';
+          seenColdIds.add(v.videoId);
+          rawCandidates.push(built);
+        }
+      }
+    } catch (err) {
+      console.warn('[YT RECOMMEND] Cold-start yt-search error:', err);
+    }
+  }
+
+  if (refresh && rawCandidates.length > 1) {
+    rawCandidates = [...rawCandidates].sort(() => Math.random() - 0.5);
+  }
+
+  return selectDiverseTracks(
+    rawCandidates.map((track, idx) => ({
+      track,
+      score: 100 - idx + (refresh ? Math.random() * 14 : Math.random() * 1.5),
+    })),
+    new Set<string>(),
+    excludeSet,
+    dislikedSet,
+    dislikedArtistSet,
+    limit
+  );
+}
+
+interface ScoredCandidate {
+  track: RecommendedTrack;
+  score: number;
+}
+
+function selectDiverseTracks(
+  candidates: ScoredCandidate[],
+  seedIdSet: Set<string>,
+  excludeSet: Set<string>,
+  dislikedSet: Set<string>,
+  dislikedArtistSet: Set<string>,
+  limit: number
+): RecommendedTrack[] {
+  const hardAllowed = candidates.filter(({ track }) => {
+    if (seedIdSet.has(track.videoId)) return false;
+    if (dislikedSet.has(track.videoId)) return false;
+    const artistKey = normalizeArtistKey(track.artist);
+    if (artistKey && dislikedArtistSet.has(artistKey)) return false;
+    return true;
+  });
+
+  const nonExcluded = hardAllowed.filter(({ track }) => !excludeSet.has(track.videoId));
+  let pool: ScoredCandidate[];
+
+  // Soft relaxation for recently played excludeIds ONLY if < 6 candidates remain
+  if (nonExcluded.length < 6 && hardAllowed.length > nonExcluded.length) {
+    const excludedRemainder = hardAllowed
+      .filter(({ track }) => excludeSet.has(track.videoId))
+      .map((item) => ({ ...item, score: item.score * 0.45 }));
+    pool = [...nonExcluded, ...excludedRemainder];
+  } else {
+    pool = nonExcluded;
+  }
+
+  pool.sort((a, b) => b.score - a.score);
+
+  const selected: RecommendedTrack[] = [];
+  const artistCounts = new Map<string, number>();
+  let lastArtistKey = '';
+  const remaining = [...pool];
+
+  while (selected.length < limit && remaining.length > 0) {
+    const pickIdx = remaining.findIndex(({ track }) => {
+      const aKey = normalizeArtistKey(track.artist);
+      const count = artistCounts.get(aKey) || 0;
+      if (count >= 2) return false;
+      if (aKey && aKey === lastArtistKey) return false;
+      return true;
+    });
+
+    if (pickIdx === -1) break;
+
+    const [{ track }] = remaining.splice(pickIdx, 1);
+    const aKey = normalizeArtistKey(track.artist);
+    selected.push(track);
+    artistCounts.set(aKey, (artistCounts.get(aKey) || 0) + 1);
+    lastArtistKey = aKey;
+  }
+
+  return selected;
+}
+
+/**
+ * Build a personalized multi-user FOR YOU feed statelessly from user-supplied seeds and filters.
+ */
+export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildForYouResult> {
+  const limit = Math.max(10, Math.min(30, Math.round(params.limit || 20)));
+  const refresh = Boolean(params.refresh);
+
+  const dislikedSet = new Set<string>();
+  for (const id of params.dislikedIds || []) {
+    const clean = extractCleanVideoId(id);
+    if (clean) dislikedSet.add(clean);
+  }
+
+  const excludeSet = new Set<string>();
+  for (const id of params.excludeIds || []) {
+    const clean = extractCleanVideoId(id);
+    if (clean) excludeSet.add(clean);
+  }
+
+  const dislikedArtistSet = new Set<string>();
+  for (const artist of params.dislikedArtists || []) {
+    const norm = normalizeArtistKey(artist);
+    if (norm) dislikedArtistSet.add(norm);
+  }
+
+  const favoriteArtistSet = new Set<string>();
+  for (const artist of params.favoriteArtists || []) {
+    const norm = normalizeArtistKey(artist);
+    if (norm) favoriteArtistSet.add(norm);
+  }
+
+  // Deduplicate and take up to 5 valid 11-char YouTube seed IDs
+  const uniqueSeeds: { cleanId: string; weight: number; title?: string; artist?: string }[] = [];
+  const seenSeedIds = new Set<string>();
+
+  for (const seed of params.seeds || []) {
+    const cleanId = extractCleanVideoId(seed?.id);
+    if (!cleanId || seenSeedIds.has(cleanId) || dislikedSet.has(cleanId)) continue;
+    seenSeedIds.add(cleanId);
+    const weight =
+      typeof seed.weight === 'number' && Number.isFinite(seed.weight)
+        ? Math.max(0.1, Math.min(10, seed.weight))
+        : 1;
+    uniqueSeeds.push({
+      cleanId,
+      weight,
+      title: seed.title?.trim(),
+      artist: seed.artist?.trim(),
+    });
+    if (uniqueSeeds.length >= 5) break;
+  }
+
+  // Cold-start neutral popular feed when user has no valid listening seeds yet
+  if (uniqueSeeds.length === 0) {
+    const coldTracks = await fetchNeutralColdStartTracks(
+      refresh,
+      excludeSet,
+      dislikedSet,
+      dislikedArtistSet,
+      limit
+    );
+    return {
+      tracks: coldTracks,
+      basedOn: [],
+      coldStart: true,
+      generatedAt: Date.now(),
+    };
+  }
+
+  const seedSettled = await Promise.allSettled(
+    uniqueSeeds.map((seed) => withTimeout(getRelatedTracks(seed.cleanId), SEED_TIMEOUT_MS, []))
+  );
+
+  interface AggregatedCandidate {
+    track: RecommendedTrack;
+    score: number;
+    hitCount: number;
+    primaryReason: string;
+  }
+
+  const aggregated = new Map<string, AggregatedCandidate>();
+  const contributingLabels: string[] = [];
+  const seenLabels = new Set<string>();
+
+  seedSettled.forEach((outcome, seedIdx) => {
+    if (outcome.status !== 'fulfilled' || outcome.value.length === 0) return;
+
+    const seed = uniqueSeeds[seedIdx];
+    const seedLabel =
+      (seed.artist && seed.artist !== 'YouTube Artist' ? seed.artist : '') ||
+      seed.title ||
+      seed.cleanId;
+    const labelKey = seedLabel.toLowerCase();
+    if (seedLabel && !seenLabels.has(labelKey)) {
+      seenLabels.add(labelKey);
+      contributingLabels.push(seedLabel);
+    }
+
+    outcome.value.forEach((rawTrack, pos) => {
+      const posFactor = 1 / (1 + pos * 0.12);
+      const contribution = seed.weight * posFactor;
+      const existing = aggregated.get(rawTrack.videoId);
+
+      if (existing) {
+        existing.score += contribution;
+        existing.hitCount += 1;
+      } else {
+        aggregated.set(rawTrack.videoId, {
+          track: { ...rawTrack },
+          score: contribution,
+          hitCount: 1,
+          primaryReason: seedLabel ? `Mix • Based on ${seedLabel}` : 'YouTube Mix',
+        });
+      }
+    });
+  });
+
+  // Fallback to neutral cold-start if every upstream seed call returned empty
+  if (aggregated.size === 0) {
+    const fallbackTracks = await fetchNeutralColdStartTracks(
+      refresh,
+      excludeSet,
+      dislikedSet,
+      dislikedArtistSet,
+      limit
+    );
+    return {
+      tracks: fallbackTracks,
+      basedOn: [],
+      coldStart: true,
+      generatedAt: Date.now(),
+    };
+  }
+
+  const scoredCandidates: ScoredCandidate[] = [];
+  for (const entry of aggregated.values()) {
+    const artistKey = normalizeArtistKey(entry.track.artist);
+    // Intersection bonus across multiple seeds
+    const intersectionBonus = entry.hitCount > 1 ? (entry.hitCount - 1) * 1.4 : 0;
+    // Gentle favorite artist affinity without causing single-artist saturation
+    const favBoost = artistKey && favoriteArtistSet.has(artistKey) ? 0.5 : 0;
+    const baseScore = entry.score + intersectionBonus + favBoost;
+    const finalScore = refresh
+      ? baseScore * (0.45 + Math.random() * 1.15) + (Math.random() - 0.5) * 1.5
+      : baseScore + (Math.random() - 0.5) * 0.35;
+    const reason =
+      entry.hitCount > 1
+        ? `Matched across ${entry.hitCount} seeds`
+        : entry.primaryReason;
+
+    scoredCandidates.push({
+      track: {
+        ...entry.track,
+        recommendReason: reason,
+      },
+      score: finalScore,
+    });
+  }
+
+  const finalTracks = selectDiverseTracks(
+    scoredCandidates,
+    seenSeedIds,
+    excludeSet,
+    dislikedSet,
+    dislikedArtistSet,
+    limit
+  );
+
+  // Fallback label list if contributingLabels didn't populate cleanly
+  const basedOn =
+    contributingLabels.length > 0
+      ? contributingLabels.slice(0, 3)
+      : uniqueSeeds
+          .map((s) => s.artist || s.title)
+          .filter((v): v is string => Boolean(v))
+          .slice(0, 3);
+
+  return {
+    tracks: finalTracks,
+    basedOn,
+    coldStart: false,
+    generatedAt: Date.now(),
+  };
+}

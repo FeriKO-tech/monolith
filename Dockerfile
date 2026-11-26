@@ -1,0 +1,51 @@
+FROM node:22-bookworm-slim AS builder
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM node:22-bookworm-slim AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME="0.0.0.0" \
+    PATH="/opt/ytdlp/bin:$PATH"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 \
+      python3-venv \
+      ffmpeg \
+      ca-certificates \
+    && python3 -m venv /opt/ytdlp \
+    && /opt/ytdlp/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/ytdlp/bin/pip install --no-cache-dir "yt-dlp[default]" bgutil-ytdlp-pot-provider \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /tmp/yt-dlp-cache \
+    && printf '%s\n' \
+      '--js-runtimes node' \
+      '--cache-dir /tmp/yt-dlp-cache' \
+      '--extractor-args youtubepot-bgutilhttp:base_url=http://bgutil-provider:4416' \
+      > /etc/yt-dlp.conf
+
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+
+RUN mkdir -p /tmp/yts /app/data \
+    && chmod 777 /app/data \
+    && npm install --prefix /tmp/yts --no-audit --no-fund yt-search \
+    && cp -rn /tmp/yts/node_modules/. /app/node_modules/ \
+    && rm -rf /tmp/yts
+
+EXPOSE 3000
+
+CMD ["node", "server.js"]

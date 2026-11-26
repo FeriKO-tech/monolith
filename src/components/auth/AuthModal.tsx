@@ -1,0 +1,445 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  X,
+  Cloud,
+  Mail,
+  Lock,
+  AlertCircle,
+  Loader2,
+  ShieldAlert,
+  Ticket,
+  KeyRound,
+  CheckCircle2,
+} from 'lucide-react';
+import { useMonolithStore } from '@/lib/store';
+import {
+  formatFirebaseAuthError,
+  isFirebaseConfigured,
+  resetPasswordForEmail,
+  signInWithGoogle,
+  signInWithEmail,
+  signUpWithEmail,
+} from '@/lib/firebase';
+import { getPendingInviteCode } from '@/lib/accessClient';
+
+type AuthProviderTab = 'google' | 'email';
+type EmailFormMode = 'signin' | 'signup' | 'reset';
+
+export const AuthModal: React.FC = () => {
+  const {
+    isAuthModalOpen,
+    setAuthModalOpen,
+    authRestrictedError,
+    setAuthRestrictedError,
+    pendingInviteCode,
+    setPendingInviteCodeState,
+  } = useMonolithStore();
+
+  const [providerTab, setProviderTab] = useState<AuthProviderTab>('google');
+  const [emailMode, setEmailMode] = useState<EmailFormMode>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showInviteInput, setShowInviteInput] = useState(false);
+  const [manualInvite, setManualInvite] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    const activeInvite = pendingInviteCode || getPendingInviteCode();
+    if (activeInvite) {
+      setManualInvite(activeInvite);
+      if (activeInvite !== pendingInviteCode) {
+        setPendingInviteCodeState(activeInvite);
+      }
+    }
+    setInfoMessage(null);
+  }, [isAuthModalOpen, pendingInviteCode, setPendingInviteCodeState]);
+
+  const errorMessage = localError || authRestrictedError;
+
+  const handleClose = () => {
+    if (isLoading) return;
+    setLocalError(null);
+    setInfoMessage(null);
+    setAuthRestrictedError(null);
+    setAuthModalOpen(false);
+  };
+
+  const handleApplyManualInvite = (val: string) => {
+    const clean = val.trim().toUpperCase();
+    setManualInvite(clean);
+    setPendingInviteCodeState(clean || null);
+  };
+
+  const handleGoogleLogin = async () => {
+    setLocalError(null);
+    setInfoMessage(null);
+    setAuthRestrictedError(null);
+    setIsLoading(true);
+    try {
+      await signInWithGoogle();
+      setAuthModalOpen(false);
+    } catch (err) {
+      setLocalError(formatFirebaseAuthError(err));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setLocalError(null);
+    setInfoMessage(null);
+    setAuthRestrictedError(null);
+    setIsLoading(true);
+
+    try {
+      if (emailMode === 'reset') {
+        await resetPasswordForEmail(email);
+        setInfoMessage(`Password reset link sent to ${email.trim()}. Check your inbox/spam.`);
+        setEmailMode('signin');
+        return;
+      }
+
+      if (!password) return;
+      if (emailMode === 'signin') {
+        await signInWithEmail(email, password);
+      } else {
+        await signUpWithEmail(email, password);
+      }
+      setEmail('');
+      setPassword('');
+      setAuthModalOpen(false);
+    } catch (err) {
+      setLocalError(formatFirebaseAuthError(err));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {isAuthModalOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl">
+          <motion.div
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.94, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="w-full max-w-md p-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] space-y-5 select-none"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-black text-xs flex items-center justify-center shadow-[var(--glow-shadow)]">
+                  M
+                </div>
+                <div>
+                  <h3 className="font-display font-bold text-base text-white tracking-tight">
+                    MONOLITH CLOUD VAULT
+                  </h3>
+                  <p className="text-[10px] font-mono text-white/45 uppercase tracking-wider">
+                    Cross-Device Sync &amp; Taste Profile
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                disabled={isLoading}
+                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
+                aria-label="Close auth modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!isFirebaseConfigured ? (
+              <div className="p-4 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2 text-xs text-white/70">
+                <div className="flex items-center gap-2 font-mono text-white font-semibold">
+                  <ShieldAlert className="w-4 h-4 text-[var(--accent)]" />
+                  <span>LOCAL-ONLY MODE ACTIVE</span>
+                </div>
+                <p className="text-white/50 leading-relaxed">
+                  Firebase credentials are not configured in environment variables. All Vault
+                  playlists, DSP presets, and Offline tracks operate locally in IndexedDB.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Pending Invite Link Banner */}
+                {pendingInviteCode && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/12 border border-[var(--border-active)] flex items-start justify-between gap-2 text-xs">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Ticket className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="font-mono font-bold text-white text-[11px]">
+                          Invite Code Ready: {pendingInviteCode}
+                        </div>
+                        <p className="text-[11px] text-white/65 mt-0.5">
+                          Sign in with Google or register via Email &amp; Password to activate access.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyManualInvite('')}
+                      className="text-white/40 hover:text-white p-0.5 shrink-0"
+                      title="Clear invite code"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {errorMessage && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                {infoMessage && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-2.5 text-xs text-emerald-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{infoMessage}</span>
+                  </div>
+                )}
+
+                {/* Primary Provider Tabs: Google vs Email & Password */}
+                <div className="flex p-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProviderTab('google');
+                      setLocalError(null);
+                    }}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      providerTab === 'google'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>Google</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProviderTab('email');
+                      setLocalError(null);
+                    }}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      providerTab === 'email'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Email &amp; Password</span>
+                  </button>
+                </div>
+
+                {providerTab === 'google' ? (
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      onClick={handleGoogleLogin}
+                      disabled={isLoading}
+                      className="w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-[var(--radius-md)] bg-white text-black font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all shadow-lg disabled:opacity-50"
+                    >
+                      {isLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Cloud className="w-4 h-4" />
+                      )}
+                      <span>Continue with Google</span>
+                    </button>
+
+                    <p className="text-[11px] font-mono text-white/45 text-center leading-relaxed">
+                      Using @mail.ru, @yandex, or another non-Google address? Switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => setProviderTab('email')}
+                        className="text-[var(--accent)] hover:underline font-semibold"
+                      >
+                        Email &amp; Password
+                      </button>
+                      .
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {/* Sign In / Register Switcher */}
+                    {emailMode !== 'reset' && (
+                      <div className="flex p-1 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailMode('signin');
+                            setLocalError(null);
+                            setInfoMessage(null);
+                          }}
+                          className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                            emailMode === 'signin'
+                              ? 'bg-white text-black font-bold'
+                              : 'text-white/55 hover:text-white'
+                          }`}
+                        >
+                          Sign In
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailMode('signup');
+                            setLocalError(null);
+                            setInfoMessage(null);
+                          }}
+                          className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                            emailMode === 'signup'
+                              ? 'bg-white text-black font-bold'
+                              : 'text-white/55 hover:text-white'
+                          }`}
+                        >
+                          Create Account
+                        </button>
+                      </div>
+                    )}
+
+                    <form onSubmit={handleEmailSubmit} className="space-y-3">
+                      <div className="relative">
+                        <Mail className="w-3.5 h-3.5 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="friend@mail.ru"
+                          disabled={isLoading}
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)] transition-colors"
+                        />
+                      </div>
+
+                      {emailMode !== 'reset' && (
+                        <div className="relative">
+                          <Lock className="w-3.5 h-3.5 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="Password (min. 6 characters)"
+                            disabled={isLoading}
+                            className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)] transition-colors"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        {emailMode === 'reset' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEmailMode('signin');
+                              setLocalError(null);
+                            }}
+                            className="text-white/55 hover:text-white"
+                          >
+                            ← Back to Sign In
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEmailMode('reset');
+                              setLocalError(null);
+                              setInfoMessage(null);
+                            }}
+                            className="text-white/50 hover:text-[var(--accent)] flex items-center gap-1"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            <span>Forgot password?</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={
+                          isLoading ||
+                          !email.trim() ||
+                          (emailMode !== 'reset' && password.length < 6)
+                        }
+                        className="w-full py-2.5 px-4 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-40"
+                      >
+                        {isLoading ? (
+                          <span className="inline-flex items-center gap-2">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Processing...</span>
+                          </span>
+                        ) : emailMode === 'reset' ? (
+                          'Send Password Reset Email'
+                        ) : emailMode === 'signin' ? (
+                          'Sign In & Sync Vault'
+                        ) : (
+                          'Register & Sync Vault'
+                        )}
+                      </button>
+                    </form>
+                  </div>
+                )}
+
+                {/* Optional Manual Invite Code Drawer */}
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  {!showInviteInput && !pendingInviteCode ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowInviteInput(true)}
+                      className="text-[11px] font-mono text-white/45 hover:text-[var(--accent)] flex items-center gap-1.5 mx-auto"
+                    >
+                      <Ticket className="w-3 h-3" />
+                      <span>Have an invite code?</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-mono uppercase tracking-wider text-white/45">
+                        Invite Code (Optional)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={manualInvite}
+                          onChange={(e) => handleApplyManualInvite(e.target.value)}
+                          placeholder="MNL-XXXXXX"
+                          className="flex-1 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white uppercase placeholder-white/25 focus:outline-none"
+                        />
+                        {showInviteInput && !manualInvite && (
+                          <button
+                            type="button"
+                            onClick={() => setShowInviteInput(false)}
+                            className="px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono text-white/50 hover:text-white"
+                          >
+                            Hide
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default AuthModal;
