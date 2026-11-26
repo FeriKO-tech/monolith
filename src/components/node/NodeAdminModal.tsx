@@ -28,6 +28,9 @@ import {
   Send,
   Globe,
   Lock,
+  Layers,
+  RotateCcw,
+  Gauge,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
@@ -38,6 +41,43 @@ interface TelegramTelemetry {
   recentDegradationCount10m: number;
   highMemoryThresholdMb: number;
   lastSentByType?: Record<string, number>;
+}
+
+interface ServerCacheTelemetry {
+  hits: number;
+  misses: number;
+  coalesced: number;
+  entries: number;
+}
+
+interface YtDlpPoolTelemetry {
+  active: number;
+  queued: number;
+  maxConcurrency: number;
+  maxQueue: number;
+  totalExecuted: number;
+  totalRejectedBusy: number;
+  totalTimeouts: number;
+}
+
+interface CookiePoolSlot {
+  id: string;
+  label: string;
+  addedAt: number;
+  status: 'active' | 'cooldown' | 'dead';
+  failCount: number;
+  cooldownUntil: number | null;
+  lastUsedAt: number | null;
+  lastError: string | null;
+  youtubeCookieEntries: number;
+}
+
+interface CookiePoolSummary {
+  totalSlots: number;
+  activeSlots: number;
+  cooldownSlots: number;
+  deadSlots: number;
+  usingLegacyFallback: boolean;
 }
 
 interface AdminTelemetry {
@@ -59,6 +99,9 @@ interface AdminTelemetry {
   memoryMb: number;
   youtubeCookieEntries?: number;
   telegram?: TelegramTelemetry;
+  cache?: ServerCacheTelemetry;
+  ytdlpPool?: YtDlpPoolTelemetry;
+  cookiePool?: CookiePoolSummary;
 }
 
 interface AdminInviteItem {
@@ -103,10 +146,19 @@ export const NodeAdminModal: React.FC = () => {
   const [isLoadingStatus, setIsLoadingStatus] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  // Cookies Hot-Swap
+  // Cookies Hot-Swap & Pool Rotation
   const [cookiesText, setCookiesText] = useState('');
   const [isUpdatingCookies, setIsUpdatingCookies] = useState(false);
   const [cookiesMessage, setCookiesMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [poolSlots, setPoolSlots] = useState<CookiePoolSlot[]>([]);
+  const [poolSummary, setPoolSummary] = useState<CookiePoolSummary | null>(null);
+  const [newSlotLabel, setNewSlotLabel] = useState('');
+  const [newSlotCookiesText, setNewSlotCookiesText] = useState('');
+  const [isPoolBusy, setIsPoolBusy] = useState(false);
+  const [poolMessage, setPoolMessage] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -164,6 +216,25 @@ export const NodeAdminModal: React.FC = () => {
     }
   }, []);
 
+  const fetchCookiePool = useCallback(async (authToken: string) => {
+    const clean = authToken.trim();
+    if (!clean) return;
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/cookies'), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${clean}`,
+        },
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (Array.isArray(data.poolSlots)) setPoolSlots(data.poolSlots);
+        if (data.summary) setPoolSummary(data.summary);
+      }
+    } catch {}
+  }, []);
+
   const fetchStatus = useCallback(
     async (authToken: string) => {
       const clean = authToken.trim();
@@ -171,6 +242,8 @@ export const NodeAdminModal: React.FC = () => {
         setStatusError('Enter MONOLITH_ADMIN_TOKEN to inspect node telemetry.');
         setTelemetry(null);
         setAccessState(null);
+        setPoolSlots([]);
+        setPoolSummary(null);
         return;
       }
 
@@ -195,15 +268,18 @@ export const NodeAdminModal: React.FC = () => {
           } catch {}
         }
         void fetchAccessState(clean);
+        void fetchCookiePool(clean);
       } catch (err) {
         setTelemetry(null);
         setAccessState(null);
+        setPoolSlots([]);
+        setPoolSummary(null);
         setStatusError(err instanceof Error ? err.message : 'Failed to authenticate admin node');
       } finally {
         setIsLoadingStatus(false);
       }
     },
-    [rememberSession, fetchAccessState]
+    [rememberSession, fetchAccessState, fetchCookiePool]
   );
 
   useEffect(() => {
@@ -211,6 +287,7 @@ export const NodeAdminModal: React.FC = () => {
     setCookiesMessage(null);
     setAlertMessage(null);
     setAccessMessage(null);
+    setPoolMessage(null);
     if (typeof window !== 'undefined') {
       try {
         const saved = sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
@@ -395,12 +472,85 @@ export const NodeAdminModal: React.FC = () => {
     }
   };
 
+  const handlePoolSlotFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setNewSlotCookiesText(text);
+      if (!newSlotLabel.trim()) {
+        const baseName = file.name.replace(/\.txt$/i, '').slice(0, 32);
+        if (baseName) setNewSlotLabel(baseName);
+      }
+      setPoolMessage(null);
+    } catch {
+      setPoolMessage({ type: 'error', text: 'Could not read selected file.' });
+    }
+    e.target.value = '';
+  };
+
+  const postCookiePoolAction = async (
+    payload: Record<string, unknown>,
+    successMsg: string
+  ) => {
+    const cleanToken = token.trim();
+    if (!cleanToken) return null;
+    setIsPoolBusy(true);
+    setPoolMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/cookies'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      if (Array.isArray(data.poolSlots)) setPoolSlots(data.poolSlots);
+      if (data.summary) setPoolSummary(data.summary);
+      setPoolMessage({ type: 'success', text: successMsg });
+      return data;
+    } catch (err) {
+      setPoolMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Cookie pool update failed.',
+      });
+      return null;
+    } finally {
+      setIsPoolBusy(false);
+    }
+  };
+
+  const handleAddPoolSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSlotCookiesText.trim()) return;
+    const res = await postCookiePoolAction(
+      {
+        action: 'addSlot',
+        label: newSlotLabel.trim() || `Burner #${poolSlots.length + 1}`,
+        cookiesText: newSlotCookiesText,
+      },
+      'Added cookie account slot to Round-Robin rotation & refreshed caches.'
+    );
+    if (res) {
+      setNewSlotLabel('');
+      setNewSlotCookiesText('');
+    }
+  };
+
   const handleDisconnectToken = () => {
     setToken('');
     setTelemetry(null);
     setAccessState(null);
+    setPoolSlots([]);
+    setPoolSummary(null);
     setStatusError(null);
     setCookiesMessage(null);
+    setPoolMessage(null);
     setAlertMessage(null);
     setAccessMessage(null);
     try {
@@ -614,6 +764,48 @@ export const NodeAdminModal: React.FC = () => {
                       </div>
                     </div>
 
+                    {/* Server LRU Cache & yt-dlp Concurrency Guard */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-mono">
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-white/45 uppercase">
+                            <Layers className="w-3 h-3 text-[var(--accent)]" />
+                            <span>API LRU Cache</span>
+                          </div>
+                          <div className="mt-1 text-white font-bold">
+                            {telemetry.cache?.entries ?? 0} entries
+                          </div>
+                        </div>
+                        <div className="text-right text-[10px] text-white/60">
+                          <div>Hits: {telemetry.cache?.hits ?? 0}</div>
+                          <div>
+                            Miss: {telemetry.cache?.misses ?? 0} • Coal: {telemetry.cache?.coalesced ?? 0}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-white/45 uppercase">
+                            <Gauge className="w-3 h-3 text-[var(--accent)]" />
+                            <span>yt-dlp Semaphore</span>
+                          </div>
+                          <div className="mt-1 text-white font-bold">
+                            {telemetry.ytdlpPool?.active ?? 0}/{telemetry.ytdlpPool?.maxConcurrency ?? 2} active
+                          </div>
+                        </div>
+                        <div className="text-right text-[10px] text-white/60">
+                          <div>
+                            Queue: {telemetry.ytdlpPool?.queued ?? 0}/{telemetry.ytdlpPool?.maxQueue ?? 8}
+                          </div>
+                          <div>
+                            Busy503: {telemetry.ytdlpPool?.totalRejectedBusy ?? 0} • Kill:{' '}
+                            {telemetry.ytdlpPool?.totalTimeouts ?? 0}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Telegram Alerts Monitor Card */}
                     <div className="p-3.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-2.5 text-xs font-mono">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -722,7 +914,178 @@ export const NodeAdminModal: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Hot Cookies Update Form */}
+                    {/* Cookie Pool (Multi-Account Rotation) */}
+                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-display font-bold text-white flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Cookie Pool (Multi-Account Rotation)</span>
+                          </span>
+                          <p className="text-[10px] font-mono text-white/45">
+                            Round-Robin across healthy burner accounts with auto-cooldown. Falls back to legacy cookies.txt when empty.
+                          </p>
+                        </div>
+
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                            (poolSummary?.activeSlots ?? 0) > 1
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : (poolSummary?.activeSlots ?? 0) === 1
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-white/[0.06] text-white/60 border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          {poolSummary && poolSummary.totalSlots > 0
+                            ? `${poolSummary.activeSlots}/${poolSummary.totalSlots} Active`
+                            : 'Legacy Fallback Mode'}
+                        </span>
+                      </div>
+
+                      {poolSlots.length > 0 && (
+                        <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                          {poolSlots.map((slot) => {
+                            const cooldownMins =
+                              slot.status === 'cooldown' && slot.cooldownUntil
+                                ? Math.max(1, Math.ceil((slot.cooldownUntil - Date.now()) / 60_000))
+                                : null;
+
+                            return (
+                              <div
+                                key={slot.id}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-[var(--radius-sm)] bg-black/45 border border-[var(--border-subtle)] text-xs font-mono"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-bold text-white truncate">
+                                      {slot.label}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded-full border uppercase ${
+                                        slot.status === 'active'
+                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          : slot.status === 'cooldown'
+                                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                      }`}
+                                    >
+                                      {slot.status}
+                                      {cooldownMins !== null ? ` (${cooldownMins}m)` : ''}
+                                    </span>
+                                    <span className="text-[10px] text-white/45">
+                                      {slot.youtubeCookieEntries} yt cookies • fails: {slot.failCount}
+                                    </span>
+                                  </div>
+                                  {slot.lastError && (
+                                    <div className="text-[10px] text-amber-200/80 truncate">
+                                      {slot.lastError}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {(slot.status !== 'active' || slot.failCount > 0) && (
+                                    <button
+                                      type="button"
+                                      disabled={isPoolBusy}
+                                      onClick={() =>
+                                        postCookiePoolAction(
+                                          { action: 'resetSlot', id: slot.id },
+                                          `Reset slot "${slot.label}" to ACTIVE.`
+                                        )
+                                      }
+                                      className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] text-white"
+                                      title="Reset status & fail counter"
+                                    >
+                                      <RotateCcw className="w-3 h-3 text-[var(--accent)]" />
+                                      <span>Reset</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isPoolBusy}
+                                    onClick={() =>
+                                      postCookiePoolAction(
+                                        { action: 'deleteSlot', id: slot.id },
+                                        `Deleted slot "${slot.label}".`
+                                      )
+                                    }
+                                    className="p-1.5 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15"
+                                    title="Delete slot from pool"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <form onSubmit={handleAddPoolSlot} className="space-y-2.5 p-3 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)]">
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={newSlotLabel}
+                            onChange={(e) => setNewSlotLabel(e.target.value)}
+                            placeholder={`Account label (e.g. Burner #${poolSlots.length + 1})`}
+                            className="flex-1 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+                          />
+                          <label className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 cursor-pointer shrink-0">
+                            <Upload className="w-3 h-3" />
+                            <span>Load .txt</span>
+                            <input
+                              type="file"
+                              accept=".txt,text/plain"
+                              onChange={handlePoolSlotFilePick}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          value={newSlotCookiesText}
+                          onChange={(e) => setNewSlotCookiesText(e.target.value)}
+                          placeholder="Paste Netscape cookies.txt for this pool account slot..."
+                          className="w-full p-2.5 rounded-[var(--radius-sm)] bg-black/65 border border-[var(--border-subtle)] focus:border-[var(--border-active)] focus:outline-none text-[11px] font-mono text-white/85 placeholder-white/25 resize-y"
+                        />
+
+                        {poolMessage && (
+                          <div
+                            className={`flex items-start gap-2 p-2 rounded-[var(--radius-sm)] text-[11px] font-mono border ${
+                              poolMessage.type === 'success'
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                                : 'bg-red-500/10 border-red-500/30 text-red-200'
+                            }`}
+                          >
+                            {poolMessage.type === 'success' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                            )}
+                            <span>{poolMessage.text}</span>
+                          </div>
+                        )}
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={isPoolBusy || !newSlotCookiesText.trim()}
+                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-45"
+                          >
+                            {isPoolBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5" />
+                            )}
+                            <span>Add Pool Account Slot</span>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    {/* Hot Cookies Update Form (Legacy Fallback) */}
                     <form
                       onSubmit={handleUploadCookies}
                       className="pt-3 border-t border-[var(--border-subtle)] space-y-3"

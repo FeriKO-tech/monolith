@@ -6,6 +6,7 @@ import {
   extractCleanVideoId,
   ForYouSeedInput,
 } from '@/lib/yt-recommend';
+import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 
 function sanitizeIdArray(raw: unknown, maxItems: number): string[] {
   if (!Array.isArray(raw)) return [];
@@ -103,17 +104,43 @@ export async function POST(req: NextRequest) {
   const refresh = Boolean(payload.refresh);
 
   try {
-    const result = await buildForYouFeed({
-      seeds,
-      excludeIds,
-      dislikedIds,
-      dislikedArtists,
-      favoriteArtists,
+    const cacheKey = `fy:${hashCacheKey({
+      seeds: seeds.map((s) => `${s.id}:${Math.round(s.weight || 1)}`),
+      excludeIds: [...excludeIds].sort(),
+      dislikedIds: [...dislikedIds].sort(),
+      dislikedArtists: [...dislikedArtists].map((a) => a.toLowerCase()).sort(),
+      favoriteArtists: [...favoriteArtists].map((a) => a.toLowerCase()).sort(),
       limit,
-      refresh,
-    });
+    })}`;
 
-    return corsJson(result, undefined, req);
+    const { data: result, cacheStatus } = await getCachedOrCoalesce(
+      'recommend',
+      cacheKey,
+      () =>
+        buildForYouFeed({
+          seeds,
+          excludeIds,
+          dislikedIds,
+          dislikedArtists,
+          favoriteArtists,
+          limit,
+          refresh,
+        }),
+      {
+        bypassCache: refresh,
+        shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+      }
+    );
+
+    return corsJson(
+      result,
+      {
+        headers: {
+          'X-Cache': cacheStatus,
+        },
+      },
+      req
+    );
   } catch (err) {
     console.error('[FOR YOU API ERROR]', err);
     return corsJson({ error: 'Failed to generate personalized mix' }, { status: 500 }, req);

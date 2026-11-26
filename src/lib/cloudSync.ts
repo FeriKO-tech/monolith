@@ -116,6 +116,9 @@ let remoteApplyCallback: ((data: CloudProfileData) => void) | null = null;
 let stateCollectorCallback: (() => CloudProfileData | null) | null = null;
 let hasCompletedInitialMerge = false;
 let isApplyingRemote = false;
+let lastSyncedProfileFingerprint: string | null = null;
+let lastSyncedUid: string | null = null;
+let lastSyncedPlaybackFingerprint: string | null = null;
 
 export function setCloudSyncStatusListener(cb: (status: CloudSyncStatus) => void) {
   statusListener = cb;
@@ -495,32 +498,56 @@ function collectFallbackFromStorage(): CloudProfileData {
   };
 }
 
-async function writeProfileToFirestore(uid: string, payload: CloudProfileData): Promise<void> {
+function buildCanonicalProfileSnapshot(payload: CloudProfileData) {
+  return sanitizeForFirestore({
+    likedIds: payload.likedIds,
+    playlists: payload.playlists,
+    savedOnlineTracks: stripWaveforms(payload.savedOnlineTracks as StoredOnlineTrack[]),
+    customDspPresets: payload.customDspPresets,
+    tasteProfile: payload.tasteProfile,
+    dspPreset: payload.dspPreset,
+    eqGains: payload.eqGains,
+    crossfadeDuration: payload.crossfadeDuration,
+    autoRadio: payload.autoRadio,
+    autoGain: Boolean(payload.autoGain),
+    preservesPitch: payload.preservesPitch ?? true,
+    themeConfig: normalizeThemeConfig(payload.themeConfig || DEFAULT_THEME_CONFIG),
+  });
+}
+
+function computeProfileFingerprint(payload: CloudProfileData): string {
+  return JSON.stringify(buildCanonicalProfileSnapshot(payload));
+}
+
+async function writeProfileToFirestore(
+  uid: string,
+  payload: CloudProfileData,
+  forceWrite = false
+): Promise<void> {
   if (!db) return;
+  const canonical = buildCanonicalProfileSnapshot(payload);
+  const fingerprint = JSON.stringify(canonical);
+
+  if (!forceWrite && lastSyncedUid === uid && lastSyncedProfileFingerprint === fingerprint) {
+    emitStatus('synced');
+    return;
+  }
+
   emitStatus('syncing');
   const profileRef = doc(db, 'users', uid, 'profile', 'main');
   try {
     await setDoc(
       profileRef,
-      sanitizeForFirestore({
-        likedIds: payload.likedIds,
-        playlists: payload.playlists,
-        savedOnlineTracks: stripWaveforms(payload.savedOnlineTracks as StoredOnlineTrack[]),
-        customDspPresets: payload.customDspPresets,
-        tasteProfile: payload.tasteProfile,
-        dspPreset: payload.dspPreset,
-        eqGains: payload.eqGains,
-        crossfadeDuration: payload.crossfadeDuration,
-        autoRadio: payload.autoRadio,
-        autoGain: Boolean(payload.autoGain),
-        preservesPitch: payload.preservesPitch ?? true,
-        themeConfig: normalizeThemeConfig(payload.themeConfig || DEFAULT_THEME_CONFIG),
+      {
+        ...canonical,
         clientId: CLIENT_ID,
         clientUpdatedAt: Date.now(),
         updatedAt: serverTimestamp(),
-      }),
+      },
       { merge: true }
     );
+    lastSyncedUid = uid;
+    lastSyncedProfileFingerprint = fingerprint;
     emitStatus('synced');
   } catch (err) {
     console.warn('[CLOUD SYNC] Firestore write error:', err);
@@ -531,6 +558,11 @@ async function writeProfileToFirestore(uid: string, payload: CloudProfileData): 
 export async function writePlaybackStateNow(playbackState: CloudPlaybackState): Promise<void> {
   if (!activeUid || !db || !isFirebaseConfigured || !hasCompletedInitialMerge) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  const playbackFingerprint = `${activeUid}:${playbackState.track.id}:${Math.round(playbackState.positionSec || 0)}:${playbackState.queueIndex}`;
+  if (lastSyncedPlaybackFingerprint === playbackFingerprint) {
+    return;
+  }
 
   const profileRef = doc(db, 'users', activeUid, 'profile', 'main');
   try {
@@ -543,6 +575,7 @@ export async function writePlaybackStateNow(playbackState: CloudPlaybackState): 
       }),
       { merge: true }
     );
+    lastSyncedPlaybackFingerprint = playbackFingerprint;
   } catch (err) {
     console.warn('[CLOUD SYNC] Playback handoff write error:', err);
   }
@@ -618,8 +651,16 @@ export function startCloudSync(uid: string): void {
           isApplyingRemote = false;
         }
 
-        // Write merged snapshot up to Firestore so cloud gets any local additions
-        await writeProfileToFirestore(uid, merged);
+        // Write merged snapshot up only if it differs from what Firestore already stores
+        const cloudFingerprint = computeProfileFingerprint(cloudData as CloudProfileData);
+        const mergedFingerprint = computeProfileFingerprint(merged);
+        if (cloudFingerprint === mergedFingerprint) {
+          lastSyncedUid = uid;
+          lastSyncedProfileFingerprint = mergedFingerprint;
+          emitStatus('synced');
+          return;
+        }
+        await writeProfileToFirestore(uid, merged, true);
         return;
       }
 
@@ -650,6 +691,8 @@ export function startCloudSync(uid: string): void {
           themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
         };
         persistMergedLocally(normalized);
+        lastSyncedUid = uid;
+        lastSyncedProfileFingerprint = computeProfileFingerprint(normalized);
         remoteApplyCallback?.(normalized);
         if (cloudData.playbackState?.track?.id) {
           handoffListener?.(cloudData.playbackState);
@@ -693,10 +736,11 @@ export function scheduleCloudSync(): void {
   emitStatus('syncing');
 
   syncDebounceTimer = setTimeout(() => {
+    syncDebounceTimer = null;
     if (!activeUid) return;
     const payload = stateCollectorCallback?.() || collectFallbackFromStorage();
-    writeProfileToFirestore(activeUid, payload);
-  }, 3500);
+    void writeProfileToFirestore(activeUid, payload);
+  }, 4500);
 }
 
 export function stopCloudSync(): void {
@@ -710,5 +754,8 @@ export function stopCloudSync(): void {
   }
   activeUid = null;
   hasCompletedInitialMerge = false;
+  lastSyncedUid = null;
+  lastSyncedProfileFingerprint = null;
+  lastSyncedPlaybackFingerprint = null;
   emitStatus('idle');
 }

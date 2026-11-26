@@ -1,22 +1,26 @@
 import { NextRequest } from 'next/server';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { Readable } from 'stream';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { buildYtDlpArgs, getYtDlpPath } from '@/lib/ytdlp';
+import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
 import {
+  classifyCookieError,
+  getAvailableCookieSlotCount,
+  reportCookieSlotFailure,
+  reportCookieSlotSuccess,
+  selectNextCookieSlot,
+} from '@/lib/cookiePool';
+import {
+  invalidateInnertubeSlot,
   invalidateYtStream,
   isValidYtVideoId,
   recordStreamError,
   recordYtdlpFallback,
   resolveYtStream,
 } from '@/lib/yt-stream-resolver';
-
-const execFileAsync = promisify(execFile);
 
 const CACHE_DIR = path.join(os.tmpdir(), 'monolith-yt-cache');
 try {
@@ -85,9 +89,8 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
   if (inflight) return inflight;
 
   const job = (async () => {
-    const ytDlp = getYtDlpPath();
     const outTemplate = path.join(CACHE_DIR, `${id}.%(ext)s`);
-    const args = buildYtDlpArgs([
+    const baseArgs = [
       '--force-ipv4',
       '--no-playlist',
       '--no-warnings',
@@ -96,13 +99,44 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
       '-o',
       outTemplate,
       watchUrl,
-    ]);
+    ];
 
-    await execFileAsync(ytDlp, args, { timeout: 90000 });
+    const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
+    const triedSlots = new Set<string>();
+    let lastError: unknown = null;
+
+    for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+      const slot = selectNextCookieSlot(triedSlots);
+      if (slot) triedSlots.add(slot.id);
+
+      try {
+        await runYtDlp(baseArgs, {
+          timeoutMs: 20_000,
+          slotOverride: slot,
+        });
+        reportCookieSlotSuccess(slot?.id);
+        break;
+      } catch (err) {
+        if (isYtDlpBusyError(err)) {
+          throw err;
+        }
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const severity = classifyCookieError(msg);
+        if (severity && slot && !slot.isLegacy) {
+          reportCookieSlotFailure(slot.id, msg, severity);
+          invalidateInnertubeSlot(slot.id);
+          continue;
+        }
+        throw err;
+      }
+    }
 
     const downloaded = findCachedFile(id);
     if (!downloaded) {
-      throw new Error(`Failed to find downloaded file for ${id} in ${CACHE_DIR}`);
+      throw lastError instanceof Error
+        ? lastError
+        : new Error(`Failed to find downloaded file for ${id} in ${CACHE_DIR}`);
     }
 
     cleanOldCacheFiles(30);
@@ -316,6 +350,13 @@ export async function GET(req: NextRequest) {
 
     return corsJson({ error: `Unsupported provider: ${provider}` }, { status: 400 }, req);
   } catch (err: any) {
+    if (isYtDlpBusyError(err)) {
+      return corsJson(
+        { error: 'Server busy: yt-dlp worker queue is full. Retry shortly.' },
+        { status: 503, headers: { 'Retry-After': '5' } },
+        req
+      );
+    }
     if (!req.signal?.aborted) {
       recordStreamError(err?.message || 'Internal stream proxy error');
     }

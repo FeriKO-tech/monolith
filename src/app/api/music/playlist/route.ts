@@ -1,12 +1,9 @@
 import { NextRequest } from 'next/server';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { buildYtDlpArgs, getYtDlpPath } from '@/lib/ytdlp';
-
-const execFileAsync = promisify(execFile);
+import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import { getCachedOrCoalesce } from '@/lib/serverCache';
 
 function cleanTitle(raw: string): string {
   return raw
@@ -47,7 +44,6 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Missing playlist URL or list parameter' }, { status: 400 }, req);
   }
 
-  // Extract list ID from URL or YTMusic VL-prefixed browseId
   let listId = rawInput;
   if (rawInput.includes('http://') || rawInput.includes('https://') || rawInput.includes('list=')) {
     const match = rawInput.match(/[?&]list=([A-Za-z0-9_-]+)/);
@@ -59,7 +55,6 @@ export async function GET(req: NextRequest) {
     listId = listId.slice(2);
   }
 
-  // Strict regex check for security (no shell injection)
   if (!/^[A-Za-z0-9_-]{10,64}$/.test(listId)) {
     return corsJson(
       { error: 'Invalid YouTube playlist ID format. Must be 10-64 alphanumeric characters.' },
@@ -68,99 +63,121 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const ytDlp = getYtDlpPath();
   const playlistUrl = `https://www.youtube.com/playlist?list=${listId}`;
-  const args = buildYtDlpArgs([
-    '--force-ipv4',
-    '--flat-playlist',
-    '--dump-json',
-    '--playlist-end',
-    '100',
-    '--no-warnings',
-    playlistUrl,
-  ]);
 
   try {
-    const { stdout } = await execFileAsync(ytDlp, args, {
-      maxBuffer: 20 * 1024 * 1024,
-      timeout: 35000,
-    });
+    const { data: result, cacheStatus } = await getCachedOrCoalesce(
+      'entity',
+      `playlist:${listId}`,
+      async () => {
+        const { stdout } = await runYtDlp(
+          [
+            '--force-ipv4',
+            '--flat-playlist',
+            '--dump-json',
+            '--playlist-end',
+            '100',
+            '--no-warnings',
+            playlistUrl,
+          ],
+          {
+            maxBuffer: 20 * 1024 * 1024,
+            timeoutMs: 20_000,
+          }
+        );
 
-    const lines = stdout.trim().split('\n');
-    let detectedTitle = 'Imported YouTube Playlist';
-    const tracks: any[] = [];
-    const seenIds = new Set<string>();
+        const lines = stdout.trim().split('\n');
+        let detectedTitle = 'Imported YouTube Playlist';
+        const tracks: any[] = [];
+        const seenIds = new Set<string>();
 
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const item = JSON.parse(line);
-        if (!item.id || !item.title) continue;
-        if (seenIds.has(item.id)) continue;
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const item = JSON.parse(line);
+            if (!item.id || !item.title) continue;
+            if (seenIds.has(item.id)) continue;
 
-        // Skip private or deleted videos
-        if (
-          item.title === '[Deleted video]' ||
-          item.title === '[Private video]' ||
-          (item.duration !== undefined && item.duration <= 0)
-        ) {
-          continue;
+            if (
+              item.title === '[Deleted video]' ||
+              item.title === '[Private video]' ||
+              (item.duration !== undefined && item.duration <= 0)
+            ) {
+              continue;
+            }
+
+            seenIds.add(item.id);
+
+            if (item.playlist_title && detectedTitle === 'Imported YouTube Playlist') {
+              detectedTitle = item.playlist_title;
+            } else if (item.playlist && detectedTitle === 'Imported YouTube Playlist') {
+              detectedTitle = item.playlist;
+            }
+
+            const duration = typeof item.duration === 'number' ? Math.round(item.duration) : 180;
+            const uploader = item.uploader || item.channel || item.artist || 'YouTube Creator';
+            const coverUrl =
+              item.thumbnails?.[item.thumbnails.length - 1]?.url ||
+              `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
+
+            const fallbacks = [
+              `https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg`,
+              `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+              `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`,
+            ];
+
+            tracks.push({
+              id: `yt-${item.id}`,
+              title: cleanTitle(item.title),
+              artist: cleanArtist(uploader),
+              album: detectedTitle,
+              genre: 'YouTube Import',
+              bpm: 124,
+              duration,
+              mood: { x: 0, y: 0.1 },
+              tags: ['youtube', 'playlist', 'online'],
+              coverSeed: Math.abs(hashString(item.id)) || 42,
+              coverUrl,
+              coverFallbacks: fallbacks,
+              waveform: generateSyntheticWaveform(item.id, 100),
+              streamUrl: `/api/music/stream?provider=youtube&id=${item.id}`,
+              source: 'youtube',
+              bitrate: '320 kbps',
+              sampleRate: '48.0 kHz',
+              recommendReason: `From playlist: ${detectedTitle}`,
+            });
+          } catch {}
         }
 
-        seenIds.add(item.id);
-
-        if (item.playlist_title && detectedTitle === 'Imported YouTube Playlist') {
-          detectedTitle = item.playlist_title;
-        } else if (item.playlist && detectedTitle === 'Imported YouTube Playlist') {
-          detectedTitle = item.playlist;
-        }
-
-        const duration = typeof item.duration === 'number' ? Math.round(item.duration) : 180;
-        const uploader = item.uploader || item.channel || item.artist || 'YouTube Creator';
-        const coverUrl =
-          item.thumbnails?.[item.thumbnails.length - 1]?.url ||
-          `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
-
-        const fallbacks = [
-          `https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg`,
-          `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-          `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`,
-        ];
-
-        tracks.push({
-          id: `yt-${item.id}`,
-          title: cleanTitle(item.title),
-          artist: cleanArtist(uploader),
-          album: detectedTitle,
-          genre: 'YouTube Import',
-          bpm: 124,
-          duration,
-          mood: { x: 0, y: 0.1 },
-          tags: ['youtube', 'playlist', 'online'],
-          coverSeed: Math.abs(hashString(item.id)) || 42,
-          coverUrl,
-          coverFallbacks: fallbacks,
-          waveform: generateSyntheticWaveform(item.id, 100),
-          streamUrl: `/api/music/stream?provider=youtube&id=${item.id}`,
-          source: 'youtube',
-          bitrate: '320 kbps',
-          sampleRate: '48.0 kHz',
-          recommendReason: `From playlist: ${detectedTitle}`,
-        });
-      } catch {}
-    }
+        return {
+          playlistName: detectedTitle,
+          playlistId: listId,
+          trackCount: tracks.length,
+          tracks,
+        };
+      },
+      {
+        shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+      }
+    );
 
     return corsJson(
+      result,
       {
-        playlistName: detectedTitle,
-        playlistId: listId,
-        trackCount: tracks.length,
-        tracks,
+        headers: {
+          'X-Cache': cacheStatus,
+        },
       },
-      undefined,
       req
     );
   } catch (err: any) {
+    if (isYtDlpBusyError(err)) {
+      return corsJson(
+        { error: 'Server busy: too many yt-dlp requests. Retry shortly.' },
+        { status: 503, headers: { 'Retry-After': '5' } },
+        req
+      );
+    }
     console.error('[PLAYLIST IMPORT ERROR]', err);
     return corsJson(
       { error: err?.message || 'Failed to fetch playlist via yt-dlp' },

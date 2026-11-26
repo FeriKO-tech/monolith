@@ -85,6 +85,7 @@ export interface PersistedSettings {
   crossfadeDuration?: number;
   autoGain?: boolean;
   preservesPitch?: boolean;
+  autoCacheEnabled?: boolean;
 }
 
 const DB_NAME = 'monolith-vault';
@@ -289,6 +290,31 @@ export async function getOfflineStorageSize(): Promise<number> {
         cursor.continue();
       } else {
         resolve(total);
+      }
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getAllOfflineAudioSizes(): Promise<Record<string, number>> {
+  if (!isBrowser()) return {};
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OFFLINE, 'readonly');
+    const store = tx.objectStore(STORE_OFFLINE);
+    const req = store.openCursor();
+    const sizes: Record<string, number> = {};
+
+    req.onsuccess = (event) => {
+      const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
+      if (cursor) {
+        const val = cursor.value as StoredOfflineAudio;
+        if (val?.id) {
+          sizes[val.id] = val.sizeBytes || val.blob?.size || 0;
+        }
+        cursor.continue();
+      } else {
+        resolve(sizes);
       }
     };
     req.onerror = () => reject(req.error);

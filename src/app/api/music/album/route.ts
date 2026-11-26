@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchAlbumDetail } from '@/lib/yt-music-helpers';
+import { getCachedOrCoalesce } from '@/lib/serverCache';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -18,10 +19,26 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Missing or invalid album browse id' }, { status: 400 }, req);
   }
 
-  const album = await fetchAlbumDetail(id);
+  const { data: album, cacheStatus } = await getCachedOrCoalesce(
+    'entity',
+    `album:${id}`,
+    () => fetchAlbumDetail(id),
+    {
+      shouldCache: (val) => val !== null,
+    }
+  );
+
   if (!album) {
     return corsJson({ error: 'Album not found' }, { status: 404 }, req);
   }
 
-  return corsJson(album, undefined, req);
+  return corsJson(
+    album,
+    {
+      headers: {
+        'X-Cache': cacheStatus,
+      },
+    },
+    req
+  );
 }

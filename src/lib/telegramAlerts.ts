@@ -1,6 +1,6 @@
 // MONOLITH — 24/7 Telegram Monitoring Alerts with 30-Minute Per-Event Cooldown
 
-export type TelegramAlertType = 'cookies_degraded' | 'high_memory';
+export type TelegramAlertType = 'cookies_degraded' | 'high_memory' | 'cookie_pool_low';
 
 interface TelegramAlertState {
   lastSentByType: Record<string, number>;
@@ -168,6 +168,22 @@ export function checkMemoryThresholdAndAlert(): number {
     void maybeSendTelegramAlert('high_memory', message);
   }
   return rssMb;
+}
+
+export function sendCookiePoolLowAlert(
+  healthyCount: number,
+  totalCount: number,
+  reason?: string
+): void {
+  if (!isTelegramConfigured()) return;
+
+  const urgency = healthyCount === 0 ? '🚨 КРИТИЧНО' : '⚠️ ВНИМАНИЕ';
+  const detail = reason ? `\nПоследняя ошибка: ${reason.slice(0, 140)}` : '';
+  const message =
+    `${urgency} MONOLITH Cookie Pool: живых аккаунтов осталось ${healthyCount}/${totalCount}.\n` +
+    `Добавьте или сбросьте слоты cookies через Node Admin (Ctrl+Shift+A).${detail}`;
+
+  void maybeSendTelegramAlert('cookie_pool_low', message);
 }
 
 /**

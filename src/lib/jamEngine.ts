@@ -55,10 +55,25 @@ export const JAM_CLIENT_ID =
     : 'jam-server';
 
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-const HEARTBEAT_INTERVAL_MS = 45_000;
+const HEARTBEAT_INTERVAL_MS = 120_000;
+const SEEK_DEBOUNCE_MS = 600;
 
 let activeRoomUnsub: Unsubscribe | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let visibilityCleanup: (() => void) | null = null;
+let lastHeartbeatSentAt = 0;
+let seekDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface BroadcastDiffSnapshot {
+  roomId: string;
+  trackId: string | null;
+  isPlaying: boolean;
+  positionSecRounded: number;
+  allowGuestControl: boolean;
+  queueKey: string;
+}
+
+let lastRoomDiffSnapshot: BroadcastDiffSnapshot | null = null;
 
 export function normalizeJamRoomCode(raw: string): string {
   const upper = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
@@ -93,16 +108,80 @@ export function stopJamRoomListeners(): void {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+  if (visibilityCleanup) {
+    visibilityCleanup();
+    visibilityCleanup = null;
+  }
+  if (seekDebounceTimer) {
+    clearTimeout(seekDebounceTimer);
+    seekDebounceTimer = null;
+  }
+  lastRoomDiffSnapshot = null;
+}
+
+function captureRoomDiffSnapshot(room: JamRoomDoc): BroadcastDiffSnapshot {
+  return {
+    roomId: room.roomId,
+    trackId: room.currentTrack?.id || null,
+    isPlaying: Boolean(room.isPlaying),
+    positionSecRounded: Math.round(Math.max(0, Number(room.positionSec) || 0)),
+    allowGuestControl: Boolean(room.allowGuestControl),
+    queueKey: Array.isArray(room.queue) ? room.queue.map((t) => t.id).join(',') : '',
+  };
 }
 
 function startHeartbeat(roomId: string, uid: string): void {
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = setInterval(() => {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  if (visibilityCleanup) {
+    visibilityCleanup();
+    visibilityCleanup = null;
+  }
+
+  const sendPing = () => {
     if (!db) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+    lastHeartbeatSentAt = Date.now();
     updateDoc(doc(db, 'jamRooms', roomId), {
-      [`participants.${uid}.lastSeenAt`]: Date.now(),
+      [`participants.${uid}.lastSeenAt`]: lastHeartbeatSentAt,
     }).catch(() => {});
-  }, HEARTBEAT_INTERVAL_MS);
+  };
+
+  const armTimer = () => {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      heartbeatTimer = null;
+      return;
+    }
+    heartbeatTimer = setInterval(sendPing, HEARTBEAT_INTERVAL_MS);
+  };
+
+  lastHeartbeatSentAt = Date.now();
+  armTimer();
+
+  if (typeof document !== 'undefined') {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+      } else {
+        if (Date.now() - lastHeartbeatSentAt >= HEARTBEAT_INTERVAL_MS) {
+          sendPing();
+        }
+        armTimer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    visibilityCleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }
 }
 
 function subscribeToJamDoc(
@@ -129,6 +208,7 @@ function subscribeToJamDoc(
         onRoomUpdate(null, 'Host ended this Jam session.');
         return;
       }
+      lastRoomDiffSnapshot = captureRoomDiffSnapshot(data);
       onRoomUpdate(data);
     },
     (err) => {
@@ -291,6 +371,58 @@ export async function pushJamPlaybackState(
   }>
 ): Promise<void> {
   if (!isFirebaseConfigured || !db || !roomId) return;
+
+  // Cancel queued debounced seek when an explicit playback update fires
+  if (patch.currentTrack !== undefined || patch.queue !== undefined) {
+    if (seekDebounceTimer) {
+      clearTimeout(seekDebounceTimer);
+      seekDebounceTimer = null;
+    }
+  }
+
+  // Diff guard against last known snapshot to preserve Firebase Spark daily write quota
+  if (lastRoomDiffSnapshot && lastRoomDiffSnapshot.roomId === roomId) {
+    const nextTrackId =
+      patch.currentTrack !== undefined
+        ? patch.currentTrack?.id || null
+        : lastRoomDiffSnapshot.trackId;
+    const nextPlaying =
+      patch.isPlaying !== undefined
+        ? Boolean(patch.isPlaying)
+        : lastRoomDiffSnapshot.isPlaying;
+    const nextPosRounded =
+      patch.positionSec !== undefined
+        ? Math.round(Math.max(0, Number(patch.positionSec) || 0))
+        : lastRoomDiffSnapshot.positionSecRounded;
+    const nextAllowGuest =
+      patch.allowGuestControl !== undefined
+        ? Boolean(patch.allowGuestControl)
+        : lastRoomDiffSnapshot.allowGuestControl;
+    const nextQueueKey =
+      patch.queue !== undefined
+        ? patch.queue.map((t) => t.id).join(',')
+        : lastRoomDiffSnapshot.queueKey;
+
+    if (
+      nextTrackId === lastRoomDiffSnapshot.trackId &&
+      nextPlaying === lastRoomDiffSnapshot.isPlaying &&
+      nextPosRounded === lastRoomDiffSnapshot.positionSecRounded &&
+      nextAllowGuest === lastRoomDiffSnapshot.allowGuestControl &&
+      nextQueueKey === lastRoomDiffSnapshot.queueKey
+    ) {
+      return;
+    }
+
+    lastRoomDiffSnapshot = {
+      roomId,
+      trackId: nextTrackId,
+      isPlaying: nextPlaying,
+      positionSecRounded: nextPosRounded,
+      allowGuestControl: nextAllowGuest,
+      queueKey: nextQueueKey,
+    };
+  }
+
   const now = Date.now();
   await updateDoc(
     doc(db, 'jamRooms', roomId),
@@ -301,6 +433,30 @@ export async function pushJamPlaybackState(
       updatedAt: now,
     })
   );
+}
+
+/**
+ * Debounced (600ms) seek broadcast with diff guard to avoid flooding Firestore during waveform scrubbing.
+ */
+export function scheduleJamSeekBroadcast(
+  roomId: string,
+  positionSec: number,
+  isPlaying: boolean,
+  onError?: (err: unknown) => void
+): void {
+  if (!isFirebaseConfigured || !db || !roomId) return;
+  if (seekDebounceTimer) {
+    clearTimeout(seekDebounceTimer);
+  }
+  seekDebounceTimer = setTimeout(() => {
+    seekDebounceTimer = null;
+    pushJamPlaybackState(roomId, {
+      positionSec: Math.max(0, positionSec),
+      isPlaying,
+    }).catch((err) => {
+      onError?.(err);
+    });
+  }, SEEK_DEBOUNCE_MS);
 }
 
 export async function appendTrackToJamRoom(

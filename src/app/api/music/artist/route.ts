@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchArtistProfile } from '@/lib/yt-music-helpers';
+import { getCachedOrCoalesce } from '@/lib/serverCache';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -23,14 +24,33 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Invalid artist browse id format' }, { status: 400 }, req);
   }
 
-  const profile = await fetchArtistProfile({
-    id: id || undefined,
-    name: name.slice(0, 120) || undefined,
-  });
+  const normalizedName = name.slice(0, 120);
+  const cacheKey = id ? `artist:id:${id}` : `artist:name:${normalizedName.toLowerCase()}`;
+
+  const { data: profile, cacheStatus } = await getCachedOrCoalesce(
+    'entity',
+    cacheKey,
+    () =>
+      fetchArtistProfile({
+        id: id || undefined,
+        name: normalizedName || undefined,
+      }),
+    {
+      shouldCache: (val) => val !== null,
+    }
+  );
 
   if (!profile) {
     return corsJson({ error: 'Artist profile not found' }, { status: 404 }, req);
   }
 
-  return corsJson(profile, undefined, req);
+  return corsJson(
+    profile,
+    {
+      headers: {
+        'X-Cache': cacheStatus,
+      },
+    },
+    req
+  );
 }

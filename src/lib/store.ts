@@ -32,8 +32,10 @@ import {
   getOfflineAudioDetails,
   revokeActiveOfflineAudioUrl,
   removeOfflineTrack as removeOfflineTrackFromVault,
-  getOfflineTrackIds,
-  getOfflineStorageStats,
+  getDetailedOfflineStats,
+  promoteAutoCachedTrackToPinned,
+  touchOfflineTrackPlayback,
+  clearAutoOfflineCache,
   clearOfflineCache as wipeOfflineCacheVault,
 } from './offlineCache';
 import {
@@ -119,6 +121,7 @@ import {
   joinJamRoomSession,
   leaveJamRoomSession,
   pushJamPlaybackState,
+  scheduleJamSeekBroadcast,
   removeTrackFromJamRoom,
   stopJamRoomListeners,
   toJamTrackItem,
@@ -256,12 +259,17 @@ interface MonolithState {
   playlists: Playlist[];
   likedIds: Record<string, boolean>;
 
-  // Offline Vault State
+  // Offline Vault State (Pinned Manual Vault + Smart Auto-Cache)
   isOnline: boolean;
   offlineTrackIds: string[];
+  pinnedOfflineIds: string[];
+  autoOfflineIds: string[];
   downloadingTrackIds: string[];
   downloadProgress: Record<string, number>;
   offlineStorageBytes: number;
+  pinnedStorageBytes: number;
+  autoStorageBytes: number;
+  autoCacheEnabled: boolean;
   playlistDownloadProgress: Record<string, PlaylistDownloadState>;
   playlistDownloadNotice: Record<string, PlaylistDownloadNotice>;
   activeAudioMeta: ActiveAudioMeta | null;
@@ -395,6 +403,7 @@ interface MonolithState {
 
   // Offline Cache & Connectivity Actions
   setIsOnline: (online: boolean) => void;
+  setAutoCacheEnabled: (enabled: boolean) => void;
   setLibraryFilterTab: (tab: 'all' | 'liked' | 'offline') => void;
   refreshOfflineStatus: () => Promise<void>;
   downloadTrackOffline: (track: TrackItem, externalSignal?: AbortSignal) => Promise<boolean>;
@@ -402,6 +411,7 @@ interface MonolithState {
   cancelPlaylistDownload: (playlistId: string) => void;
   removePlaylistOffline: (playlistId: string, overrideTracks?: TrackItem[]) => Promise<void>;
   removeOfflineTrack: (trackId: string) => Promise<void>;
+  clearAutoCache: () => Promise<void>;
   clearAllOfflineCache: () => Promise<void>;
 
   // Handoff Actions
@@ -518,12 +528,14 @@ let lastTrackAudioTime = 0;
 let startedPlayingCurrentSession = false;
 let hasRecordedPlayStart = false;
 let hasRecordedCompletionForSession = false;
+let hasTriggeredAutoCacheForSession = false;
 let isHydratedSubscriptionsWired = false;
 let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let sleepTimerFadeTriggered = false;
 let lastHandoffSyncAt = 0;
 let lastLocalPlaybackStartedAt = 0;
 const playlistDownloadAbortMap = new Map<string, AbortController>();
+const backgroundAutoCacheInflight = new Set<string>();
 
 function toHandoffSnapshot(track: TrackItem): HandoffTrackSnapshot {
   return {
@@ -640,6 +652,57 @@ function resetSessionListenTracking(startedPlaying = false): void {
   startedPlayingCurrentSession = startedPlaying;
   hasRecordedPlayStart = false;
   hasRecordedCompletionForSession = false;
+  hasTriggeredAutoCacheForSession = false;
+}
+
+async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
+  if (typeof window === 'undefined' || !track?.id || !track.streamUrl) return;
+  if (track.isLocal || track.source === 'local') return;
+
+  const state = useMonolithStore.getState();
+  if (!state.autoCacheEnabled) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  // Skip automatic background download when Data Saver mode is enabled
+  const navConn = (
+    navigator as Navigator & { connection?: { saveData?: boolean } }
+  )?.connection;
+  if (navConn?.saveData) return;
+
+  if (
+    state.offlineTrackIds.includes(track.id) ||
+    state.downloadingTrackIds.includes(track.id) ||
+    backgroundAutoCacheInflight.has(track.id)
+  ) {
+    return;
+  }
+
+  if (state.autoOfflineIds.includes(track.id)) {
+    touchOfflineTrackPlayback(track.id);
+    return;
+  }
+
+  const downloadUrl = resolveStreamUrl(track.streamUrl, { download: true });
+  const isYoutube = track.source === 'youtube' || track.id.startsWith('yt-');
+  if (!downloadUrl || (isYoutube && !isLocalOrigin() && state.streamNodeStatus === 'offline')) {
+    return;
+  }
+
+  backgroundAutoCacheInflight.add(track.id);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 90_000);
+
+  try {
+    await cacheTrackOfflineBinary(track, downloadUrl, undefined, controller.signal, {
+      sourceType: 'auto',
+    });
+    await useMonolithStore.getState().refreshOfflineStatus();
+  } catch {
+    // Background auto-cache fails silently without disturbing active playback UI
+  } finally {
+    clearTimeout(timeoutId);
+    backgroundAutoCacheInflight.delete(track.id);
+  }
 }
 
 function buildRelatedRecommendUrl(track: TrackItem, likedIds: Record<string, boolean>): string {
@@ -964,9 +1027,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Offline Cache
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   offlineTrackIds: [],
+  pinnedOfflineIds: [],
+  autoOfflineIds: [],
   downloadingTrackIds: [],
   downloadProgress: {},
   offlineStorageBytes: 0,
+  pinnedStorageBytes: 0,
+  autoStorageBytes: 0,
+  autoCacheEnabled: true,
   playlistDownloadProgress: {},
   playlistDownloadNotice: {},
   activeAudioMeta: null,
@@ -1528,9 +1596,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { isPlaying, currentTrack, forYouSignalsSinceFetch } = get();
     if (isPlaying && currentTrack) {
       const now = Date.now();
-      if (now - lastHandoffSyncAt >= 10000) {
-        flushHandoffPlaybackNow();
-      }
       if (lastListenTickAt === 0) {
         lastListenTickAt = now;
         lastTrackAudioTime = time;
@@ -1557,6 +1622,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         recordPlayStart(currentTrack);
         recordPulsePlayStart(currentTrack);
         scheduleCloudSync();
+      }
+
+      if (
+        !hasTriggeredAutoCacheForSession &&
+        activeListenSeconds > 25 &&
+        get().autoCacheEnabled &&
+        currentTrack.streamUrl &&
+        !currentTrack.isLocal &&
+        currentTrack.source !== 'local'
+      ) {
+        hasTriggeredAutoCacheForSession = true;
+        void maybeAutoCacheCurrentTrack(currentTrack);
       }
 
       const dur = currentTrack.duration || 0;
@@ -1956,19 +2033,41 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   refreshOfflineStatus: async () => {
     try {
-      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
-      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+      const stats = await getDetailedOfflineStats();
+      set({
+        offlineTrackIds: stats.pinnedIds,
+        pinnedOfflineIds: stats.pinnedIds,
+        autoOfflineIds: stats.autoIds,
+        offlineStorageBytes: stats.totalBytes,
+        pinnedStorageBytes: stats.pinnedBytes,
+        autoStorageBytes: stats.autoBytes,
+      });
     } catch (err) {
       console.warn('[OFFLINE STATUS REFRESH ERROR]', err);
     }
   },
 
   setIsOnline: (online) => set({ isOnline: online }),
+  setAutoCacheEnabled: (enabled) => {
+    set({ autoCacheEnabled: enabled });
+    saveSettingsToStorage({ autoCacheEnabled: enabled });
+  },
   setLibraryFilterTab: (tab) => set({ libraryFilterTab: tab }),
 
   downloadTrackOffline: async (track, externalSignal) => {
-    const { offlineTrackIds, downloadingTrackIds, streamNodeStatus } = get();
+    const { offlineTrackIds, autoOfflineIds, downloadingTrackIds, streamNodeStatus } = get();
     if (offlineTrackIds.includes(track.id)) return true;
+
+    // Instant promote to 'pinned' when already cached by auto-cache (zero server download)
+    if (autoOfflineIds.includes(track.id)) {
+      const promoted = await promoteAutoCachedTrackToPinned(track);
+      if (promoted) {
+        get().saveOnlineTrackToLibrary(track);
+        await get().refreshOfflineStatus();
+        return true;
+      }
+    }
+
     if (downloadingTrackIds.includes(track.id)) return false;
     if (!track.streamUrl) return false;
     if (externalSignal?.aborted) return false;
@@ -2011,11 +2110,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             downloadProgress: { ...s.downloadProgress, [track.id]: pct },
           }));
         },
-        controller.signal
+        controller.signal,
+        { sourceType: 'pinned' }
       );
 
-      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
-      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+      await get().refreshOfflineStatus();
       return true;
     } catch (err: any) {
       if (!externalSignal?.aborted) {
@@ -2151,10 +2250,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (targets.length === 0) return;
 
     await Promise.all(targets.map((t) => removeOfflineTrackFromVault(t.id)));
-    const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
+    await get().refreshOfflineStatus();
     set((s) => ({
-      offlineTrackIds: ids,
-      offlineStorageBytes: stats.bytes,
       playlistDownloadNotice: {
         ...s.playlistDownloadNotice,
         [playlistId]: { message: `Removed ${targets.length} offline tracks` },
@@ -2226,17 +2323,32 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   removeOfflineTrack: async (trackId) => {
     try {
       await removeOfflineTrackFromVault(trackId);
-      const [ids, stats] = await Promise.all([getOfflineTrackIds(), getOfflineStorageStats()]);
-      set({ offlineTrackIds: ids, offlineStorageBytes: stats.bytes });
+      await get().refreshOfflineStatus();
     } catch (err) {
       console.warn('[OFFLINE REMOVE ERROR]', err);
+    }
+  },
+
+  clearAutoCache: async () => {
+    try {
+      await clearAutoOfflineCache();
+      await get().refreshOfflineStatus();
+    } catch (err) {
+      console.warn('[OFFLINE CLEAR AUTO ERROR]', err);
     }
   },
 
   clearAllOfflineCache: async () => {
     try {
       await wipeOfflineCacheVault();
-      set({ offlineTrackIds: [], offlineStorageBytes: 0 });
+      set({
+        offlineTrackIds: [],
+        pinnedOfflineIds: [],
+        autoOfflineIds: [],
+        offlineStorageBytes: 0,
+        pinnedStorageBytes: 0,
+        autoStorageBytes: 0,
+      });
     } catch (err) {
       console.warn('[OFFLINE CLEAR ALL ERROR]', err);
     }
@@ -2743,12 +2855,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       if (!s.jamRoom || !s.authUser) return;
       const isHost = s.jamRoom.hostUid === s.authUser.uid;
       if (!isHost && !s.jamRoom.allowGuestControl) return;
-      pushJamPlaybackState(s.jamRoom.roomId, {
-        positionSec: Math.max(0, timeSec),
-        isPlaying: s.isPlaying,
-      }).catch((err) => {
-        set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
-      });
+      scheduleJamSeekBroadcast(
+        s.jamRoom.roomId,
+        Math.max(0, timeSec),
+        s.isPlaying,
+        (err) => {
+          set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+        }
+      );
     });
 
     audioEngine.setOnPreloadTrigger(() => {
@@ -2854,6 +2968,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (settings.volume !== undefined) {
       set({ volume: settings.volume });
       audioEngine.setVolume(settings.volume);
+    }
+    if (settings.autoCacheEnabled !== undefined) {
+      set({ autoCacheEnabled: settings.autoCacheEnabled });
     }
     if (settings.isMonochromeCover !== undefined) {
       set({ isMonochromeCover: settings.isMonochromeCover });

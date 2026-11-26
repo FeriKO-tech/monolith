@@ -2,13 +2,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { Innertube, Log, Platform, Types } from 'youtubei.js';
-import { getYtDlpPath, getWritableCookiesPath } from './ytdlp';
+import {
+  isYtDlpBusyError,
+  runYtDlp,
+} from './ytdlp';
+import {
+  classifyCookieError,
+  getAvailableCookieSlotCount,
+  getLegacyCookiesPath,
+  reportCookieSlotFailure,
+  reportCookieSlotSuccess,
+  SelectedCookieSlot,
+  selectNextCookieSlot,
+} from './cookiePool';
 import { checkMemoryThresholdAndAlert, recordYtDegradationEvent } from './telegramAlerts';
-
-const execFileAsync = promisify(execFile);
 
 export const YT_VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -28,7 +36,7 @@ export interface ResolvedYtStream {
 interface MonolithYtState {
   cache: Map<string, ResolvedYtStream>;
   inflight: Map<string, Promise<ResolvedYtStream | null>>;
-  innertubePromise: Promise<Innertube> | null;
+  innertubeBySlot: Map<string, Promise<Innertube>>;
 }
 
 export interface MonolithResolverStats {
@@ -50,10 +58,10 @@ export interface MonolithResolverTelemetry extends MonolithResolverStats {
 }
 
 const MAX_CACHE_ENTRIES = 300;
+const MAX_INNERTUBE_INSTANCES = 10;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 const POT_TIMEOUT_MS = 4000;
-const YTDLP_TIMEOUT_MS = 60000;
 const YTDLP_MAX_BUFFER = 4 * 1024 * 1024;
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -91,7 +99,7 @@ function getYtState(): MonolithYtState {
     globalStore.__monolithYt = {
       cache: new Map<string, ResolvedYtStream>(),
       inflight: new Map<string, Promise<ResolvedYtStream | null>>(),
-      innertubePromise: null,
+      innertubeBySlot: new Map<string, Promise<Innertube>>(),
     };
   }
   return globalStore.__monolithYt;
@@ -112,64 +120,11 @@ function getStatsState(): MonolithResolverStats {
 }
 
 export function getCookiesFilePath(): string {
-  return process.env.YTDLP_COOKIES_PATH?.trim() || '/app/cookies.txt';
+  return getLegacyCookiesPath();
 }
 
 function getPotBaseUrl(): string {
   return (process.env.YTDLP_POT_BASE_URL?.trim() || 'http://bgutil-provider:4416').replace(/\/+$/, '');
-}
-
-function isReadableFile(filePath: string): boolean {
-  try {
-    return (
-      Boolean(filePath) &&
-      fs.existsSync(/*turbopackIgnore: true*/ filePath) &&
-      fs.statSync(/*turbopackIgnore: true*/ filePath).isFile()
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Parse Netscape cookies.txt into an HTTP Cookie header string for youtube.com domains.
- */
-function parseYoutubeCookieHeader(filePath: string): string {
-  if (!isReadableFile(filePath)) return '';
-
-  try {
-    const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, 'utf8');
-    const nowSec = Math.floor(Date.now() / 1000);
-    const pairs: string[] = [];
-
-    for (const rawLine of raw.split(/\r?\n/)) {
-      let line = rawLine.trim();
-      if (!line) continue;
-
-      if (line.startsWith('#HttpOnly_')) {
-        line = line.slice('#HttpOnly_'.length);
-      } else if (line.startsWith('#')) {
-        continue;
-      }
-
-      const parts = line.split('\t');
-      if (parts.length < 7) continue;
-
-      const domain = parts[0].toLowerCase();
-      const expiry = Number.parseInt(parts[4], 10);
-      const name = parts[5]?.trim();
-      const value = parts[6] ?? '';
-
-      if (!name || !domain.includes('youtube.com')) continue;
-      if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSec) continue;
-
-      pairs.push(`${name}=${value}`);
-    }
-
-    return pairs.join('; ');
-  } catch {
-    return '';
-  }
 }
 
 function computeExpiresAt(streamUrl: string): number {
@@ -205,26 +160,48 @@ function setCachedStream(videoId: string, entry: ResolvedYtStream): void {
   cache.set(videoId, entry);
 }
 
-export async function getInnertube(): Promise<Innertube> {
+export function invalidateInnertubeSlot(slotId?: string): void {
   const state = getYtState();
-  if (state.innertubePromise) {
-    return state.innertubePromise;
+  if (slotId) {
+    state.innertubeBySlot.delete(slotId);
+    return;
+  }
+  state.innertubeBySlot.clear();
+}
+
+export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Promise<Innertube> {
+  const state = getYtState();
+  const slot = slotOverride !== undefined ? slotOverride : selectNextCookieSlot();
+  const slotKey = slot?.id || 'anonymous';
+
+  const existing = state.innertubeBySlot.get(slotKey);
+  if (existing) {
+    // Refresh LRU order
+    state.innertubeBySlot.delete(slotKey);
+    state.innertubeBySlot.set(slotKey, existing);
+    return existing;
   }
 
   Log.setLevel(Log.Level.ERROR);
   ensureYoutubeJsEvaluator();
-  const cookieHeader = parseYoutubeCookieHeader(getCookiesFilePath());
 
+  const cookieHeader = slot?.cookieHeader || undefined;
   const creationPromise = Innertube.create({
-    cookie: cookieHeader || undefined,
+    cookie: cookieHeader,
     retrieve_player: true,
     generate_session_locally: true,
   }).catch((err) => {
-    state.innertubePromise = null;
+    state.innertubeBySlot.delete(slotKey);
     throw err;
   });
 
-  state.innertubePromise = creationPromise;
+  while (state.innertubeBySlot.size >= MAX_INNERTUBE_INSTANCES) {
+    const oldestKey = state.innertubeBySlot.keys().next().value;
+    if (!oldestKey) break;
+    state.innertubeBySlot.delete(oldestKey);
+  }
+
+  state.innertubeBySlot.set(slotKey, creationPromise);
   return creationPromise;
 }
 
@@ -276,145 +253,196 @@ function appendPoTokenIfMissing(rawUrl: string, poToken: string | null): string 
     }
     return parsed.toString();
   } catch {
-    return rawUrl.includes('pot=') ? rawUrl : `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}pot=${encodeURIComponent(poToken)}`;
+    return rawUrl.includes('pot=')
+      ? rawUrl
+      : `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}pot=${encodeURIComponent(poToken)}`;
   }
 }
 
 async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | null> {
   const potBaseUrl = getPotBaseUrl();
+  const maxSlotAttempts = Math.min(5, Math.max(1, getAvailableCookieSlotCount()));
+  const triedSlots = new Set<string>();
+  const poTokenPromise = fetchPoToken(videoId, potBaseUrl);
 
-  try {
-    const [yt, poToken] = await Promise.all([
-      getInnertube(),
-      fetchPoToken(videoId, potBaseUrl),
-    ]);
-
-    for (const client of INNERTUBE_CLIENT_CANDIDATES) {
-      try {
-        const info = await yt.getBasicInfo(videoId, {
-          client,
-          ...(poToken ? { po_token: poToken } : {}),
-        });
-
-        const adaptiveAudio = info.streaming_data?.adaptive_formats?.some((f) => f.has_audio);
-        const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
-        if (!adaptiveAudio && !mixedAudio) continue;
-
-        const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-        if (!format || (!format.url && !format.signature_cipher && !format.cipher)) {
-          continue;
-        }
-
-        const deciphered = await format.decipher(yt.session.player);
-        if (!deciphered || !deciphered.startsWith('http')) {
-          continue;
-        }
-
-        const finalUrl = appendPoTokenIfMissing(deciphered, poToken);
-        const { mimeType, ext } = inferMimeAndExt(format.mime_type);
-        const userAgent =
-          client === 'IOS'
-            ? IOS_USER_AGENT
-            : yt.session.context?.client?.userAgent || DEFAULT_USER_AGENT;
-
-        return {
-          url: finalUrl,
-          ext,
-          mimeType,
-          headers: {
-            'User-Agent': userAgent,
-            Accept: '*/*',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-          expiresAt: computeExpiresAt(finalUrl),
-          source: 'innertube',
-        };
-      } catch {
-        // Try next Innertube client before falling back to yt-dlp
-      }
+  for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+    const slot = selectNextCookieSlot(triedSlots);
+    if (slot) {
+      triedSlots.add(slot.id);
     }
 
-    return null;
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    console.warn(`[YT RESOLVER] Innertube fallback triggered for ${videoId}:`, errMsg);
-    recordYtDegradationEvent(`Innertube failure on ${videoId}: ${errMsg}`);
-    return null;
+    let lastClientErr = '';
+    let playabilityReason = '';
+
+    try {
+      const [yt, poToken] = await Promise.all([
+        getInnertube(slot),
+        poTokenPromise,
+      ]);
+
+      for (const client of INNERTUBE_CLIENT_CANDIDATES) {
+        try {
+          const info = await yt.getBasicInfo(videoId, {
+            client,
+            ...(poToken ? { po_token: poToken } : {}),
+          });
+
+          const statusReason =
+            (info.playability_status as { status?: string; reason?: string } | undefined)?.reason ||
+            '';
+          if (statusReason) {
+            playabilityReason = statusReason;
+          }
+
+          const adaptiveAudio = info.streaming_data?.adaptive_formats?.some((f) => f.has_audio);
+          const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
+          if (!adaptiveAudio && !mixedAudio) continue;
+
+          const format = info.chooseFormat({ type: 'audio', quality: 'best' });
+          if (!format || (!format.url && !format.signature_cipher && !format.cipher)) {
+            continue;
+          }
+
+          const deciphered = await format.decipher(yt.session.player);
+          if (!deciphered || !deciphered.startsWith('http')) {
+            continue;
+          }
+
+          const finalUrl = appendPoTokenIfMissing(deciphered, poToken);
+          const { mimeType, ext } = inferMimeAndExt(format.mime_type);
+          const userAgent =
+            client === 'IOS'
+              ? IOS_USER_AGENT
+              : yt.session.context?.client?.userAgent || DEFAULT_USER_AGENT;
+
+          reportCookieSlotSuccess(slot?.id);
+          return {
+            url: finalUrl,
+            ext,
+            mimeType,
+            headers: {
+              'User-Agent': userAgent,
+              Accept: '*/*',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+            expiresAt: computeExpiresAt(finalUrl),
+            source: 'innertube',
+          };
+        } catch (clientErr) {
+          lastClientErr = clientErr instanceof Error ? clientErr.message : String(clientErr);
+        }
+      }
+
+      const combinedErr = [playabilityReason, lastClientErr].filter(Boolean).join(' | ');
+      const severity = classifyCookieError(combinedErr);
+      if (severity && slot && !slot.isLegacy) {
+        reportCookieSlotFailure(slot.id, combinedErr, severity);
+        invalidateInnertubeSlot(slot.id);
+        continue; // Instantly retry next healthy slot in pool
+      }
+
+      if (severity && slot?.isLegacy) {
+        recordYtDegradationEvent(`Innertube failure on ${videoId}: ${combinedErr}`);
+      }
+      return null;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const severity = classifyCookieError(errMsg) || 'auth_or_ratelimit';
+      console.warn(`[YT RESOLVER] Innertube error on slot ${slot?.label || 'anon'} for ${videoId}:`, errMsg);
+      if (slot && !slot.isLegacy) {
+        reportCookieSlotFailure(slot.id, errMsg, severity);
+        invalidateInnertubeSlot(slot.id);
+        continue;
+      }
+      recordYtDegradationEvent(`Innertube failure on ${videoId}: ${errMsg}`);
+      return null;
+    }
   }
+
+  return null;
 }
 
 async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null> {
-  const ytDlp = getYtDlpPath();
-  const potBaseUrl = getPotBaseUrl();
-  const cookiesPath = getCookiesFilePath();
-  const cacheDir =
-    process.platform === 'win32'
-      ? path.join(os.tmpdir(), 'yt-dlp-cache')
-      : '/tmp/yt-dlp-cache';
+  const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
+  const triedSlots = new Set<string>();
 
-  const args: string[] = [
-    '--js-runtimes',
-    'node',
-    '--cache-dir',
-    cacheDir,
-    '--force-ipv4',
-    '--no-playlist',
-    '--no-warnings',
-    '--extractor-args',
-    `youtubepot-bgutilhttp:base_url=${potBaseUrl}`,
-    '--extractor-args',
-    'youtube:player_client=web_creator,mweb,web',
-  ];
+  for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+    const slot = selectNextCookieSlot(triedSlots);
+    if (slot) {
+      triedSlots.add(slot.id);
+    }
 
-  const writableCookies = getWritableCookiesPath(cookiesPath);
-  if (writableCookies) {
-    args.push('--cookies', writableCookies);
-  } else if (isReadableFile(cookiesPath)) {
-    args.push('--cookies', cookiesPath);
+    const baseArgs: string[] = [
+      '--js-runtimes',
+      'node',
+      '--cache-dir',
+      process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache',
+      '--force-ipv4',
+      '--no-playlist',
+      '--no-warnings',
+      '--extractor-args',
+      'youtube:player_client=web_creator,mweb,web',
+      '-f',
+      'bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[protocol!*=m3u8]/bestaudio',
+      '--print',
+      '%(url)s\t%(ext)s',
+      `https://www.youtube.com/watch?v=${videoId}`,
+    ];
+
+    try {
+      const { stdout } = await runYtDlp(baseArgs, {
+        timeoutMs: 20_000,
+        maxBuffer: YTDLP_MAX_BUFFER,
+        slotOverride: slot,
+      });
+
+      const firstLine = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('http'));
+      if (!firstLine) {
+        return null;
+      }
+
+      const [rawUrl, extRaw] = firstLine.split('\t');
+      const finalUrl = rawUrl?.trim();
+      if (!finalUrl || !finalUrl.startsWith('http')) {
+        return null;
+      }
+
+      reportCookieSlotSuccess(slot?.id);
+      const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
+
+      return {
+        url: finalUrl,
+        ext,
+        mimeType,
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Accept: '*/*',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        expiresAt: computeExpiresAt(finalUrl),
+        source: 'yt-dlp',
+      };
+    } catch (err) {
+      if (isYtDlpBusyError(err)) {
+        throw err;
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`, errMsg);
+
+      const severity = classifyCookieError(errMsg);
+      if (severity && slot && !slot.isLegacy) {
+        reportCookieSlotFailure(slot.id, errMsg, severity);
+        invalidateInnertubeSlot(slot.id);
+        continue; // Retry immediately on next healthy slot
+      }
+      return null;
+    }
   }
 
-  args.push(
-    '-f',
-    'bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[protocol!*=m3u8]/bestaudio',
-    '--print',
-    '%(url)s\t%(ext)s',
-    `https://www.youtube.com/watch?v=${videoId}`
-  );
-
-  try {
-    const { stdout } = await execFileAsync(ytDlp, args, {
-      timeout: YTDLP_TIMEOUT_MS,
-      maxBuffer: YTDLP_MAX_BUFFER,
-    });
-
-    const firstLine = stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith('http'));
-    if (!firstLine) return null;
-
-    const [rawUrl, extRaw] = firstLine.split('\t');
-    const finalUrl = rawUrl?.trim();
-    if (!finalUrl || !finalUrl.startsWith('http')) return null;
-
-    const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
-
-    return {
-      url: finalUrl,
-      ext,
-      mimeType,
-      headers: {
-        'User-Agent': DEFAULT_USER_AGENT,
-        Accept: '*/*',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      expiresAt: computeExpiresAt(finalUrl),
-      source: 'yt-dlp',
-    };
-  } catch (err) {
-    console.warn(`[YT RESOLVER] yt-dlp resolution failed for ${videoId}:`, err instanceof Error ? err.message : err);
-    return null;
-  }
+  return null;
 }
 
 /**
@@ -427,7 +455,6 @@ export async function resolveYtStream(videoId: string): Promise<ResolvedYtStream
   const cached = cache.get(videoId);
   if (cached) {
     if (Date.now() < cached.expiresAt) {
-      // Refresh insertion order for LRU behavior
       cache.delete(videoId);
       cache.set(videoId, cached);
       return cached;
@@ -497,9 +524,13 @@ export function recordStreamError(message: string): void {
   recordYtDegradationEvent(`Stream error: ${stats.lastError}`);
 }
 
-export function resetInnertubeAndStreamCache(): void {
+export function resetInnertubeAndStreamCache(slotId?: string): void {
   const state = getYtState();
-  state.innertubePromise = null;
+  if (slotId) {
+    state.innertubeBySlot.delete(slotId);
+    return;
+  }
+  state.innertubeBySlot.clear();
   state.cache.clear();
   state.inflight.clear();
 }
@@ -507,7 +538,7 @@ export function resetInnertubeAndStreamCache(): void {
 export function getResolverTelemetry(recommendCacheSize = 0): MonolithResolverTelemetry {
   const stats = getStatsState();
   const state = getYtState();
-  const cookiesPath = getCookiesFilePath();
+  const cookiesPath = getLegacyCookiesPath();
 
   let cookiesExists = false;
   let cookiesUpdatedAt: number | null = null;

@@ -4,6 +4,9 @@ import { verifyAdminRequest } from '@/lib/adminAuth';
 import { getRecommendCacheSize } from '@/lib/yt-recommend';
 import { getResolverTelemetry } from '@/lib/yt-stream-resolver';
 import { getTelegramAlertStatus } from '@/lib/telegramAlerts';
+import { getServerCacheStats } from '@/lib/serverCache';
+import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
+import { getCookiePoolSummary } from '@/lib/cookiePool';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -15,6 +18,9 @@ export async function GET(req: NextRequest) {
 
   const telemetry = getResolverTelemetry(getRecommendCacheSize());
   const telegram = getTelegramAlertStatus();
+  const cache = getServerCacheStats();
+  const ytdlpPool = getYtDlpPoolTelemetry();
+  const cookiePool = getCookiePoolSummary();
   const uptimeSec = Math.max(0, Math.round((Date.now() - telemetry.startedAt) / 1000));
 
   return corsJson(
@@ -25,6 +31,9 @@ export async function GET(req: NextRequest) {
       platform: process.platform,
       ...telemetry,
       telegram,
+      cache,
+      ytdlpPool,
+      cookiePool,
     },
     {
       status: 200,

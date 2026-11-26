@@ -1,10 +1,9 @@
 import { NextRequest } from 'next/server';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { buildYtDlpArgs, getYtDlpPath } from '@/lib/ytdlp';
+import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
 import { extractCleanVideoId, getRelatedTracks } from '@/lib/yt-recommend';
 
@@ -41,8 +40,6 @@ function parseIdFilterParam(raw: string | null): Set<string> {
   return out;
 }
 
-const execFileAsync = promisify(execFile);
-
 const AUDIUS_HOSTS = [
   'https://discoveryprovider.audius.co',
   'https://discoveryprovider2.audius.co',
@@ -64,25 +61,26 @@ async function fetchAudius(endpoint: string) {
   return null;
 }
 
-// 1. Fetch YouTube Mix using native list=RD algorithm via yt-dlp
+// 1. Fetch YouTube Mix using native list=RD algorithm via bounded yt-dlp semaphore
 async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
   if (!isValidYtVideoId(rawVideoId)) {
     return [];
   }
-  const ytDlp = getYtDlpPath();
   const watchUrl = `https://www.youtube.com/watch?v=${rawVideoId}&list=RD${rawVideoId}`;
-  const args = buildYtDlpArgs([
-    '--force-ipv4',
-    '--flat-playlist',
-    '--dump-json',
-    '--playlist-end',
-    limit.toString(),
-    '--no-warnings',
-    watchUrl,
-  ]);
 
   try {
-    const { stdout } = await execFileAsync(ytDlp, args, { timeout: 15000 });
+    const { stdout } = await runYtDlp(
+      [
+        '--force-ipv4',
+        '--flat-playlist',
+        '--dump-json',
+        '--playlist-end',
+        limit.toString(),
+        '--no-warnings',
+        watchUrl,
+      ],
+      { timeoutMs: 20_000 }
+    );
     const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
     const results: any[] = [];
 
@@ -134,19 +132,19 @@ async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
   }
 }
 
-// 2. Fetch YouTube search fallback
+// 2. Fetch YouTube search fallback via bounded yt-dlp semaphore
 async function fetchYouTubeSearch(query: string, limit = 12) {
-  const ytDlp = getYtDlpPath();
-  const args = buildYtDlpArgs([
-    '--force-ipv4',
-    `ytsearch${limit}:${query}`,
-    '--dump-json',
-    '--flat-playlist',
-    '--no-warnings',
-  ]);
-
   try {
-    const { stdout } = await execFileAsync(ytDlp, args, { timeout: 14000 });
+    const { stdout } = await runYtDlp(
+      [
+        '--force-ipv4',
+        `ytsearch${limit}:${query}`,
+        '--dump-json',
+        '--flat-playlist',
+        '--no-warnings',
+      ],
+      { timeoutMs: 20_000 }
+    );
     const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
     const results: any[] = [];
 
@@ -274,71 +272,91 @@ export async function GET(req: NextRequest) {
         return corsJson({ error: 'Missing track parameters' }, { status: 400 }, req);
       }
 
-      let tracks: any[] = [];
-      const seenTrackIds = new Set<string>();
-      const pushUniqueFiltered = (candidates: any[]) => {
-        for (const item of candidates) {
-          if (!item?.id) continue;
-          const clean = item.id.replace(/^(yt-|audius-)/, '');
-          if (filterSet.has(item.id) || filterSet.has(clean) || seenTrackIds.has(item.id)) {
-            continue;
+      const cacheKey = `rec:related:${hashCacheKey({
+        provider,
+        rawId,
+        artist: artist.toLowerCase(),
+        title: title.toLowerCase(),
+        genre: genre.toLowerCase(),
+        filter: [...filterSet].sort(),
+      })}`;
+
+      const { data: payload, cacheStatus } = await getCachedOrCoalesce(
+        'recommend',
+        cacheKey,
+        async () => {
+          let tracks: any[] = [];
+          const seenTrackIds = new Set<string>();
+          const pushUniqueFiltered = (candidates: any[]) => {
+            for (const item of candidates) {
+              if (!item?.id) continue;
+              const clean = item.id.replace(/^(yt-|audius-)/, '');
+              if (filterSet.has(item.id) || filterSet.has(clean) || seenTrackIds.has(item.id)) {
+                continue;
+              }
+              seenTrackIds.add(item.id);
+              tracks.push(item);
+            }
+          };
+
+          if (provider === 'youtube' && (isValidYtVideoId(rawId) || artist || title)) {
+            if (isValidYtVideoId(rawId)) {
+              const fastRelated = await getRelatedTracks(rawId);
+              pushUniqueFiltered(fastRelated);
+
+              if (tracks.length < 4) {
+                const dlpMix = await fetchYouTubeMix(rawId, 18);
+                pushUniqueFiltered(dlpMix);
+              }
+            }
+
+            if (tracks.length < 4) {
+              const fallbackQuery = artist
+                ? `${artist} official audio`
+                : `${title} ${genre} official audio`;
+              if (fallbackQuery.trim()) {
+                const fallbackTracks = await fetchYouTubeSearch(fallbackQuery, 12);
+                pushUniqueFiltered(fallbackTracks);
+              }
+            }
+
+            tracks = tracks.map((t) => ({
+              ...t,
+              recommendReason: title ? `Mix based on ${title}` : `Similar to ${artist || 'your music'}`,
+            }));
+          } else if (provider === 'audius') {
+            const audiusData = await fetchAudius(
+              `/v1/tracks/search?query=${encodeURIComponent(genre || artist || 'electronic')}&app_name=MONOLITH`
+            );
+            if (audiusData?.data && Array.isArray(audiusData.data)) {
+              tracks = audiusData.data
+                .filter((t: any) => !filterSet.has(t.id.toString()) && !filterSet.has(`audius-${t.id}`))
+                .slice(0, 15)
+                .map((t: any) =>
+                  normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
+                );
+            }
           }
-          seenTrackIds.add(item.id);
-          tracks.push(item);
+
+          return {
+            mode: 'related',
+            tracks,
+            count: tracks.length,
+            baseTrack: { id: rawId, artist, title },
+          };
+        },
+        {
+          shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
         }
-      };
-
-      // A. YouTube Track Radio: fast Innertube getRelatedTracks primary, yt-dlp last-resort fallback
-      if (provider === 'youtube' && (isValidYtVideoId(rawId) || artist || title)) {
-        if (isValidYtVideoId(rawId)) {
-          const fastRelated = await getRelatedTracks(rawId);
-          pushUniqueFiltered(fastRelated);
-
-          if (tracks.length < 4) {
-            const dlpMix = await fetchYouTubeMix(rawId, 18);
-            pushUniqueFiltered(dlpMix);
-          }
-        }
-
-        // Last-resort search fallback if both Innertube and list=RD returned < 4 tracks
-        if (tracks.length < 4) {
-          const fallbackQuery = artist
-            ? `${artist} official audio`
-            : `${title} ${genre} official audio`;
-          if (fallbackQuery.trim()) {
-            const fallbackTracks = await fetchYouTubeSearch(fallbackQuery, 12);
-            pushUniqueFiltered(fallbackTracks);
-          }
-        }
-
-        // Tag recommendation reasons
-        tracks = tracks.map((t) => ({
-          ...t,
-          recommendReason: title ? `Mix based on ${title}` : `Similar to ${artist || 'your music'}`,
-        }));
-      }
-
-      // B. Audius Track Radio
-      else if (provider === 'audius') {
-        const audiusData = await fetchAudius(
-          `/v1/tracks/search?query=${encodeURIComponent(genre || artist || 'electronic')}&app_name=MONOLITH`
-        );
-        if (audiusData?.data && Array.isArray(audiusData.data)) {
-          tracks = audiusData.data
-            .filter((t: any) => !filterSet.has(t.id.toString()) && !filterSet.has(`audius-${t.id}`))
-            .slice(0, 15)
-            .map((t: any) => normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`));
-        }
-      }
+      );
 
       return corsJson(
+        payload,
         {
-          mode: 'related',
-          tracks,
-          count: tracks.length,
-          baseTrack: { id: rawId, artist, title },
+          headers: {
+            'X-Cache': cacheStatus,
+          },
         },
-        undefined,
         req
       );
     }
@@ -360,7 +378,6 @@ export async function GET(req: NextRequest) {
         if (rawExclude) excludeIds = JSON.parse(rawExclude);
       } catch {}
 
-      // Default fallback seeds if user profile is cold start
       if (!Array.isArray(seeds) || seeds.length === 0) {
         seeds = [
           { artist: 'Kordhell', genre: 'Phonk', title: 'Murder In My Mind' },
@@ -370,81 +387,96 @@ export async function GET(req: NextRequest) {
       }
 
       const selectedSeeds = seeds.slice(0, 3);
-      const seedResults: any[][] = [];
+      const cacheKey = `rec:foryou:${hashCacheKey({
+        selectedSeeds,
+        excludeIds: [...excludeIds].sort(),
+      })}`;
 
-      // Fetch related recommendations for each seed in parallel
-      await Promise.all(
-        selectedSeeds.map(async (seed) => {
-          let list: any[] = [];
-          const cleanId = (seed.id || '').replace(/^(yt-|audius-)/, '');
+      const { data: payload, cacheStatus } = await getCachedOrCoalesce(
+        'recommend',
+        cacheKey,
+        async () => {
+          const seedResults: any[][] = [];
 
-          if (isValidYtVideoId(cleanId) && !seed.id?.startsWith('audius-')) {
-            list = await getRelatedTracks(cleanId);
-            if (list.length < 3) {
-              list = await fetchYouTubeMix(cleanId, 8);
+          await Promise.all(
+            selectedSeeds.map(async (seed) => {
+              let list: any[] = [];
+              const cleanId = (seed.id || '').replace(/^(yt-|audius-)/, '');
+
+              if (isValidYtVideoId(cleanId) && !seed.id?.startsWith('audius-')) {
+                list = await getRelatedTracks(cleanId);
+                if (list.length < 3) {
+                  list = await fetchYouTubeMix(cleanId, 8);
+                }
+              }
+
+              if (list.length < 3) {
+                const query = `${seed.artist || ''} ${seed.genre || 'electronic'} official audio`.trim();
+                list = await fetchYouTubeSearch(query, 6);
+              }
+
+              const reason = seed.title
+                ? `Based on ${seed.title}`
+                : seed.artist
+                ? `Because you like ${seed.artist}`
+                : `Matched to ${seed.genre || 'your taste'}`;
+
+              seedResults.push(
+                list.map((t) => ({
+                  ...t,
+                  recommendReason: reason,
+                }))
+              );
+            })
+          );
+
+          try {
+            const audiusData = await fetchAudius('/v1/tracks/trending?app_name=MONOLITH');
+            if (audiusData?.data && Array.isArray(audiusData.data)) {
+              const audiusPicks = audiusData.data
+                .slice(0, 4)
+                .map((t: any) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'));
+              seedResults.push(audiusPicks);
+            }
+          } catch {}
+
+          const interleaved: any[] = [];
+          const seenIds = new Set<string>(excludeIds);
+
+          const maxLen = Math.max(...seedResults.map((r) => r.length), 0);
+          for (let i = 0; i < maxLen; i++) {
+            for (const bucket of seedResults) {
+              if (bucket[i]) {
+                const track = bucket[i];
+                if (!seenIds.has(track.id)) {
+                  seenIds.add(track.id);
+                  interleaved.push(track);
+                }
+              }
             }
           }
 
-          if (list.length < 3) {
-            const query = `${seed.artist || ''} ${seed.genre || 'electronic'} official audio`.trim();
-            list = await fetchYouTubeSearch(query, 6);
-          }
+          const finalTracks = interleaved.slice(0, 20);
 
-          const reason = seed.title
-            ? `Based on ${seed.title}`
-            : seed.artist
-            ? `Because you like ${seed.artist}`
-            : `Matched to ${seed.genre || 'your taste'}`;
-
-          seedResults.push(
-            list.map((t) => ({
-              ...t,
-              recommendReason: reason,
-            }))
-          );
-        })
+          return {
+            mode: 'foryou',
+            tracks: finalTracks,
+            count: finalTracks.length,
+            seedsUsed: selectedSeeds.length,
+          };
+        },
+        {
+          shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+        }
       );
 
-      // Also mix in 3-4 trending Audius tracks for variety
-      try {
-        const audiusData = await fetchAudius('/v1/tracks/trending?app_name=MONOLITH');
-        if (audiusData?.data && Array.isArray(audiusData.data)) {
-          const audiusPicks = audiusData.data
-            .slice(0, 4)
-            .map((t: any) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'));
-          seedResults.push(audiusPicks);
-        }
-      } catch {}
-
-      // Interleave results from each seed source to ensure diversity
-      const interleaved: any[] = [];
-      const seenIds = new Set<string>(excludeIds);
-      const seenArtists = new Set<string>();
-
-      const maxLen = Math.max(...seedResults.map((r) => r.length), 0);
-      for (let i = 0; i < maxLen; i++) {
-        for (const bucket of seedResults) {
-          if (bucket[i]) {
-            const track = bucket[i];
-            if (!seenIds.has(track.id)) {
-              seenIds.add(track.id);
-              seenArtists.add(track.artist.toLowerCase());
-              interleaved.push(track);
-            }
-          }
-        }
-      }
-
-      const finalTracks = interleaved.slice(0, 20);
-
       return corsJson(
+        payload,
         {
-          mode: 'foryou',
-          tracks: finalTracks,
-          count: finalTracks.length,
-          seedsUsed: selectedSeeds.length,
+          headers: {
+            'X-Cache': cacheStatus,
+          },
         },
-        undefined,
         req
       );
     }
@@ -453,10 +485,9 @@ export async function GET(req: NextRequest) {
     /* 3. MODE: MOOD (Sonic Radar Online Explorer)                           */
     /* ===================================================================== */
     if (mode === 'mood') {
-      const x = parseFloat(searchParams.get('x') || '0'); // -1 (Ambient) to +1 (Intense)
-      const y = parseFloat(searchParams.get('y') || '0'); // -1 (Dark) to +1 (Bright)
+      const x = parseFloat(searchParams.get('x') || '0');
+      const y = parseFloat(searchParams.get('y') || '0');
 
-      // Derive targeted musical genre / vibe from 2D coordinates
       let moodKeywords = 'dark synthwave phonk electronic';
       let moodLabel = 'Melodic Cybernetic';
 
@@ -486,41 +517,66 @@ export async function GET(req: NextRequest) {
         moodLabel = 'Sub-Zero Darkwave';
       }
 
-      // Fetch tracks matching the mood
-      const ytTracks = await fetchYouTubeSearch(moodKeywords, 14);
+      const cacheKey = `rec:mood:${hashCacheKey({
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+        moodKeywords,
+      })}`;
 
-      // Add spatial coordinates with slight organic scatter around the pin
-      const mappedTracks = ytTracks.map((t, idx) => {
-        const scatterX = (Math.sin(idx * 1.7) * 0.18);
-        const scatterY = (Math.cos(idx * 2.3) * 0.18);
-        const finalX = Math.max(-1, Math.min(1, x + scatterX));
-        const finalY = Math.max(-1, Math.min(1, y + scatterY));
+      const { data: payload, cacheStatus } = await getCachedOrCoalesce(
+        'recommend',
+        cacheKey,
+        async () => {
+          const ytTracks = await fetchYouTubeSearch(moodKeywords, 14);
+          const mappedTracks = ytTracks.map((t, idx) => {
+            const scatterX = Math.sin(idx * 1.7) * 0.18;
+            const scatterY = Math.cos(idx * 2.3) * 0.18;
+            const finalX = Math.max(-1, Math.min(1, x + scatterX));
+            const finalY = Math.max(-1, Math.min(1, y + scatterY));
 
-        return {
-          ...t,
-          mood: { x: Number(finalX.toFixed(3)), y: Number(finalY.toFixed(3)) },
-          album: `Radar: ${moodLabel}`,
-          recommendReason: `Sonic Radar • ${Math.round(((finalX + 1) / 2) * 100)}% Intensity • ${Math.round(((finalY + 1) / 2) * 100)}% Valence`,
-        };
-      });
+            return {
+              ...t,
+              mood: { x: Number(finalX.toFixed(3)), y: Number(finalY.toFixed(3)) },
+              album: `Radar: ${moodLabel}`,
+              recommendReason: `Sonic Radar • ${Math.round(((finalX + 1) / 2) * 100)}% Intensity • ${Math.round(((finalY + 1) / 2) * 100)}% Valence`,
+            };
+          });
+
+          return {
+            mode: 'mood',
+            x,
+            y,
+            moodLabel,
+            query: moodKeywords,
+            tracks: mappedTracks,
+            count: mappedTracks.length,
+          };
+        },
+        {
+          shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+        }
+      );
 
       return corsJson(
+        payload,
         {
-          mode: 'mood',
-          x,
-          y,
-          moodLabel,
-          query: moodKeywords,
-          tracks: mappedTracks,
-          count: mappedTracks.length,
+          headers: {
+            'X-Cache': cacheStatus,
+          },
         },
-        undefined,
         req
       );
     }
 
     return corsJson({ error: `Unsupported mode: ${mode}` }, { status: 400 }, req);
   } catch (err: any) {
+    if (isYtDlpBusyError(err)) {
+      return corsJson(
+        { error: 'Server busy: yt-dlp worker queue is full' },
+        { status: 503, headers: { 'Retry-After': '5' } },
+        req
+      );
+    }
     console.error('[RECOMMEND API ERROR]', err);
     return corsJson({ error: 'Internal Recommendation Engine Error' }, { status: 500 }, req);
   }

@@ -5,48 +5,45 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { verifyAdminRequest } from '@/lib/adminAuth';
 import { getRecommendCacheSize } from '@/lib/yt-recommend';
 import {
+  addCookiePoolSlot,
+  deleteCookiePoolSlot,
+  getCookiePoolSlots,
+  getCookiePoolSummary,
+  resetCookiePoolSlot,
+  validateNetscapeCookies,
+} from '@/lib/cookiePool';
+import {
   getCookiesFilePath,
   getResolverTelemetry,
+  invalidateInnertubeSlot,
   resetInnertubeAndStreamCache,
 } from '@/lib/yt-stream-resolver';
 
 const MAX_COOKIES_BYTES = 2 * 1024 * 1024; // 2 MB
 
-function validateNetscapeCookies(raw: string): { valid: boolean; cookieCount: number } {
-  let validYoutubeCount = 0;
-  let validTotalCount = 0;
-
-  for (const rawLine of raw.split(/\r?\n/)) {
-    let line = rawLine.trim();
-    if (!line) continue;
-
-    if (line.startsWith('#HttpOnly_')) {
-      line = line.slice('#HttpOnly_'.length);
-    } else if (line.startsWith('#')) {
-      continue;
-    }
-
-    const parts = line.split('\t');
-    if (parts.length < 7) continue;
-
-    const domain = (parts[0] || '').trim().toLowerCase();
-    const name = (parts[5] || '').trim();
-    if (!domain || !name) continue;
-
-    validTotalCount += 1;
-    if (domain.includes('youtube.com')) {
-      validYoutubeCount += 1;
-    }
-  }
-
-  return {
-    valid: validTotalCount > 0 && validYoutubeCount > 0,
-    cookieCount: validYoutubeCount,
-  };
-}
-
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
+}
+
+export async function GET(req: NextRequest) {
+  const denied = verifyAdminRequest(req, 'admin-cookies');
+  if (denied) return denied;
+
+  return corsJson(
+    {
+      ok: true,
+      poolSlots: getCookiePoolSlots(),
+      summary: getCookiePoolSummary(),
+      ...getResolverTelemetry(getRecommendCacheSize()),
+    },
+    {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    },
+    req
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -81,10 +78,97 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const cookiesText =
-    body && typeof body === 'object' && typeof (body as { cookiesText?: unknown }).cookiesText === 'string'
-      ? (body as { cookiesText: string }).cookiesText
-      : '';
+  const payload = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const action = typeof payload.action === 'string' ? payload.action : 'updateLegacy';
+
+  if (action === 'addSlot') {
+    const label = typeof payload.label === 'string' ? payload.label : '';
+    const cookiesText = typeof payload.cookiesText === 'string' ? payload.cookiesText : '';
+    if (!cookiesText.trim()) {
+      return corsJson(
+        { error: 'cookiesText must be a non-empty string.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    }
+    if (Buffer.byteLength(cookiesText, 'utf8') > MAX_COOKIES_BYTES) {
+      return corsJson(
+        { error: 'cookies.txt exceeds 2 MB size limit.' },
+        { status: 413, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    }
+
+    try {
+      const slot = addCookiePoolSlot(label, cookiesText);
+      resetInnertubeAndStreamCache();
+      return corsJson(
+        {
+          ok: true,
+          slot,
+          poolSlots: getCookiePoolSlots(),
+          summary: getCookiePoolSummary(),
+          ...getResolverTelemetry(getRecommendCacheSize()),
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    } catch (err) {
+      return corsJson(
+        { error: err instanceof Error ? err.message : 'Failed adding cookie slot.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    }
+  }
+
+  if (action === 'resetSlot') {
+    const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+    const slot = id ? resetCookiePoolSlot(id) : null;
+    if (!slot) {
+      return corsJson(
+        { error: 'Cookie slot not found.' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    }
+    invalidateInnertubeSlot(id);
+    return corsJson(
+      {
+        ok: true,
+        slot,
+        poolSlots: getCookiePoolSlots(),
+        summary: getCookiePoolSummary(),
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  if (action === 'deleteSlot') {
+    const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+    const deleted = id ? deleteCookiePoolSlot(id) : false;
+    if (!deleted) {
+      return corsJson(
+        { error: 'Cookie slot not found.' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+        req
+      );
+    }
+    invalidateInnertubeSlot(id);
+    return corsJson(
+      {
+        ok: true,
+        poolSlots: getCookiePoolSlots(),
+        summary: getCookiePoolSummary(),
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  // Legacy hot-swap /app/cookies.txt flow
+  const cookiesText = typeof payload.cookiesText === 'string' ? payload.cookiesText : '';
 
   if (!cookiesText.trim()) {
     return corsJson(
@@ -119,7 +203,6 @@ export async function POST(req: NextRequest) {
 
   try {
     await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(targetPath), { recursive: true });
-    // Overwrite in-place without rename() so Docker single-file bind mounts never hit EBUSY
     await fs.writeFile(/*turbopackIgnore: true*/ targetPath, normalizedContent, 'utf8');
   } catch (err) {
     console.error('[ADMIN COOKIES WRITE ERROR]', err);
@@ -141,6 +224,8 @@ export async function POST(req: NextRequest) {
     {
       ok: true,
       youtubeCookieEntries: cookieCount,
+      poolSlots: getCookiePoolSlots(),
+      summary: getCookiePoolSummary(),
       ...telemetry,
     },
     {

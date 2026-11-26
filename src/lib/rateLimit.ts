@@ -3,21 +3,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { corsJson, enforceCors } from './cors';
 
 export const RATE_LIMITS = {
-  search: 60,
-  suggest: 60,
-  artist: 60,
-  album: 60,
-  forYou: 25,
-  recommend: 25,
-  stream: 120,
-  prefetch: 120,
-  playlist: 30,
-  lyrics: 60,
+  search: 45,
+  suggest: 45,
+  artist: 30,
+  album: 30,
+  forYou: 15,
+  recommend: 20,
+  stream: 60,
+  prefetch: 20,
+  playlist: 12,
+  lyrics: 30,
   health: 120,
-  admin: 15,
-  accessCheck: 60,
-  accessRedeem: 20,
-  importSpotify: 15,
+  admin: 20,
+  accessCheck: 30,
+  accessRedeem: 10,
+  importSpotify: 10,
 } as const;
 
 interface RateLimitEntry {
