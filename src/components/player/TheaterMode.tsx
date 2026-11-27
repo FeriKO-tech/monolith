@@ -389,6 +389,9 @@ export const TheaterMode: React.FC = () => {
                 key={`cinema-${ytVideoId}`}
                 videoId={ytVideoId}
                 cinema
+                coverSeed={currentTrack.coverSeed}
+                coverUrl={currentTrack.coverUrl}
+                coverFallbacks={currentTrack.coverFallbacks}
                 onEmbedRestricted={handleEmbedRestricted}
               />
             </div>
@@ -602,19 +605,12 @@ export const TheaterMode: React.FC = () => {
             >
               {isVideoActive && ytVideoId && !isCinemaActive ? (
                 <div className="relative w-full max-w-[min(88vw,600px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7">
-                  {/* Underlay blurred artwork while IFrame finishes buffer */}
-                  <div className="absolute inset-0 opacity-45 blur-md scale-105">
-                    <CoverArt
-                      seed={currentTrack.coverSeed}
-                      coverUrl={currentTrack.coverUrl}
-                      coverFallbacks={currentTrack.coverFallbacks}
-                      size={340}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
                   <SyncedYouTubeVideo
                     key={`card-${ytVideoId}`}
                     videoId={ytVideoId}
+                    coverSeed={currentTrack.coverSeed}
+                    coverUrl={currentTrack.coverUrl}
+                    coverFallbacks={currentTrack.coverFallbacks}
                     onEmbedRestricted={handleEmbedRestricted}
                   />
                 </div>

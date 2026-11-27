@@ -393,6 +393,8 @@ export function isLegacyDemoTrackId(id?: string | null): boolean {
 export function isLegacyDemoTrack(
   track?: {
     id?: string | null;
+    title?: string | null;
+    artist?: string | null;
     source?: string | null;
     tags?: unknown[] | null;
   } | null
@@ -401,6 +403,11 @@ export function isLegacyDemoTrack(
   if (isLegacyDemoTrackId(track.id)) return true;
   const source = String(track.source || '').toLowerCase();
   if (source === 'demo' || source === 'synth') return true;
+  const title = String(track.title || '').trim().toLowerCase();
+  const artist = String(track.artist || '').trim().toLowerCase();
+  if (title === 'beneath the lily' && artist === 'parasox' && (source === 'demo' || !source)) {
+    return true;
+  }
   if (
     Array.isArray(track.tags) &&
     track.tags.some((t) => {

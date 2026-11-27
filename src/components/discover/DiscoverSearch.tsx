@@ -82,6 +82,7 @@ export const DiscoverSearch: React.FC = () => {
     forYouBasedOn,
     forYouColdStart,
     setForYouFeed,
+    setDiscoverFeedTracks,
     openArtistPage,
     playTrack,
     addImportedPlaylist,
@@ -558,6 +559,12 @@ export const DiscoverSearch: React.FC = () => {
       tableTitle = t('discover.titleAll');
     }
   }
+
+  useEffect(() => {
+    if (activeTab !== 'vault' && useMonolithStore.getState().discoverFeedTracks !== displayedTracks) {
+      setDiscoverFeedTracks(displayedTracks);
+    }
+  }, [activeTab, displayedTracks, setDiscoverFeedTracks]);
 
   const tabs: {
     id: ProviderTab;

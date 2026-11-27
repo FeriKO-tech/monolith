@@ -362,12 +362,14 @@ interface MonolithState {
   importThemeFromCode: (code: string) => boolean;
   setDynamicCoverColors: (colors: DynamicColorOverride | null) => void;
 
-  // Personalized FOR YOU Feed Cache & Staleness
+  // Personalized FOR YOU & Live Discover Feed
   forYouTracks: TrackItem[];
   forYouBasedOn: string[];
   forYouColdStart: boolean;
   forYouStale: boolean;
   forYouSignalsSinceFetch: number;
+  discoverFeedTracks: TrackItem[];
+  setDiscoverFeedTracks: (tracks: TrackItem[]) => void;
   setForYouFeed: (payload: {
     tracks: TrackItem[];
     basedOn: string[];
@@ -388,6 +390,7 @@ interface MonolithState {
     transitionMode?: 'crossfade' | 'gapless',
     contextQueue?: TrackItem[]
   ) => Promise<void>;
+  togglePlay: () => Promise<void>;
   setCurrentTrack: (track: TrackItem | null) => void;
   setIsPlaying: (playing: boolean) => void;
   setIsBuffering: (buffering: boolean) => void;
@@ -1287,12 +1290,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     applyThemeToDocument(cfg, cfg.adaptiveCover ? colors : null);
   },
 
-  // FOR YOU Feed State
+  // FOR YOU & Live Discover Feed State
   forYouTracks: [],
   forYouBasedOn: [],
   forYouColdStart: true,
   forYouStale: true,
   forYouSignalsSinceFetch: 0,
+  discoverFeedTracks: [],
+  setDiscoverFeedTracks: (tracks) => set({ discoverFeedTracks: tracks }),
   setForYouFeed: ({ tracks, basedOn, coldStart }) =>
     set({
       forYouTracks: tracks,
@@ -1736,6 +1741,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
   },
 
+  togglePlay: async () => {
+    const { currentTrack, isPlaying, currentTime, setIsPlaying } = get();
+    if (!currentTrack) return;
+    if (isPlaying) {
+      audioEngine.pause();
+      setIsPlaying(false);
+    } else {
+      if (!audioEngine.isInitialized) await audioEngine.init();
+      await audioEngine.resume(currentTrack.buffer, currentTime);
+      setIsPlaying(true);
+    }
+  },
   setCurrentTrack: (track) => {
     set({ currentTrack: track });
     if (track) {
@@ -3068,6 +3085,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             currentTrack: null,
             isPlaying: false,
             isBuffering: false,
+            isTheaterMode: false,
             currentTime: 0,
             activeAudioMeta: null,
           }
@@ -3359,6 +3377,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       setHandoffCandidateListener((remotePlayback) => {
         if (!remotePlayback?.track?.id) return;
+        if (isLegacyDemoTrack(remotePlayback.track)) return;
         if (remotePlayback.deviceId === getOrCreateDeviceId()) return;
         const s = get();
         if (s.isPlaying) return;

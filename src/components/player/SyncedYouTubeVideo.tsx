@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
+import { CoverArt } from '@/components/ui/CoverArt';
+import { useTranslation } from '@/lib/i18n';
 
 interface YTPlayerInstance {
   playVideo: () => void;
@@ -17,6 +20,8 @@ interface YTPlayerInstance {
   getCurrentTime?: () => number;
   getDuration?: () => number;
   getPlayerState?: () => number;
+  unloadModule?: (moduleName: string) => void;
+  setOption?: (moduleName: string, option: string, value: unknown) => void;
   destroy: () => void;
 }
 
@@ -24,6 +29,7 @@ interface YTNamespace {
   Player: new (
     element: HTMLElement | string,
     options: {
+      host?: string;
       videoId: string;
       width?: string | number;
       height?: string | number;
@@ -31,6 +37,7 @@ interface YTNamespace {
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
         onStateChange?: (event: { target: YTPlayerInstance; data: number }) => void;
+        onApiChange?: (event: { target: YTPlayerInstance }) => void;
         onError?: (event: { target: YTPlayerInstance; data: number }) => void;
       };
     }
@@ -125,9 +132,27 @@ function snapToYoutubeRate(targetRate: number, availableRates?: number[]): numbe
   return closest;
 }
 
+function disableCaptions(player: YTPlayerInstance): void {
+  try {
+    player.unloadModule?.('captions');
+  } catch {}
+  try {
+    player.unloadModule?.('cc');
+  } catch {}
+  try {
+    player.setOption?.('captions', 'track', {});
+  } catch {}
+  try {
+    player.setOption?.('cc', 'track', {});
+  } catch {}
+}
+
 interface SyncedYouTubeVideoProps {
   videoId: string;
   cinema?: boolean;
+  coverSeed?: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
   onEmbedRestricted?: (errorCode: number) => void;
   className?: string;
 }
@@ -135,20 +160,55 @@ interface SyncedYouTubeVideoProps {
 export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   videoId,
   cinema = false,
+  coverSeed = 42,
+  coverUrl,
+  coverFallbacks,
   onEmbedRestricted,
   className = '',
 }) => {
+  const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const playerReadyRef = useRef(false);
   const lastSeekAtRef = useRef(0);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onEmbedRestrictedRef = useRef(onEmbedRestricted);
   onEmbedRestrictedRef.current = onEmbedRestricted;
 
   const isPlaying = useMonolithStore((s) => s.isPlaying);
   const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
   const playbackRate = useMonolithStore((s) => s.playbackRate);
-  const [isReadyVisual, setIsReadyVisual] = useState(false);
+  const togglePlay = useMonolithStore((s) => s.togglePlay);
+  const [isVideoVisible, setIsVideoVisible] = useState(false);
+
+  const clearVisualTimers = () => {
+    if (revealTimerRef.current) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (captionsTimerRef.current) {
+      clearTimeout(captionsTimerRef.current);
+      captionsTimerRef.current = null;
+    }
+  };
+
+  const scheduleVideoReveal = (player: YTPlayerInstance) => {
+    if (!useMonolithStore.getState().isPlaying || !useMonolithStore.getState().isTheaterMode) {
+      setIsVideoVisible(false);
+      return;
+    }
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    // Allow YouTube header banner (~350ms) to fade out underneath the cover mask before revealing clip
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      const st = useMonolithStore.getState();
+      const ytState = player.getPlayerState?.();
+      if (st.isPlaying && st.isTheaterMode && ytState === 1) {
+        setIsVideoVisible(true);
+      }
+    }, 350);
+  };
 
   const syncPlayerRate = (player: YTPlayerInstance, rawRate: number) => {
     try {
@@ -171,11 +231,12 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     return safeTarget;
   };
 
-  // Mount & tear down isolated YouTube IFrame strictly per active videoId
+  // Mount & tear down isolated youtube-nocookie IFrame strictly per active videoId
   useEffect(() => {
     let cancelled = false;
     playerReadyRef.current = false;
-    setIsReadyVisual(false);
+    clearVisualTimers();
+    setIsVideoVisible(false);
 
     const host = hostRef.current;
     if (!host || !videoId) return;
@@ -192,23 +253,24 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       .then((YT) => {
         if (cancelled || !hostRef.current) return;
 
-        const storeState = useMonolithStore.getState();
         const initialTime = Math.max(0, audioEngine.getCurrentTime());
 
         localPlayer = new YT.Player(mountTarget, {
+          host: 'https://www.youtube-nocookie.com',
           videoId,
           width: '100%',
           height: '100%',
           playerVars: {
-            autoplay: storeState.isPlaying ? 1 : 0,
+            autoplay: 1,
             mute: 1,
             controls: 0,
             disablekb: 1,
-            rel: 0,
-            modestbranding: 1,
-            iv_load_policy: 3,
-            playsinline: 1,
             fs: 0,
+            rel: 0,
+            iv_load_policy: 3,
+            cc_load_policy: 0,
+            playsinline: 1,
+            modestbranding: 1,
             enablejsapi: 1,
             origin: typeof window !== 'undefined' ? window.location.origin : undefined,
           },
@@ -223,7 +285,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               }
               playerRef.current = target;
               playerReadyRef.current = true;
-              setIsReadyVisual(true);
+              disableCaptions(target);
 
               try {
                 target.mute();
@@ -244,24 +306,40 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                 if (livePlaying) {
                   target.playVideo();
                 } else {
+                  setIsVideoVisible(false);
                   target.pauseVideo();
                 }
               } catch {}
+            },
+            onApiChange: ({ target }) => {
+              if (!cancelled) {
+                disableCaptions(target);
+              }
             },
             onStateChange: ({ target, data }) => {
               if (cancelled) return;
               try {
                 target.mute();
               } catch {}
-              // YT Playing (1): verify immediate alignment
+
+              // YT Playing (1): disable captions immediately + 400ms later, align drift & schedule mask reveal
               if (data === 1) {
+                disableCaptions(target);
+                if (captionsTimerRef.current) clearTimeout(captionsTimerRef.current);
+                captionsTimerRef.current = setTimeout(() => {
+                  captionsTimerRef.current = null;
+                  if (!cancelled) disableCaptions(target);
+                }, 400);
+
                 const playingNow = useMonolithStore.getState().isPlaying;
                 if (!playingNow) {
+                  setIsVideoVisible(false);
                   try {
                     target.pauseVideo();
                   } catch {}
                   return;
                 }
+
                 const audioTime = audioEngine.getCurrentTime();
                 const videoTime = target.getCurrentTime?.() ?? audioTime;
                 if (
@@ -273,10 +351,20 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                     lastSeekAtRef.current = Date.now();
                   } catch {}
                 }
+
+                scheduleVideoReveal(target);
+              } else {
+                // UNSTARTED (-1), ENDED (0), PAUSED (2), BUFFERING (3), CUED (5): keep hidden behind cover mask
+                if (revealTimerRef.current) {
+                  clearTimeout(revealTimerRef.current);
+                  revealTimerRef.current = null;
+                }
+                setIsVideoVisible(false);
               }
             },
             onError: ({ data }) => {
               if (cancelled) return;
+              setIsVideoVisible(false);
               if (EMBED_RESTRICTED_CODES.has(data)) {
                 onEmbedRestrictedRef.current?.(data);
               }
@@ -284,25 +372,28 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           },
         });
 
-        // Style injected iframe cleanly for edge-to-edge fit
+        // Style injected iframe strictly non-interactive & unfocusable
         const iframe = hostRef.current.querySelector('iframe');
         if (iframe) {
           iframe.style.width = '100%';
           iframe.style.height = '100%';
           iframe.style.border = '0';
           iframe.style.pointerEvents = 'none';
+          iframe.style.userSelect = 'none';
+          iframe.className = 'pointer-events-none select-none';
           iframe.setAttribute('tabindex', '-1');
           iframe.setAttribute('aria-hidden', 'true');
         }
       })
       .catch(() => {
-        // Non-fatal; fallback cover remains underneath if IFrame script fails to load offline
+        // Non-fatal; cover mask remains cleanly visible
       });
 
     return () => {
       cancelled = true;
       playerReadyRef.current = false;
-      setIsReadyVisual(false);
+      clearVisualTimers();
+      setIsVideoVisible(false);
       const target = playerRef.current || localPlayer;
       playerRef.current = null;
       if (target) {
@@ -319,9 +410,17 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     };
   }, [videoId]);
 
-  // Immediate Play / Pause / Rate reaction
+  // Immediate Play / Pause / Rate reaction (instantly mask on pause)
   useEffect(() => {
     const player = playerRef.current;
+    if (!isPlaying || !isTheaterMode) {
+      if (revealTimerRef.current) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      setIsVideoVisible(false);
+    }
+
     if (!player || !playerReadyRef.current) return;
 
     try {
@@ -335,6 +434,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       }
 
       if (isPlaying) {
+        disableCaptions(player);
         const audioTime = audioEngine.getCurrentTime();
         const videoTime = player.getCurrentTime?.() ?? audioTime;
         if (Math.abs(videoTime - audioTime) > 0.45) {
@@ -342,6 +442,9 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           lastSeekAtRef.current = Date.now();
         }
         player.playVideo();
+        if (player.getPlayerState?.() === 1) {
+          scheduleVideoReveal(player);
+        }
       } else {
         player.pauseVideo();
       }
@@ -364,6 +467,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       if (!player || !playerReadyRef.current) return;
 
       const playingNow = useMonolithStore.getState().isPlaying;
+      const theaterOpen = useMonolithStore.getState().isTheaterMode;
       const audioRate = audioEngine.getPlaybackRate() || useMonolithStore.getState().playbackRate;
       const audioTime = Math.max(0, audioEngine.getCurrentTime());
 
@@ -371,10 +475,11 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
       try {
         const ytState = player.getPlayerState?.();
-        if (playingNow && ytState === 2) {
+        if (playingNow && theaterOpen && ytState === 2) {
           player.playVideo();
-        } else if (!playingNow && ytState === 1) {
+        } else if ((!playingNow || !theaterOpen) && ytState === 1) {
           player.pauseVideo();
+          setIsVideoVisible(false);
         }
 
         const videoTime = player.getCurrentTime?.() ?? audioTime;
@@ -382,7 +487,6 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         const drift = Math.abs(videoTime - target);
 
         if (drift > 0.45) {
-          // Avoid thrashing seek during active YouTube buffering
           const cooldown = ytState === 3 ? 1100 : 420;
           if (Date.now() - lastSeekAtRef.current >= cooldown) {
             player.seekTo(target, true);
@@ -398,21 +502,78 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     };
   }, [videoId]);
 
+  const containerClass = cinema
+    ? `absolute inset-0 overflow-hidden bg-black pointer-events-none select-none ${className}`
+    : `relative w-full aspect-video overflow-hidden bg-black select-none ${className}`;
+
   return (
-    <div
-      className={`relative w-full h-full overflow-hidden pointer-events-none select-none transition-opacity duration-500 ${
-        isReadyVisual ? 'opacity-100' : 'opacity-0'
-      } ${className}`}
-      aria-hidden="true"
-    >
+    <div className={containerClass}>
+      {/* Layer 1: Clipped & Over-scanned YouTube IFrame (top/bottom UI pushed outside 16:9 frame) */}
       <div
-        ref={hostRef}
-        className={
-          cinema
-            ? 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[177.78vh] min-w-full h-[56.25vw] min-h-full pointer-events-none'
-            : 'w-full h-full scale-[1.06] pointer-events-none'
-        }
-      />
+        className={`absolute inset-0 transition-opacity duration-300 pointer-events-none select-none ${
+          isVideoVisible && isPlaying ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-hidden="true"
+      >
+        <div
+          ref={hostRef}
+          style={
+            cinema
+              ? undefined
+              : {
+                  position: 'absolute',
+                  left: 0,
+                  width: '100%',
+                  top: '-110px',
+                  height: 'calc(100% + 220px)',
+                }
+          }
+          className={
+            cinema
+              ? 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[177.78vh] min-w-full h-[56.25vw] min-h-full aspect-video scale-[1.28] pointer-events-none select-none'
+              : 'pointer-events-none select-none'
+          }
+        />
+      </div>
+
+      {/* Layer 2: Seamless MONOLITH Cover Mask during Pause / Load / Buffering */}
+      <div
+        className={`absolute inset-0 z-10 transition-opacity duration-300 pointer-events-none ${
+          isVideoVisible && isPlaying ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        <CoverArt
+          seed={coverSeed}
+          coverUrl={coverUrl}
+          coverFallbacks={coverFallbacks}
+          size={640}
+          className="w-full h-full object-cover"
+        />
+        <div
+          className={`absolute inset-0 transition-colors duration-300 ${
+            isPlaying ? 'bg-black/45' : 'bg-black/35'
+          }`}
+        />
+
+        {!cinema && isPlaying && (
+          <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 backdrop-blur-md text-[10px] font-mono text-white/85">
+            <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
+            <span>{t('theater.bufferingVideo')}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Layer 3: Transparent Interactive Play / Pause Layer for Card Clip */}
+      {!cinema && (
+        <button
+          type="button"
+          onClick={() => {
+            void togglePlay();
+          }}
+          aria-label={isPlaying ? t('player.pause') : t('player.play')}
+          className="absolute inset-0 z-20 w-full h-full bg-transparent cursor-pointer focus:outline-none"
+        />
+      )}
     </div>
   );
 };

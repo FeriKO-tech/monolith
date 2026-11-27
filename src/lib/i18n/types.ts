@@ -357,6 +357,7 @@ export interface Dictionary {
     videoUnavailableTooltip: string;
     videoEmbedRestrictedToast: string;
     cinemaTooltip: string;
+    bufferingVideo: string;
     coverViewBtn: string;
     lyricsFocusBtn: string;
     standardViewBtn: string;

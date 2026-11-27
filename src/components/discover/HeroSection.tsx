@@ -9,18 +9,25 @@ import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { useTranslation } from '@/lib/i18n';
 
 export const HeroSection: React.FC = () => {
-  const { library, playTrack, setActivePage, isTheaterMode, streamNodeStatus } =
-    useMonolithStore();
+  const {
+    library,
+    discoverFeedTracks,
+    forYouTracks,
+    playTrack,
+    setActivePage,
+    setCommandPaletteOpen,
+    isTheaterMode,
+    streamNodeStatus,
+  } = useMonolithStore();
   const { t } = useTranslation();
   const [isLaunching, setIsLaunching] = useState(false);
 
   const handleStartRadio = async () => {
     if (isLaunching) return;
 
-    if (library.length > 0) {
-      const randIndex = Math.floor(Math.random() * library.length);
-      const randomTrack = library[randIndex];
-      playTrack(randomTrack, randIndex, library);
+    const liveFeed = discoverFeedTracks.length > 0 ? discoverFeedTracks : forYouTracks;
+    if (liveFeed.length > 0) {
+      await playTrack(liveFeed[0], 0, liveFeed);
       return;
     }
 
@@ -44,9 +51,20 @@ export const HeroSection: React.FC = () => {
 
       if (tracks.length > 0) {
         await playTrack(tracks[0], 0, tracks);
+      } else if (library.length > 0) {
+        await playTrack(library[0], 0, library);
+      } else {
+        setActivePage('discover');
+        setCommandPaletteOpen(true);
       }
     } catch (err) {
       console.warn('[HERO LAUNCH ERROR]', err);
+      if (library.length > 0) {
+        await playTrack(library[0], 0, library);
+      } else {
+        setActivePage('discover');
+        setCommandPaletteOpen(true);
+      }
     } finally {
       setIsLaunching(false);
     }

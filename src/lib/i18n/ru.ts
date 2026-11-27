@@ -361,6 +361,7 @@ export const ru: Dictionary = {
     videoUnavailableTooltip: 'Видеоклип доступен только для треков YouTube',
     videoEmbedRestrictedToast: 'Владелец запретил встраивание видео — включена обложка',
     cinemaTooltip: 'Cinema Backdrop — развернуть клип на весь фон',
+    bufferingVideo: 'Синхронизация видео...',
     coverViewBtn: 'Обычный вид',
     lyricsFocusBtn: 'Фокус на текст',
     standardViewBtn: 'Обычный вид',

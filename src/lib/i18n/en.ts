@@ -362,6 +362,7 @@ export const en: Dictionary = {
     videoUnavailableTooltip: 'Video clip available for YouTube tracks',
     videoEmbedRestrictedToast: 'Video embedding restricted by owner — switched to Cover',
     cinemaTooltip: 'Cinema Backdrop — expand clip across background',
+    bufferingVideo: 'Syncing video...',
     coverViewBtn: 'Cover View',
     lyricsFocusBtn: 'Lyrics Focus',
     standardViewBtn: 'Standard View',

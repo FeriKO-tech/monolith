@@ -148,19 +148,6 @@ export const DockPlayer: React.FC = () => {
     </AnimatePresence>
   );
 
-  if (!currentTrack) {
-    return (
-      <>
-        {errorToast}
-        <div className="hidden md:flex absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-[95%] max-w-5xl h-18 rounded-2xl glass-panel px-6 items-center justify-between pointer-events-none opacity-40">
-          <span className="font-mono text-xs text-white/50">
-            {t('player.selectTrackPrompt')}
-          </span>
-        </div>
-      </>
-    );
-  }
-
   const handleShareTrack = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!currentTrack) return;
@@ -179,17 +166,19 @@ export const DockPlayer: React.FC = () => {
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const duration = currentTrack.duration || 1;
+  const duration = currentTrack?.duration || 1;
   const progressPercent = Math.max(0, Math.min(100, (currentTime / duration) * 100));
-  const isOffline = offlineTrackIds.includes(currentTrack.id);
-  const isDownloading = downloadingTrackIds.includes(currentTrack.id);
-  const dlPct = downloadProgress[currentTrack.id];
-  const canDownloadOffline = Boolean(currentTrack.streamUrl);
-  const isYoutubeTrack = currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-');
+  const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
+  const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
+  const dlPct = currentTrack ? downloadProgress[currentTrack.id] : undefined;
+  const canDownloadOffline = Boolean(currentTrack?.streamUrl);
+  const isYoutubeTrack = Boolean(
+    currentTrack && (currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-'))
+  );
 
   const handleOfflineToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!canDownloadOffline) return;
+    if (!currentTrack || !canDownloadOffline) return;
     if (isOffline) {
       removeOfflineTrack(currentTrack.id);
     } else {
@@ -201,15 +190,27 @@ export const DockPlayer: React.FC = () => {
     <>
       {errorToast}
 
-      {/* =================================================================== */}
-      {/* DESKTOP DOCK PLAYER (md and up)                                     */}
-      {/* =================================================================== */}
-      <motion.div
-        layoutId={!isTheaterMode ? 'dock-player-container' : undefined}
-        className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors ${
-          isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
-        }`}
-      >
+      <AnimatePresence>
+        {currentTrack && (
+          <>
+            {/* =================================================================== */}
+            {/* DESKTOP DOCK PLAYER (md and up)                                     */}
+            {/* =================================================================== */}
+            <motion.div
+              key="desktop-dock-player"
+              layoutId={!isTheaterMode ? 'dock-player-container' : undefined}
+              initial={{ opacity: 0, y: 36 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 36 }}
+              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+              style={{
+                backgroundColor:
+                  'color-mix(in srgb, color-mix(in srgb, var(--bg-surface) 75%, #0c0c14) 96%, transparent)',
+              }}
+              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] bg-[#0c0c14]/95 backdrop-blur-2xl border border-white/10 hover:border-[var(--border-active)] px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-300 ${
+                isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
+              }`}
+            >
         {/* LEFT: Track Info & Separated Quick Actions */}
         <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
           <motion.div
@@ -518,12 +519,17 @@ export const DockPlayer: React.FC = () => {
         </div>
       </motion.div>
 
-      {/* =================================================================== */}
-      {/* MOBILE MINI-PLAYER (< md, anchored right above Bottom Nav)          */}
-      {/* Supports swipe left/right (Next/Prev) and swipe up (Theater Mode)   */}
-      {/* =================================================================== */}
-      <div
-        onTouchStart={(e) => {
+            {/* =================================================================== */}
+            {/* MOBILE MINI-PLAYER (< md, anchored right above Bottom Nav)          */}
+            {/* Supports swipe left/right (Next/Prev) and swipe up (Theater Mode)   */}
+            {/* =================================================================== */}
+            <motion.div
+              key="mobile-mini-player"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              onTouchStart={(e) => {
           if (e.touches.length !== 1) return;
           touchStartRef.current = {
             x: e.touches[0].clientX,
@@ -662,7 +668,10 @@ export const DockPlayer: React.FC = () => {
             <SkipForward className="w-4 h-4" />
           </button>
         </div>
-      </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
     </>
   );
 };

@@ -361,6 +361,7 @@ export const uk: Dictionary = {
     videoUnavailableTooltip: 'Відеокліп доступний лише для треків YouTube',
     videoEmbedRestrictedToast: 'Власник заборонив вбудовування відео — увімкнено обкладинку',
     cinemaTooltip: 'Cinema Backdrop — розгорнути кліп на весь фон',
+    bufferingVideo: 'Синхронізація відео...',
     coverViewBtn: 'Звичайний вигляд',
     lyricsFocusBtn: 'Фокус на текст',
     standardViewBtn: 'Звичайний вигляд',

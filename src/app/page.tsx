@@ -42,8 +42,6 @@ export default function Home() {
     tracksLoaded,
     setTracksLoaded,
     setLibrary,
-    setQueue,
-    setCurrentTrack,
     addToLibrary,
     addToQueue,
     currentTrack,
@@ -138,13 +136,7 @@ export default function Home() {
         ];
 
         setLibrary(allTracks);
-        setQueue(allTracks);
         useMonolithStore.getState().rebuildPlaylistsFromLibrary();
-
-        if (allTracks.length > 0 && !useMonolithStore.getState().currentTrack) {
-          setCurrentTrack(allTracks[0]);
-          useMonolithStore.getState().setQueueIndex(0);
-        }
         setTracksLoaded(true);
 
         if (!isCancelled) {
@@ -163,7 +155,7 @@ export default function Home() {
     return () => {
       isCancelled = true;
     };
-  }, [tracksLoaded, setLibrary, setQueue, setCurrentTrack, setTracksLoaded]);
+  }, [tracksLoaded, setLibrary, setTracksLoaded]);
 
   // Global window drag-and-drop listener for audio files
   useEffect(() => {
@@ -204,7 +196,7 @@ export default function Home() {
       window.removeEventListener('dragover', handleWindowDragOver);
       window.removeEventListener('drop', handleWindowDrop);
     };
-  }, [addToLibrary, addToQueue, setCurrentTrack]);
+  }, [addToLibrary, addToQueue]);
 
   return (
     <div className="relative flex h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
@@ -226,8 +218,14 @@ export default function Home() {
         {/* Sticky Glass Header */}
         <Header />
 
-        {/* Scrollable Center Body Area (with guaranteed DockPlayer clearance) */}
-        <main className="flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28 scroll-smooth">
+        {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
+        <main
+          className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 scroll-smooth transition-[padding] duration-300 ${
+            currentTrack
+              ? 'pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
+              : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'
+          }`}
+        >
           {/* Active Dynamic Route */}
           <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
             {activePage === 'discover' && (
