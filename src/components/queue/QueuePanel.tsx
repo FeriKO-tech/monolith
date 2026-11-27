@@ -18,6 +18,7 @@ import { useMonolithStore } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 
 export const QueuePanel: React.FC = () => {
   const {
@@ -34,6 +35,7 @@ export const QueuePanel: React.FC = () => {
     autoRadio,
     toggleAutoRadio,
   } = useMonolithStore();
+  const { t } = useTranslation();
 
   const [saveName, setSaveName] = useState('');
   const [showSaveForm, setShowSaveForm] = useState(false);
@@ -65,7 +67,7 @@ export const QueuePanel: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <h3 className="font-display font-bold text-sm text-white truncate">
-              Play Queue
+              {t('queue.playQueue')}
             </h3>
             <span className="font-mono text-[11px] text-white/40 shrink-0">
               ({queue.length})
@@ -78,17 +80,17 @@ export const QueuePanel: React.FC = () => {
                 type="button"
                 onClick={() => setShowSaveForm((v) => !v)}
                 className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors"
-                title="Save Queue as Playlist"
+                title={t('queue.saveTooltip')}
               >
                 {savedNotice ? (
                   <>
                     <Check className="w-3 h-3 text-[var(--accent)]" />
-                    <span>Saved</span>
+                    <span>{t('common.saved')}</span>
                   </>
                 ) : (
                   <>
                     <Save className="w-3 h-3" />
-                    <span>Save</span>
+                    <span>{t('common.save')}</span>
                   </>
                 )}
               </button>
@@ -99,10 +101,10 @@ export const QueuePanel: React.FC = () => {
                 type="button"
                 onClick={clearQueue}
                 className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors"
-                title="Clear Upcoming Queue"
+                title={t('queue.clearTooltip')}
               >
                 <Trash2 className="w-3 h-3" />
-                <span>Clear</span>
+                <span>{t('common.clear')}</span>
               </button>
             )}
           </div>
@@ -122,7 +124,7 @@ export const QueuePanel: React.FC = () => {
                 type="text"
                 value={saveName}
                 onChange={(e) => setSaveName(e.target.value)}
-                placeholder="Playlist name..."
+                placeholder={t('queue.playlistNamePlaceholder')}
                 autoFocus
                 className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
               />
@@ -131,7 +133,7 @@ export const QueuePanel: React.FC = () => {
                 disabled={!saveName.trim()}
                 className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-40"
               >
-                Save
+                {t('common.save')}
               </button>
             </motion.form>
           )}
@@ -144,9 +146,9 @@ export const QueuePanel: React.FC = () => {
               className={`w-3.5 h-3.5 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/40'}`}
             />
             <div>
-              <div className="text-[11px] font-semibold text-white">Infinite Auto-Radio</div>
+              <div className="text-[11px] font-semibold text-white">{t('queue.autoRadioTitle')}</div>
               <div className="text-[9px] font-mono text-white/40">
-                Continues queue cleanly after end
+                {t('queue.autoRadioDesc')}
               </div>
             </div>
           </div>
@@ -157,7 +159,7 @@ export const QueuePanel: React.FC = () => {
             className={`w-9 h-5 rounded-full transition-colors p-0.5 ${
               autoRadio ? 'bg-[var(--accent)]' : 'bg-white/15'
             }`}
-            aria-label="Toggle Infinite Auto-Radio"
+            aria-label={t('queue.autoRadioTitle')}
           >
             <div
               className={`w-4 h-4 rounded-full transition-transform ${
@@ -176,7 +178,7 @@ export const QueuePanel: React.FC = () => {
           <div className="py-12 text-center space-y-2">
             <ListMusic className="w-7 h-7 text-white/20 mx-auto" />
             <p className="text-xs font-mono text-white/40">
-              Queue is empty. Add tracks from Discover or Search.
+              {t('queue.emptyQueue')}
             </p>
           </div>
         ) : (
@@ -231,7 +233,7 @@ export const QueuePanel: React.FC = () => {
                     isCurrent ? 'opacity-65' : 'text-white/25 group-hover:text-white/60'
                   }`}
                   onClick={(e) => e.stopPropagation()}
-                  title="Drag to reorder"
+                  title={t('queue.dragToReorder')}
                 >
                   <GripVertical className="w-3.5 h-3.5" />
                 </span>
@@ -281,8 +283,8 @@ export const QueuePanel: React.FC = () => {
                         ? 'hover:bg-black/15'
                         : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
                     }`}
-                    title="Move Up"
-                    aria-label="Move track up"
+                    title={t('queue.moveUp')}
+                    aria-label={t('queue.moveUp')}
                   >
                     <ArrowUp className="w-3 h-3" />
                   </button>
@@ -295,8 +297,8 @@ export const QueuePanel: React.FC = () => {
                         ? 'hover:bg-black/15'
                         : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
                     }`}
-                    title="Move Down"
-                    aria-label="Move track down"
+                    title={t('queue.moveDown')}
+                    aria-label={t('queue.moveDown')}
                   >
                     <ArrowDown className="w-3 h-3" />
                   </button>
@@ -308,8 +310,8 @@ export const QueuePanel: React.FC = () => {
                         ? 'hover:bg-black/15'
                         : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
                     }`}
-                    title="Remove from Queue"
-                    aria-label="Remove track from queue"
+                    title={t('queue.removeFromQueue')}
+                    aria-label={t('queue.removeFromQueue')}
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -329,9 +331,9 @@ export const QueuePanel: React.FC = () => {
             >
               <span className="flex items-center gap-1.5">
                 <History className="w-3.5 h-3.5" />
-                <span>RECENTLY PLAYED ({history.length})</span>
+                <span>{t('queue.recentlyPlayed')} ({history.length})</span>
               </span>
-              <span>{showHistory ? 'HIDE' : 'SHOW'}</span>
+              <span>{showHistory ? t('common.hide') : t('common.show')}</span>
             </button>
 
             <AnimatePresence>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Minimize2,
@@ -21,16 +21,42 @@ import {
   CheckCircle2,
   Loader2,
   ImageDown,
+  Video,
+  Image as ImageIcon,
+  Maximize2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
+import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { WaveformScrubber } from './WaveformScrubber';
+import { SyncedYouTubeVideo } from './SyncedYouTubeVideo';
 import { LiveLyrics } from '@/components/lyrics/LiveLyrics';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
+
+const YT_ID_FALLBACK_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function resolveTheaterYoutubeId(
+  track: { id: string; source?: string; streamUrl?: string } | null
+): string | null {
+  if (!track) return null;
+  const direct = extractYtVideoId(track.id, track.source);
+  if (direct) return direct;
+  if (track.source === 'youtube' && track.streamUrl) {
+    try {
+      const parsed = new URL(track.streamUrl, 'http://localhost');
+      const v = parsed.searchParams.get('v')?.trim();
+      if (v && YT_ID_FALLBACK_RE.test(v)) return v;
+    } catch {}
+  }
+  return null;
+}
 
 export const TheaterMode: React.FC = () => {
+  const { t } = useTranslation();
   const {
     isTheaterMode,
     setTheaterMode,
@@ -52,6 +78,7 @@ export const TheaterMode: React.FC = () => {
     dislikeTrack,
     offlineTrackIds,
     downloadingTrackIds,
+    downloadProgress,
     downloadTrackOffline,
     removeOfflineTrack,
     openArtistPage,
@@ -60,12 +87,111 @@ export const TheaterMode: React.FC = () => {
   } = useMonolithStore();
 
   const [showLyrics, setShowLyrics] = useState(false);
+  const [stageMode, setStageMode] = useState<'cover' | 'video'>('cover');
+  const [isCinemaBackdrop, setIsCinemaBackdrop] = useState(false);
+  const [blockedVideoIds, setBlockedVideoIds] = useState<Record<string, boolean>>({});
+  const [videoToast, setVideoToast] = useState<string | null>(null);
+  const [isIdleHidden, setIsIdleHidden] = useState(false);
+
   const coverAuraRef = useRef<HTMLDivElement | null>(null);
   const theaterTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const videoToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const ytVideoId = resolveTheaterYoutubeId(currentTrack);
+  const isYouTubeTrack = Boolean(ytVideoId);
+  const isCurrentEmbedBlocked = Boolean(ytVideoId && blockedVideoIds[ytVideoId]);
+  const isVideoActive = Boolean(
+    isTheaterMode && stageMode === 'video' && ytVideoId && !isCurrentEmbedBlocked
+  );
+  const isCinemaActive = isVideoActive && isCinemaBackdrop;
+
+  const showToastNotice = useCallback((message: string) => {
+    setVideoToast(message);
+    if (videoToastTimerRef.current) clearTimeout(videoToastTimerRef.current);
+    videoToastTimerRef.current = setTimeout(() => {
+      setVideoToast(null);
+      videoToastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const handleEmbedRestricted = useCallback(() => {
+    if (ytVideoId) {
+      setBlockedVideoIds((prev) => ({ ...prev, [ytVideoId]: true }));
+    }
+    setStageMode('cover');
+    setIsIdleHidden(false);
+    showToastNotice(t('theater.videoEmbedRestrictedToast'));
+  }, [ytVideoId, showToastNotice, t]);
+
+  // Fall back to Cover automatically when switching to Audius/Local or restricted video
+  useEffect(() => {
+    if (stageMode === 'video' && (!isYouTubeTrack || isCurrentEmbedBlocked)) {
+      if (isCurrentEmbedBlocked) {
+        showToastNotice(t('theater.videoEmbedRestrictedToast'));
+      }
+      setStageMode('cover');
+      setIsIdleHidden(false);
+    }
+  }, [stageMode, isYouTubeTrack, isCurrentEmbedBlocked, showToastNotice, t]);
+
+  // Clean timer cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (videoToastTimerRef.current) clearTimeout(videoToastTimerRef.current);
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    };
+  }, []);
+
+  // Auto-hide header & secondary chrome in Video / Cinema mode after 4.5s of mouse inactivity during playback
+  const resetIdleActivity = useCallback(() => {
+    setIsIdleHidden(false);
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (isTheaterMode && stageMode === 'video' && isYouTubeTrack && isPlaying) {
+      idleTimerRef.current = setTimeout(() => {
+        setIsIdleHidden(true);
+      }, 4500);
+    }
+  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying]);
+
+  useEffect(() => {
+    if (!(isTheaterMode && stageMode === 'video' && isYouTubeTrack && isPlaying)) {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      setIsIdleHidden(false);
+      return;
+    }
+
+    resetIdleActivity();
+
+    const onActivity = () => resetIdleActivity();
+    window.addEventListener('mousemove', onActivity, { passive: true });
+    window.addEventListener('pointermove', onActivity, { passive: true });
+    window.addEventListener('mousedown', onActivity, { passive: true });
+    window.addEventListener('touchstart', onActivity, { passive: true });
+    window.addEventListener('keydown', onActivity);
+
+    return () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      window.removeEventListener('mousemove', onActivity);
+      window.removeEventListener('pointermove', onActivity);
+      window.removeEventListener('mousedown', onActivity);
+      window.removeEventListener('touchstart', onActivity);
+      window.removeEventListener('keydown', onActivity);
+    };
+  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, resetIdleActivity]);
 
   // Audio-reactive Bass Aura (direct DOM updates in rAF, zero React re-renders)
   useEffect(() => {
-    if (!isTheaterMode) return;
+    if (!isTheaterMode || isVideoActive) return;
 
     let animId: number;
     let bassAura = 0;
@@ -96,7 +222,7 @@ export const TheaterMode: React.FC = () => {
     return () => {
       cancelAnimationFrame(animId);
     };
-  }, [isTheaterMode]);
+  }, [isTheaterMode, isVideoActive]);
 
   // Keyboard shortcut Esc to exit
   useEffect(() => {
@@ -137,7 +263,12 @@ export const TheaterMode: React.FC = () => {
   const isLiked = currentTrack ? !!likedIds[currentTrack.id] : false;
   const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
   const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
+  const dlPct = currentTrack ? downloadProgress[currentTrack.id] : undefined;
   const canDownloadOffline = Boolean(currentTrack?.streamUrl);
+  const visualizerOpacityClass =
+    visualizerMode === 'mesh' || visualizerMode === 'particles' || visualizerMode === 'monolith3d'
+      ? 'opacity-85'
+      : 'opacity-60';
 
   return (
     <AnimatePresence>
@@ -171,57 +302,194 @@ export const TheaterMode: React.FC = () => {
           }}
           className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col justify-between p-5 sm:p-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))] overflow-y-auto select-none"
         >
-          {/* Living Reactive Visualizer Background */}
-          <div className="absolute inset-0 z-0 opacity-25 pointer-events-none">
-            <AudioVisualizer fullscreen />
-          </div>
+          {/* BACKGROUND LAYER: Either Full-Bleed Cinema YouTube Backdrop OR Vivid Audio Visualizer */}
+          {isCinemaActive && ytVideoId ? (
+            <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
+              {/* Blurred Cover Art backdrop underneath while YouTube player buffers */}
+              <div className="absolute inset-0 scale-110 blur-2xl opacity-35">
+                <CoverArt
+                  seed={currentTrack.coverSeed}
+                  coverUrl={currentTrack.coverUrl}
+                  coverFallbacks={currentTrack.coverFallbacks}
+                  size={340}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <SyncedYouTubeVideo
+                key={`cinema-${ytVideoId}`}
+                videoId={ytVideoId}
+                cinema
+                onEmbedRestricted={handleEmbedRestricted}
+              />
+            </div>
+          ) : (
+            <div
+              className={`absolute inset-0 z-0 pointer-events-none transition-opacity duration-500 ${visualizerOpacityClass}`}
+            >
+              <AudioVisualizer fullscreen paused={isCinemaActive} />
+            </div>
+          )}
 
-          {/* Ambient Top Shadow / Noise */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/80 via-transparent to-black/90 pointer-events-none z-1" />
+          {/* Ambient Vignette Overlays (stronger readability behind Cinema clip; balanced over MESH/3D) */}
+          <div
+            className={`fixed inset-0 pointer-events-none z-[1] transition-all duration-500 ${
+              isCinemaActive
+                ? 'bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.72)_72%,rgba(0,0,0,0.92)_100%)]'
+                : 'bg-gradient-to-b from-black/65 via-black/15 to-black/80'
+            }`}
+          />
+          {isCinemaActive && (
+            <div className="fixed inset-0 pointer-events-none z-[1] bg-gradient-to-b from-black/75 via-transparent to-black/90" />
+          )}
 
-          {/* TOP BAR: Header & Controls */}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+          {/* Embed Restriction / Video Mode Toast */}
+          <AnimatePresence>
+            {videoToast && (
+              <motion.div
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-xl max-w-[92vw]"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="truncate">{videoToast}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* TOP BAR: Header, Visualizer, Cover/Video Switcher & Cinema Controls */}
+          <div
+            className={`relative z-10 flex items-center justify-between gap-2 transition-all duration-500 ${
+              isIdleHidden
+                ? 'opacity-0 -translate-y-2 pointer-events-none'
+                : 'opacity-100 translate-y-0'
+            }`}
+          >
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60">
                 MONOLITH
               </span>
               <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
-              <span className="font-mono text-[10px] sm:text-xs text-white/40 uppercase tracking-widest truncate">
-                {isOffline ? 'OFFLINE STREAM' : 'ZEN THEATER'}
+              <span className="font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate">
+                {isOffline
+                  ? t('theater.offlineStream')
+                  : isCinemaActive
+                  ? t('theater.cinemaBackdrop')
+                  : isVideoActive
+                  ? t('theater.videoClip')
+                  : t('theater.zenTheater')}
               </span>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              {/* Visualizer Mode Switcher (desktop / tablet) */}
-              <div className="hidden sm:flex items-center bg-white/[0.04] p-1 rounded-lg border border-white/[0.08]">
-                {(
-                  [
-                    { id: 'wave' as const, label: 'Wave' },
-                    { id: 'bars' as const, label: 'Bars' },
-                    { id: 'mesh' as const, label: 'Mesh' },
-                    { id: 'monolith3d' as const, label: '3D' },
-                  ]
-                ).map((modeItem) => {
-                  const isActive =
-                    visualizerMode === modeItem.id ||
-                    (modeItem.id === 'mesh' && visualizerMode === 'particles');
-                  return (
-                    <button
-                      key={modeItem.id}
-                      onClick={() => setVisualizerMode(modeItem.id)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-all ${
-                        isActive
-                          ? 'bg-white text-black font-bold shadow-sm'
-                          : 'text-white/50 hover:text-white'
-                      }`}
-                    >
-                      {modeItem.label}
-                    </button>
-                  );
-                })}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              {/* Visualizer Mode Switcher (hidden on small screens & hidden while Cinema replaces BG) */}
+              {!isCinemaActive && (
+                <div className="hidden md:flex items-center bg-white/[0.04] p-1 rounded-lg border border-white/[0.08]">
+                  {(
+                    [
+                      { id: 'wave' as const, label: t('theater.waveMode') },
+                      { id: 'bars' as const, label: t('theater.barsMode') },
+                      { id: 'mesh' as const, label: t('theater.meshMode') },
+                      { id: 'monolith3d' as const, label: t('theater.mode3d') },
+                    ]
+                  ).map((modeItem) => {
+                    const isActive =
+                      visualizerMode === modeItem.id ||
+                      (modeItem.id === 'mesh' && visualizerMode === 'particles');
+                    return (
+                      <button
+                        key={modeItem.id}
+                        type="button"
+                        onClick={() => setVisualizerMode(modeItem.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-all ${
+                          isActive
+                            ? 'bg-white text-black font-bold shadow-sm'
+                            : 'text-white/50 hover:text-white'
+                        }`}
+                      >
+                        {modeItem.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Cover | Video Segmented Switcher */}
+              <div
+                className="flex items-center bg-white/[0.05] p-0.5 sm:p-1 rounded-lg border border-white/[0.1]"
+                role="group"
+                aria-label={t('theater.zenTheater')}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStageMode('cover');
+                    setIsIdleHidden(false);
+                  }}
+                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
+                    stageMode === 'cover'
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                  title={t('theater.staticCoverTooltip')}
+                >
+                  <ImageIcon className="w-3 h-3 shrink-0" />
+                  <span>{t('theater.coverBtn')}</span>
+                </button>
+                <span
+                  className="inline-flex"
+                  title={
+                    isYouTubeTrack
+                      ? isCurrentEmbedBlocked
+                        ? t('theater.videoEmbedRestrictedToast')
+                        : t('theater.videoTooltip')
+                      : t('theater.videoUnavailableTooltip')
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled={!isYouTubeTrack}
+                    onClick={() => {
+                      if (!isYouTubeTrack || !ytVideoId) return;
+                      if (blockedVideoIds[ytVideoId]) {
+                        showToastNotice(t('theater.videoEmbedRestrictedToast'));
+                        return;
+                      }
+                      setStageMode('video');
+                    }}
+                    className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
+                      !isYouTubeTrack
+                        ? 'text-white/30 opacity-45 cursor-not-allowed'
+                        : stageMode === 'video' && !isCurrentEmbedBlocked
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    <Video className="w-3 h-3 shrink-0" />
+                    <span>{t('theater.videoBtn')}</span>
+                  </button>
+                </span>
               </div>
 
+              {/* Cinema Backdrop Toggle (available in Video mode) */}
+              {isVideoActive && (
+                <button
+                  type="button"
+                  onClick={() => setIsCinemaBackdrop((v) => !v)}
+                  className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-all border ${
+                    isCinemaBackdrop
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                      : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
+                  }`}
+                  title={t('theater.cinemaTooltip')}
+                >
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{t('theater.cinemaBtn')}</span>
+                </button>
+              )}
+
               <button
+                type="button"
                 onClick={() => openPanelFromTheater('lyrics')}
                 className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] sm:text-xs font-mono transition-all border ${
                   showLyrics
@@ -230,43 +498,76 @@ export const TheaterMode: React.FC = () => {
                 }`}
               >
                 <AlignLeft className="w-3.5 h-3.5" />
-                <span>{showLyrics ? 'Cover View' : 'Lyrics'}</span>
+                <span>{showLyrics ? t('theater.coverViewBtn') : t('theater.lyricsBtn')}</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setTheaterMode(false)}
                 className="p-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white/80 hover:text-white transition-colors"
-                title="Minimize Player (Esc)"
+                title={t('theater.minimizeTooltip')}
               >
                 <Minimize2 className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* CENTER STAGE: Cover Art & Track Typography or Side-by-Side / Mobile Swappable Lyrics */}
-          <div className="relative z-10 flex-1 flex flex-col lg:flex-row items-center justify-center gap-6 sm:gap-12 my-4 min-h-0">
+          {/* CENTER STAGE: Cover Art / Inline Video / Cinema Stage + Side-by-Side Lyrics */}
+          <div
+            className={`relative z-10 flex-1 flex flex-col lg:flex-row items-center ${
+              isCinemaActive
+                ? showLyrics
+                  ? 'justify-end lg:items-end lg:justify-between pb-2'
+                  : 'justify-end lg:items-end lg:justify-center pb-2'
+                : 'justify-center'
+            } gap-6 sm:gap-12 my-4 min-h-0`}
+          >
             <div
               className={`${
                 showLyrics ? 'hidden lg:flex' : 'flex'
-              } flex-col items-center text-center w-full max-w-md px-2`}
+              } flex-col items-center text-center w-full ${
+                isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
+              } px-2 transition-all duration-500`}
             >
-              <motion.div
-                layoutId="player-cover"
-                ref={coverAuraRef}
-                className="relative rounded-2xl overflow-hidden border border-white/[0.15] mb-5 sm:mb-8 will-change-transform w-60 h-60 sm:w-[340px] sm:h-[340px]"
-              >
-                <CoverArt
-                  seed={currentTrack.coverSeed}
-                  coverUrl={currentTrack.coverUrl}
-                  coverFallbacks={currentTrack.coverFallbacks}
-                  size={340}
-                  className="w-full h-full"
-                />
-              </motion.div>
+              {isVideoActive && ytVideoId && !isCinemaActive ? (
+                <div className="relative w-full max-w-[min(88vw,600px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7">
+                  {/* Underlay blurred artwork while IFrame finishes buffer */}
+                  <div className="absolute inset-0 opacity-45 blur-md scale-105">
+                    <CoverArt
+                      seed={currentTrack.coverSeed}
+                      coverUrl={currentTrack.coverUrl}
+                      coverFallbacks={currentTrack.coverFallbacks}
+                      size={340}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <SyncedYouTubeVideo
+                    key={`card-${ytVideoId}`}
+                    videoId={ytVideoId}
+                    onEmbedRestricted={handleEmbedRestricted}
+                  />
+                </div>
+              ) : !isCinemaActive ? (
+                <motion.div
+                  layoutId="player-cover"
+                  ref={coverAuraRef}
+                  className="relative rounded-2xl overflow-hidden border border-white/[0.15] mb-5 sm:mb-8 will-change-transform w-60 h-60 sm:w-[340px] sm:h-[340px]"
+                >
+                  <CoverArt
+                    seed={currentTrack.coverSeed}
+                    coverUrl={currentTrack.coverUrl}
+                    coverFallbacks={currentTrack.coverFallbacks}
+                    size={340}
+                    className="w-full h-full"
+                  />
+                </motion.div>
+              ) : null}
 
               <motion.h2
                 layoutId="player-title"
-                className="font-display text-xl sm:text-3xl font-extrabold tracking-tight text-white mb-1 sm:mb-2 line-clamp-2"
+                className={`font-display text-xl sm:text-3xl font-extrabold tracking-tight text-white mb-1 sm:mb-2 line-clamp-2 drop-shadow-[0_2px_12px_rgba(0,0,0,0.8)] transition-opacity duration-500 ${
+                  isCinemaActive && isIdleHidden ? 'opacity-45' : 'opacity-100'
+                }`}
               >
                 {currentTrack.title}
               </motion.h2>
@@ -277,99 +578,110 @@ export const TheaterMode: React.FC = () => {
                   openArtistPage({ name: currentTrack.artist });
                   setTheaterMode(false);
                 }}
-                className="text-white/65 hover:text-white hover:underline text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-colors"
-                title={`Open artist profile: ${currentTrack.artist}`}
+                className={`text-white/75 hover:text-white hover:underline text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-all duration-500 ${
+                  isCinemaActive && isIdleHidden ? 'opacity-40 pointer-events-none' : 'opacity-100'
+                }`}
+                title={`${t('nav.artistProfile')}: ${currentTrack.artist}`}
               >
                 {currentTrack.artist}
               </button>
 
-              <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/70 border border-white/[0.08]">
-                  {currentTrack.genre}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/70 border border-white/[0.08]">
-                  {currentTrack.bpm} BPM
-                </span>
-                {isOffline && (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]">
-                    OFFLINE
+              {/* Secondary Track Badges & Action Row (smooth auto-hide on idle in Video/Cinema) */}
+              <div
+                className={`flex flex-col items-center transition-all duration-500 ${
+                  isIdleHidden
+                    ? 'opacity-0 translate-y-1 pointer-events-none'
+                    : 'opacity-100 translate-y-0'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/75 border border-white/[0.08]">
+                    {currentTrack.genre}
                   </span>
-                )}
-              </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/75 border border-white/[0.08]">
+                    {currentTrack.bpm} BPM
+                  </span>
+                  {isOffline && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]">
+                      {t('common.offline')}
+                    </span>
+                  )}
+                </div>
 
-              {/* Action Row: Like, Dislike, Radio, Offline Download */}
-              <div className="flex items-center justify-center gap-3 mt-4">
-                <button
-                  type="button"
-                  onClick={() => toggleLike(currentTrack.id)}
-                  className={`p-2 rounded-full border transition-all active:scale-90 ${
-                    isLiked
-                      ? 'bg-white text-black border-white'
-                      : 'bg-white/[0.05] text-white/60 border-white/[0.1] hover:text-white'
-                  }`}
-                  title={isLiked ? 'Unlike' : 'Like'}
-                >
-                  <Heart className={`w-4 h-4 ${isLiked ? 'fill-black' : ''}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => startRadioForTrack(currentTrack)}
-                  className="p-2 rounded-full bg-white/[0.05] text-white/60 border border-white/[0.1] hover:text-white hover:bg-white/[0.1] transition-all"
-                  title="Start Radio"
-                >
-                  <Radio className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShareCardModalOpen(true)}
-                  className="p-2 rounded-full bg-white/[0.05] text-white/60 border border-white/[0.1] hover:text-[var(--accent)] hover:bg-white/[0.1] transition-all"
-                  title="Share Quote Card (PNG)"
-                  aria-label="Share Quote Card"
-                >
-                  <ImageDown className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => dislikeTrack(currentTrack)}
-                  className="p-2 rounded-full bg-white/[0.05] text-white/60 border border-white/[0.1] hover:text-rose-400 hover:bg-white/[0.1] transition-all"
-                  title="Not Interested / Skip"
-                >
-                  <ThumbsDown className="w-4 h-4" />
-                </button>
-
-                {canDownloadOffline && (
+                {/* Action Row: Like, Radio, Share, Dislike, Offline Download */}
+                <div className="flex items-center justify-center gap-3 mt-4">
                   <button
                     type="button"
-                    onClick={() =>
-                      isOffline
-                        ? removeOfflineTrack(currentTrack.id)
-                        : downloadTrackOffline(currentTrack)
-                    }
-                    className={`p-2 rounded-full border transition-all ${
-                      isOffline
+                    onClick={() => toggleLike(currentTrack.id)}
+                    className={`p-2 rounded-full border transition-all active:scale-90 ${
+                      isLiked
                         ? 'bg-white text-black border-white'
-                        : 'bg-white/[0.05] text-white/60 border-white/[0.1] hover:text-white'
+                        : 'bg-white/[0.06] text-white/70 border-white/[0.12] hover:text-white'
                     }`}
-                    title={
-                      isDownloading
-                        ? 'Caching Offline...'
-                        : isOffline
-                        ? 'Cached Offline (Tap to remove)'
-                        : 'Download Offline'
-                    }
+                    title={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
                   >
-                    {isDownloading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : isOffline ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <Download className="w-4 h-4" />
-                    )}
+                    <Heart className={`w-4 h-4 ${isLiked ? 'fill-black' : ''}`} />
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={() => startRadioForTrack(currentTrack)}
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-white hover:bg-white/[0.12] transition-all"
+                    title={t('table.startRadioTooltip')}
+                  >
+                    <Radio className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShareCardModalOpen(true)}
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-[var(--accent)] hover:bg-white/[0.12] transition-all"
+                    title={t('player.shareQuoteCard')}
+                    aria-label={t('player.shareQuoteCard')}
+                  >
+                    <ImageDown className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => dislikeTrack(currentTrack)}
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-rose-400 hover:bg-white/[0.12] transition-all"
+                    title={t('table.dislikeTooltip')}
+                  >
+                    <ThumbsDown className="w-4 h-4" />
+                  </button>
+
+                  {canDownloadOffline && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isOffline
+                          ? removeOfflineTrack(currentTrack.id)
+                          : downloadTrackOffline(currentTrack)
+                      }
+                      className={`p-2 rounded-full border transition-all ${
+                        isOffline
+                          ? 'bg-white text-black border-white'
+                          : 'bg-white/[0.06] text-white/70 border-white/[0.12] hover:text-white'
+                      }`}
+                      title={
+                        isDownloading
+                          ? t('table.downloadingPct', { pct: dlPct ?? 0 })
+                          : isOffline
+                          ? t('table.cachedOfflineTooltip')
+                          : t('table.downloadOfflineTooltip')
+                      }
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : isOffline ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -380,7 +692,9 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, x: 30 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 30 }}
-                className="flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/65 backdrop-blur-xl border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden"
+                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/65 backdrop-blur-xl border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
+                  isCinemaActive ? 'lg:ml-auto' : ''
+                }`}
               >
                 <LiveLyrics compact />
               </motion.div>
@@ -388,36 +702,49 @@ export const TheaterMode: React.FC = () => {
           </div>
 
           {/* BOTTOM STAGE: Scrubber, Transport Controls & Quick Context Tabs */}
-          <div className="relative z-10 max-w-2xl w-full mx-auto flex flex-col items-center space-y-4">
-            {/* Waveform Scrubber */}
-            <div className="w-full flex items-center gap-3 sm:gap-4">
-              <span className="font-mono text-[11px] sm:text-xs text-white/50 w-9 sm:w-10 text-right">
+          <div
+            onPointerEnter={resetIdleActivity}
+            className="relative z-10 max-w-2xl w-full mx-auto flex flex-col items-center space-y-4"
+          >
+            {/* Waveform Scrubber (softly dims during idle Cinema playback) */}
+            <div
+              className={`w-full flex items-center gap-3 sm:gap-4 transition-opacity duration-500 ${
+                isIdleHidden ? 'opacity-30' : 'opacity-100'
+              }`}
+            >
+              <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10 text-right">
                 {formatTime(currentTime)}
               </span>
               <div className="flex-1">
                 <WaveformScrubber height={30} />
               </div>
-              <span className="font-mono text-[11px] sm:text-xs text-white/50 w-9 sm:w-10">
+              <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10">
                 {formatTime(duration)}
               </span>
             </div>
 
-            {/* Big Tactile Transport Buttons */}
-            <div className="flex items-center gap-6 sm:gap-8">
+            {/* Tactile Transport Buttons */}
+            <div
+              className={`flex items-center gap-6 sm:gap-8 transition-opacity duration-500 ${
+                isIdleHidden ? 'opacity-25 pointer-events-none' : 'opacity-100'
+              }`}
+            >
               <button
+                type="button"
                 onClick={toggleShuffle}
                 className={`p-2 transition-colors ${
                   isShuffled ? 'text-white' : 'text-white/30 hover:text-white/70'
                 }`}
-                title="Shuffle"
+                title={t('player.shuffle')}
               >
                 <Shuffle className="w-5 h-5" />
               </button>
 
               <button
+                type="button"
                 onClick={playPrevious}
                 className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
-                title="Previous"
+                title={t('player.previous')}
               >
                 <SkipBack className="w-6 h-6" />
               </button>
@@ -435,19 +762,21 @@ export const TheaterMode: React.FC = () => {
               </motion.button>
 
               <button
+                type="button"
                 onClick={() => playNext(false)}
                 className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
-                title="Next"
+                title={t('player.next')}
               >
                 <SkipForward className="w-6 h-6" />
               </button>
 
               <button
+                type="button"
                 onClick={cycleRepeat}
                 className={`p-2 transition-colors ${
                   repeatMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/30 hover:text-white/70'
                 }`}
-                title={`Repeat: ${repeatMode}`}
+                title={t('player.repeatTooltip', { mode: repeatMode })}
               >
                 {repeatMode === 'one' ? (
                   <Repeat1 className="w-5 h-5" />
@@ -457,15 +786,21 @@ export const TheaterMode: React.FC = () => {
               </button>
             </div>
 
-            {/* Mobile & Quick Context Drawer Triggers (Lyrics / Queue / DSP / FX) */}
-            <div className="flex items-center justify-center gap-2 pt-1">
+            {/* Secondary Quick Context Drawer Triggers (auto-hide on idle in Video/Cinema) */}
+            <div
+              className={`flex items-center justify-center gap-2 pt-1 transition-all duration-500 ${
+                isIdleHidden
+                  ? 'opacity-0 translate-y-1 pointer-events-none'
+                  : 'opacity-100 translate-y-0'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => openPanelFromTheater('lyrics')}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-white/70 hover:text-white transition-colors"
               >
                 <AlignLeft className="w-3.5 h-3.5" />
-                <span>Lyrics</span>
+                <span>{t('theater.lyricsBtn')}</span>
               </button>
               <button
                 type="button"
@@ -473,7 +808,7 @@ export const TheaterMode: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-white/70 hover:text-white transition-colors"
               >
                 <ListMusic className="w-3.5 h-3.5" />
-                <span>Queue</span>
+                <span>{t('theater.queueBtn')}</span>
               </button>
               <button
                 type="button"
@@ -481,7 +816,7 @@ export const TheaterMode: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-white/70 hover:text-white transition-colors"
               >
                 <Sliders className="w-3.5 h-3.5" />
-                <span>DSP / FX</span>
+                <span>{t('theater.dspFxBtn')}</span>
               </button>
             </div>
           </div>

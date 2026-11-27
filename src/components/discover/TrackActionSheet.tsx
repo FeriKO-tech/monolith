@@ -33,6 +33,12 @@ interface TrackActionSheetProps {
   totalCount?: number;
   onMove?: (from: number, to: number) => void;
   onRemoveAt?: (index: number) => void;
+  onRemoveTrack?: (track: TrackItem, index: number) => void | Promise<void>;
+  canRemoveTrack?: boolean;
+  onRemoveRow?: {
+    tooltip: string;
+    onRemove: (track: TrackItem, index: number) => void | Promise<void>;
+  };
   onRequestAddToPlaylist: (playlistId: string, track: TrackItem) => void;
   onClose: () => void;
 }
@@ -44,6 +50,9 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
   totalCount = 0,
   onMove,
   onRemoveAt,
+  onRemoveTrack,
+  canRemoveTrack = false,
+  onRemoveRow,
   onRequestAddToPlaylist,
   onClose,
 }) => {
@@ -317,7 +326,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
 
               {/* Optional User Playlist Order Controls */}
               {canMove && trackIndex !== undefined && onMove && (
-                <div className="pt-2 mt-2 border-t border-[var(--border-subtle)] grid grid-cols-3 gap-2">
+                <div className="pt-2 mt-2 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={trackIndex <= 0}
@@ -342,20 +351,36 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     <ArrowDown className="w-3.5 h-3.5" />
                     <span>Move Down</span>
                   </button>
-                  {onRemoveAt && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onRemoveAt(trackIndex);
-                        onClose();
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2.5 rounded-[var(--radius-md)] bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  )}
                 </div>
+              )}
+
+              {(canRemoveTrack || canMove) && trackIndex !== undefined && (onRemoveTrack || onRemoveAt) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onRemoveTrack) onRemoveTrack(track, trackIndex);
+                    else onRemoveAt?.(trackIndex);
+                    onClose();
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] bg-rose-500/10 hover:bg-rose-500/20 text-left text-sm text-rose-300 transition-colors"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>Remove from Playlist</span>
+                </button>
+              )}
+
+              {onRemoveRow && trackIndex !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRemoveRow.onRemove(track, trackIndex);
+                    onClose();
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] bg-rose-500/10 hover:bg-rose-500/20 text-left text-sm text-rose-300 transition-colors"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>{onRemoveRow.tooltip}</span>
+                </button>
               )}
 
               {(track.source === 'youtube' || track.id.startsWith('yt-') || !track.isLocal) && (

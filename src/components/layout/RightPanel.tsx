@@ -7,14 +7,16 @@ import { useMonolithStore, RightPanel as RightPanelType } from '@/lib/store';
 import { QueuePanel } from '@/components/queue/QueuePanel';
 import { LiveLyrics } from '@/components/lyrics/LiveLyrics';
 import { DSPPanel } from '@/components/dsp/DSPPanel';
+import { useTranslation } from '@/lib/i18n';
 
 export const RightPanel: React.FC = () => {
   const { rightPanel, setRightPanel } = useMonolithStore();
+  const { t } = useTranslation();
 
   const tabs: { id: Exclude<RightPanelType, null>; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'queue', label: 'Queue', icon: ListMusic },
-    { id: 'lyrics', label: 'Lyrics', icon: AlignLeft },
-    { id: 'dsp', label: 'DSP FX', icon: Sliders },
+    { id: 'queue', label: t('queue.tabQueue'), icon: ListMusic },
+    { id: 'lyrics', label: t('queue.tabLyrics'), icon: AlignLeft },
+    { id: 'dsp', label: t('queue.tabDsp'), icon: Sliders },
   ];
 
   const renderPanelContent = () => {
@@ -78,7 +80,7 @@ export const RightPanel: React.FC = () => {
               <button
                 onClick={() => setRightPanel(null)}
                 className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label="Close panel"
+                aria-label={t('queue.closeDrawer')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -121,7 +123,8 @@ export const RightPanel: React.FC = () => {
               <button
                 onClick={() => setRightPanel(null)}
                 className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                title="Close Drawer"
+                title={t('queue.closeDrawer')}
+                aria-label={t('queue.closeDrawer')}
               >
                 <X className="w-4 h-4" />
               </button>

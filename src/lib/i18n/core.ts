@@ -1,0 +1,130 @@
+import type { Dictionary, Locale } from './types';
+import { SUPPORTED_LOCALES } from './types';
+import { en } from './en';
+import { uk } from './uk';
+import { ru } from './ru';
+
+export type { Locale, Dictionary };
+export { SUPPORTED_LOCALES };
+
+type NestedKeys<T> = {
+  [K in keyof T & string]: T[K] extends string
+    ? K
+    : T[K] extends Record<string, unknown>
+    ? `${K}.${NestedKeys<T[K]>}`
+    : never;
+}[keyof T & string];
+
+export type TranslationKey = NestedKeys<Dictionary>;
+
+const DICTIONARIES: Record<Locale, Dictionary> = {
+  en,
+  uk,
+  ru,
+};
+
+export const LOCALE_BUTTON_LABELS: Record<Locale, string> = {
+  en: 'EN',
+  uk: 'UA',
+  ru: 'RU',
+};
+
+export function normalizeLocale(raw?: string | null): Locale {
+  if (!raw || typeof raw !== 'string') return 'en';
+  const base = raw.trim().toLowerCase().split(/[-_]/)[0];
+  if (base === 'uk' || base === 'ua') return 'uk';
+  if (base === 'ru') return 'ru';
+  return 'en';
+}
+
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator === 'undefined') return 'en';
+  const candidates: string[] = [];
+  if (Array.isArray(navigator.languages)) {
+    candidates.push(...navigator.languages);
+  }
+  if (navigator.language) {
+    candidates.push(navigator.language);
+  }
+
+  for (const lang of candidates) {
+    const base = String(lang || '').trim().toLowerCase().split(/[-_]/)[0];
+    if (base === 'uk' || base === 'ua') return 'uk';
+    if (base === 'ru') return 'ru';
+    if (base === 'en') return 'en';
+  }
+  return 'en';
+}
+
+export function applyLocaleToDocument(locale: Locale): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = locale;
+  }
+}
+
+export function t(
+  locale: Locale,
+  key: TranslationKey,
+  params?: Record<string, string | number>
+): string {
+  const dict = DICTIONARIES[locale] || DICTIONARIES.en;
+  const parts = key.split('.');
+  let current: unknown = dict;
+
+  for (const part of parts) {
+    if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
+      current = (current as Record<string, unknown>)[part];
+    } else {
+      current = undefined;
+      break;
+    }
+  }
+
+  if (typeof current !== 'string') {
+    let fallback: unknown = DICTIONARIES.en;
+    for (const part of parts) {
+      if (fallback && typeof fallback === 'object' && part in (fallback as Record<string, unknown>)) {
+        fallback = (fallback as Record<string, unknown>)[part];
+      } else {
+        fallback = undefined;
+        break;
+      }
+    }
+    current = typeof fallback === 'string' ? fallback : key;
+  }
+
+  let output = current as string;
+  if (params) {
+    for (const [paramKey, paramVal] of Object.entries(params)) {
+      output = output.replace(new RegExp(`\\{\\{${paramKey}\\}\\}`, 'g'), String(paramVal));
+    }
+  }
+  return output;
+}
+
+const PLURAL_LOCALE_TAG: Record<Locale, string> = {
+  en: 'en-US',
+  uk: 'uk-UA',
+  ru: 'ru-RU',
+};
+
+export function formatTracksCount(locale: Locale, count: number): string {
+  const safeCount = Math.max(0, Math.round(count));
+  try {
+    const pr = new Intl.PluralRules(PLURAL_LOCALE_TAG[locale] || 'en-US');
+    const rule = pr.select(safeCount);
+    if (locale === 'uk') {
+      if (rule === 'one') return `${safeCount} трек`;
+      if (rule === 'few') return `${safeCount} треки`;
+      return `${safeCount} треків`;
+    }
+    if (locale === 'ru') {
+      if (rule === 'one') return `${safeCount} трек`;
+      if (rule === 'few') return `${safeCount} трека`;
+      return `${safeCount} треков`;
+    }
+    return rule === 'one' ? `${safeCount} track` : `${safeCount} tracks`;
+  } catch {
+    return `${safeCount} ${DICTIONARIES[locale]?.common.tracks || 'tracks'}`;
+  }
+}

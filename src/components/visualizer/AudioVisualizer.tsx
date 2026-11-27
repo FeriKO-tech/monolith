@@ -38,17 +38,28 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   pausedRef.current = paused;
 
   const particlesRef = useRef<Particle[]>([]);
-  const themeColorRef = useRef<{ accent: string; accentRgb: string }>({
+  const themeColorRef = useRef<{
+    accent: string;
+    accentRgb: string;
+    secondary: string;
+    secondaryRgb: string;
+  }>({
     accent: '#ffffff',
     accentRgb: '255, 255, 255',
+    secondary: '#a1a1aa',
+    secondaryRgb: '161, 161, 170',
   });
 
   useEffect(() => {
     const syncColors = () => {
       const st = getComputedStyle(document.documentElement);
-      const accent = st.getPropertyValue('--accent').trim() || '#ffffff';
+      const themeAccent = st.getPropertyValue('--theme-accent').trim();
+      const accent = st.getPropertyValue('--accent').trim() || themeAccent || '#ffffff';
       const accentRgb = st.getPropertyValue('--accent-rgb').trim() || '255, 255, 255';
-      themeColorRef.current = { accent, accentRgb };
+      const secondary = st.getPropertyValue('--accent-secondary').trim() || '#a1a1aa';
+      const secondaryRgb =
+        st.getPropertyValue('--accent-secondary-rgb').trim() || '161, 161, 170';
+      themeColorRef.current = { accent, accentRgb, secondary, secondaryRgb };
     };
     syncColors();
     window.addEventListener('monolith-theme-applied', syncColors);
@@ -63,29 +74,32 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     if (!ctx) return;
 
     let animId: number;
+    let phase = 0;
 
     // Handle responsive resize with devicePixelRatio
     const resizeCanvas = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.max(rect.width * dpr, 100);
-      canvas.height = Math.max(rect.height * dpr, 50);
-      ctx.scale(dpr, dpr);
+      const w = Math.max(rect.width, 100);
+      const h = Math.max(rect.height, 50);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // Initialize particles for 'particles' mode
-    const numParticles = mini ? 40 : fullscreen ? 140 : 80;
+    // Initialize drifting ambient particles for MESH highlight depth
+    const numParticles = mini ? 24 : fullscreen ? 85 : 48;
     particlesRef.current = Array.from({ length: numParticles }, () => ({
       x: Math.random() * (canvas.clientWidth || 400),
       y: Math.random() * (canvas.clientHeight || 200),
-      vx: (Math.random() - 0.5) * 0.8,
-      vy: (Math.random() - 0.5) * 0.8,
-      baseRadius: Math.random() * 2 + 1,
-      radius: Math.random() * 2 + 1,
-      alpha: Math.random() * 0.5 + 0.3,
+      vx: (Math.random() - 0.5) * 0.65,
+      vy: (Math.random() - 0.5) * 0.65,
+      baseRadius: Math.random() * 1.8 + 0.9,
+      radius: 1.5,
+      alpha: Math.random() * 0.45 + 0.35,
     }));
 
     // Main 60 FPS render loop
@@ -97,6 +111,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
 
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
+      if (width <= 0 || height <= 0) return;
 
       ctx.clearRect(0, 0, width, height);
 
@@ -106,10 +121,11 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       const bands = audioEngine.getFrequencyBands();
 
       const currentlyPlaying = isPlayingRef.current;
-      const bassReaction = currentlyPlaying ? bands.bass : 0.05;
-      const midReaction = currentlyPlaying ? bands.mid : 0.05;
+      const bassReaction = currentlyPlaying ? bands.bass : 0.08;
+      const midReaction = currentlyPlaying ? bands.mid : 0.06;
       const highReaction = currentlyPlaying ? bands.high : 0.05;
-      const { accent, accentRgb } = themeColorRef.current;
+      phase += currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.008;
+      const { accent, accentRgb, secondaryRgb } = themeColorRef.current;
 
       if (visualizerMode === 'wave') {
         // Mode 1: Oscilloscope (living theme-tinted thread with reactive glow)
@@ -181,60 +197,141 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         }
         ctx.restore();
       } else {
-        // Mode 3: Kinetic Mesh / Particle Constellation
-        const particles = particlesRef.current;
-        const maxDist = mini ? 45 : 90;
+        // Mode 3: Vivid Audio-Reactive Perspective Wireframe Mesh + Glow Nodes
+        const cols = mini ? 14 : fullscreen ? 30 : 20;
+        const rows = mini ? 7 : fullscreen ? 15 : 10;
+        const freqLen = freqData.length || 1;
+        const ampScale = (mini ? height * 0.22 : fullscreen ? height * 0.2 : height * 0.24) *
+          (0.35 + bassReaction * 1.35 + midReaction * 0.75);
+
+        const projected: { x: number; y: number; energy: number; depthFactor: number }[][] = [];
+
+        for (let r = 0; r < rows; r++) {
+          const depthProgress = r / Math.max(1, rows - 1); // 0 = far horizon, 1 = near foreground
+          const persp = 0.42 + depthProgress * 0.78;
+          const rowBaseY = height * (0.28 + Math.pow(depthProgress, 1.08) * 0.68);
+          const rowPts: { x: number; y: number; energy: number; depthFactor: number }[] = [];
+
+          for (let c = 0; c < cols; c++) {
+            const xNorm = c / Math.max(1, cols - 1) - 0.5;
+            const binIdx = Math.min(
+              freqLen - 1,
+              Math.floor(((c + r * 0.5) / (cols + rows * 0.5)) * (freqLen * 0.45))
+            );
+            const rawBin = currentlyPlaying ? (freqData[binIdx] || 0) / 255 : 0.08;
+            const waveOffset =
+              Math.sin(xNorm * 6.5 + phase * 1.15 + depthProgress * 2.4) *
+                Math.cos(depthProgress * 4.2 - phase * 0.9) *
+                (0.45 + bassReaction * 0.85) +
+              Math.sin(xNorm * 11 - phase * 1.6 + r * 0.65) * (0.18 + midReaction * 0.6);
+
+            const totalEnergy = Math.min(1.4, rawBin * (0.65 + bassReaction * 0.9) + bassReaction * 0.45);
+            const liftY = (waveOffset * 0.55 + rawBin * 0.85) * ampScale * persp;
+
+            const screenX = width * 0.5 + xNorm * width * (0.72 + persp * 0.62);
+            const screenY = rowBaseY - liftY;
+
+            rowPts.push({
+              x: screenX,
+              y: screenY,
+              energy: totalEnergy,
+              depthFactor: depthProgress,
+            });
+          }
+          projected.push(rowPts);
+        }
 
         ctx.save();
-        for (let i = 0; i < particles.length; i++) {
-          const p = particles[i];
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.shadowBlur = mini ? 5 + bassReaction * 7 : 10 + bassReaction * 20;
+        ctx.shadowColor = `rgba(${accentRgb}, ${Math.min(0.95, 0.45 + bassReaction * 0.5).toFixed(3)})`;
 
-          // React to bass kick
-          const speedMultiplier = 1 + bassReaction * 3;
-          p.x += p.vx * speedMultiplier;
-          p.y += p.vy * speedMultiplier;
+        // Base grid alpha strictly readable between 0.35 and 0.85 driven by bass energy & depth
+        const bassDynamicBoost = Math.min(0.5, bassReaction * 0.68 + midReaction * 0.18);
 
-          // Wrap around edges
-          if (p.x < 0) p.x = width;
-          if (p.x > width) p.x = 0;
-          if (p.y < 0) p.y = height;
-          if (p.y > height) p.y = 0;
+        // Draw horizontal mesh contour rows with depth gradient (--accent -> --accent-secondary)
+        for (let r = 0; r < rows; r++) {
+          const pts = projected[r];
+          const depthFactor = pts[0]?.depthFactor ?? 0.5;
+          const rowAlpha = Math.max(
+            0.35,
+            Math.min(0.85, 0.35 + bassDynamicBoost * (0.45 + depthFactor * 0.55))
+          );
 
-          // Reactive radius & brightness
-          p.radius = p.baseRadius * (1 + bassReaction * 1.8);
-          p.alpha = Math.min(0.9, 0.2 + midReaction * 0.8);
+          const rowGrad = ctx.createLinearGradient(0, pts[0].y, width, pts[pts.length - 1].y);
+          rowGrad.addColorStop(0, `rgba(${secondaryRgb}, ${(rowAlpha * 0.85).toFixed(3)})`);
+          rowGrad.addColorStop(0.5, `rgba(${accentRgb}, ${rowAlpha.toFixed(3)})`);
+          rowGrad.addColorStop(1, `rgba(${secondaryRgb}, ${(rowAlpha * 0.85).toFixed(3)})`);
 
-          // Draw particle
+          ctx.strokeStyle = rowGrad;
+          ctx.lineWidth = (mini ? 0.9 : 1.15) + depthFactor * 0.9 + bassReaction * 0.65;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${accentRgb}, ${p.alpha})`;
-
-          if (bassReaction > 0.5) {
-            ctx.shadowBlur = 10;
-            ctx.shadowColor = `rgba(${accentRgb}, 0.85)`;
-          } else {
-            ctx.shadowBlur = 0;
+          for (let c = 0; c < cols; c++) {
+            if (c === 0) ctx.moveTo(pts[c].x, pts[c].y);
+            else ctx.lineTo(pts[c].x, pts[c].y);
           }
-          ctx.fill();
+          ctx.stroke();
+        }
 
-          // Connect adjacent particles
-          for (let j = i + 1; j < particles.length; j++) {
-            const p2 = particles[j];
-            const dx = p.x - p2.x;
-            const dy = p.y - p2.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
+        // Draw vertical longitudinal mesh lines with horizon -> foreground gradient
+        for (let c = 0; c < cols; c++) {
+          const colGrad = ctx.createLinearGradient(
+            projected[0][c].x,
+            projected[0][c].y,
+            projected[rows - 1][c].x,
+            projected[rows - 1][c].y
+          );
+          const farAlpha = Math.max(0.35, Math.min(0.65, 0.35 + bassDynamicBoost * 0.4));
+          const nearAlpha = Math.max(0.45, Math.min(0.85, 0.45 + bassDynamicBoost * 0.85));
+          colGrad.addColorStop(0, `rgba(${secondaryRgb}, ${farAlpha.toFixed(3)})`);
+          colGrad.addColorStop(1, `rgba(${accentRgb}, ${nearAlpha.toFixed(3)})`);
 
-            if (dist < maxDist) {
-              const lineAlpha = (1 - dist / maxDist) * (0.15 + highReaction * 0.35);
-              ctx.strokeStyle = `rgba(${accentRgb}, ${lineAlpha})`;
-              ctx.lineWidth = 0.75;
-              ctx.beginPath();
-              ctx.moveTo(p.x, p.y);
-              ctx.lineTo(p2.x, p2.y);
-              ctx.stroke();
-            }
+          ctx.strokeStyle = colGrad;
+          ctx.lineWidth = (mini ? 0.8 : 1.0) + bassReaction * 0.55;
+          ctx.beginPath();
+          for (let r = 0; r < rows; r++) {
+            const p = projected[r][c];
+            if (r === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+
+        // Peak vertex nodes glow brightly on bass/mid surges
+        for (let r = 1; r < rows; r += 2) {
+          for (let c = 0; c < cols; c += 2) {
+            const p = projected[r][c];
+            const nodeAlpha = Math.max(0.35, Math.min(0.92, 0.35 + p.energy * 0.45));
+            const dotR = (mini ? 1.1 : 1.5) + p.depthFactor * 1.1 + bassReaction * 1.6;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(${accentRgb}, ${nodeAlpha.toFixed(3)})`;
+            ctx.fill();
           }
         }
+
+        // Subtle floating accent energy sparks integrated with the mesh
+        const particles = particlesRef.current;
+        for (let i = 0; i < particles.length; i++) {
+          const pt = particles[i];
+          const speedMultiplier = 0.85 + bassReaction * 2.4;
+          pt.x += pt.vx * speedMultiplier;
+          pt.y += pt.vy * speedMultiplier;
+
+          if (pt.x < 0) pt.x = width;
+          if (pt.x > width) pt.x = 0;
+          if (pt.y < 0) pt.y = height;
+          if (pt.y > height) pt.y = 0;
+
+          pt.radius = pt.baseRadius * (0.9 + highReaction * 1.2 + bassReaction * 0.6);
+          pt.alpha = Math.min(0.75, 0.25 + midReaction * 0.55);
+
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.radius, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${accentRgb}, ${pt.alpha.toFixed(3)})`;
+          ctx.fill();
+        }
+
         ctx.restore();
       }
     };

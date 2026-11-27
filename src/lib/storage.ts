@@ -2,6 +2,7 @@
 'use client';
 
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
+import type { Locale } from './i18n/types';
 
 export interface StoredLocalTrack {
   id: string;
@@ -73,6 +74,7 @@ export interface CustomDSPPreset {
 }
 
 export interface PersistedSettings {
+  locale?: Locale;
   dspPreset: string;
   eqGains: number[];
   playbackRate: number;
@@ -86,6 +88,7 @@ export interface PersistedSettings {
   autoGain?: boolean;
   preservesPitch?: boolean;
   autoCacheEnabled?: boolean;
+  hiddenSystemPlaylistIds?: string[];
 }
 
 const DB_NAME = 'monolith-vault';
@@ -361,7 +364,9 @@ export function setLastSignedInUid(uid: string | null): void {
 export function clearAccountSessionStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    const existingVolume = loadSettingsFromStorage().volume;
+    const existingSettings = loadSettingsFromStorage();
+    const existingVolume = existingSettings.volume;
+    const existingLocale = existingSettings.locale;
     localStorage.removeItem(LIKED_KEY);
     localStorage.removeItem(PLAYLISTS_KEY);
     localStorage.removeItem(ONLINE_SAVED_KEY);
@@ -370,8 +375,11 @@ export function clearAccountSessionStorage(): void {
     localStorage.removeItem('monolith_theme_config');
     localStorage.removeItem('monolith_recent_searches');
     localStorage.removeItem(SETTINGS_KEY);
-    if (typeof existingVolume === 'number') {
-      saveSettingsToStorage({ volume: existingVolume });
+    if (typeof existingVolume === 'number' || existingLocale) {
+      saveSettingsToStorage({
+        ...(typeof existingVolume === 'number' ? { volume: existingVolume } : {}),
+        ...(existingLocale ? { locale: existingLocale } : {}),
+      });
     }
     localStorage.removeItem(LAST_UID_KEY);
   } catch {}

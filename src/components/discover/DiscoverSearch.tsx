@@ -40,6 +40,7 @@ import {
 } from '@/lib/storage';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
+import { useTranslation } from '@/lib/i18n';
 
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
@@ -71,6 +72,7 @@ const FREQUENCY_CHIPS = [
 ];
 
 export const DiscoverSearch: React.FC = () => {
+  const { t, formatTracksCount } = useTranslation();
   const {
     library,
     likedIds,
@@ -514,15 +516,15 @@ export const DiscoverSearch: React.FC = () => {
 
   const forYouStatusLabel =
     !forYouColdStart && forYouBasedOn.length > 0
-      ? `PERSONAL MIX // BASED ON: ${forYouBasedOn.slice(0, 3).join(', ')}`
-      : 'DISCOVERY MIX // LISTEN TO A FEW TRACKS TO TUNE YOUR FEED';
+      ? t('discover.personalMixBasedOn', { artists: forYouBasedOn.slice(0, 3).join(', ') })
+      : t('discover.discoveryMixHint');
 
   // Determine what tracks to display
   let displayedTracks: TrackItem[] = [];
-  let tableTitle = 'Personalized Frequency Wave // Neural Taste Resonance';
+  let tableTitle = t('discover.titlePersonalizedWave');
 
   if (activeTab === 'vault') {
-    tableTitle = 'Audio Vault Library';
+    tableTitle = t('discover.titleVault');
     if (debouncedQuery) {
       const q = debouncedQuery.toLowerCase();
       displayedTracks = library.filter(
@@ -536,21 +538,24 @@ export const DiscoverSearch: React.FC = () => {
     }
   } else if (activeTab === 'foryou' && !debouncedQuery) {
     displayedTracks = forYouTracks;
-    tableTitle = 'Personalized Mix // Dynamic Up Next Graph';
+    tableTitle = t('discover.titlePersonalMixGraph');
   } else {
     displayedTracks = onlineResults;
     if (debouncedQuery) {
-      tableTitle = `Search Results: "${debouncedQuery}" (${activeTab.toUpperCase()})`;
+      tableTitle = t('discover.titleSearchResults', {
+        query: debouncedQuery,
+        tab: activeTab.toUpperCase(),
+      });
     } else if (activeTab === 'foryou') {
-      tableTitle = 'Personalized Frequency Wave // Neural Taste Resonance';
+      tableTitle = t('discover.titlePersonalizedWave');
     } else if (activeTab === 'trending') {
-      tableTitle = 'Global Trending Streams // Audius Network';
+      tableTitle = t('discover.titleTrending');
     } else if (activeTab === 'audius') {
-      tableTitle = 'Audius Decentralized Catalog';
+      tableTitle = t('discover.titleAudius');
     } else if (activeTab === 'youtube') {
-      tableTitle = 'YouTube Audio Streams // Popular Streams';
+      tableTitle = t('discover.titleYoutube');
     } else if (activeTab === 'all') {
-      tableTitle = 'Global Frequency Streams // Audius & YouTube';
+      tableTitle = t('discover.titleAll');
     }
   }
 
@@ -559,12 +564,12 @@ export const DiscoverSearch: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'youtube', label: 'YOUTUBE', icon: TrendingUp },
-    { id: 'foryou', label: 'FOR YOU', icon: Sparkles },
-    { id: 'trending', label: 'TRENDING', icon: Flame },
-    { id: 'all', label: 'ALL SOURCES', icon: Radio },
-    { id: 'audius', label: 'AUDIUS', icon: Disc3 },
-    { id: 'vault', label: 'VAULT', icon: HardDrive },
+    { id: 'youtube', label: t('discover.tabYoutube'), icon: TrendingUp },
+    { id: 'foryou', label: t('discover.tabForYou'), icon: Sparkles },
+    { id: 'trending', label: t('discover.tabTrending'), icon: Flame },
+    { id: 'all', label: t('discover.tabAll'), icon: Radio },
+    { id: 'audius', label: t('discover.tabAudius'), icon: Disc3 },
+    { id: 'vault', label: t('discover.tabVault'), icon: HardDrive },
   ];
 
   const filterChips: {
@@ -572,10 +577,10 @@ export const DiscoverSearch: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'all', label: 'All', icon: Sparkles },
-    { id: 'tracks', label: 'Tracks', icon: Music },
-    { id: 'artists', label: 'Artists', icon: Users },
-    { id: 'playlists', label: 'Playlists', icon: ListMusic },
+    { id: 'all', label: t('discover.filterAll'), icon: Sparkles },
+    { id: 'tracks', label: t('discover.filterTracks'), icon: Music },
+    { id: 'artists', label: t('discover.filterArtists'), icon: Users },
+    { id: 'playlists', label: t('discover.filterPlaylists'), icon: ListMusic },
   ];
 
   const isTyping = searchQuery.trim().length > 0;
@@ -638,7 +643,7 @@ export const DiscoverSearch: React.FC = () => {
                 setIsDropdownOpen(true);
               }}
               onKeyDown={handleInputKeyDown}
-              placeholder="Search tracks, artists, playlists (Audius, YouTube, Vault)..."
+              placeholder={t('discover.searchPlaceholder')}
               className="w-full pl-10 pr-10 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono"
             />
             {searchQuery && (
@@ -651,7 +656,7 @@ export const DiscoverSearch: React.FC = () => {
                   setActiveDropdownIdx(-1);
                 }}
                 className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white transition-colors"
-                aria-label="Clear search"
+                aria-label={t('discover.clearSearch')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -665,12 +670,12 @@ export const DiscoverSearch: React.FC = () => {
                     {isTyping ? (
                       <>
                         <Search className="w-3 h-3 text-[var(--accent)]" />
-                        <span>Live Suggestions</span>
+                        <span>{t('discover.liveSuggestions')}</span>
                       </>
                     ) : (
                       <>
                         <Clock className="w-3 h-3 text-[var(--accent)]" />
-                        <span>Recent Searches</span>
+                        <span>{t('discover.recentSearches')}</span>
                       </>
                     )}
                   </span>
@@ -685,7 +690,7 @@ export const DiscoverSearch: React.FC = () => {
                       }}
                       className="text-[10px] font-mono text-white/45 hover:text-white transition-colors"
                     >
-                      Clear
+                      {t('common.clear')}
                     </button>
                   )}
                 </div>
@@ -766,7 +771,7 @@ export const DiscoverSearch: React.FC = () => {
         {showEntityFilters && (
           <div className="flex items-center gap-1.5 flex-wrap pt-1">
             <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 mr-1">
-              Filter:
+              {t('discover.filterLabel')}
             </span>
             {filterChips.map((chip) => {
               const Icon = chip.icon;
@@ -803,10 +808,10 @@ export const DiscoverSearch: React.FC = () => {
                 onClick={handleRefreshWave}
                 disabled={isLoading}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
-                title="Rebuild personalized mix"
+                title={t('discover.refreshMixTooltip')}
               >
                 <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh Mix</span>
+                <span>{t('discover.refreshMix')}</span>
               </button>
             </div>
 
@@ -840,40 +845,40 @@ export const DiscoverSearch: React.FC = () => {
             {isLoading ? (
               <span className="flex items-center gap-1.5 text-white/80">
                 <Loader2 className="w-3 h-3 animate-spin text-white shrink-0" />
-                <span>Computing neural resonance &amp; interrogating audio stream nodes...</span>
+                <span>{t('discover.computingStreams')}</span>
               </span>
             ) : activeTab === 'vault' ? (
               <span>
-                VAULT STORAGE: <strong className="text-white/70">LOCAL ARCHIVE</strong> //{' '}
-                {displayedTracks.length} tracks in vault
+                {t('discover.vaultStoragePrefix')}: <strong className="text-white/70">{t('discover.localArchive')}</strong> //{' '}
+                {formatTracksCount(displayedTracks.length)}
               </span>
             ) : activeTab === 'foryou' && !debouncedQuery ? (
               <span className="truncate">
                 <strong className="text-white/75">{forYouStatusLabel}</strong> //{' '}
-                {displayedTracks.length} tracks
+                {formatTracksCount(displayedTracks.length)}
               </span>
             ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
               <span>
-                STREAM NODE: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
-                {displayedTracks.length} tracks
-                {searchArtists.length > 0 ? ` • ${searchArtists.length} artists` : ''}
-                {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} playlists` : ''}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {formatTracksCount(displayedTracks.length)}
+                {searchArtists.length > 0 ? ` • ${searchArtists.length} ${t('common.artists').toLowerCase()}` : ''}
+                {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} ${t('common.playlists').toLowerCase()}` : ''}
               </span>
             ) : (
               <span className="text-white/50">
-                STREAM NODE: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
                 {hasSearched && debouncedQuery
-                  ? `No online streams found for "${debouncedQuery}"`
+                  ? t('discover.noResultsFor', { query: debouncedQuery })
                   : activeTab === 'youtube' && streamNodeStatus === 'offline'
-                  ? 'Home Stream Node offline — connect node or switch to AUDIUS / TRENDING'
+                  ? t('discover.nodeOfflineHint')
                   : activeTab === 'youtube'
-                  ? 'Awaiting YouTube catalog response...'
-                  : 'Calibrating taste wave...'}
+                  ? t('discover.awaitingYoutube')
+                  : t('discover.calibratingWave')}
               </span>
             )}
           </div>
 
-          <span className="hidden sm:inline-block">RECOMMENDATION ENGINE // AUTO-RADIO ACTIVE</span>
+          <span className="hidden sm:inline-block">{t('discover.recommendActive')}</span>
         </div>
       </div>
 
@@ -883,13 +888,13 @@ export const DiscoverSearch: React.FC = () => {
           <div className="flex items-center gap-2 px-1">
             <Users className="w-4 h-4 text-[var(--accent)]" />
             <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
-              Artists Matching &ldquo;{debouncedQuery}&rdquo;
+              {t('discover.artistsMatching', { query: debouncedQuery })}
             </h3>
           </div>
 
           {searchArtists.length === 0 ? (
             <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
-              No artist channels matched &ldquo;{debouncedQuery}&rdquo;. Try another artist name.
+              {t('discover.noArtistsMatch', { query: debouncedQuery })}
             </div>
           ) : (
             <div
@@ -920,7 +925,7 @@ export const DiscoverSearch: React.FC = () => {
                       {artist.name}
                     </div>
                     <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-                      {artist.subscribers || 'Artist Page'}
+                      {artist.subscribers || t('discover.artistPage')}
                     </div>
                   </div>
                 </button>
@@ -936,13 +941,13 @@ export const DiscoverSearch: React.FC = () => {
           <div className="flex items-center gap-2 px-1">
             <ListMusic className="w-4 h-4 text-[var(--accent)]" />
             <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
-              Playlists Matching &ldquo;{debouncedQuery}&rdquo;
+              {t('discover.playlistsMatching', { query: debouncedQuery })}
             </h3>
           </div>
 
           {searchPlaylists.length === 0 ? (
             <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
-              No public playlists matched &ldquo;{debouncedQuery}&rdquo;.
+              {t('discover.noPlaylistsMatch', { query: debouncedQuery })}
             </div>
           ) : (
             <div
@@ -975,7 +980,7 @@ export const DiscoverSearch: React.FC = () => {
                         {pl.title}
                       </div>
                       <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-                        {[pl.author, pl.itemCount].filter(Boolean).join(' • ') || 'Playlist'}
+                        {[pl.author, pl.itemCount].filter(Boolean).join(' • ') || t('common.playlist')}
                       </div>
                     </div>
 
@@ -985,7 +990,7 @@ export const DiscoverSearch: React.FC = () => {
                         onClick={() => handlePlaylistAction(pl, true)}
                         disabled={isPlLoading}
                         className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-white/70 hover:text-white transition-colors"
-                        title="Import Playlist into Vault"
+                        title={t('discover.importPlaylistToVault')}
                       >
                         {isSaved ? (
                           <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -999,7 +1004,7 @@ export const DiscoverSearch: React.FC = () => {
                         onClick={() => handlePlaylistAction(pl, false)}
                         disabled={isPlLoading}
                         className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)]"
-                        title="Play Playlist"
+                        title={t('discover.playPlaylist')}
                       >
                         {isPlLoading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

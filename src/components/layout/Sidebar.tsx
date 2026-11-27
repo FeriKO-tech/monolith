@@ -18,10 +18,12 @@ import {
   Server,
   Palette,
   Radio,
+  Globe,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { getPresetById } from '@/lib/themeEngine';
 import { signOutUser } from '@/lib/firebase';
+import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 
 export const Sidebar: React.FC = () => {
   const {
@@ -51,6 +53,13 @@ export const Sidebar: React.FC = () => {
     autoGain,
     playbackRate,
   } = useMonolithStore();
+  const { locale, setLocale, t } = useTranslation();
+
+  const cycleCollapsedLocale = () => {
+    const idx = SUPPORTED_LOCALES.indexOf(locale);
+    const next = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length];
+    setLocale(next);
+  };
 
   const brandClickRef = React.useRef<{ count: number; lastAt: number }>({
     count: 0,
@@ -75,8 +84,8 @@ export const Sidebar: React.FC = () => {
   const telemetry = React.useMemo(() => {
     if (!currentTrack) {
       return {
-        sourceLabel: 'IDLE',
-        detailLabel: 'Awaiting stream signal',
+        sourceLabel: t('sidebar.idle'),
+        detailLabel: t('sidebar.awaitingSignal'),
         dspFlags: [] as string[],
       };
     }
@@ -86,9 +95,9 @@ export const Sidebar: React.FC = () => {
     const isYoutube = currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-');
 
     const sourceLabel = isOfflineCached
-      ? 'OFFLINE VAULT'
+      ? t('sidebar.offlineVaultSource')
       : isLocalFile
-      ? 'LOCAL AUDIO'
+      ? t('sidebar.localAudioSource')
       : isYoutube
       ? 'YT STREAM'
       : currentTrack.source === 'audius'
@@ -147,23 +156,33 @@ export const Sidebar: React.FC = () => {
     is8D,
     autoGain,
     playbackRate,
+    t,
   ]);
 
   const currentThemeName =
     themeConfig.presetId === 'custom'
-      ? 'Custom'
+      ? t('sidebar.customTheme')
       : getPresetById(themeConfig.presetId)?.name || 'Pure Noir';
+
+  const nodeStatusText =
+    streamNodeStatus === 'local'
+      ? t('sidebar.nodeLocal')
+      : streamNodeStatus === 'online'
+      ? t('sidebar.nodeOnline')
+      : streamNodeStatus === 'checking'
+      ? t('sidebar.nodeChecking')
+      : t('sidebar.nodeOffline');
 
   const navItems: {
     id: Page;
     label: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   }[] = [
-    { id: 'discover', label: 'Discover', icon: Compass },
-    { id: 'sonic-radar', label: 'Sonic Radar', icon: Activity },
-    { id: 'library', label: 'Library', icon: Library },
-    { id: 'playlists', label: 'Playlists', icon: ListMusic },
-    { id: 'local-drop', label: 'Local Drop', icon: HardDriveDownload },
+    { id: 'discover', label: t('nav.discover'), icon: Compass },
+    { id: 'sonic-radar', label: t('nav.sonicRadar'), icon: Activity },
+    { id: 'library', label: t('nav.library'), icon: Library },
+    { id: 'playlists', label: t('nav.playlists'), icon: ListMusic },
+    { id: 'local-drop', label: t('nav.localDrop'), icon: HardDriveDownload },
   ];
 
   const userInitial =
@@ -205,7 +224,7 @@ export const Sidebar: React.FC = () => {
 
         <button
           onClick={toggleSidebar}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
           className="p-1.5 rounded-md text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0 ml-1"
         >
           {sidebarCollapsed ? (
@@ -219,7 +238,7 @@ export const Sidebar: React.FC = () => {
       {/* Main Navigation */}
       <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
         <div className="px-3 mb-2 text-[10px] font-mono-num font-semibold uppercase tracking-widest text-white/40">
-          {!sidebarCollapsed && 'Navigation'}
+          {!sidebarCollapsed && t('nav.navigation')}
         </div>
 
         {navItems.map((item) => {
@@ -253,13 +272,13 @@ export const Sidebar: React.FC = () => {
         {/* Pinned Playlists Section */}
         {!sidebarCollapsed && (
           <div className="pt-6">
-            <div className="px-3 mb-2 text-[10px] font-mono-num font-semibold uppercase tracking-widest text-white/40">
-              Playlists ({playlists.length})
+            <div className="px-3 mb-2 text-[10px] font-mono-num font-semibold uppercase tracking-widest text-white/40 truncate">
+              {t('nav.playlists')} ({playlists.length})
             </div>
             <div className="space-y-0.5">
               {playlists.length === 0 ? (
                 <div className="px-3 py-2 text-xs text-white/30 italic">
-                  No saved playlists
+                  {t('nav.noSavedPlaylists')}
                 </div>
               ) : (
                 playlists.map((pl) => (
@@ -283,7 +302,7 @@ export const Sidebar: React.FC = () => {
         <button
           type="button"
           onClick={() => setJamModalOpen(true)}
-          title="MONOLITH Jam — Listen Together"
+          title={t('sidebar.jamTooltip')}
           className={`w-full flex items-center ${
             sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
           } rounded-[var(--radius-md)] border transition-all text-xs ${
@@ -305,8 +324,10 @@ export const Sidebar: React.FC = () => {
             )}
           </span>
           {!sidebarCollapsed && (
-            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0">
-              {jamRoom ? `${Object.keys(jamRoom.participants || {}).length} LIVE` : 'SYNC'}
+            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0 whitespace-nowrap">
+              {jamRoom
+                ? `${Object.keys(jamRoom.participants || {}).length} ${t('sidebar.jamLiveBadge')}`
+                : t('sidebar.jamSyncBadge')}
             </span>
           )}
         </button>
@@ -317,7 +338,7 @@ export const Sidebar: React.FC = () => {
         <button
           type="button"
           onClick={() => setPulseModalOpen(true)}
-          title="MONOLITH Pulse — Listening Stats & Top Mix"
+          title={t('sidebar.pulseTooltip')}
           className={`w-full flex items-center ${
             sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
           } rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all text-xs`}
@@ -329,7 +350,9 @@ export const Sidebar: React.FC = () => {
             )}
           </span>
           {!sidebarCollapsed && (
-            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0">STATS</span>
+            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0 whitespace-nowrap">
+              {t('sidebar.pulseStatsBadge')}
+            </span>
           )}
         </button>
       </div>
@@ -359,12 +382,53 @@ export const Sidebar: React.FC = () => {
             )}
           </span>
           {!sidebarCollapsed && (
-            <span className="flex items-center gap-1 font-mono text-[10px] text-white/45 shrink-0">
+            <span className="flex items-center gap-1 font-mono text-[10px] text-white/45 shrink-0 whitespace-nowrap">
               <Palette className="w-3 h-3 text-[var(--accent)]" />
-              <span>STUDIO</span>
+              <span>{t('sidebar.studioBadge')}</span>
             </span>
           )}
         </button>
+      </div>
+
+      {/* Compact Language Switcher (EN / UA / RU) */}
+      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
+        {!sidebarCollapsed ? (
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)]">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/55 min-w-0 truncate">
+              <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="truncate">{t('sidebar.language')}</span>
+            </span>
+            <div className="flex items-center gap-0.5 bg-black/45 p-0.5 rounded-[var(--radius-sm)] border border-white/[0.06] shrink-0">
+              {SUPPORTED_LOCALES.map((loc) => {
+                const isSelected = locale === loc;
+                return (
+                  <button
+                    key={loc}
+                    type="button"
+                    onClick={() => setLocale(loc)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-sm'
+                        : 'text-white/50 hover:text-white'
+                    }`}
+                  >
+                    {LOCALE_BUTTON_LABELS[loc]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={cycleCollapsedLocale}
+            title={`${t('sidebar.language')}: ${LOCALE_BUTTON_LABELS[locale]}`}
+            className="w-full flex items-center justify-center gap-1 p-1.5 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors"
+          >
+            <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            <span>{LOCALE_BUTTON_LABELS[locale]}</span>
+          </button>
+        )}
       </div>
 
       {/* Home Stream Node Status Indicator */}
@@ -372,7 +436,7 @@ export const Sidebar: React.FC = () => {
         <button
           type="button"
           onClick={() => setNodeModalOpen(true)}
-          title={`Home Stream Node: ${streamNodeStatus.toUpperCase()} (Click to configure)`}
+          title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
           className={`w-full flex items-center ${
             sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-1.5'
           } rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors text-[10px] font-mono`}
@@ -389,7 +453,7 @@ export const Sidebar: React.FC = () => {
             />
             {!sidebarCollapsed && (
               <span className="text-white/80 uppercase tracking-wider truncate">
-                NODE: {streamNodeStatus.toUpperCase()}
+                {t('sidebar.nodeLabel')}: {nodeStatusText}
               </span>
             )}
           </span>
@@ -419,14 +483,16 @@ export const Sidebar: React.FC = () => {
                   <div className="text-xs font-medium text-white truncate">
                     {authUser.displayName || authUser.email?.split('@')[0]}
                   </div>
-                  <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50">
+                  <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50 truncate">
                     {cloudSyncStatus === 'syncing' ? (
-                      <RefreshCw className="w-2.5 h-2.5 animate-spin text-white" />
+                      <RefreshCw className="w-2.5 h-2.5 animate-spin text-white shrink-0" />
                     ) : (
-                      <Cloud className="w-2.5 h-2.5 text-white/80" />
+                      <Cloud className="w-2.5 h-2.5 text-white/80 shrink-0" />
                     )}
-                    <span>
-                      {cloudSyncStatus === 'syncing' ? 'SYNCING' : 'CLOUD SYNCED'}
+                    <span className="truncate">
+                      {cloudSyncStatus === 'syncing'
+                        ? t('sidebar.cloudSyncing')
+                        : t('sidebar.cloudSynced')}
                     </span>
                   </div>
                 </div>
@@ -436,7 +502,7 @@ export const Sidebar: React.FC = () => {
                 type="button"
                 onClick={() => signOutUser()}
                 className="p-1.5 rounded-md text-white/40 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
-                title="Sign Out"
+                title={t('sidebar.signOut')}
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -445,7 +511,7 @@ export const Sidebar: React.FC = () => {
             <button
               type="button"
               onClick={() => signOutUser()}
-              title={`Cloud Synced: ${authUser.email} (Click to Sign Out)`}
+              title={`${authUser.email} — ${t('sidebar.signOut')}`}
               className="w-9 h-9 mx-auto rounded-full bg-white/[0.08] border border-white/20 flex items-center justify-center text-white text-xs font-bold hover:bg-white/20 transition-colors"
             >
               {userInitial}
@@ -457,17 +523,17 @@ export const Sidebar: React.FC = () => {
             onClick={() => setAuthModalOpen(true)}
             className="w-full flex items-center justify-between px-3 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-[0.98] transition-all shadow-[var(--glow-shadow)]"
           >
-            <span className="flex items-center gap-2">
-              <Cloud className="w-3.5 h-3.5" />
-              <span>Sign In • Cloud Sync</span>
+            <span className="flex items-center gap-2 truncate">
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t('sidebar.signInSync')}</span>
             </span>
-            <LogIn className="w-3.5 h-3.5" />
+            <LogIn className="w-3.5 h-3.5 shrink-0" />
           </button>
         ) : (
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            title="Sign In for Cloud Sync"
+            title={t('sidebar.signInSyncTooltip')}
             className="w-9 h-9 mx-auto rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center hover:opacity-90 transition-colors shadow-[var(--glow-shadow)]"
           >
             <Cloud className="w-4 h-4" />
@@ -480,8 +546,8 @@ export const Sidebar: React.FC = () => {
         {!sidebarCollapsed ? (
           <div className="flex flex-col gap-1.5 p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-white/50">
-                STREAM TELEMETRY
+              <span className="text-[10px] font-mono uppercase tracking-wider text-white/50 truncate">
+                {t('sidebar.telemetry')}
               </span>
               <span
                 className={`inline-block w-1.5 h-1.5 rounded-full ${

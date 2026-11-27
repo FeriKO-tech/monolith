@@ -93,12 +93,11 @@ varying float vDisplacement;
 void main() {
   vNormal = normalize(normalMatrix * normal);
 
-  // Audio-reactive simplex noise displacement
-  vec3 noiseCoord = normal * (1.6 + uMid * 1.4) + vec3(uTime * 0.35);
+  // Audio-reactive simplex noise displacement (vivid bass + mid breathing)
+  vec3 noiseCoord = normal * (1.75 + uMid * 1.65) + vec3(uTime * 0.42);
   float n = snoise(noiseCoord);
 
-  // Bass drives heavy low-frequency displacement, high adds subtle ripple
-  float displacement = n * (0.12 + uBass * 0.7) + sin(position.y * 3.5 + uTime * 1.5) * (0.04 + uHigh * 0.12);
+  float displacement = n * (0.18 + uBass * 1.02 + uMid * 0.32) + sin(position.y * 4.0 + uTime * 1.8) * (0.06 + uHigh * 0.22);
   vDisplacement = displacement;
 
   vec3 newPosition = position + normal * displacement;
@@ -112,6 +111,8 @@ uniform float uTime;
 uniform float uBass;
 uniform float uMid;
 uniform float uHigh;
+uniform vec3 uAccent;
+uniform vec3 uAccentSecondary;
 
 varying vec3 vNormal;
 varying vec3 vPosition;
@@ -121,29 +122,29 @@ void main() {
   vec3 viewDir = normalize(-vPosition);
   vec3 norm = normalize(vNormal);
 
-  // Fresnel rim calculation
+  // Fresnel rim + ridge energy calculation
   float NdotV = max(dot(viewDir, norm), 0.0);
-  float fresnel = pow(1.0 - NdotV, 3.2);
+  float fresnel = pow(1.0 - NdotV, 2.4);
+  float ridge = smoothstep(0.05, 0.72, abs(vDisplacement));
 
-  // Neo-Noir Monochrome: Obsidian black core, liquid mercury silver edge
-  vec3 coreColor = vec3(0.015, 0.015, 0.02);
-  vec3 rimColor = vec3(0.96, 0.98, 1.0);
+  vec3 coreColor = uAccentSecondary * (0.08 + uBass * 0.14);
+  vec3 rimColor = mix(uAccentSecondary, uAccent, clamp(0.45 + ridge * 0.55, 0.0, 1.0));
 
-  float rimIntensity = fresnel * (0.75 + uBass * 0.85);
+  float rimIntensity = clamp(fresnel * (0.85 + uBass * 0.95) + ridge * (0.28 + uMid * 0.45), 0.0, 1.0);
   vec3 color = mix(coreColor, rimColor, rimIntensity);
 
-  // Specular sheen
+  // Specular highlight tinted with accent
   vec3 lightDir = normalize(vec3(1.2, 1.8, 2.2));
   vec3 halfVector = normalize(lightDir + viewDir);
   float NdotH = max(dot(norm, halfVector), 0.0);
-  float spec = pow(NdotH, 42.0) * (0.35 + uMid * 0.65);
-  color += vec3(spec);
+  float spec = pow(NdotH, 30.0) * (0.45 + uMid * 0.75);
+  color += mix(vec3(1.0), uAccent, 0.4) * spec;
 
-  // Subtle analog film grain
+  // Subtle depth film grain
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-  color += (grain - 0.5) * 0.035;
+  color += (grain - 0.5) * 0.025;
 
-  gl_FragColor = vec4(color, 0.95);
+  gl_FragColor = vec4(color, 0.96);
 }
 `;
 
@@ -162,6 +163,26 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
+  const themeColorsRef = useRef<{ accent: string; secondary: string }>({
+    accent: '#ffffff',
+    secondary: '#a1a1aa',
+  });
+
+  useEffect(() => {
+    const readCssHex = () => {
+      const st = getComputedStyle(document.documentElement);
+      const accent =
+        st.getPropertyValue('--accent').trim() ||
+        st.getPropertyValue('--theme-accent').trim() ||
+        '#ffffff';
+      const secondary = st.getPropertyValue('--accent-secondary').trim() || '#a1a1aa';
+      themeColorsRef.current = { accent, secondary };
+    };
+    readCssHex();
+    window.addEventListener('monolith-theme-applied', readCssHex);
+    return () => window.removeEventListener('monolith-theme-applied', readCssHex);
+  }, []);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -172,7 +193,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     // 1. Scene, Camera, Renderer
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.z = mini ? 5.2 : fullscreen ? 4.5 : 4.8;
+    camera.position.z = mini ? 5.2 : fullscreen ? 4.4 : 4.8;
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -194,11 +215,16 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const sphereRadius = mini ? 1.2 : 1.55;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
+    const initialAccent = new THREE.Color(themeColorsRef.current.accent);
+    const initialSecondary = new THREE.Color(themeColorsRef.current.secondary);
+
     const uniforms = {
       uTime: { value: 0 },
       uBass: { value: 0 },
       uMid: { value: 0 },
       uHigh: { value: 0 },
+      uAccent: { value: initialAccent.clone() },
+      uAccentSecondary: { value: initialSecondary.clone() },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -212,16 +238,30 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const sphereMesh = new THREE.Mesh(geometry, material);
     scene.add(sphereMesh);
 
-    // 3. Outer Wireframe Cage (Glows on Kick Peaks)
-    const wireframeGeo = new THREE.IcosahedronGeometry(sphereRadius * 1.14, mini ? 6 : 10);
+    // 3. Vivid Outer Additive Wireframe Cage + Halo Grid (Dynamic 0.35 - 0.85 opacity)
+    const wireframeGeo = new THREE.IcosahedronGeometry(sphereRadius * 1.18, mini ? 6 : 12);
     const wireframeMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: initialAccent.clone(),
       wireframe: true,
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     const wireframeMesh = new THREE.Mesh(wireframeGeo, wireframeMat);
     scene.add(wireframeMesh);
+
+    const outerHaloGeo = new THREE.IcosahedronGeometry(sphereRadius * 1.42, mini ? 4 : 6);
+    const outerHaloMat = new THREE.MeshBasicMaterial({
+      color: initialSecondary.clone(),
+      wireframe: true,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerHaloMesh = new THREE.Mesh(outerHaloGeo, outerHaloMat);
+    scene.add(outerHaloMesh);
 
     // 4. Responsive Resize
     const handleResize = () => {
@@ -241,8 +281,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     let animId: number;
     const clock = new THREE.Clock();
 
-    let bassLerp = 0.05;
-    let midLerp = 0.05;
+    let bassLerp = 0.08;
+    let midLerp = 0.06;
     let highLerp = 0.05;
 
     const render = () => {
@@ -254,11 +294,11 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const currentlyPlaying = isPlayingRef.current;
       const bands = currentlyPlaying
         ? audioEngine.getFrequencyBands()
-        : { bass: 0.04, mid: 0.04, high: 0.04 };
+        : { bass: 0.08, mid: 0.06, high: 0.05 };
 
       // Lerp smoothing to completely eliminate audio-reaction stuttering
-      bassLerp += (bands.bass - bassLerp) * 0.16;
-      midLerp += (bands.mid - midLerp) * 0.13;
+      bassLerp += (bands.bass - bassLerp) * 0.18;
+      midLerp += (bands.mid - midLerp) * 0.14;
       highLerp += (bands.high - highLerp) * 0.18;
 
       uniforms.uTime.value = elapsed;
@@ -266,22 +306,28 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       uniforms.uMid.value = midLerp;
       uniforms.uHigh.value = highLerp;
 
-      // Rotate sphere and counter-rotate wireframe
-      sphereMesh.rotation.y += 0.005 + bassLerp * 0.015;
-      sphereMesh.rotation.x += 0.003 + midLerp * 0.008;
+      // Keep Theme Studio accent live-updated inside WebGL uniforms & wireframes
+      uniforms.uAccent.value.set(themeColorsRef.current.accent);
+      uniforms.uAccentSecondary.value.set(themeColorsRef.current.secondary);
+      wireframeMat.color.set(themeColorsRef.current.accent);
+      outerHaloMat.color.set(themeColorsRef.current.secondary);
 
-      wireframeMesh.rotation.y -= 0.004 + bassLerp * 0.012;
-      wireframeMesh.rotation.z += 0.002;
+      // Rotate sphere and counter-rotate dual wireframe cages
+      sphereMesh.rotation.y += 0.0055 + bassLerp * 0.018;
+      sphereMesh.rotation.x += 0.0032 + midLerp * 0.009;
 
-      // Reactive wireframe pulse on kick peaks (uBass > 0.55)
-      if (bassLerp > 0.55) {
-        const peak = bassLerp - 0.55;
-        wireframeMat.opacity = Math.min(0.65, 0.14 + peak * 1.4);
-        wireframeMesh.scale.setScalar(1.0 + peak * 0.18);
-      } else {
-        wireframeMat.opacity = 0.12;
-        wireframeMesh.scale.setScalar(1.0);
-      }
+      wireframeMesh.rotation.y -= 0.0045 + bassLerp * 0.015;
+      wireframeMesh.rotation.z += 0.0025 + midLerp * 0.006;
+
+      outerHaloMesh.rotation.y += 0.0028 + highLerp * 0.01;
+      outerHaloMesh.rotation.x -= 0.002 + bassLerp * 0.007;
+
+      // Always legible dynamic 0.35 - 0.85 opacity & punchy bass breathing scale
+      wireframeMat.opacity = Math.max(0.35, Math.min(0.85, 0.35 + bassLerp * 0.65 + midLerp * 0.18));
+      wireframeMesh.scale.setScalar(1.0 + bassLerp * 0.24);
+
+      outerHaloMat.opacity = Math.max(0.18, Math.min(0.55, 0.18 + highLerp * 0.42 + bassLerp * 0.18));
+      outerHaloMesh.scale.setScalar(1.0 + midLerp * 0.16 + bassLerp * 0.12);
 
       renderer.render(scene, camera);
     };
@@ -297,6 +343,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       material.dispose();
       wireframeGeo.dispose();
       wireframeMat.dispose();
+      outerHaloGeo.dispose();
+      outerHaloMat.dispose();
 
       renderer.dispose();
       renderer.forceContextLoss();

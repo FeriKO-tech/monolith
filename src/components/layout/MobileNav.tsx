@@ -9,20 +9,22 @@ import {
   HardDriveDownload,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
+import { useTranslation } from '@/lib/i18n';
 
 export const MobileNav: React.FC = () => {
   const { activePage, setActivePage } = useMonolithStore();
+  const { t } = useTranslation();
 
   const navItems: {
     id: Page;
     label: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   }[] = [
-    { id: 'discover', label: 'Discover', icon: Compass },
-    { id: 'sonic-radar', label: 'Radar', icon: Activity },
-    { id: 'library', label: 'Library', icon: Library },
-    { id: 'playlists', label: 'Playlists', icon: ListMusic },
-    { id: 'local-drop', label: 'Local', icon: HardDriveDownload },
+    { id: 'discover', label: t('nav.discover'), icon: Compass },
+    { id: 'sonic-radar', label: t('nav.radarShort'), icon: Activity },
+    { id: 'library', label: t('nav.library'), icon: Library },
+    { id: 'playlists', label: t('nav.playlists'), icon: ListMusic },
+    { id: 'local-drop', label: t('nav.localShort'), icon: HardDriveDownload },
   ];
 
   return (

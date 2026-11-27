@@ -140,6 +140,13 @@ import {
   subscribeUserCollabPlaylists,
   updateCollabPlaylistMeta,
 } from './collabPlaylists';
+import {
+  Locale,
+  detectBrowserLocale,
+  normalizeLocale,
+  applyLocaleToDocument,
+} from './i18n/core';
+export type { Locale };
 export type { StreamNodeStatus };
 
 export type MoodTag =
@@ -257,6 +264,7 @@ interface MonolithState {
   // Library & Playlists
   library: TrackItem[];
   playlists: Playlist[];
+  hiddenSystemPlaylistIds: string[];
   likedIds: Record<string, boolean>;
 
   // Offline Vault State (Pinned Manual Vault + Smart Auto-Cache)
@@ -341,7 +349,9 @@ interface MonolithState {
   incomingCollabPlaylist: CollabPlaylistDoc | null;
   pendingCollabId: string | null;
 
-  // Multi-User Theme Studio
+  // Multi-User Theme Studio & i18n
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
   themeConfig: UserThemeConfig;
   dynamicCoverColors: DynamicColorOverride | null;
   isThemeStudioOpen: boolean;
@@ -440,6 +450,8 @@ interface MonolithState {
     patch: { name?: string; description?: string; coverUrl?: string }
   ) => void;
   deletePlaylist: (id: string) => void;
+  hideSystemPlaylist: (id: string) => void;
+  restoreSystemPlaylists: () => void;
   addTrackToPlaylist: (playlistId: string, track: TrackItem, forceDuplicate?: boolean) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   removeTrackAtIndexFromPlaylist: (playlistId: string, index: number) => void;
@@ -454,6 +466,7 @@ interface MonolithState {
   addToLibrary: (track: TrackItem) => void;
   saveOnlineTrackToLibrary: (track: TrackItem) => void;
   isOnlineTrackSaved: (id: string) => boolean;
+  removeTrackFromVault: (trackId: string) => Promise<void>;
   deleteTrack: (trackId: string) => Promise<void>;
   toggleLike: (id: string, trackMeta?: TrackItem) => void;
   hydrateStorage: () => Promise<void>;
@@ -1112,6 +1125,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Library & Playlists
   library: [],
   playlists: [],
+  hiddenSystemPlaylistIds: [],
   likedIds: {},
 
   // Offline Cache
@@ -1195,7 +1209,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   incomingCollabPlaylist: null,
   pendingCollabId: null,
 
-  // Theme Studio Default State
+  // Theme Studio & i18n Default State
+  locale: 'en',
+  setLocale: (locale) => {
+    const safeLocale = normalizeLocale(locale);
+    set({ locale: safeLocale });
+    applyLocaleToDocument(safeLocale);
+    saveSettingsToStorage({ locale: safeLocale });
+    scheduleCloudSync();
+  },
   themeConfig: { ...DEFAULT_THEME_CONFIG },
   dynamicCoverColors: null,
   isThemeStudioOpen: false,
@@ -2812,6 +2834,23 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     scheduleCloudSync();
   },
 
+  hideSystemPlaylist: (id) => {
+    const cleanId = id.trim();
+    if (!cleanId) return;
+    const current = get().hiddenSystemPlaylistIds;
+    if (current.includes(cleanId)) return;
+    const next = [...current, cleanId];
+    set({ hiddenSystemPlaylistIds: next });
+    saveSettingsToStorage({ hiddenSystemPlaylistIds: next });
+    scheduleCloudSync();
+  },
+
+  restoreSystemPlaylists: () => {
+    set({ hiddenSystemPlaylistIds: [] });
+    saveSettingsToStorage({ hiddenSystemPlaylistIds: [] });
+    scheduleCloudSync();
+  },
+
   addTrackToPlaylist: (playlistId, track, forceDuplicate = false) => {
     // Ensure online track is preserved in Saved Online Tracks for cross-device cloud sync
     if (track.streamUrl && !get().isOnlineTrackSaved(track.id)) {
@@ -2960,13 +2999,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     return get().library.some((t) => t.id === id);
   },
 
-  deleteTrack: async (trackId) => {
-    const { library, queue, playlists, likedIds, currentTrack } = get();
+  removeTrackFromVault: async (trackId) => {
     try {
       await deleteLocalTrack(trackId);
       await removeOfflineTrackFromVault(trackId);
     } catch (err) {
-      console.warn('Failed to delete from IndexedDB:', err);
+      console.warn('Failed to delete track from IndexedDB:', err);
     }
 
     const currentOnlineSaved = loadOnlineTracksFromStorage();
@@ -2974,31 +3012,78 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       saveOnlineTracksToStorage(currentOnlineSaved.filter((t) => t.id !== trackId));
     }
 
-    if (currentTrack?.id === trackId) {
+    const {
+      library,
+      queue,
+      queueIndex,
+      history,
+      playlists,
+      likedIds,
+      currentTrack,
+      forYouTracks,
+    } = get();
+
+    const removedIdx = queue.findIndex((t) => t.id === trackId);
+    const newQueue = queue.filter((t) => t.id !== trackId);
+    let newQueueIndex = queueIndex;
+    if (newQueue.length === 0) {
+      newQueueIndex = -1;
+    } else if (removedIdx !== -1 && removedIdx < queueIndex) {
+      newQueueIndex = queueIndex - 1;
+    } else {
+      newQueueIndex = Math.min(queueIndex, newQueue.length - 1);
+    }
+
+    const isRemovingCurrent = currentTrack?.id === trackId;
+    if (isRemovingCurrent) {
+      playbackRequestToken++;
+      pendingShufflePick = null;
+      cancelStandbyAndPendingRadio();
+      audioEngine.cancelActiveTransition(true);
+      audioEngine.clearStandbyDeck();
       audioEngine.stop();
-      set({ currentTrack: null, isPlaying: false, currentTime: 0 });
     }
 
     const newLib = library.filter((t) => t.id !== trackId);
-    const newQueue = queue.filter((t) => t.id !== trackId);
+    const newHistory = history.filter((t) => t.id !== trackId);
+    const newForYou = forYouTracks.filter((t) => t.id !== trackId);
     const newPlaylists = playlists.map((pl) => ({
       ...pl,
       tracks: pl.tracks.filter((t) => t.id !== trackId),
     }));
+    const hadLike = Boolean(likedIds[trackId]);
     const newLiked = { ...likedIds };
-    delete newLiked[trackId];
+    if (hadLike) delete newLiked[trackId];
 
     set({
       library: newLib,
       queue: newQueue,
+      queueIndex: newQueueIndex,
+      history: newHistory,
+      forYouTracks: newForYou,
       playlists: newPlaylists,
       likedIds: newLiked,
+      ...(isRemovingCurrent
+        ? {
+            currentTrack: null,
+            isPlaying: false,
+            isBuffering: false,
+            currentTime: 0,
+            activeAudioMeta: null,
+          }
+        : {}),
     });
 
-    saveLikedToStorage(newLiked);
+    if (hadLike) {
+      saveLikedToStorage(newLiked);
+    }
     savePlaylistsToStorage(newPlaylists);
-    get().refreshOfflineStatus();
+    await get().refreshOfflineStatus();
     scheduleCloudSync();
+  },
+
+  deleteTrack: async (trackId) => {
+    await get().removeTrackFromVault(trackId);
   },
 
   toggleLike: (id, trackMeta) => {
@@ -3165,6 +3250,21 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     applyThemeToDocument(savedTheme, null);
 
     const settings = loadSettingsFromStorage();
+    const initialLocale = settings.locale
+      ? normalizeLocale(settings.locale)
+      : detectBrowserLocale();
+    const initialHiddenSystem = Array.isArray(settings.hiddenSystemPlaylistIds)
+      ? Array.from(
+          new Set(
+            settings.hiddenSystemPlaylistIds.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0
+            )
+          )
+        )
+      : [];
+    set({ locale: initialLocale, hiddenSystemPlaylistIds: initialHiddenSystem });
+    applyLocaleToDocument(initialLocale);
+
     if (settings.volume !== undefined) {
       set({ volume: settings.volume });
       audioEngine.setVolume(settings.volume);
@@ -3295,6 +3395,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             autoGain: s.autoGain,
             preservesPitch: s.preservesPitch,
             themeConfig: s.themeConfig,
+            locale: s.locale,
+            hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
           };
         },
         applyCloudState: (cloudData: CloudProfileData) => {
@@ -3355,11 +3457,24 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           const resolvedTheme = normalizeThemeConfig(
             cloudData.themeConfig || loadThemeFromStorage()
           );
+          const resolvedLocale = normalizeLocale(
+            cloudData.locale || get().locale || detectBrowserLocale()
+          );
+          const resolvedHiddenSystem = Array.isArray(cloudData.hiddenSystemPlaylistIds)
+            ? Array.from(
+                new Set(
+                  cloudData.hiddenSystemPlaylistIds.filter(
+                    (id): id is string => typeof id === 'string' && id.trim().length > 0
+                  )
+                )
+              )
+            : [];
 
           set((s) => ({
             likedIds: cleanLikedIds,
             library: updatedLibrary,
             playlists: rebuiltPlaylists,
+            hiddenSystemPlaylistIds: resolvedHiddenSystem,
             customDSPPresets: cloudData.customDspPresets || [],
             dspPreset: (cloudData.dspPreset as DSPPreset) || 'original',
             eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -3368,6 +3483,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             autoGain: cloudData.autoGain ?? false,
             preservesPitch: cloudData.preservesPitch ?? true,
             themeConfig: resolvedTheme,
+            locale: resolvedLocale,
             forYouStale: true,
             forYouTracks: s.forYouTracks.filter((t) => {
               const cid = extractYtVideoId(t.id, t.source) || t.id;
@@ -3379,6 +3495,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             resolvedTheme,
             resolvedTheme.adaptiveCover ? get().dynamicCoverColors : null
           );
+          applyLocaleToDocument(resolvedLocale);
 
           audioEngine.setCrossfadeDuration(Math.max(0, Math.min(8, cloudData.crossfadeDuration ?? 0)));
           audioEngine.setAutoGain(cloudData.autoGain ?? false);
@@ -3414,6 +3531,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         set((s) => ({
           likedIds: {},
           playlists: [],
+          hiddenSystemPlaylistIds: [],
           library: s.library.filter((t) => t.isLocal || t.source === 'local'),
           customDSPPresets: [],
           dspPreset: 'original',

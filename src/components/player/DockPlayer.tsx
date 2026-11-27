@@ -34,8 +34,10 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 
 export const DockPlayer: React.FC = () => {
+  const { t } = useTranslation();
   const {
     currentTrack,
     isPlaying,
@@ -152,7 +154,7 @@ export const DockPlayer: React.FC = () => {
         {errorToast}
         <div className="hidden md:flex absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-[95%] max-w-5xl h-18 rounded-2xl glass-panel px-6 items-center justify-between pointer-events-none opacity-40">
           <span className="font-mono text-xs text-white/50">
-            SELECT A TRACK TO INITIATE STREAM
+            {t('player.selectTrackPrompt')}
           </span>
         </div>
       </>
@@ -204,12 +206,12 @@ export const DockPlayer: React.FC = () => {
       {/* =================================================================== */}
       <motion.div
         layoutId={!isTheaterMode ? 'dock-player-container' : undefined}
-        className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-5xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-6 items-center justify-between shadow-2xl transition-colors ${
+        className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >
-        {/* LEFT: Track Info & Quick Actions */}
-        <div className="flex items-center gap-3.5 w-1/4 min-w-[200px]">
+        {/* LEFT: Track Info & Separated Quick Actions */}
+        <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
           <motion.div
             layoutId={!isTheaterMode ? 'player-cover' : undefined}
             onClick={() => setTheaterMode(true)}
@@ -227,7 +229,8 @@ export const DockPlayer: React.FC = () => {
             </div>
           </motion.div>
 
-          <div className="flex flex-col min-w-0 pr-2">
+          {/* Primary Metadata Column (Cleanly isolated so artist name reads in full) */}
+          <div className="flex flex-col min-w-0 flex-1">
             <motion.div
               layoutId={!isTheaterMode ? 'player-title' : undefined}
               className="font-display font-semibold text-sm text-white truncate cursor-pointer hover:underline"
@@ -235,12 +238,12 @@ export const DockPlayer: React.FC = () => {
             >
               {currentTrack.title}
             </motion.div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
               <button
                 type="button"
                 onClick={() => openArtistPage({ name: currentTrack.artist })}
-                className="text-xs text-white/55 hover:text-white hover:underline truncate text-left transition-colors"
-                title={`Open artist profile: ${currentTrack.artist}`}
+                className="min-w-0 text-xs text-white/60 hover:text-white hover:underline truncate text-left transition-colors"
+                title={`${t('nav.artistProfile')}: ${currentTrack.artist}`}
               >
                 {currentTrack.artist}
               </button>
@@ -250,95 +253,97 @@ export const DockPlayer: React.FC = () => {
                 </span>
               )}
               {isOffline && (
-                <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
-                  OFFLINE
+                <span className="hidden lg:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
+                  {t('common.offline')}
                 </span>
               )}
-              <MiniEqualizer isPlaying={isPlaying} />
-
-              {/* Quick Radio, Dislike, Share & Offline Cache Actions */}
-              <div className="flex items-center gap-0.5 ml-0.5">
-                {canDownloadOffline && (
-                  <button
-                    type="button"
-                    onClick={handleOfflineToggle}
-                    className={`p-1 rounded transition-colors flex items-center gap-0.5 ${
-                      isOffline ? 'text-[var(--accent)]' : 'text-white/40 hover:text-white'
-                    }`}
-                    title={
-                      isDownloading
-                        ? `Caching offline (${dlPct ?? 0}%)...`
-                        : isOffline
-                        ? 'Cached Offline (Click to remove)'
-                        : 'Save Offline to Device'
-                    }
-                  >
-                    {isDownloading ? (
-                      <>
-                        <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
-                        {typeof dlPct === 'number' && dlPct > 0 && (
-                          <span className="font-mono text-[8px] text-white/75">{dlPct}%</span>
-                        )}
-                      </>
-                    ) : isOffline ? (
-                      <CheckCircle2 className="w-3 h-3 text-[var(--accent)]" />
-                    ) : (
-                      <Download className="w-3 h-3" />
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => startRadioForTrack(currentTrack)}
-                  className="p-1 rounded text-white/40 hover:text-white transition-colors"
-                  title="Start Infinite Radio from current track"
-                >
-                  <Radio className="w-3 h-3" />
-                </button>
-                {!currentTrack.isLocal && (
-                  <button
-                    type="button"
-                    onClick={handleShareTrack}
-                    className="p-1 rounded text-white/40 hover:text-[var(--accent)] transition-colors"
-                    title={shareCopied ? 'Link copied!' : 'Copy Share Link'}
-                  >
-                    {shareCopied ? (
-                      <Check className="w-3 h-3 text-[var(--accent)]" />
-                    ) : (
-                      <Share2 className="w-3 h-3" />
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShareCardModalOpen(true);
-                  }}
-                  className="p-1 rounded text-white/40 hover:text-[var(--accent)] transition-colors"
-                  title="Generate Share Quote Card (PNG)"
-                  aria-label="Generate Share Quote Card"
-                >
-                  <ImageDown className="w-3 h-3" />
-                </button>
-                {(isYoutubeTrack || !currentTrack.isLocal) && (
-                  <button
-                    type="button"
-                    onClick={() => dislikeTrack(currentTrack)}
-                    className="p-1 rounded text-white/45 hover:text-rose-400 transition-colors"
-                    title="Dislike — Exclude & advance to next track"
-                    aria-label="Dislike track"
-                  >
-                    <ThumbsDown className="w-3 h-3" />
-                  </button>
-                )}
+              <div className="shrink-0">
+                <MiniEqualizer isPlaying={isPlaying} />
               </div>
             </div>
+          </div>
+
+          {/* Dedicated Shrink-0 Quick Actions Block (never crowds artist text) */}
+          <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-white/[0.08]">
+            {canDownloadOffline && (
+              <button
+                type="button"
+                onClick={handleOfflineToggle}
+                className={`p-1 rounded transition-colors flex items-center gap-0.5 ${
+                  isOffline ? 'text-[var(--accent)]' : 'text-white/45 hover:text-white'
+                }`}
+                title={
+                  isDownloading
+                    ? t('table.downloadingPct', { pct: dlPct ?? 0 })
+                    : isOffline
+                    ? t('table.cachedOfflineTooltip')
+                    : t('table.downloadOfflineTooltip')
+                }
+              >
+                {isDownloading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                    {typeof dlPct === 'number' && dlPct > 0 && (
+                      <span className="font-mono text-[8px] text-white/75">{dlPct}%</span>
+                    )}
+                  </>
+                ) : isOffline ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => startRadioForTrack(currentTrack)}
+              className="p-1 rounded text-white/45 hover:text-white transition-colors"
+              title={t('player.startRadioTooltip')}
+            >
+              <Radio className="w-3.5 h-3.5" />
+            </button>
+            {!currentTrack.isLocal && (
+              <button
+                type="button"
+                onClick={handleShareTrack}
+                className="hidden lg:inline-flex p-1 rounded text-white/45 hover:text-[var(--accent)] transition-colors"
+                title={shareCopied ? t('player.shareLinkCopied') : t('player.copyShareLink')}
+              >
+                {shareCopied ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShareCardModalOpen(true);
+              }}
+              className="hidden xl:inline-flex p-1 rounded text-white/45 hover:text-[var(--accent)] transition-colors"
+              title={t('player.shareQuoteCard')}
+              aria-label={t('player.shareQuoteCard')}
+            >
+              <ImageDown className="w-3.5 h-3.5" />
+            </button>
+            {(isYoutubeTrack || !currentTrack.isLocal) && (
+              <button
+                type="button"
+                onClick={() => dislikeTrack(currentTrack)}
+                className="p-1 rounded text-white/45 hover:text-rose-400 transition-colors"
+                title={t('player.dislikeTooltip')}
+                aria-label={t('player.dislikeTooltip')}
+              >
+                <ThumbsDown className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* CENTER: Scrubber & Transport Controls */}
-        <div className="flex flex-col items-center justify-center flex-1 max-w-xl px-2 sm:px-6">
+        <div className="flex flex-col items-center justify-center flex-1 min-w-[230px] max-w-md px-1 sm:px-2">
           {/* Buttons Row */}
           <div className="flex items-center gap-4 mb-1">
             <button
@@ -346,7 +351,7 @@ export const DockPlayer: React.FC = () => {
               className={`p-1.5 rounded-full transition-colors ${
                 isShuffled ? 'text-[var(--accent)]' : 'text-white/35 hover:text-white/70'
               }`}
-              title="Shuffle"
+              title={t('player.shuffle')}
             >
               <Shuffle className="w-3.5 h-3.5" />
             </button>
@@ -354,7 +359,7 @@ export const DockPlayer: React.FC = () => {
             <button
               onClick={playPrevious}
               className="p-1.5 text-white/70 hover:text-white transition-transform active:scale-90"
-              title="Previous (or restart)"
+              title={t('player.previous')}
             >
               <SkipBack className="w-4 h-4" />
             </button>
@@ -364,7 +369,13 @@ export const DockPlayer: React.FC = () => {
               onClick={() => handleTogglePlay()}
               disabled={isBuffering}
               className="w-9 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform disabled:opacity-80"
-              title={isBuffering ? 'Buffering Stream...' : isPlaying ? 'Pause' : 'Play'}
+              title={
+                isBuffering
+                  ? t('player.bufferingStream')
+                  : isPlaying
+                  ? t('player.pause')
+                  : t('player.play')
+              }
             >
               {isBuffering ? (
                 <div className="w-4 h-4 border-2 border-[var(--accent-foreground)] border-t-transparent rounded-full animate-spin" />
@@ -378,7 +389,7 @@ export const DockPlayer: React.FC = () => {
             <button
               onClick={() => playNext(false)}
               className="p-1.5 text-white/70 hover:text-white transition-transform active:scale-90"
-              title="Next"
+              title={t('player.next')}
             >
               <SkipForward className="w-4 h-4" />
             </button>
@@ -388,7 +399,7 @@ export const DockPlayer: React.FC = () => {
               className={`p-1.5 rounded-full transition-colors ${
                 repeatMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/35 hover:text-white/70'
               }`}
-              title={`Repeat: ${repeatMode}`}
+              title={t('player.repeatTooltip', { mode: repeatMode })}
             >
               {repeatMode === 'one' ? (
                 <Repeat1 className="w-3.5 h-3.5" />
@@ -413,7 +424,7 @@ export const DockPlayer: React.FC = () => {
         </div>
 
         {/* RIGHT: Volume, Context Toggles & Theater Expansion */}
-        <div className="flex items-center justify-end gap-2.5 w-1/4 min-w-[200px]">
+        <div className="flex items-center justify-end gap-2 shrink-0">
           {jamRoom && (
             <button
               type="button"
@@ -430,7 +441,7 @@ export const DockPlayer: React.FC = () => {
               type="button"
               onClick={() => toggleRightPanel('dsp')}
               className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] hover:bg-[var(--accent)]/25 transition-colors shrink-0"
-              title="Sleep Timer Active (Click to configure)"
+              title={t('player.sleepTimerTooltip')}
             >
               <Moon className="w-3 h-3" />
               <span>{formatTimerShort(sleepTimerRemainingSec)}</span>
@@ -455,7 +466,7 @@ export const DockPlayer: React.FC = () => {
               value={isMuted ? 0 : volume}
               onChange={handleVolumeChange}
               className="w-16 sm:w-20 accent-[var(--accent)]"
-              title={`Volume: ${Math.round(volume * 100)}%`}
+              title={t('player.volumeTooltip', { pct: Math.round(volume * 100) })}
             />
           </div>
 
@@ -468,7 +479,7 @@ export const DockPlayer: React.FC = () => {
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
             }`}
-            title="Queue"
+            title={t('player.queueTooltip')}
           >
             <ListMusic className="w-4 h-4" />
           </button>
@@ -480,7 +491,7 @@ export const DockPlayer: React.FC = () => {
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
             }`}
-            title="Live Lyrics"
+            title={t('player.lyricsTooltip')}
           >
             <AlignLeft className="w-4 h-4" />
           </button>
@@ -492,7 +503,7 @@ export const DockPlayer: React.FC = () => {
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
             }`}
-            title="DSP FX Studio"
+            title={t('player.dspTooltip')}
           >
             <Sliders className="w-4 h-4" />
           </button>
@@ -500,7 +511,7 @@ export const DockPlayer: React.FC = () => {
           <button
             onClick={() => setTheaterMode(true)}
             className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
-            title="Expand Theater / Zen Mode"
+            title={t('player.expandTheater')}
           >
             <Maximize2 className="w-4 h-4" />
           </button>
@@ -601,7 +612,7 @@ export const DockPlayer: React.FC = () => {
               </button>
               {isOffline && (
                 <span className="text-[8px] font-mono uppercase px-1 py-0.2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
-                  OFFLINE
+                  {t('common.offline')}
                 </span>
               )}
             </div>
@@ -618,7 +629,7 @@ export const DockPlayer: React.FC = () => {
                 dislikeTrack(currentTrack);
               }}
               className="p-2 text-white/55 hover:text-rose-400 active:scale-90 transition-transform"
-              aria-label="Dislike track"
+              aria-label={t('player.dislikeTooltip')}
             >
               <ThumbsDown className="w-3.5 h-3.5" />
             </button>
@@ -628,7 +639,7 @@ export const DockPlayer: React.FC = () => {
             onClick={handleTogglePlay}
             disabled={isBuffering}
             className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] active:scale-90 transition-transform"
-            aria-label={isPlaying ? 'Pause' : 'Play'}
+            aria-label={isPlaying ? t('player.pause') : t('player.play')}
           >
             {isBuffering ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
@@ -646,7 +657,7 @@ export const DockPlayer: React.FC = () => {
               playNext(false);
             }}
             className="p-2 text-white/75 hover:text-white active:scale-90 transition-transform"
-            aria-label="Next Track"
+            aria-label={t('player.next')}
           >
             <SkipForward className="w-4 h-4" />
           </button>

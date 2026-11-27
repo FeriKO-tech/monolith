@@ -26,6 +26,7 @@ import {
   Cloud,
   Disc3,
   StopCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -47,6 +48,7 @@ import {
   hydrateSnapshotTracks,
 } from '@/lib/shareUtils';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 
 function hashString(str: string): number {
   let hash = 0;
@@ -58,6 +60,7 @@ function hashString(str: string): number {
 }
 
 export const PlaylistsView: React.FC = () => {
+  const { t, formatTracksCount } = useTranslation();
   const {
     playlists,
     library,
@@ -66,6 +69,9 @@ export const PlaylistsView: React.FC = () => {
     addImportedPlaylist,
     updatePlaylistMeta,
     deletePlaylist,
+    hiddenSystemPlaylistIds,
+    hideSystemPlaylist,
+    restoreSystemPlaylists,
     moveTrackInPlaylist,
     removeTrackAtIndexFromPlaylist,
     likedIds,
@@ -175,7 +181,7 @@ export const PlaylistsView: React.FC = () => {
       seed: 5291,
       isSystem: true,
     },
-  ].filter((pl) => pl.tracks.length > 0);
+  ].filter((pl) => pl.tracks.length > 0 && !hiddenSystemPlaylistIds.includes(pl.id));
 
   const collabById = useMemo(() => {
     const map = new Map<string, CollabPlaylistDoc>();
@@ -200,7 +206,9 @@ export const PlaylistsView: React.FC = () => {
       description:
         collabDoc?.description ||
         pl.description ||
-        `User Vault Collection • ${resolvedTracks.length} Tracks`,
+        t('playlists.userVaultDesc', {
+          tracksLabel: formatTracksCount(resolvedTracks.length),
+        }),
       coverUrl: collabDoc?.coverUrl || pl.coverUrl,
       tracks: resolvedTracks,
       seed: hashString(pl.id || pl.name),
@@ -216,7 +224,11 @@ export const PlaylistsView: React.FC = () => {
       id: c.id,
       name: c.name,
       description:
-        c.description || `Collaborative by ${c.ownerName} • ${c.tracks.length} Tracks`,
+        c.description ||
+        t('playlists.collabByDesc', {
+          name: c.ownerName,
+          tracksLabel: formatTracksCount(c.tracks.length),
+        }),
       coverUrl: c.coverUrl,
       tracks: c.tracks.map((ct) => hydrateSocialTrack(ct)),
       seed: hashString(c.id || c.name),
@@ -582,14 +594,25 @@ export const PlaylistsView: React.FC = () => {
         <div>
           <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2">
             <ListMusic className="w-5 h-5 text-[var(--accent)]" />
-            <span>CURATED PLAYLISTS &amp; COLLECTIONS</span>
+            <span>{t('playlists.title')}</span>
           </h2>
           <p className="text-xs text-white/40 font-mono">
-            Structured thematic sets for flow states, offline caching &amp; live collaboration
+            {t('playlists.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {hiddenSystemPlaylistIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => restoreSystemPlaylists()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs active:scale-95 transition-all shadow-sm"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>{t('playlists.restoreDefaultMixes')}</span>
+            </button>
+          )}
+
           <button
             onClick={() => {
               setImportError(null);
@@ -599,10 +622,10 @@ export const PlaylistsView: React.FC = () => {
               setShowImportModal(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs active:scale-95 transition-all shadow-sm"
-            title="Import YouTube or Spotify playlist / album"
+            title={t('playlists.importTooltip')}
           >
             <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
-            <span>Import YT / Spotify</span>
+            <span>{t('playlists.importYtSpotify')}</span>
           </button>
 
           <button
@@ -610,7 +633,7 @@ export const PlaylistsView: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New Playlist</span>
+            <span>{t('playlists.newPlaylist')}</span>
           </button>
 
           {selectedPlaylistId && (
@@ -622,7 +645,7 @@ export const PlaylistsView: React.FC = () => {
               }}
               className="text-xs font-mono text-white/60 hover:text-white px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.05] border border-[var(--border-subtle)] hover:bg-white/[0.1] transition-colors"
             >
-              ← Back to All
+              {t('playlists.backToAll')}
             </button>
           )}
         </div>
@@ -658,13 +681,18 @@ export const PlaylistsView: React.FC = () => {
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
                   <Users className="w-3.5 h-3.5" />
-                  <span>Collaborative Playlist Invite • By {incomingCollabPlaylist.ownerName}</span>
+                  <span>
+                    {t('playlists.collabInviteHeader', { owner: incomingCollabPlaylist.ownerName })}
+                  </span>
                 </div>
                 <h3 className="font-display font-black text-lg text-white">
                   {incomingCollabPlaylist.name}
                 </h3>
                 <p className="text-xs font-mono text-white/45">
-                  {incomingCollabPlaylist.tracks.length} tracks • {incomingCollabPlaylist.memberUids.length} collaborator(s)
+                  {formatTracksCount(incomingCollabPlaylist.tracks.length)} •{' '}
+                  {t('playlists.collaboratorsCount', {
+                    count: incomingCollabPlaylist.memberUids.length,
+                  })}
                 </p>
               </div>
 
@@ -676,7 +704,7 @@ export const PlaylistsView: React.FC = () => {
                     className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
                   >
                     <Cloud className="w-3.5 h-3.5" />
-                    <span>Sign In to Join Playlist</span>
+                    <span>{t('playlists.signInToJoinCollab')}</span>
                   </button>
                 ) : incomingCollabPlaylist.memberUids.includes(authUser.uid) ? (
                   <button
@@ -691,7 +719,7 @@ export const PlaylistsView: React.FC = () => {
                     className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
                   >
                     <Users className="w-3.5 h-3.5" />
-                    <span>Open Collaborative Playlist</span>
+                    <span>{t('playlists.openCollab')}</span>
                   </button>
                 ) : (
                   <button
@@ -704,7 +732,7 @@ export const PlaylistsView: React.FC = () => {
                     className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Join Collaborative Playlist</span>
+                    <span>{t('playlists.joinCollab')}</span>
                   </button>
                 )}
 
@@ -712,7 +740,7 @@ export const PlaylistsView: React.FC = () => {
                   type="button"
                   onClick={dismissIncomingCollabPlaylist}
                   className="p-2 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.06]"
-                  aria-label="Dismiss collaborative invite"
+                  aria-label={t('common.close')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -734,7 +762,7 @@ export const PlaylistsView: React.FC = () => {
                       <span className="text-white/45 truncate">— {ct.artist}</span>
                     </div>
                     <span className="text-[10px] font-mono text-[var(--accent)] shrink-0 ml-2">
-                      Added by {ct.addedByName}
+                      {t('playlists.addedBy', { name: ct.addedByName })}
                     </span>
                   </div>
                 ))}
@@ -759,14 +787,16 @@ export const PlaylistsView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-mono tracking-widest text-white/40 uppercase">
                     {activePlaylist.isSystem
-                      ? 'CURATED ARCHIVE'
+                      ? t('playlists.curatedArchive')
                       : activePlaylist.collabDoc
-                      ? 'COLLABORATIVE PLAYLIST'
-                      : 'USER VAULT PLAYLIST'}
+                      ? t('playlists.collabPlaylistBadge')
+                      : t('playlists.userVaultPlaylist')}
                   </span>
                   {activePlaylist.collabDoc && (
                     <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-bold">
-                      COLLAB · {activePlaylist.collabDoc.memberUids.length} MEMBERS
+                      {t('playlists.collabMembersBadge', {
+                        count: activePlaylist.collabDoc.memberUids.length,
+                      })}
                     </span>
                   )}
                 </div>
@@ -776,7 +806,7 @@ export const PlaylistsView: React.FC = () => {
                 <p className="text-xs text-white/60 max-w-xl">
                   {activePlaylist.description}
                   {activePlaylist.collabDoc
-                    ? ` • Host: ${activePlaylist.collabDoc.ownerName}`
+                    ? ` • ${t('playlists.collabHostPrefix', { name: activePlaylist.collabDoc.ownerName })}`
                     : ''}
                 </p>
 
@@ -787,7 +817,7 @@ export const PlaylistsView: React.FC = () => {
                     className="flex items-center gap-2 px-4 sm:px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:scale-105 active:scale-95 transition-transform disabled:opacity-40 shadow-[var(--glow-shadow)]"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Play All ({activePlaylist.tracks.length})</span>
+                    <span>{t('playlists.playAll', { count: activePlaylist.tracks.length })}</span>
                   </button>
 
                   {(() => {
@@ -807,7 +837,10 @@ export const PlaylistsView: React.FC = () => {
                             <div className="flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-xs font-mono text-[var(--accent)]">
                               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                               <span>
-                                Downloading {prog.completed}/{prog.total}
+                                {t('playlists.downloadingProgress', {
+                                  done: prog.completed,
+                                  total: prog.total,
+                                })}
                                 {prog.failed > 0 ? ` (${prog.failed} err)` : ''}...
                               </span>
                             </div>
@@ -815,10 +848,10 @@ export const PlaylistsView: React.FC = () => {
                               type="button"
                               onClick={() => cancelPlaylistDownload(activePlaylist.id)}
                               className="flex items-center gap-1 px-3 py-2 rounded-[var(--radius-md)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 font-mono text-xs transition-colors"
-                              title="Cancel batch download"
+                              title={t('playlists.cancelBatchTooltip')}
                             >
                               <X className="w-3.5 h-3.5" />
-                              <span>Cancel</span>
+                              <span>{t('common.cancel')}</span>
                             </button>
                           </div>
                         ) : allCached ? (
@@ -828,10 +861,10 @@ export const PlaylistsView: React.FC = () => {
                               removePlaylistOffline(activePlaylist.id, activePlaylist.tracks)
                             }
                             className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-rose-500/15 text-white hover:text-rose-200 font-semibold text-xs border border-[var(--border-active)] hover:border-rose-400/40 transition-all"
-                            title="Remove all offline files of this playlist from IndexedDB"
+                            title={t('playlists.removeOfflineTooltip')}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            <span>Remove Offline ({cachedCount})</span>
+                            <span>{t('playlists.removeOffline', { count: cachedCount })}</span>
                           </button>
                         ) : (
                           <button
@@ -843,7 +876,10 @@ export const PlaylistsView: React.FC = () => {
                           >
                             <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
                             <span>
-                              Download Playlist Offline ({cachedCount}/{streamTracks.length})
+                              {t('playlists.downloadPlaylistOffline', {
+                                cached: cachedCount,
+                                total: streamTracks.length,
+                              })}
                             </span>
                           </button>
                         )}
@@ -868,23 +904,37 @@ export const PlaylistsView: React.FC = () => {
                       type="button"
                       onClick={(e) => handleSharePlaylist(activePlaylist, e)}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs transition-all"
-                      title="Create Shareable Playlist Link"
+                      title={t('playlists.shareTooltip')}
                     >
                       {sharedFeedbackId === activePlaylist.id ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          <span className="text-[var(--accent)]">Copied!</span>
+                          <span className="text-[var(--accent)]">{t('common.copied')}</span>
                         </>
                       ) : (
                         <>
                           <Share2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          <span>Share</span>
+                          <span>{t('common.share')}</span>
                         </>
                       )}
                     </button>
                   )}
 
-                  {!activePlaylist.isSystem && (
+                  {activePlaylist.isSystem ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hideSystemPlaylist(activePlaylist.id);
+                        setSelectedPlaylistId(null);
+                        setPlaylistSearch('');
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-rose-500/15 text-white/60 hover:text-rose-200 text-xs font-mono border border-[var(--border-subtle)] transition-colors"
+                      title={t('playlists.hideSystemTooltip')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{t('common.delete')}</span>
+                    </button>
+                  ) : (
                     <>
                       <button
                         type="button"
@@ -893,22 +943,22 @@ export const PlaylistsView: React.FC = () => {
                         className="flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-active)] font-semibold text-xs transition-all disabled:opacity-50"
                         title={
                           activePlaylist.collabDoc
-                            ? 'Copy Collaborative Invite Link'
-                            : 'Convert to real-time Collaborative Playlist'
+                            ? t('playlists.copyCollabTooltip')
+                            : t('playlists.makeCollabTooltip')
                         }
                       >
                         {collabFeedbackId === activePlaylist.id ? (
                           <>
                             <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            <span className="text-[var(--accent)]">Collab Link Copied!</span>
+                            <span className="text-[var(--accent)]">{t('playlists.collabLinkCopied')}</span>
                           </>
                         ) : (
                           <>
                             <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
                             <span>
                               {activePlaylist.collabDoc
-                                ? 'Share Collab Link'
-                                : 'Make Collaborative'}
+                                ? t('playlists.shareCollabLink')
+                                : t('playlists.makeCollab')}
                             </span>
                           </>
                         )}
@@ -920,10 +970,10 @@ export const PlaylistsView: React.FC = () => {
                           type="button"
                           onClick={handleOpenEdit}
                           className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.1] text-white/75 hover:text-white text-xs font-mono border border-[var(--border-subtle)] transition-colors"
-                          title="Rename, describe & set playlist cover"
+                          title={t('playlists.editTooltip')}
                         >
                           <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
+                          <span>{t('common.edit')}</span>
                         </button>
                       )}
 
@@ -933,10 +983,10 @@ export const PlaylistsView: React.FC = () => {
                             type="button"
                             onClick={() => closeCollabSharing(activePlaylist.collabDoc!.id)}
                             className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-rose-500/15 text-white/70 hover:text-rose-200 text-xs font-mono border border-[var(--border-subtle)] transition-colors"
-                            title="Close collaborative access (keeps local tracks)"
+                            title={t('playlists.closeCollabTooltip')}
                           >
                             <Lock className="w-3.5 h-3.5" />
-                            <span>Close Collab</span>
+                            <span>{t('playlists.closeCollab')}</span>
                           </button>
                         ) : (
                           <button
@@ -946,10 +996,10 @@ export const PlaylistsView: React.FC = () => {
                               setSelectedPlaylistId(null);
                             }}
                             className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-rose-500/15 text-white/70 hover:text-rose-200 text-xs font-mono border border-[var(--border-subtle)] transition-colors"
-                            title="Leave collaborative playlist"
+                            title={t('playlists.leaveCollabTooltip')}
                           >
                             <LogOut className="w-3.5 h-3.5" />
-                            <span>Leave Collab</span>
+                            <span>{t('playlists.leaveCollab')}</span>
                           </button>
                         )
                       ) : (
@@ -960,10 +1010,10 @@ export const PlaylistsView: React.FC = () => {
                             setPlaylistSearch('');
                           }}
                           className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-rose-500/15 text-white/60 hover:text-rose-200 text-xs font-mono border border-[var(--border-subtle)] transition-colors"
-                          title="Delete this playlist"
+                          title={t('playlists.deleteTooltip')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
+                          <span>{t('common.delete')}</span>
                         </button>
                       )}
                     </>
@@ -981,7 +1031,7 @@ export const PlaylistsView: React.FC = () => {
                 type="text"
                 value={playlistSearch}
                 onChange={(e) => setPlaylistSearch(e.target.value)}
-                placeholder="Search title or artist inside this playlist..."
+                placeholder={t('playlists.searchInsidePlaceholder')}
                 className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
               />
               {playlistSearch && (
@@ -998,8 +1048,11 @@ export const PlaylistsView: React.FC = () => {
             {!activePlaylist.isSystem && (
               <div className="text-[11px] font-mono text-white/40">
                 {playlistSearch.trim()
-                  ? `Showing ${filteredActiveTracks.length} of ${activePlaylist.tracks.length} tracks`
-                  : 'Drag rows or use arrows to reorder tracks'}
+                  ? t('playlists.showingOfTracks', {
+                      shown: filteredActiveTracks.length,
+                      tracksLabel: formatTracksCount(activePlaylist.tracks.length),
+                    })
+                  : t('playlists.reorderHint')}
               </div>
             )}
           </div>
@@ -1010,7 +1063,7 @@ export const PlaylistsView: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-mono text-white/75 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>Add Tracks Collaboratively (Live Firestore Sync)</span>
+                  <span>{t('playlists.addCollabSectionTitle')}</span>
                 </span>
                 {currentTrack && currentTrack.streamUrl && (
                   <button
@@ -1030,8 +1083,8 @@ export const PlaylistsView: React.FC = () => {
                     <Plus className="w-3.5 h-3.5" />
                     <span>
                       {collabAddedId === currentTrack.id
-                        ? 'Added Current Track!'
-                        : 'Add Playing Track'}
+                        ? t('playlists.addedCurrentTrack')
+                        : t('playlists.addPlayingTrack')}
                     </span>
                   </button>
                 )}
@@ -1042,7 +1095,7 @@ export const PlaylistsView: React.FC = () => {
                   type="text"
                   value={collabSearchQuery}
                   onChange={(e) => setCollabSearchQuery(e.target.value)}
-                  placeholder="Search a song to add to this collaborative playlist..."
+                  placeholder={t('playlists.collabSearchPlaceholder')}
                   className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
                 />
                 <button
@@ -1050,7 +1103,7 @@ export const PlaylistsView: React.FC = () => {
                   disabled={isCollabSearching || !collabSearchQuery.trim()}
                   className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50"
                 >
-                  {isCollabSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Find'}
+                  {isCollabSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t('common.find')}
                 </button>
               </form>
 
@@ -1081,12 +1134,12 @@ export const PlaylistsView: React.FC = () => {
                         {collabAddedId === rt.id ? (
                           <>
                             <Check className="w-3 h-3" />
-                            <span>Added</span>
+                            <span>{t('common.added')}</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-3 h-3" />
-                            <span>Add</span>
+                            <span>{t('common.add')}</span>
                           </>
                         )}
                       </button>
@@ -1099,7 +1152,9 @@ export const PlaylistsView: React.FC = () => {
               {activePlaylist.collabDoc.tracks.length > 0 && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-white/45">
-                    Collaborator Log ({activePlaylist.collabDoc.tracks.length} tracks)
+                    {t('playlists.collaboratorLog', {
+                      tracksLabel: formatTracksCount(activePlaylist.collabDoc.tracks.length),
+                    })}
                   </div>
                   <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
                     {activePlaylist.collabDoc.tracks.map((ct: CollabPlaylistTrack, idx: number) => {
@@ -1124,7 +1179,7 @@ export const PlaylistsView: React.FC = () => {
                                 <span className="truncate">{ct.artist}</span>
                                 <span>•</span>
                                 <span className="text-[var(--accent)] shrink-0">
-                                  Added by {ct.addedByName}
+                                  {t('playlists.addedBy', { name: ct.addedByName })}
                                 </span>
                               </div>
                             </div>
@@ -1138,7 +1193,7 @@ export const PlaylistsView: React.FC = () => {
                                 removeTrackFromCollab(activePlaylist.collabDoc!.id, idx);
                               }}
                               className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 shrink-0"
-                              title="Remove track from collaborative playlist"
+                              title={t('table.removeFromPlaylist')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1154,17 +1209,41 @@ export const PlaylistsView: React.FC = () => {
 
           <TrackTable
             tracks={filteredActiveTracks}
-            title="Playlist Tracks"
+            title={t('playlists.playlistTracksTitle')}
             playlistReorder={
-              !activePlaylist.isSystem &&
-              !activePlaylist.collabDoc &&
-              !playlistSearch.trim()
+              activePlaylist.isSystem
+                ? undefined
+                : activePlaylist.collabDoc
                 ? {
-                    canMove: true,
-                    onMove: (from, to) => moveTrackInPlaylist(activePlaylist.id, from, to),
-                    onRemoveAt: (idx) => removeTrackAtIndexFromPlaylist(activePlaylist.id, idx),
+                    canMove: false,
+                    onMove: () => {},
+                    canRemoveTrack: (track) => {
+                      const origIdx = activePlaylist.tracks.indexOf(track);
+                      if (origIdx === -1) return false;
+                      const ct = activePlaylist.collabDoc!.tracks[origIdx];
+                      return Boolean(
+                        authUser &&
+                          (activePlaylist.collabDoc!.ownerUid === authUser.uid ||
+                            ct?.addedByUid === authUser.uid)
+                      );
+                    },
+                    onRemoveTrack: (track) => {
+                      const origIdx = activePlaylist.tracks.indexOf(track);
+                      if (origIdx !== -1 && activePlaylist.collabDoc) {
+                        return removeTrackFromCollab(activePlaylist.collabDoc.id, origIdx);
+                      }
+                    },
                   }
-                : undefined
+                : {
+                    canMove: !playlistSearch.trim(),
+                    onMove: (from, to) => moveTrackInPlaylist(activePlaylist.id, from, to),
+                    onRemoveTrack: (track) => {
+                      const origIdx = activePlaylist.tracks.indexOf(track);
+                      if (origIdx !== -1) {
+                        removeTrackAtIndexFromPlaylist(activePlaylist.id, origIdx);
+                      }
+                    },
+                  }
             }
           />
         </div>
@@ -1172,10 +1251,10 @@ export const PlaylistsView: React.FC = () => {
         <div className="py-16 px-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-2">
           <ListMusic className="w-8 h-8 text-white/25 mx-auto" />
           <p className="font-display font-bold text-sm text-white/80">
-            No playlists in your vault yet
+            {t('playlists.noPlaylistsTitle')}
           </p>
           <p className="font-mono text-xs text-white/40 max-w-md mx-auto">
-            Create a custom playlist, save tracks from Discover, or import any YouTube / YouTube Music playlist.
+            {t('playlists.noPlaylistsDesc')}
           </p>
         </div>
       ) : (
@@ -1219,22 +1298,52 @@ export const PlaylistsView: React.FC = () => {
                       </button>
                     </div>
 
-                    {!pl.isSystem && !pl.collabDoc && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deletePlaylist(pl.id);
-                        }}
-                        className="absolute top-2.5 right-2.5 p-2 rounded-[var(--radius-sm)] bg-black/70 hover:bg-black text-white/50 hover:text-white transition-colors z-20"
-                        title="Delete Playlist"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        if (selectedPlaylistId === pl.id) {
+                          setSelectedPlaylistId(null);
+                        }
+                        if (pl.isSystem) {
+                          hideSystemPlaylist(pl.id);
+                          return;
+                        }
+                        if (pl.collabDoc) {
+                          if (pl.collabDoc.ownerUid === authUser?.uid) {
+                            await closeCollabSharing(pl.collabDoc.id);
+                            if (playlists.some((p) => p.id === pl.id)) {
+                              deletePlaylist(pl.id);
+                            }
+                          } else {
+                            await leaveCollabPlaylist(pl.collabDoc.id);
+                          }
+                          return;
+                        }
+                        deletePlaylist(pl.id);
+                      }}
+                      className="absolute top-2.5 right-2.5 p-2 rounded-[var(--radius-sm)] bg-black/70 hover:bg-rose-500/25 border border-transparent hover:border-rose-400/40 text-white/60 hover:text-rose-200 transition-colors z-20"
+                      title={
+                        pl.isSystem
+                          ? t('playlists.hideSystemTooltip')
+                          : pl.collabDoc && pl.collabDoc.ownerUid !== authUser?.uid
+                          ? t('playlists.leaveCollabTooltip')
+                          : t('playlists.deleteTooltip')
+                      }
+                      aria-label={
+                        pl.isSystem
+                          ? t('playlists.hideSystemTooltip')
+                          : pl.collabDoc && pl.collabDoc.ownerUid !== authUser?.uid
+                          ? t('playlists.leaveCollabTooltip')
+                          : t('playlists.deleteTooltip')
+                      }
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
 
                     {pl.collabDoc && (
                       <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-bold shadow-[var(--glow-shadow)] z-20">
-                        COLLAB · {pl.collabDoc.memberUids.length}
+                        {t('playlists.collabCardBadge')} · {pl.collabDoc.memberUids.length}
                       </span>
                     )}
                   </div>
@@ -1251,7 +1360,7 @@ export const PlaylistsView: React.FC = () => {
 
                 <div className="pt-3 mt-3 border-t border-white/[0.06] space-y-2">
                   <div className="flex items-center justify-between text-[11px] font-mono text-white/40">
-                    <span>{pl.tracks.length} tracks</span>
+                    <span>{formatTracksCount(pl.tracks.length)}</span>
                     <span
                       className={`uppercase text-[9px] px-1.5 py-0.5 rounded ${
                         pl.collabDoc
@@ -1259,7 +1368,11 @@ export const PlaylistsView: React.FC = () => {
                           : 'bg-white/[0.04]'
                       }`}
                     >
-                      {pl.collabDoc ? 'COLLAB' : pl.isSystem ? 'System' : 'Vault'}
+                      {pl.collabDoc
+                        ? t('playlists.collabCardBadge')
+                        : pl.isSystem
+                        ? t('playlists.systemBadge')
+                        : t('playlists.vaultBadge')}
                     </span>
                   </div>
 
@@ -1282,7 +1395,7 @@ export const PlaylistsView: React.FC = () => {
                             onClick={() => cancelPlaylistDownload(pl.id)}
                             className="px-2 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[10px] font-mono text-rose-200 shrink-0"
                           >
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         </>
                       ) : allCached ? (
@@ -1292,7 +1405,7 @@ export const PlaylistsView: React.FC = () => {
                           className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-rose-500/15 border border-[var(--border-active)] hover:border-rose-400/40 text-[10px] font-mono text-[var(--accent)] hover:text-rose-200 transition-colors"
                         >
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Offline Saved • Remove</span>
+                          <span>{t('playlists.offlineSavedRemove')}</span>
                         </button>
                       ) : (
                         <button
@@ -1302,7 +1415,10 @@ export const PlaylistsView: React.FC = () => {
                         >
                           <Download className="w-3 h-3 text-[var(--accent)]" />
                           <span>
-                            Download Offline ({cachedCount}/{streamTracks.length})
+                            {t('playlists.downloadOfflineCard', {
+                              cached: cachedCount,
+                              total: streamTracks.length,
+                            })}
                           </span>
                         </button>
                       )}
@@ -1335,7 +1451,7 @@ export const PlaylistsView: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <ListMusic className="w-4 h-4 text-[var(--accent)]" />
                   <h3 className="font-display font-bold text-base text-white">
-                    Create New Playlist
+                    {t('playlists.createModalTitle')}
                   </h3>
                 </div>
                 <button
@@ -1349,13 +1465,13 @@ export const PlaylistsView: React.FC = () => {
               <form onSubmit={handleCreateSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
-                    Playlist Title
+                    {t('playlists.playlistTitleLabel')}
                   </label>
                   <input
                     type="text"
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
-                    placeholder="e.g. Midnight Drift // Session 01"
+                    placeholder={t('playlists.playlistTitlePlaceholder')}
                     autoFocus
                     className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors"
                   />
@@ -1372,10 +1488,12 @@ export const PlaylistsView: React.FC = () => {
                     <div className="text-xs">
                       <div className="font-semibold text-white flex items-center gap-1.5">
                         <Heart className="w-3.5 h-3.5 fill-current text-[var(--accent)]" />
-                        <span>Populate from Liked Vault</span>
+                        <span>{t('playlists.populateLikedTitle')}</span>
                       </div>
                       <div className="text-[11px] text-white/50 font-mono mt-0.5">
-                        Imports all {likedCount} currently liked tracks
+                        {t('playlists.populateLikedDesc', {
+                          tracksLabel: formatTracksCount(likedCount),
+                        })}
                       </div>
                     </div>
                   </label>
@@ -1387,13 +1505,13 @@ export const PlaylistsView: React.FC = () => {
                     onClick={() => setShowCreateModal(false)}
                     className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="submit"
                     className="px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
                   >
-                    Create Playlist
+                    {t('playlists.createBtn')}
                   </button>
                 </div>
               </form>
@@ -1416,7 +1534,7 @@ export const PlaylistsView: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Pencil className="w-4 h-4 text-[var(--accent)]" />
                   <h3 className="font-display font-bold text-base text-white">
-                    Edit Playlist Details
+                    {t('playlists.editModalTitle')}
                   </h3>
                 </div>
                 <button
@@ -1431,7 +1549,7 @@ export const PlaylistsView: React.FC = () => {
               <form onSubmit={handleSaveEdit} className="space-y-4">
                 <div>
                   <label className="block text-[10px] font-mono uppercase tracking-wider text-white/60 mb-1">
-                    Playlist Title
+                    {t('playlists.playlistTitleLabel')}
                   </label>
                   <input
                     type="text"
@@ -1444,13 +1562,13 @@ export const PlaylistsView: React.FC = () => {
 
                 <div>
                   <label className="block text-[10px] font-mono uppercase tracking-wider text-white/60 mb-1">
-                    Description
+                    {t('playlists.descriptionLabel')}
                   </label>
                   <textarea
                     rows={2}
                     value={editDesc}
                     onChange={(e) => setEditDesc(e.target.value)}
-                    placeholder="Notes, mood, BPM range, or session info..."
+                    placeholder={t('playlists.descriptionPlaceholder')}
                     className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none resize-none"
                   />
                 </div>
@@ -1459,7 +1577,7 @@ export const PlaylistsView: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <label className="text-[10px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                       <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Custom Cover URL</span>
+                      <span>{t('playlists.customCoverLabel')}</span>
                     </label>
                     {editCoverUrl && (
                       <button
@@ -1467,7 +1585,7 @@ export const PlaylistsView: React.FC = () => {
                         onClick={() => setEditCoverUrl('')}
                         className="text-[10px] font-mono text-white/45 hover:text-white underline"
                       >
-                        Reset to Procedural
+                        {t('playlists.resetCover')}
                       </button>
                     )}
                   </div>
@@ -1475,14 +1593,14 @@ export const PlaylistsView: React.FC = () => {
                     type="url"
                     value={editCoverUrl}
                     onChange={(e) => setEditCoverUrl(e.target.value)}
-                    placeholder="https://... (or pick track artwork below)"
+                    placeholder={t('playlists.customCoverPlaceholder')}
                     className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
                   />
 
                   {editCandidateCovers.length > 0 && (
                     <div className="space-y-1.5 pt-1">
                       <div className="text-[10px] font-mono text-white/40">
-                        Or choose artwork from tracks inside this playlist:
+                        {t('playlists.pickCoverHint')}
                       </div>
                       <div className="grid grid-cols-6 gap-2">
                         {editCandidateCovers.map((c) => {
@@ -1519,13 +1637,13 @@ export const PlaylistsView: React.FC = () => {
                     onClick={() => setEditingPlaylistId(null)}
                     className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="submit"
                     className="px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 shadow-[var(--glow-shadow)]"
                   >
-                    Save Changes
+                    {t('playlists.saveChanges')}
                   </button>
                 </div>
               </form>
@@ -1551,13 +1669,15 @@ export const PlaylistsView: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Shared Playlist Snapshot</span>
+                        <span>{t('playlists.sharedSnapshotBadge')}</span>
                       </div>
                       <h3 className="font-display font-black text-lg text-white">
                         {incomingSharedPlaylist.name}
                       </h3>
                       <p className="text-xs font-mono text-white/45">
-                        {hydrated.length} playable tracks included
+                        {t('playlists.playableTracksIncluded', {
+                          tracksLabel: formatTracksCount(hydrated.length),
+                        })}
                       </p>
                     </div>
 
@@ -1569,7 +1689,7 @@ export const PlaylistsView: React.FC = () => {
                         className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Play All</span>
+                        <span>{t('playlists.playAll', { count: hydrated.length })}</span>
                       </button>
 
                       <button
@@ -1582,14 +1702,14 @@ export const PlaylistsView: React.FC = () => {
                         className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-active)] text-white font-semibold text-xs"
                       >
                         <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Save to My Playlists</span>
+                        <span>{t('playlists.saveToMyPlaylists')}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setIncomingSharedPlaylist(null)}
                         className="p-2 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.06]"
-                        aria-label="Dismiss shared playlist"
+                        aria-label={t('common.close')}
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1644,11 +1764,11 @@ export const PlaylistsView: React.FC = () => {
                   <h3 className="font-display font-bold text-base text-white">
                     {importTab === 'spotify'
                       ? spotifyPreview
-                        ? 'Preview Spotify Import'
-                        : 'Import from Spotify'
+                        ? t('playlists.importModalTitleSpotifyPreview')
+                        : t('playlists.importModalTitleSpotify')
                       : importPreview
-                      ? 'Preview Imported Playlist'
-                      : 'Import YouTube Playlist'}
+                      ? t('playlists.importModalTitleYtPreview')
+                      : t('playlists.importModalTitleYt')}
                   </h3>
                 </div>
                 <button
@@ -1682,7 +1802,7 @@ export const PlaylistsView: React.FC = () => {
                       : 'text-white/55 hover:text-white'
                   }`}
                 >
-                  YouTube Playlist
+                  {t('playlists.tabYtPlaylist')}
                 </button>
                 <button
                   type="button"
@@ -1698,7 +1818,7 @@ export const PlaylistsView: React.FC = () => {
                       : 'text-white/55 hover:text-white'
                   }`}
                 >
-                  Spotify Playlist / Album
+                  {t('playlists.tabSpotifyPlaylist')}
                 </button>
               </div>
 
@@ -1707,7 +1827,7 @@ export const PlaylistsView: React.FC = () => {
                   <form onSubmit={handleImportPreview} className="space-y-4">
                     <div>
                       <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
-                        Playlist URL or List ID
+                        {t('playlists.ytUrlLabel')}
                       </label>
                       <input
                         type="text"
@@ -1719,7 +1839,7 @@ export const PlaylistsView: React.FC = () => {
                         className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
                       />
                       <p className="text-[10px] text-white/40 font-mono mt-1.5">
-                        Fetches tracklist preview first so you can review &amp; rename before saving.
+                        {t('playlists.ytUrlHint')}
                       </p>
                     </div>
 
@@ -1737,7 +1857,7 @@ export const PlaylistsView: React.FC = () => {
                         disabled={isImporting}
                         className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="submit"
@@ -1747,12 +1867,12 @@ export const PlaylistsView: React.FC = () => {
                         {isImporting ? (
                           <>
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Fetching Tracklist...</span>
+                            <span>{t('playlists.fetchingTracklist')}</span>
                           </>
                         ) : (
                           <>
                             <Download className="w-3.5 h-3.5" />
-                            <span>Fetch Preview</span>
+                            <span>{t('playlists.fetchPreview')}</span>
                           </>
                         )}
                       </button>
@@ -1762,7 +1882,9 @@ export const PlaylistsView: React.FC = () => {
                   <div className="flex flex-col flex-1 min-h-0 space-y-4">
                     <div>
                       <label className="block text-[10px] font-mono uppercase tracking-wider text-white/55 mb-1">
-                        Playlist Title ({importPreview.tracks.length} tracks)
+                        {t('playlists.savePlaylistTitleLabel', {
+                          tracksLabel: formatTracksCount(importPreview.tracks.length),
+                        })}
                       </label>
                       <input
                         type="text"
@@ -1806,7 +1928,7 @@ export const PlaylistsView: React.FC = () => {
                         onClick={() => setImportPreview(null)}
                         className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
                       >
-                        ← Back
+                        ← {t('common.back')}
                       </button>
                       <button
                         type="button"
@@ -1814,7 +1936,11 @@ export const PlaylistsView: React.FC = () => {
                         className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Save Playlist ({importPreview.tracks.length} Tracks)</span>
+                        <span>
+                          {t('playlists.savePlaylistBtn', {
+                            tracksLabel: formatTracksCount(importPreview.tracks.length),
+                          })}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -1823,7 +1949,7 @@ export const PlaylistsView: React.FC = () => {
                 <form onSubmit={handleLoadSpotifyPreview} className="space-y-4">
                   <div>
                     <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
-                      Public Spotify Playlist or Album Link
+                      {t('playlists.spotifyUrlLabel')}
                     </label>
                     <input
                       type="text"
@@ -1835,7 +1961,7 @@ export const PlaylistsView: React.FC = () => {
                       className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
                     />
                     <p className="text-[10px] text-white/40 font-mono mt-1.5">
-                      No Spotify API keys required. Parses up to 100 tracks cleanly and matches YouTube Audio automatically.
+                      {t('playlists.spotifyUrlHint')}
                     </p>
                   </div>
 
@@ -1853,7 +1979,7 @@ export const PlaylistsView: React.FC = () => {
                       disabled={isLoadingSpotify}
                       className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="submit"
@@ -1863,12 +1989,12 @@ export const PlaylistsView: React.FC = () => {
                       {isLoadingSpotify ? (
                         <>
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Loading Spotify...</span>
+                          <span>{t('playlists.loadingSpotify')}</span>
                         </>
                       ) : (
                         <>
                           <Disc3 className="w-3.5 h-3.5" />
-                          <span>Load Spotify Tracks</span>
+                          <span>{t('playlists.loadSpotifyTracks')}</span>
                         </>
                       )}
                     </button>
@@ -1894,7 +2020,7 @@ export const PlaylistsView: React.FC = () => {
                       />
                       <div className="text-[10px] font-mono text-white/45 truncate">
                         Spotify {spotifyPreview.kind} • {spotifyPreview.ownerOrArtist} •{' '}
-                        {spotifyPreview.tracks.length} tracks
+                        {formatTracksCount(spotifyPreview.tracks.length)}
                       </div>
                     </div>
                   </div>
@@ -1906,8 +2032,11 @@ export const PlaylistsView: React.FC = () => {
                         <span className="text-white flex items-center gap-1.5">
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
                           <span>
-                            Matched {spotifyMatchProgress.matched} / {spotifyMatchProgress.total} (scanned{' '}
-                            {spotifyMatchProgress.done})...
+                            {t('playlists.matchingProgress', {
+                              matched: spotifyMatchProgress.matched,
+                              total: spotifyMatchProgress.total,
+                              done: spotifyMatchProgress.done,
+                            })}
                           </span>
                         </span>
                         <span className="text-[var(--accent)] font-bold">
@@ -1975,7 +2104,7 @@ export const PlaylistsView: React.FC = () => {
                         className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono font-bold text-rose-200 transition-colors"
                       >
                         <StopCircle className="w-4 h-4" />
-                        <span>Cancel Import</span>
+                        <span>{t('playlists.cancelImport')}</span>
                       </button>
                     ) : (
                       <>
@@ -1987,7 +2116,7 @@ export const PlaylistsView: React.FC = () => {
                           }}
                           className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
                         >
-                          ← Back
+                          ← {t('common.back')}
                         </button>
                         <button
                           type="button"
@@ -1995,7 +2124,7 @@ export const PlaylistsView: React.FC = () => {
                           className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          <span>Match &amp; Import to MONOLITH</span>
+                          <span>{t('playlists.spotifyMatchBtn')}</span>
                         </button>
                       </>
                     )}

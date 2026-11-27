@@ -329,7 +329,13 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         onTouchStart={() => {
           manualScrollUntilRef.current = Date.now() + 4000;
         }}
-        className="flex-1 overflow-y-auto px-4 py-6 scroll-smooth"
+        style={{
+          maskImage:
+            'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+          WebkitMaskImage:
+            'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+        }}
+        className="flex-1 overflow-y-auto px-4 py-8 scroll-smooth"
       >
         {isLoading ? (
           <div className="flex flex-col items-center justify-center h-48 space-y-3">

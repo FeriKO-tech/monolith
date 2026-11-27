@@ -24,6 +24,7 @@ import {
   ArrowDown,
   X,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -32,6 +33,7 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
   isYoutubePrefetched,
@@ -46,17 +48,26 @@ interface TrackTableProps {
   playlistReorder?: {
     canMove: boolean;
     onMove: (from: number, to: number) => void;
-    onRemoveAt: (index: number) => void;
+    onRemoveAt?: (index: number) => void;
+    onRemoveTrack?: (track: TrackItem, index: number) => void | Promise<void>;
+    canRemoveTrack?: (track: TrackItem, index: number) => boolean;
+  };
+  onRemoveRow?: {
+    tooltip: string;
+    onRemove: (track: TrackItem, index: number) => void | Promise<void>;
   };
 }
 
 export const TrackTable: React.FC<TrackTableProps> = ({
   tracks,
-  title = 'Tracks',
+  title,
   showFilters = false,
   hideHeader = false,
   playlistReorder,
+  onRemoveRow,
 }) => {
+  const { t } = useTranslation();
+  const resolvedTitle = title ?? t('table.tracksDefaultTitle');
   const {
     currentTrack,
     isPlaying,
@@ -213,7 +224,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-3">
             <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight">
-              {title}
+              {resolvedTitle}
             </h2>
             <span className="font-mono text-xs text-white/40">
               ({displayedTracks.length})
@@ -224,7 +235,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
             <div className="flex items-center gap-2">
               <input
                 type="text"
-                placeholder="Filter tracks..."
+                placeholder={t('table.filterPlaceholder')}
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
@@ -237,7 +248,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               >
                 {allGenres.map((g) => (
                   <option key={g} value={g} className="bg-[#111111] text-white">
-                    {g.toUpperCase()}
+                    {g === 'all' ? t('common.all').toUpperCase() : g.toUpperCase()}
                   </option>
                 ))}
               </select>
@@ -251,18 +262,18 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         {/* Header Columns */}
         <div className="flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-[10px] font-mono uppercase tracking-wider text-white/40 border-b border-white/[0.04]">
           <div className="hidden sm:block w-7 text-center shrink-0">#</div>
-          <div className="min-w-0 flex-1">Title / Artist</div>
-          <div className="hidden lg:block w-36 shrink-0">Album / Genre</div>
+          <div className="min-w-0 flex-1">{t('table.colTitleArtist')}</div>
+          <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>
           <div className="hidden lg:block w-24 shrink-0">BPM</div>
-          <div className="hidden md:block shrink-0 text-right pr-2">Actions / Time</div>
-          <div className="w-16 md:w-8 text-center shrink-0">Fav</div>
+          <div className="hidden md:block shrink-0 text-right pr-2">{t('table.colActionsTime')}</div>
+          <div className="w-16 md:w-8 text-center shrink-0">{t('table.colFav')}</div>
         </div>
 
         {/* Track Rows */}
         <div className={compactMode ? 'space-y-0.5 mt-1' : 'space-y-1 mt-1'}>
           {displayedTracks.length === 0 ? (
             <div className="py-16 text-center text-xs text-white/30 font-mono">
-              No matching tracks in the vault.
+              {t('table.noMatchingTracks')}
             </div>
           ) : (
             displayedTracks.map((track, index) => {
@@ -376,7 +387,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           className={`text-[11px] truncate text-left hover:underline ${
                             isCurrent ? 'opacity-80 hover:opacity-100' : 'text-white/50 hover:text-white'
                           }`}
-                          title={`Open artist profile: ${track.artist}`}
+                          title={`${t('nav.artistProfile')}: ${track.artist}`}
                         >
                           {track.artist}
                         </button>
@@ -403,7 +414,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                                 : 'bg-[var(--accent)] text-[var(--accent-foreground)]'
                             }`}
                           >
-                            OFFLINE
+                            {t('common.offline')}
                           </span>
                         )}
                       </div>
@@ -454,9 +465,9 @@ export const TrackTable: React.FC<TrackTableProps> = ({
 
                   {/* Column 5: Desktop Quick Actions & Time (>= md only — zero collision on mobile) */}
                   <div className="hidden md:flex items-center justify-end gap-1 shrink-0">
-                    {/* Playlist Reorder Up/Down/Remove (only inside editable playlists) */}
+                    {/* Playlist Reorder Up/Down (only when unfiltered manual playlist) */}
                     {canReorderHere && playlistReorder && (
-                      <div className="flex items-center gap-0.5 mr-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-0.5 mr-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                         <button
                           type="button"
                           disabled={index === 0}
@@ -465,7 +476,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             playlistReorder.onMove(index, index - 1);
                           }}
                           className="p-1 rounded hover:bg-white/[0.1] disabled:opacity-25"
-                          title="Move Up"
+                          title={t('table.moveUp')}
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -477,22 +488,59 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             playlistReorder.onMove(index, index + 1);
                           }}
                           className="p-1 rounded hover:bg-white/[0.1] disabled:opacity-25"
-                          title="Move Down"
+                          title={t('table.moveDown')}
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+                    )}
+
+                    {/* Explicit Remove from Playlist button (user & collaborative playlists, even filtered) */}
+                    {playlistReorder &&
+                      (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt) &&
+                      (playlistReorder.canRemoveTrack
+                        ? playlistReorder.canRemoveTrack(track, index)
+                        : true) && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            playlistReorder.onRemoveAt(index);
+                            if (playlistReorder.onRemoveTrack) {
+                              playlistReorder.onRemoveTrack(track, index);
+                            } else {
+                              playlistReorder.onRemoveAt?.(index);
+                            }
                           }}
-                          className="p-1 rounded hover:bg-rose-500/20 text-white/50 hover:text-rose-300"
-                          title="Remove from Playlist"
+                          className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-all ${
+                            isCurrent
+                              ? 'hover:bg-black/15 hover:text-rose-700'
+                              : 'text-white/55 hover:text-rose-400 hover:bg-rose-500/15'
+                          }`}
+                          title={t('table.removeFromPlaylist')}
+                          aria-label={t('table.removeFromPlaylist')}
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      </div>
+                      )}
+
+                    {/* Explicit Remove from Vault / Offline Cache button */}
+                    {onRemoveRow && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveRow.onRemove(track, index);
+                        }}
+                        className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-all ${
+                          isCurrent
+                            ? 'hover:bg-black/15 hover:text-rose-700'
+                            : 'text-white/55 hover:text-rose-400 hover:bg-rose-500/15'
+                        }`}
+                        title={onRemoveRow.tooltip}
+                        aria-label={onRemoveRow.tooltip}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
 
                     {/* Offline Download / Cached Action */}
@@ -515,10 +563,10 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                         }`}
                         title={
                           isDownloading
-                            ? `Downloading (${dlPct ?? 0}%)...`
+                            ? t('table.downloadingPct', { pct: dlPct ?? 0 })
                             : isOffline
-                            ? 'Cached Offline (Click to remove)'
-                            : 'Download Track Offline'
+                            ? t('table.cachedOfflineTooltip')
+                            : t('table.downloadOfflineTooltip')
                         }
                       >
                         {isDownloading ? (
@@ -557,7 +605,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             ? 'text-[var(--accent-foreground)]/70 hover:bg-black/15'
                             : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                         }`}
-                        title={isOnlineTrackSaved(track.id) ? 'Saved in Vault' : 'Save Track to Vault'}
+                        title={isOnlineTrackSaved(track.id) ? t('table.savedInVaultTooltip') : t('table.saveToVaultTooltip')}
                       >
                         {addedFeedback === `v-${track.id}` || isOnlineTrackSaved(track.id) ? (
                           <BookmarkCheck className="w-3.5 h-3.5" />
@@ -579,7 +627,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                           : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                       }`}
-                      title="Start Infinite Radio"
+                      title={t('table.startRadioTooltip')}
                     >
                       <Radio className="w-3.5 h-3.5" />
                     </button>
@@ -598,7 +646,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                           : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                       }`}
-                      title="Play Next"
+                      title={t('table.playNextTooltip')}
                     >
                       {addedFeedback === `next-${track.id}` ? (
                         <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -621,7 +669,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                           : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                       }`}
-                      title="Add to Queue"
+                      title={t('table.addToQueueTooltip')}
                     >
                       {addedFeedback === `q-${track.id}` ? (
                         <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -647,7 +695,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                             : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                         }`}
-                        title="Share Track Link"
+                        title={t('table.shareTrackTooltip')}
                       >
                         {addedFeedback === `sh-${track.id}` ? (
                           <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -670,7 +718,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             ? 'text-[var(--accent-foreground)]/75 hover:text-rose-600 hover:bg-black/15'
                             : 'text-white/45 hover:text-rose-400 hover:bg-white/[0.08]'
                         }`}
-                        title="Dislike — Exclude"
+                        title={t('table.dislikeTooltip')}
                       >
                         <ThumbsDown className="w-3.5 h-3.5" />
                       </button>
@@ -689,7 +737,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                             : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
                         }`}
-                        title="Add to Playlist"
+                        title={t('table.addToPlaylistTooltip')}
                       >
                         {addedFeedback === `pl-${track.id}` ? (
                           <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -708,11 +756,11 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                             className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
                           >
                             <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-white/40 border-b border-[var(--border-subtle)] mb-1">
-                              Add to Playlist
+                              {t('table.addToPlaylistHeader')}
                             </div>
                             {playlists.length === 0 ? (
                               <div className="px-2 py-1.5 text-[11px] text-white/30 italic">
-                                No playlists yet
+                                {t('table.noPlaylistsYet')}
                               </div>
                             ) : (
                               playlists.map((pl) => {
@@ -726,7 +774,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                                     <span className="truncate">{pl.name}</span>
                                     {alreadyIn && (
                                       <span className="font-mono text-[8px] text-[var(--accent)] shrink-0 ml-1.5">
-                                        IN LIST
+                                        {t('table.inList')}
                                       </span>
                                     )}
                                   </button>
@@ -762,8 +810,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           ? 'opacity-60 hover:opacity-100'
                           : 'text-white/35 hover:text-white'
                       }`}
-                      title={isLiked ? 'Unlike' : 'Like'}
-                      aria-label={isLiked ? 'Unlike track' : 'Like track'}
+                      title={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
+                      aria-label={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
                     >
                       <Heart
                         className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
@@ -788,8 +836,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                           ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
                           : 'text-white/55 hover:text-white hover:bg-white/[0.08]'
                       }`}
-                      title="Track Actions"
-                      aria-label="Open track actions menu"
+                      title={t('table.trackActionsTooltip')}
+                      aria-label={t('table.trackActionsTooltip')}
                     >
                       <MoreVertical className="w-4 h-4" />
                     </button>
@@ -809,6 +857,18 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         totalCount={displayedTracks.length}
         onMove={playlistReorder?.onMove}
         onRemoveAt={playlistReorder?.onRemoveAt}
+        onRemoveTrack={playlistReorder?.onRemoveTrack}
+        canRemoveTrack={
+          Boolean(
+            actionSheetState &&
+              playlistReorder &&
+              (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt) &&
+              (playlistReorder.canRemoveTrack
+                ? playlistReorder.canRemoveTrack(actionSheetState.track, actionSheetState.index)
+                : true)
+          )
+        }
+        onRemoveRow={onRemoveRow}
         onRequestAddToPlaylist={handleRequestAddToPlaylist}
         onClose={() => setActionSheetState(null)}
       />
@@ -833,10 +893,10 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                 </div>
                 <div className="space-y-1">
                   <h3 className="font-display font-bold text-sm text-white">
-                    Already in &ldquo;{duplicatePrompt.playlistName}&rdquo;
+                    {t('table.duplicateTitle', { name: duplicatePrompt.playlistName })}
                   </h3>
                   <p className="text-xs text-white/60 leading-relaxed">
-                    &ldquo;{duplicatePrompt.track.title}&rdquo; is already inside this playlist. Add a duplicate copy anyway?
+                    {t('table.duplicateDesc', { title: duplicatePrompt.track.title })}
                   </p>
                 </div>
               </div>
@@ -847,7 +907,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   onClick={() => setDuplicatePrompt(null)}
                   className="px-3.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono text-white/60 hover:text-white bg-white/[0.04]"
                 >
-                  Skip
+                  {t('table.duplicateSkip')}
                 </button>
                 <button
                   type="button"
@@ -863,7 +923,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   }}
                   className="px-4 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 shadow-[var(--glow-shadow)]"
                 >
-                  Add Anyway
+                  {t('table.duplicateAddAnyway')}
                 </button>
               </div>
             </motion.div>

@@ -1,9 +1,10 @@
 'use client';
 
 import React from 'react';
-import { Search, Sliders, Waves, BarChart2, Orbit, Box, Cloud, LogOut, Palette, Activity, WifiOff, Radio, Volume2 } from 'lucide-react';
+import { Search, Sliders, Waves, BarChart2, Orbit, Box, Cloud, LogOut, Palette, Activity, WifiOff, Radio, Volume2, Globe } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
+import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 
 export const Header: React.FC = () => {
   const {
@@ -28,23 +29,30 @@ export const Header: React.FC = () => {
     setJamModalOpen,
     tapToSyncJamAudio,
   } = useMonolithStore();
+  const { t, locale, setLocale } = useTranslation();
+
+  const cycleMobileLocale = () => {
+    const idx = SUPPORTED_LOCALES.indexOf(locale);
+    const next = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length];
+    setLocale(next);
+  };
 
   const getPageTitle = () => {
     switch (activePage) {
       case 'discover':
-        return 'Discovery';
+        return t('nav.discoveryTitle');
       case 'sonic-radar':
-        return 'Sonic Radar';
+        return t('nav.sonicRadar');
       case 'library':
-        return 'Vault Library';
+        return t('nav.vaultLibrary');
       case 'playlists':
-        return 'Playlists';
+        return t('nav.playlists');
       case 'local-drop':
-        return 'Local Drop';
+        return t('nav.localDrop');
       case 'artist':
-        return 'Artist Profile';
+        return t('nav.artistProfile');
       case 'album':
-        return 'Album';
+        return t('nav.album');
       default:
         return 'MONOLITH';
     }
@@ -74,7 +82,7 @@ export const Header: React.FC = () => {
         <h1 className="font-display text-sm sm:text-lg font-bold tracking-tight text-white flex items-center gap-2 truncate">
           <span className="truncate">{getPageTitle()}</span>
           <span className="hidden lg:inline-block px-2 py-0.5 text-[9px] font-mono tracking-widest uppercase rounded-full bg-white/[0.08] text-white/60">
-            AUDIO LAB
+            {t('header.audioLab')}
           </span>
         </h1>
       </div>
@@ -90,11 +98,11 @@ export const Header: React.FC = () => {
               setActivePage('library');
             }}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-amber-500/15 border border-amber-400/40 text-amber-200 font-mono text-[10px] font-bold hover:bg-amber-500/25 transition-colors"
-            title="Network Offline — Jump to Offline Saved tracks"
+            title={t('header.offlineModeTooltip')}
           >
             <WifiOff className="w-3 h-3 shrink-0" />
-            <span>OFFLINE</span>
-            <span className="hidden sm:inline opacity-85">MODE • Vault</span>
+            <span>{t('header.offlineMode')}</span>
+            <span className="hidden sm:inline opacity-85">{t('header.offlineVaultShort')}</span>
           </button>
         )}
 
@@ -108,28 +116,34 @@ export const Header: React.FC = () => {
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold shadow-[var(--glow-shadow)] animate-pulse"
               >
                 <Volume2 className="w-3 h-3" />
-                <span>Tap to Sync Audio</span>
+                <span>{t('header.tapToSyncAudio')}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setJamModalOpen(true)}
-              title={`MONOLITH Jam Room: ${jamRoom.roomId}`}
+              title={t('header.jamTooltip', { roomId: jamRoom.roomId })}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] font-bold hover:bg-[var(--accent)]/25 transition-colors"
             >
               <Radio className="w-3 h-3 animate-pulse shrink-0" />
-              <span>JAM · {Object.keys(jamRoom.participants || {}).length} listening</span>
+              <span>
+                {t('header.listeningCount', {
+                  count: Object.keys(jamRoom.participants || {}).length,
+                })}
+              </span>
             </button>
           </div>
         ) : (
           <button
             type="button"
             onClick={() => setJamModalOpen(true)}
-            title="MONOLITH Jam — Listen Together"
+            title={t('sidebar.jamTooltip')}
             className="hidden sm:flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
           >
             <Radio className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
-            <span className="hidden lg:inline text-[11px] font-mono text-white/75">Jam</span>
+            <span className="hidden lg:inline text-[11px] font-mono text-white/75">
+              {t('header.jamLabel')}
+            </span>
           </button>
         )}
 
@@ -137,14 +151,14 @@ export const Header: React.FC = () => {
         <button
           onClick={() => setCommandPaletteOpen(true)}
           className="flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group"
-          title="Quick Command (Ctrl+K)"
+          title={t('header.quickCommandTooltip')}
         >
           <Search
             className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-colors"
             strokeWidth={1.5}
           />
           <span className="hidden sm:inline text-xs text-white/50 group-hover:text-white/90 transition-colors">
-            Quick Command...
+            {t('header.quickCommand')}
           </span>
           <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/60 border border-white/[0.1]">
             ⌘K
@@ -178,18 +192,20 @@ export const Header: React.FC = () => {
         <button
           type="button"
           onClick={() => setPulseModalOpen(true)}
-          title="MONOLITH Pulse — Personal Wrapped Stats"
+          title={t('header.openPulse')}
           className="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
         >
           <Activity className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
-          <span className="hidden lg:inline text-[11px] font-mono text-white/75">Pulse</span>
+          <span className="hidden lg:inline text-[11px] font-mono text-white/75">
+            {t('header.pulseLabel')}
+          </span>
         </button>
 
         {/* Theme Studio Launcher */}
         <button
           type="button"
           onClick={() => setThemeStudioOpen(true)}
-          title="Open Theme Studio"
+          title={t('header.openThemeStudio')}
           className="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
         >
           <span
@@ -199,11 +215,22 @@ export const Header: React.FC = () => {
           <Palette className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
 
+        {/* Mobile Compact Language Switcher (< md) */}
+        <button
+          type="button"
+          onClick={cycleMobileLocale}
+          title={`${t('sidebar.language')}: ${LOCALE_BUTTON_LABELS[locale]}`}
+          className="md:hidden flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-white/80 hover:text-white"
+        >
+          <Globe className="w-3 h-3 text-[var(--accent)] shrink-0" />
+          <span>{LOCALE_BUTTON_LABELS[locale]}</span>
+        </button>
+
         {/* Mobile Stream Node Status Dot Button (visible only on < md) */}
         <button
           type="button"
           onClick={() => setNodeModalOpen(true)}
-          title={`Home Stream Node: ${streamNodeStatus.toUpperCase()}`}
+          title={t('sidebar.nodeTooltip', { status: streamNodeStatus.toUpperCase() })}
           className="md:hidden flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-white/70"
         >
           <span
@@ -224,14 +251,14 @@ export const Header: React.FC = () => {
             <button
               type="button"
               onClick={() => signOutUser()}
-              title={`Synced: ${authUser.email} (Tap to Sign Out)`}
+              title={`${authUser.email} — ${t('sidebar.signOut')}`}
               className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono text-white"
             >
               <span className="w-4 h-4 rounded-full bg-white text-black font-bold text-[10px] flex items-center justify-center">
                 {userInitial}
               </span>
               <span className="hidden xs:inline">
-                {cloudSyncStatus === 'syncing' ? 'SYNC' : 'CLOUD'}
+                {cloudSyncStatus === 'syncing' ? t('header.syncLabel') : t('header.cloudLabel')}
               </span>
               <LogOut className="w-3 h-3 text-white/50" />
             </button>
@@ -239,11 +266,11 @@ export const Header: React.FC = () => {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-semibold shadow-[var(--glow-shadow)]"
-              title="Sign In"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-semibold shadow-[var(--glow-shadow)] whitespace-nowrap"
+              title={t('header.signIn')}
             >
               <Cloud className="w-3 h-3" />
-              <span>Sign In</span>
+              <span>{t('header.signIn')}</span>
             </button>
           )}
         </div>
@@ -251,14 +278,14 @@ export const Header: React.FC = () => {
         {/* Quick DSP Studio Toggle */}
         <button
           onClick={() => setRightPanel(rightPanel === 'dsp' ? null : 'dsp')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border ${
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap ${
             rightPanel === 'dsp'
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
               : 'bg-white/[0.03] text-white/70 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.06]'
           }`}
         >
           <Sliders className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span className="hidden xs:inline sm:inline">DSP FX</span>
+          <span className="hidden xs:inline sm:inline">{t('header.dspFx')}</span>
         </button>
       </div>
     </header>

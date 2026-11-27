@@ -43,6 +43,7 @@ import {
   normalizeThemeConfig,
   saveThemeToStorage,
 } from './themeEngine';
+import { Locale, normalizeLocale } from './i18n/core';
 
 export interface CloudPlaylistRef {
   id: string;
@@ -94,6 +95,8 @@ export interface CloudProfileData {
   autoRadio: boolean;
   autoGain?: boolean;
   preservesPitch?: boolean;
+  locale?: Locale;
+  hiddenSystemPlaylistIds?: string[];
   themeConfig?: UserThemeConfig;
   playbackState?: CloudPlaybackState | null;
   clientUpdatedAt?: number;
@@ -160,6 +163,18 @@ function stripWaveforms(
   tracks: StoredOnlineTrack[]
 ): Omit<StoredOnlineTrack, 'waveform'>[] {
   return tracks.map(({ waveform, ...rest }) => rest);
+}
+
+function normalizeIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  );
 }
 
 function mergeNumberMaps(
@@ -468,6 +483,18 @@ function mergeLocalAndCloud(
       hasLocalSettings && localRawSettings.preservesPitch !== undefined
         ? local.preservesPitch
         : cloud.preservesPitch ?? local.preservesPitch ?? true,
+    locale:
+      hasLocalSettings && localRawSettings.locale
+        ? normalizeLocale(localRawSettings.locale)
+        : cloud.locale
+        ? normalizeLocale(cloud.locale)
+        : local.locale,
+    hiddenSystemPlaylistIds: Array.from(
+      new Set([
+        ...normalizeIdList(cloud.hiddenSystemPlaylistIds),
+        ...normalizeIdList(local.hiddenSystemPlaylistIds),
+      ])
+    ),
     themeConfig: mergedTheme,
   };
 }
@@ -494,6 +521,8 @@ function collectFallbackFromStorage(): CloudProfileData {
     autoRadio: settings.autoRadio ?? true,
     autoGain: settings.autoGain ?? false,
     preservesPitch: settings.preservesPitch ?? true,
+    ...(settings.locale ? { locale: normalizeLocale(settings.locale) } : {}),
+    hiddenSystemPlaylistIds: normalizeIdList(settings.hiddenSystemPlaylistIds),
     themeConfig: loadThemeFromStorage(),
   };
 }
@@ -511,6 +540,8 @@ function buildCanonicalProfileSnapshot(payload: CloudProfileData) {
     autoRadio: payload.autoRadio,
     autoGain: Boolean(payload.autoGain),
     preservesPitch: payload.preservesPitch ?? true,
+    ...(payload.locale ? { locale: normalizeLocale(payload.locale) } : {}),
+    hiddenSystemPlaylistIds: normalizeIdList(payload.hiddenSystemPlaylistIds),
     themeConfig: normalizeThemeConfig(payload.themeConfig || DEFAULT_THEME_CONFIG),
   });
 }
@@ -688,6 +719,8 @@ export function startCloudSync(uid: string): void {
           autoRadio: cloudData.autoRadio ?? true,
           autoGain: cloudData.autoGain ?? false,
           preservesPitch: cloudData.preservesPitch ?? true,
+          ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
+          hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
           themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
         };
         persistMergedLocally(normalized);
@@ -724,6 +757,8 @@ function persistMergedLocally(data: CloudProfileData) {
     autoRadio: data.autoRadio,
     autoGain: data.autoGain,
     preservesPitch: data.preservesPitch,
+    ...(data.locale ? { locale: normalizeLocale(data.locale) } : {}),
+    hiddenSystemPlaylistIds: normalizeIdList(data.hiddenSystemPlaylistIds),
   });
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   HardDrive,
   Library,
@@ -17,8 +18,10 @@ import {
   getOfflineTrackSnapshotMeta,
 } from '@/lib/offlineCache';
 import { TrackTable } from '@/components/discover/TrackTable';
+import { useTranslation } from '@/lib/i18n';
 
 export const LibraryView: React.FC = () => {
+  const { t, formatTracksCount } = useTranslation();
   const {
     library,
     playlists,
@@ -34,11 +37,40 @@ export const LibraryView: React.FC = () => {
     setAutoCacheEnabled,
     clearAutoCache,
     clearAllOfflineCache,
+    removeTrackFromVault,
+    removeOfflineTrack,
     libraryFilterTab: activeTab,
     setLibraryFilterTab: setActiveTab,
   } = useMonolithStore();
 
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [vaultToast, setVaultToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (msg: string) => {
+    setVaultToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setVaultToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const handleRemoveFromVault = async (track: TrackItem) => {
+    await removeTrackFromVault(track.id);
+    showToast(t('library.removedFromVaultToast', { title: track.title }));
+  };
+
+  const handleRemoveFromOffline = async (track: TrackItem) => {
+    await removeOfflineTrack(track.id);
+    showToast(t('library.removedFromOfflineToast', { title: track.title }));
+  };
 
   const totalStorageMB = (offlineStorageBytes / (1024 * 1024)).toFixed(1);
   const pinnedMB = (pinnedStorageBytes / (1024 * 1024)).toFixed(1);
@@ -119,10 +151,10 @@ export const LibraryView: React.FC = () => {
         <div className="space-y-1">
           <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2.5">
             <Library className="w-5 h-5 text-[var(--accent)]" />
-            <span>VAULT LIBRARY</span>
+            <span>{t('library.title')}</span>
           </h2>
           <p className="text-xs text-white/45 font-mono">
-            Saved cloud streams, local audio drops, pinned Offline Vault, and smart 25s+ Auto-Cache
+            {t('library.subtitle')}
           </p>
         </div>
 
@@ -131,9 +163,9 @@ export const LibraryView: React.FC = () => {
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-mono text-white/80">
             <HardDrive className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>
-              Pinned: <strong className="text-white">{pinnedTracks.length}</strong> ({pinnedMB} MB) •
-              Auto: <strong className="text-[var(--accent)]">{autoTracks.length}/{AUTO_CACHE_MAX_TRACKS}</strong>{' '}
-              ({autoMB} MB) • Total <strong className="text-white">{totalStorageMB} MB</strong>
+              {t('library.pinnedStat')}: <strong className="text-white">{pinnedTracks.length}</strong> ({pinnedMB} MB) •{' '}
+              {t('library.autoStat')}: <strong className="text-[var(--accent)]">{autoTracks.length}/{AUTO_CACHE_MAX_TRACKS}</strong>{' '}
+              ({autoMB} MB) • {t('library.totalStat')} <strong className="text-white">{totalStorageMB} MB</strong>
             </span>
           </div>
 
@@ -146,10 +178,10 @@ export const LibraryView: React.FC = () => {
                   ? 'bg-rose-500/20 border-rose-400 text-rose-200 font-semibold'
                   : 'bg-[var(--surface-2)] border-[var(--border-subtle)] text-white/60 hover:text-rose-300 hover:border-rose-400/40'
               }`}
-              title="Remove all downloaded tracks (both Pinned and Auto-Cache) from IndexedDB"
+              title={t('library.clearAllTooltip')}
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>{confirmClearAll ? 'Confirm Wipe All?' : 'Clear All Cache'}</span>
+              <span>{confirmClearAll ? t('library.confirmWipeAll') : t('library.clearAllCache')}</span>
             </button>
           )}
         </div>
@@ -167,7 +199,7 @@ export const LibraryView: React.FC = () => {
           }`}
         >
           <Library className="w-3.5 h-3.5" />
-          <span>All Vault ({library.length})</span>
+          <span>{t('library.tabAllVault', { count: library.length })}</span>
         </button>
 
         <button
@@ -180,7 +212,7 @@ export const LibraryView: React.FC = () => {
           }`}
         >
           <Heart className="w-3.5 h-3.5" />
-          <span>Liked ({likedTracks.length})</span>
+          <span>{t('library.tabLiked', { count: likedTracks.length })}</span>
         </button>
 
         <button
@@ -193,7 +225,7 @@ export const LibraryView: React.FC = () => {
           }`}
         >
           <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>Offline Saved ({totalOfflineCount})</span>
+          <span>{t('library.tabOfflineSaved', { count: totalOfflineCount })}</span>
         </button>
       </div>
 
@@ -206,14 +238,14 @@ export const LibraryView: React.FC = () => {
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-xs font-display font-bold text-white">
                   <Pin className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>Pinned Offline Vault</span>
+                  <span>{t('library.pinnedVaultTitle')}</span>
                 </div>
                 <p className="text-[11px] font-mono text-white/50">
-                  Manually saved tracks stay permanently protected from LRU eviction.
+                  {t('library.pinnedVaultDesc')}
                 </p>
               </div>
               <div className="text-right font-mono shrink-0">
-                <div className="text-sm font-bold text-white">{pinnedTracks.length} tracks</div>
+                <div className="text-sm font-bold text-white">{formatTracksCount(pinnedTracks.length)}</div>
                 <div className="text-[11px] text-[var(--accent)]">{pinnedMB} MB</div>
               </div>
             </div>
@@ -222,10 +254,14 @@ export const LibraryView: React.FC = () => {
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-xs font-display font-bold text-white">
                   <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>Smart Auto-Cache (25s+ playback)</span>
+                  <span>{t('library.smartAutoCacheTitle')}</span>
                 </div>
                 <p className="text-[11px] font-mono text-white/50">
-                  {autoTracks.length}/{AUTO_CACHE_MAX_TRACKS} tracks • {autoMB} / {autoMaxMB} MB LRU cap
+                  {t('library.autoCacheCap', {
+                    tracksLabel: `${autoTracks.length}/${formatTracksCount(AUTO_CACHE_MAX_TRACKS)}`,
+                    used: autoMB,
+                    max: autoMaxMB,
+                  })}
                 </p>
               </div>
 
@@ -238,9 +274,9 @@ export const LibraryView: React.FC = () => {
                       ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)]'
                       : 'bg-white/[0.04] border-[var(--border-subtle)] text-white/50'
                   }`}
-                  title="Automatically cache streamed tracks after 25s of playback"
+                  title={t('library.autoToggleTooltip')}
                 >
-                  {autoCacheEnabled ? 'AUTO: ON' : 'AUTO: OFF'}
+                  {autoCacheEnabled ? t('library.autoOn') : t('library.autoOff')}
                 </button>
 
                 <button
@@ -248,10 +284,10 @@ export const LibraryView: React.FC = () => {
                   disabled={autoTracks.length === 0}
                   onClick={() => clearAutoCache()}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/15 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[11px] font-mono text-white/75 hover:text-rose-200 disabled:opacity-40 transition-colors"
-                  title="Clear only auto-cached tracks (never removes Pinned tracks)"
+                  title={t('library.clearAutoTooltip')}
                 >
                   <Trash2 className="w-3 h-3" />
-                  <span>Clear Auto-Cache</span>
+                  <span>{t('library.clearAutoCache')}</span>
                 </button>
               </div>
             </div>
@@ -261,10 +297,10 @@ export const LibraryView: React.FC = () => {
             <div className="py-16 px-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-2">
               <HardDrive className="w-8 h-8 text-white/25 mx-auto" />
               <p className="font-display font-bold text-sm text-white/80">
-                No offline tracks stored yet
+                {t('library.noOfflineTracksTitle')}
               </p>
               <p className="font-mono text-xs text-white/40 max-w-md mx-auto">
-                Click the download icon on any track or listen for 25+ seconds with Auto-Cache enabled to store audio in IndexedDB for instant zero-network playback.
+                {t('library.noOfflineTracksDesc')}
               </p>
             </div>
           ) : (
@@ -272,8 +308,12 @@ export const LibraryView: React.FC = () => {
               {pinnedTracks.length > 0 && (
                 <TrackTable
                   tracks={pinnedTracks}
-                  title={`Pinned Offline Vault (${pinnedTracks.length})`}
+                  title={`${t('library.pinnedVaultTableTitle')} (${pinnedTracks.length})`}
                   showFilters={true}
+                  onRemoveRow={{
+                    tooltip: t('library.removeFromOfflineTooltip'),
+                    onRemove: handleRemoveFromOffline,
+                  }}
                 />
               )}
 
@@ -281,13 +321,20 @@ export const LibraryView: React.FC = () => {
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-white/50">
                     <span>
-                      Auto-Cached Recently Played ({autoTracks.length}/{AUTO_CACHE_MAX_TRACKS}) — Click download icon on a row to Pin permanently without re-downloading.
+                      {t('library.autoCachedHint', {
+                        count: autoTracks.length,
+                        max: AUTO_CACHE_MAX_TRACKS,
+                      })}
                     </span>
                   </div>
                   <TrackTable
                     tracks={autoTracks}
-                    title={`Auto-Cached Tracks (${autoTracks.length})`}
+                    title={`${t('library.autoCachedTableTitle')} (${autoTracks.length})`}
                     showFilters={false}
+                    onRemoveRow={{
+                      tooltip: t('library.removeFromOfflineTooltip'),
+                      onRemove: handleRemoveFromOffline,
+                    }}
                   />
                 </div>
               )}
@@ -297,10 +344,33 @@ export const LibraryView: React.FC = () => {
       ) : (
         <TrackTable
           tracks={activeTab === 'all' ? library : likedTracks}
-          title={activeTab === 'all' ? 'Complete Vault' : 'Liked Frequencies'}
+          title={activeTab === 'all' ? t('library.completeVault') : t('library.likedFrequencies')}
           showFilters={true}
+          onRemoveRow={
+            activeTab === 'all'
+              ? {
+                  tooltip: t('library.removeFromVaultTooltip'),
+                  onRemove: handleRemoveFromVault,
+                }
+              : undefined
+          }
         />
       )}
+
+      {/* Removal Confirmation Toast */}
+      <AnimatePresence>
+        {vaultToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            className="fixed bottom-28 md:bottom-24 right-4 sm:right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-xl max-w-[90vw]"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            <span className="truncate">{vaultToast}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

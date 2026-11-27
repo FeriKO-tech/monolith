@@ -116,6 +116,7 @@ class AudioEngine {
   private _onCrossfadeTrigger: (() => void) | null = null;
   private _onGaplessTrigger: (() => void) | null = null;
   private _onPreloadTrigger: (() => void) | null = null;
+  private _seekListeners = new Set<(time: number) => void>();
 
   get isInitialized() {
     return this.ctx !== null;
@@ -1017,6 +1018,12 @@ class AudioEngine {
       this._bufferOffset = time;
     }
 
+    this._seekListeners.forEach((cb) => {
+      try {
+        cb(time);
+      } catch {}
+    });
+
     if (!isRemoteSync) {
       this._onUserSeek?.(time);
     }
@@ -1338,6 +1345,13 @@ class AudioEngine {
 
   setOnUserSeek(cb: (time: number) => void) {
     this._onUserSeek = cb;
+  }
+
+  addSeekListener(cb: (time: number) => void): () => void {
+    this._seekListeners.add(cb);
+    return () => {
+      this._seekListeners.delete(cb);
+    };
   }
 
   // Audio File Decoder (Blob to AudioBuffer)
