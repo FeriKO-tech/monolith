@@ -25,6 +25,9 @@ import {
   Image as ImageIcon,
   Maximize2,
   AlertTriangle,
+  VolumeX,
+  Volume1,
+  Volume2,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -84,6 +87,10 @@ export const TheaterMode: React.FC = () => {
     openArtistPage,
     setShareCardModalOpen,
     setRightPanel,
+    volume,
+    setVolume,
+    isMuted,
+    toggleMute,
   } = useMonolithStore();
 
   const [showLyrics, setShowLyrics] = useState(false);
@@ -92,6 +99,7 @@ export const TheaterMode: React.FC = () => {
   const [blockedVideoIds, setBlockedVideoIds] = useState<Record<string, boolean>>({});
   const [videoToast, setVideoToast] = useState<string | null>(null);
   const [isIdleHidden, setIsIdleHidden] = useState(false);
+  const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
 
   const coverAuraRef = useRef<HTMLDivElement | null>(null);
   const theaterTouchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -227,13 +235,75 @@ export const TheaterMode: React.FC = () => {
   // Keyboard shortcut Esc to exit
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTheaterMode) {
+      if (!isTheaterMode || e.defaultPrevented) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
         setTheaterMode(false);
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const state = useMonolithStore.getState();
+
+      if (e.code === 'KeyM' || e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        state.toggleMute();
+        audioEngine.toggleMute();
+        return;
+      }
+
+      if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        e.preventDefault();
+        const delta = e.code === 'ArrowUp' ? 0.05 : -0.05;
+        const base = state.isMuted ? 0 : state.volume;
+        const nextVol = Math.max(0, Math.min(1, Number((base + delta).toFixed(2))));
+        if (state.isMuted && nextVol > 0) {
+          state.toggleMute();
+          audioEngine.toggleMute();
+        }
+        state.setVolume(nextVol);
+        audioEngine.setVolume(nextVol);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isTheaterMode, setTheaterMode]);
+
+  const applyVolumeValue = (rawVal: number) => {
+    const clamped = Math.max(0, Math.min(1, Number(rawVal.toFixed(2))));
+    if (isMuted && clamped > 0) {
+      toggleMute();
+      audioEngine.toggleMute();
+    }
+    setVolume(clamped);
+    audioEngine.setVolume(clamped);
+  };
+
+  const handleToggleMute = () => {
+    toggleMute();
+    audioEngine.toggleMute();
+  };
+
+  const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resetIdleActivity();
+    const base = isMuted ? 0 : volume;
+    const step = e.deltaY < 0 ? 0.05 : -0.05;
+    applyVolumeValue(base + step);
+  };
 
   const handleTogglePlay = async () => {
     if (!currentTrack) return;
@@ -496,9 +566,10 @@ export const TheaterMode: React.FC = () => {
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                     : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
                 }`}
+                title={t('theater.lyricsToggleTooltip')}
               >
                 <AlignLeft className="w-3.5 h-3.5" />
-                <span>{showLyrics ? t('theater.coverViewBtn') : t('theater.lyricsBtn')}</span>
+                <span>{showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}</span>
               </button>
 
               <button
@@ -701,10 +772,10 @@ export const TheaterMode: React.FC = () => {
             )}
           </div>
 
-          {/* BOTTOM STAGE: Scrubber, Transport Controls & Quick Context Tabs */}
+          {/* BOTTOM STAGE: Scrubber, Transport Controls, Volume Studio & Quick Context Tabs */}
           <div
             onPointerEnter={resetIdleActivity}
-            className="relative z-10 max-w-2xl w-full mx-auto flex flex-col items-center space-y-4"
+            className="relative z-10 max-w-3xl w-full mx-auto flex flex-col items-center space-y-4"
           >
             {/* Waveform Scrubber (softly dims during idle Cinema playback) */}
             <div
@@ -723,68 +794,150 @@ export const TheaterMode: React.FC = () => {
               </span>
             </div>
 
-            {/* Tactile Transport Buttons */}
-            <div
-              className={`flex items-center gap-6 sm:gap-8 transition-opacity duration-500 ${
-                isIdleHidden ? 'opacity-25 pointer-events-none' : 'opacity-100'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={toggleShuffle}
-                className={`p-2 transition-colors ${
-                  isShuffled ? 'text-white' : 'text-white/30 hover:text-white/70'
-                }`}
-                title={t('player.shuffle')}
-              >
-                <Shuffle className="w-5 h-5" />
-              </button>
+            {/* Centered Tactile Transport Buttons + Balanced Right Volume Studio */}
+            {(() => {
+              const effectiveVolume = isMuted ? 0 : volume;
+              const effectiveVolumePct = Math.round(effectiveVolume * 100);
+              const VolumeIcon =
+                isMuted || effectiveVolume === 0
+                  ? VolumeX
+                  : effectiveVolume < 0.5
+                  ? Volume1
+                  : Volume2;
 
-              <button
-                type="button"
-                onClick={playPrevious}
-                className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
-                title={t('player.previous')}
-              >
-                <SkipBack className="w-6 h-6" />
-              </button>
+              return (
+                <div
+                  className={`w-full grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-y-3 md:gap-x-4 transition-opacity duration-500 ${
+                    isIdleHidden ? 'opacity-25 pointer-events-none' : 'opacity-100'
+                  }`}
+                >
+                  <div className="hidden md:block" aria-hidden="true" />
 
-              <motion.button
-                whileTap={{ scale: 0.92 }}
-                onClick={handleTogglePlay}
-                className="w-14 h-14 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform"
-              >
-                {isPlaying ? (
-                  <Pause className="w-6 h-6 fill-current" />
-                ) : (
-                  <Play className="w-6 h-6 fill-current ml-1" />
-                )}
-              </motion.button>
+                  <div className="flex items-center justify-center gap-6 sm:gap-8 justify-self-center">
+                    <button
+                      type="button"
+                      onClick={toggleShuffle}
+                      className={`p-2 transition-colors ${
+                        isShuffled ? 'text-white' : 'text-white/30 hover:text-white/70'
+                      }`}
+                      title={t('player.shuffle')}
+                    >
+                      <Shuffle className="w-5 h-5" />
+                    </button>
 
-              <button
-                type="button"
-                onClick={() => playNext(false)}
-                className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
-                title={t('player.next')}
-              >
-                <SkipForward className="w-6 h-6" />
-              </button>
+                    <button
+                      type="button"
+                      onClick={playPrevious}
+                      className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
+                      title={t('player.previous')}
+                    >
+                      <SkipBack className="w-6 h-6" />
+                    </button>
 
-              <button
-                type="button"
-                onClick={cycleRepeat}
-                className={`p-2 transition-colors ${
-                  repeatMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/30 hover:text-white/70'
-                }`}
-                title={t('player.repeatTooltip', { mode: repeatMode })}
-              >
-                {repeatMode === 'one' ? (
-                  <Repeat1 className="w-5 h-5" />
-                ) : (
-                  <Repeat className="w-5 h-5" />
-                )}
-              </button>
-            </div>
+                    <motion.button
+                      whileTap={{ scale: 0.92 }}
+                      onClick={handleTogglePlay}
+                      className="w-14 h-14 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-6 h-6 fill-current" />
+                      ) : (
+                        <Play className="w-6 h-6 fill-current ml-1" />
+                      )}
+                    </motion.button>
+
+                    <button
+                      type="button"
+                      onClick={() => playNext(false)}
+                      className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
+                      title={t('player.next')}
+                    >
+                      <SkipForward className="w-6 h-6" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleRepeat}
+                      className={`p-2 transition-colors ${
+                        repeatMode !== 'off'
+                          ? 'text-[var(--accent)]'
+                          : 'text-white/30 hover:text-white/70'
+                      }`}
+                      title={t('player.repeatTooltip', { mode: repeatMode })}
+                    >
+                      {repeatMode === 'one' ? (
+                        <Repeat1 className="w-5 h-5" />
+                      ) : (
+                        <Repeat className="w-5 h-5" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Zen Theater Volume Capsule (Wheel, Slider, Mute toggle, dynamic % badge) */}
+                  <div
+                    onWheel={handleVolumeWheel}
+                    onPointerEnter={() => setIsAdjustingVolume(true)}
+                    onPointerLeave={() => setIsAdjustingVolume(false)}
+                    className="group relative justify-self-center md:justify-self-end flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.16] transition-all"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      className="p-1 rounded-full text-white/70 hover:text-white transition-colors shrink-0"
+                      title={
+                        isMuted || volume === 0
+                          ? t('theater.unmuteTooltip')
+                          : t('theater.muteTooltip')
+                      }
+                      aria-label={
+                        isMuted || volume === 0
+                          ? t('theater.unmuteTooltip')
+                          : t('theater.muteTooltip')
+                      }
+                    >
+                      <VolumeIcon className="w-4 h-4" />
+                    </button>
+
+                    <div className="relative flex items-center w-24 sm:w-28 h-5">
+                      <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden pointer-events-none">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-75"
+                          style={{ width: `${effectiveVolumePct}%` }}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={effectiveVolume}
+                        onPointerDown={() => setIsAdjustingVolume(true)}
+                        onPointerUp={() => setIsAdjustingVolume(false)}
+                        onBlur={() => setIsAdjustingVolume(false)}
+                        onChange={(e) => applyVolumeValue(parseFloat(e.target.value))}
+                        aria-label={t('theater.volumeLabel')}
+                        title={t('player.volumeTooltip', { pct: effectiveVolumePct })}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      <div
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_8px_var(--accent)] ring-2 ring-[var(--accent)]/70 transition-transform duration-100 group-hover:scale-125"
+                        style={{ left: `${effectiveVolumePct}%` }}
+                      />
+                    </div>
+
+                    <span
+                      className={`w-8 text-right font-mono text-[10px] tabular-nums transition-opacity duration-200 ${
+                        isAdjustingVolume
+                          ? 'opacity-100 text-[var(--accent)] font-bold'
+                          : 'opacity-45 group-hover:opacity-100 text-white/75'
+                      }`}
+                    >
+                      {effectiveVolumePct}%
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Secondary Quick Context Drawer Triggers (auto-hide on idle in Video/Cinema) */}
             <div

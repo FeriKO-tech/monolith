@@ -20,6 +20,7 @@ import {
   parseTrackLyricsQuery,
   SyncedLyricLine,
 } from '@/lib/lyricsProvider';
+import { useTranslation } from '@/lib/i18n';
 
 interface LiveLyricsProps {
   compact?: boolean;
@@ -27,6 +28,7 @@ interface LiveLyricsProps {
 
 export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const { currentTrack, currentTime, setCurrentTime, setShareCardModalOpen } = useMonolithStore();
+  const { t } = useTranslation();
 
   const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[] | null>(null);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
@@ -194,10 +196,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           <AlignLeft className="w-5 h-5" />
         </div>
         <div className="space-y-1">
-          <p className="font-display font-bold text-sm text-white/80">No Active Stream</p>
-          <p className="text-xs font-mono text-white/40">
-            Play any track to synchronize real-time lyrics via LRCLIB.
+          <p className="font-display font-bold text-sm text-white/80">
+            {t('lyrics.noActiveStream')}
           </p>
+          <p className="text-xs font-mono text-white/40">{t('lyrics.playAnyTrackHint')}</p>
         </div>
       </div>
     );
@@ -215,7 +217,13 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
               <Sparkles className="w-3 h-3 shrink-0" />
-              <span>{syncedLines ? 'SYNCED LRCLIB' : plainLyrics ? 'TEXT LYRICS' : 'LRCLIB ENGINE'}</span>
+              <span>
+                {syncedLines
+                  ? t('lyrics.syncedBadge')
+                  : plainLyrics
+                  ? t('lyrics.textLyricsBadge')
+                  : t('lyrics.engineBadge')}
+              </span>
             </div>
             <div className="text-xs font-semibold text-white truncate mt-0.5">
               {resolvedMeta?.title || currentTrack.title}
@@ -247,10 +255,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                 setShareCardModalOpen(true, preset.length > 0 ? preset : undefined);
               }}
               className="flex items-center gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] text-[10px] font-mono font-semibold transition-colors"
-              title="Share Quote Card (PNG)"
+              title={t('lyrics.shareQuoteTooltip')}
             >
               <ImageDown className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Share Quote Card</span>
+              <span className="hidden sm:inline">{t('lyrics.shareQuote')}</span>
             </button>
             <button
               type="button"
@@ -260,7 +268,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                   : 'bg-[var(--surface-2)] text-white/60 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
               }`}
-              title="Refine LRCLIB Search Query"
+              title={t('lyrics.refineTooltip')}
             >
               {showRefineForm ? <X className="w-3.5 h-3.5" /> : <Search className="w-3.5 h-3.5" />}
             </button>
@@ -275,7 +283,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
               }
               disabled={isLoading}
               className="p-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] text-white/60 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] transition-colors disabled:opacity-40"
-              title="Re-fetch Lyrics from LRCLIB"
+              title={t('lyrics.refetchTooltip')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -297,14 +305,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                   type="text"
                   value={customArtist}
                   onChange={(e) => setCustomArtist(e.target.value)}
-                  placeholder="Artist"
+                  placeholder={t('lyrics.artistPlaceholder')}
                   className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
                 />
                 <input
                   type="text"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
-                  placeholder="Track Title"
+                  placeholder={t('lyrics.trackTitlePlaceholder')}
                   className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
                 />
               </div>
@@ -313,7 +321,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                 disabled={isLoading}
                 className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-opacity"
               >
-                Search LRCLIB Match
+                {t('lyrics.searchMatchBtn')}
               </button>
             </motion.form>
           )}
@@ -341,7 +349,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           <div className="flex flex-col items-center justify-center h-48 space-y-3">
             <Loader2 className="w-6 h-6 text-[var(--accent)] animate-spin" />
             <p className="text-xs font-mono text-white/45 tracking-wider">
-              SYNCING LYRICS STREAM...
+              {t('lyrics.syncingStream')}
             </p>
           </div>
         ) : instrumental ? (
@@ -350,9 +358,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
               <Music2 className="w-5 h-5" />
             </div>
             <div>
-              <p className="font-display font-bold text-sm text-white">Instrumental Track</p>
+              <p className="font-display font-bold text-sm text-white">
+                {t('lyrics.instrumentalTitle')}
+              </p>
               <p className="text-xs font-mono text-white/45 mt-1">
-                No vocal track detected in LRCLIB catalog.
+                {t('lyrics.instrumentalDesc')}
               </p>
             </div>
           </div>
@@ -379,9 +389,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                       ? { textShadow: '0 0 16px rgba(var(--accent-rgb), 0.35)' }
                       : undefined
                   }
-                  title={`Jump to ${Math.floor(line.time / 60)}:${String(
-                    Math.floor(line.time % 60)
-                  ).padStart(2, '0')}`}
+                  title={t('lyrics.jumpToTooltip', {
+                    time: `${Math.floor(line.time / 60)}:${String(
+                      Math.floor(line.time % 60)
+                    ).padStart(2, '0')}`,
+                  })}
                 >
                   {line.text || '♪'}
                 </button>
@@ -391,7 +403,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         ) : plainLyrics ? (
           <div className="space-y-2 py-2">
             <div className="text-[10px] font-mono uppercase tracking-wider text-white/40 pb-2 border-b border-[var(--border-subtle)]">
-              Unsynced Plain Lyrics
+              {t('lyrics.unsyncedPlain')}
             </div>
             <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-white/80">
               {plainLyrics}
@@ -401,9 +413,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           <div className="flex flex-col items-center justify-center h-56 text-center space-y-3 px-4">
             <Disc3 className="w-8 h-8 text-white/25" />
             <div className="space-y-1">
-              <p className="font-display font-bold text-sm text-white/80">Lyrics Unavailable</p>
+              <p className="font-display font-bold text-sm text-white/80">
+                {t('lyrics.unavailableTitle')}
+              </p>
               <p className="text-xs font-mono text-white/40 max-w-xs">
-                No LRCLIB match found for this cleaned title. Try adjusting the artist or track name.
+                {t('lyrics.unavailableDesc')}
               </p>
             </div>
             <button
@@ -411,7 +425,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
               onClick={() => setShowRefineForm(true)}
               className="px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold hover:opacity-90 transition-opacity shadow-[var(--glow-shadow)]"
             >
-              Refine Search Query
+              {t('lyrics.refineSearchBtn')}
             </button>
           </div>
         ) : null}

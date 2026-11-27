@@ -128,3 +128,59 @@ export function formatTracksCount(locale: Locale, count: number): string {
     return `${safeCount} ${DICTIONARIES[locale]?.common.tracks || 'tracks'}`;
   }
 }
+
+export function formatDaysCount(locale: Locale, count: number): string {
+  const safeCount = Math.max(0, Math.round(count));
+  try {
+    const pr = new Intl.PluralRules(PLURAL_LOCALE_TAG[locale] || 'en-US');
+    const rule = pr.select(safeCount);
+    if (locale === 'uk') {
+      if (rule === 'one') return `${safeCount} день`;
+      if (rule === 'few') return `${safeCount} дні`;
+      return `${safeCount} днів`;
+    }
+    if (locale === 'ru') {
+      if (rule === 'one') return `${safeCount} день`;
+      if (rule === 'few') return `${safeCount} дня`;
+      return `${safeCount} дней`;
+    }
+    return rule === 'one' ? `${safeCount} day` : `${safeCount} days`;
+  } catch {
+    return `${safeCount} days`;
+  }
+}
+
+export function formatPlaysCount(locale: Locale, count: number): string {
+  const safeCount = Math.max(0, Math.round(count));
+  try {
+    const pr = new Intl.PluralRules(PLURAL_LOCALE_TAG[locale] || 'en-US');
+    const rule = pr.select(safeCount);
+    if (locale === 'uk') {
+      if (rule === 'one') return `${safeCount} запуск`;
+      if (rule === 'few') return `${safeCount} запуски`;
+      return `${safeCount} запусків`;
+    }
+    if (locale === 'ru') {
+      if (rule === 'one') return `${safeCount} запуск`;
+      if (rule === 'few') return `${safeCount} запуска`;
+      return `${safeCount} запусков`;
+    }
+    return rule === 'one' ? `${safeCount} play` : `${safeCount} plays`;
+  } catch {
+    return `${safeCount} plays`;
+  }
+}
+
+export function formatDurationHuman(locale: Locale, seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const unitH = locale === 'uk' ? 'г' : locale === 'ru' ? 'ч' : 'h';
+  const unitM = locale === 'uk' ? 'хв' : locale === 'ru' ? 'м' : 'm';
+  const unitS = locale === 'en' ? 's' : 'с';
+
+  if (hrs > 0) return `${hrs}${unitH} ${mins}${unitM}`;
+  if (mins > 0) return `${mins}${unitM} ${secs}${unitS}`;
+  return `${secs}${unitS}`;
+}

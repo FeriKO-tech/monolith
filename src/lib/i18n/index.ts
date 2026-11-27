@@ -5,6 +5,9 @@ import { useMonolithStore } from '@/lib/store';
 import {
   t,
   formatTracksCount,
+  formatDaysCount,
+  formatPlaysCount,
+  formatDurationHuman,
   Locale,
   Dictionary,
   TranslationKey,
@@ -24,6 +27,9 @@ export {
   applyLocaleToDocument,
   t,
   formatTracksCount,
+  formatDaysCount,
+  formatPlaysCount,
+  formatDurationHuman,
 };
 
 export function useTranslation() {
@@ -41,10 +47,28 @@ export function useTranslation() {
     [locale]
   );
 
+  const formatDays = useCallback(
+    (count: number) => formatDaysCount(locale, count),
+    [locale]
+  );
+
+  const formatPlays = useCallback(
+    (count: number) => formatPlaysCount(locale, count),
+    [locale]
+  );
+
+  const formatDuration = useCallback(
+    (seconds: number) => formatDurationHuman(locale, seconds),
+    [locale]
+  );
+
   return {
     locale,
     setLocale,
     t: translate,
     formatTracksCount: formatTracks,
+    formatDaysCount: formatDays,
+    formatPlaysCount: formatPlays,
+    formatDurationHuman: formatDuration,
   };
 }

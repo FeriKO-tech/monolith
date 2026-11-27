@@ -15,6 +15,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const state = useMonolithStore.getState();
 
       // 1. Cmd / Ctrl + K toggles Command Palette; Ctrl/Cmd + Shift + A toggles Node Admin
@@ -131,14 +132,20 @@ export function useKeyboardShortcuts(): void {
       // ArrowUp / ArrowDown -> Volume +/- 5%
       if (e.code === 'ArrowUp') {
         e.preventDefault();
-        const nextVol = Math.min(1, Number((state.volume + 0.05).toFixed(2)));
+        const base = state.isMuted ? 0 : state.volume;
+        const nextVol = Math.min(1, Number((base + 0.05).toFixed(2)));
+        if (state.isMuted && nextVol > 0) {
+          state.toggleMute();
+          audioEngine.toggleMute();
+        }
         state.setVolume(nextVol);
         audioEngine.setVolume(nextVol);
         return;
       }
       if (e.code === 'ArrowDown') {
         e.preventDefault();
-        const nextVol = Math.max(0, Number((state.volume - 0.05).toFixed(2)));
+        const base = state.isMuted ? 0 : state.volume;
+        const nextVol = Math.max(0, Number((base - 0.05).toFixed(2)));
         state.setVolume(nextVol);
         audioEngine.setVolume(nextVol);
         return;

@@ -20,6 +20,7 @@ import audioEngine, { DSPPreset } from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { getLocalTrackBlob, getOfflineAudio } from '@/lib/storage';
 import { resolveStreamUrl } from '@/lib/streamNode';
+import { useTranslation } from '@/lib/i18n';
 
 const EQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
 
@@ -57,14 +58,28 @@ export const DSPPanel: React.FC = () => {
   const [newPresetName, setNewPresetName] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const { t } = useTranslation();
 
   const dspPresets: { id: Exclude<DSPPreset, 'custom'>; label: string; desc: string }[] = [
-    { id: 'original', label: 'Studio Clean', desc: 'Flat 1.0x reference • Pitch locked' },
-    { id: 'slowed-reverb', label: 'Slowed + Reverb', desc: '0.84x tape pitch • 38% IR room' },
-    { id: 'sped-up', label: 'Nightcore', desc: '1.22x energy pitch shift' },
-    { id: '8d-spatial', label: '8D Spatial', desc: '360° binaural LFO panner' },
-    { id: 'bass-boosted', label: 'Sub-Bass Boost', desc: '+8dB sub shelf • Peak limiter' },
+    { id: 'original', label: t('dsp.presetOriginalLabel'), desc: t('dsp.presetOriginalDesc') },
+    { id: 'slowed-reverb', label: t('dsp.presetSlowedLabel'), desc: t('dsp.presetSlowedDesc') },
+    { id: 'sped-up', label: t('dsp.presetNightcoreLabel'), desc: t('dsp.presetNightcoreDesc') },
+    { id: '8d-spatial', label: t('dsp.presetSpatial8dLabel'), desc: t('dsp.presetSpatial8dDesc') },
+    { id: 'bass-boosted', label: t('dsp.presetSubBassLabel'), desc: t('dsp.presetSubBassDesc') },
   ];
+
+  const eqPresetItems = [
+    { id: 'flat', label: t('dsp.eqFlat') },
+    { id: 'sub-bass', label: t('dsp.eqSubBass') },
+    { id: 'dark', label: t('dsp.eqDark') },
+    { id: 'vocal', label: t('dsp.eqVocal') },
+    { id: 'club', label: t('dsp.eqClub') },
+  ];
+
+  const activePresetLabel =
+    dspPreset === 'custom'
+      ? t('dsp.presetCustomLabel')
+      : dspPresets.find((p) => p.id === dspPreset)?.label || dspPreset;
 
   const handleApplyDSPPreset = (preset: Exclude<DSPPreset, 'custom'>) => {
     setDSPPreset(preset);
@@ -212,7 +227,7 @@ export const DSPPanel: React.FC = () => {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
       console.error('[DSP WAV EXPORT ERROR]', err);
-      alert('Unable to render WAV for this stream.');
+      alert(t('dsp.exportError'));
     } finally {
       setIsExporting(false);
       setExportProgress(0);
@@ -220,7 +235,7 @@ export const DSPPanel: React.FC = () => {
   };
 
   const formatTimerClock = (sec: number | null) => {
-    if (sec === null) return 'Stops after current track';
+    if (sec === null) return t('dsp.sleepStopsAfterTrack');
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
@@ -233,7 +248,7 @@ export const DSPPanel: React.FC = () => {
         <div className="flex items-center gap-2">
           <Sliders className="w-4 h-4 text-[var(--accent)]" />
           <span className="font-display font-bold text-xs tracking-wider uppercase text-white">
-            AUDIO STUDIO 2.0
+            {t('dsp.studioTitle')}
           </span>
         </div>
 
@@ -241,10 +256,10 @@ export const DSPPanel: React.FC = () => {
           type="button"
           onClick={() => handleApplyDSPPreset('original')}
           className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/70 hover:text-white transition-colors"
-          title="Reset DSP to Studio Clean"
+          title={t('dsp.resetTooltip')}
         >
           <RotateCcw className="w-3 h-3" />
-          <span>Reset</span>
+          <span>{t('dsp.resetBtn')}</span>
         </button>
       </div>
 
@@ -252,9 +267,13 @@ export const DSPPanel: React.FC = () => {
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-white/75 uppercase tracking-wider">Seamless Crossfade</span>
+            <span className="text-white/75 uppercase tracking-wider">
+              {t('dsp.seamlessCrossfade')}
+            </span>
             <span className="text-[var(--accent)] font-bold">
-              {crossfadeDuration === 0 ? 'OFF' : `${crossfadeDuration.toFixed(1)}s`}
+              {crossfadeDuration === 0
+                ? t('dsp.off')
+                : `${crossfadeDuration.toFixed(1)}${t('dsp.secShort')}`}
             </span>
           </div>
           <input
@@ -268,17 +287,17 @@ export const DSPPanel: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2 min-w-0 pr-2">
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+          <div className="flex items-start gap-2 min-w-0 pr-1">
             <Activity
-              className={`w-3.5 h-3.5 shrink-0 ${
+              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
                 autoGain ? 'text-[var(--accent)]' : 'text-white/40'
               }`}
             />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-white">Auto-Gain Normalizer</div>
-              <div className="text-[10px] font-mono text-white/40 truncate">
-                Broadcast compressor levels quiet & loud tracks
+              <div className="text-xs font-semibold text-white">{t('dsp.autoGainTitle')}</div>
+              <div className="text-[10px] font-mono text-white/45 leading-snug line-clamp-2 mt-0.5">
+                {t('dsp.autoGainDesc')}
               </div>
             </div>
           </div>
@@ -289,7 +308,7 @@ export const DSPPanel: React.FC = () => {
             className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
               autoGain ? 'bg-[var(--accent)]' : 'bg-white/15'
             }`}
-            aria-label="Toggle Auto-Gain Normalization"
+            aria-label={t('dsp.autoGainAria')}
           >
             <div
               className={`w-4 h-4 rounded-full transition-transform ${
@@ -306,7 +325,7 @@ export const DSPPanel: React.FC = () => {
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-mono uppercase tracking-widest text-white/45">
-            Master FX Presets
+            {t('dsp.masterFxPresets')}
           </span>
           <button
             type="button"
@@ -314,7 +333,7 @@ export const DSPPanel: React.FC = () => {
             className="flex items-center gap-1 text-[10px] font-mono text-[var(--accent)] hover:underline"
           >
             <Save className="w-3 h-3" />
-            <span>Save Custom</span>
+            <span>{t('dsp.saveCustom')}</span>
           </button>
         </div>
 
@@ -327,7 +346,7 @@ export const DSPPanel: React.FC = () => {
               type="text"
               value={newPresetName}
               onChange={(e) => setNewPresetName(e.target.value)}
-              placeholder="Custom FX name..."
+              placeholder={t('dsp.customNamePlaceholder')}
               autoFocus
               className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white focus:outline-none font-mono"
             />
@@ -340,14 +359,14 @@ export const DSPPanel: React.FC = () => {
                 }}
                 className="px-2.5 py-1 text-[10px] font-mono text-white/50 hover:text-white"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={!newPresetName.trim()}
                 className="px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-semibold disabled:opacity-40"
               >
-                Save Snapshot
+                {t('dsp.saveSnapshot')}
               </button>
             </div>
           </form>
@@ -388,7 +407,7 @@ export const DSPPanel: React.FC = () => {
           <div className="pt-2 space-y-1.5">
             <div className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1">
               <Bookmark className="w-3 h-3" />
-              <span>Custom Snapshots ({customDSPPresets.length})</span>
+              <span>{t('dsp.customSnapshots', { count: customDSPPresets.length })}</span>
             </div>
             <div className="space-y-1">
               {customDSPPresets.map((cp) => (
@@ -413,7 +432,7 @@ export const DSPPanel: React.FC = () => {
                     type="button"
                     onClick={() => deleteCustomDSPPreset(cp.id)}
                     className="p-1 text-white/40 hover:text-rose-400"
-                    title="Delete custom preset"
+                    title={t('dsp.deleteCustomTooltip')}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -431,7 +450,7 @@ export const DSPPanel: React.FC = () => {
           <div className="flex items-center justify-between text-[11px] font-mono">
             <span className="flex items-center gap-1.5 text-white/75">
               <Gauge className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>TEMPO SPEED</span>
+              <span>{t('dsp.tempoSpeed')}</span>
             </span>
             <div className="flex items-center gap-2">
               <span className="text-[var(--accent)] font-bold">{playbackRate.toFixed(2)}x</span>
@@ -459,10 +478,10 @@ export const DSPPanel: React.FC = () => {
 
         {/* Preserve Pitch Toggle */}
         <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-          <div>
-            <div className="text-xs font-semibold text-white">Preserve Vocal Pitch</div>
-            <div className="text-[10px] font-mono text-white/40">
-              {preservesPitch ? 'Key-locked timestretch' : 'Analog tape pitch shift'}
+          <div className="min-w-0 pr-2">
+            <div className="text-xs font-semibold text-white">{t('dsp.preservePitchTitle')}</div>
+            <div className="text-[10px] font-mono text-white/40 leading-snug">
+              {preservesPitch ? t('dsp.preservePitchOn') : t('dsp.preservePitchOff')}
             </div>
           </div>
           <button
@@ -471,7 +490,7 @@ export const DSPPanel: React.FC = () => {
             className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
               preservesPitch ? 'bg-[var(--accent)]' : 'bg-white/15'
             }`}
-            aria-label="Toggle Pitch Preservation"
+            aria-label={t('dsp.preservePitchAria')}
           >
             <div
               className={`w-4 h-4 rounded-full transition-transform ${
@@ -488,7 +507,7 @@ export const DSPPanel: React.FC = () => {
           <div className="flex items-center justify-between text-[11px] font-mono">
             <span className="flex items-center gap-1.5 text-white/75">
               <Waves className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>STEREO IR REVERB</span>
+              <span>{t('dsp.stereoReverb')}</span>
             </span>
             <span className="text-[var(--accent)] font-bold">{Math.round(reverbWet * 100)}%</span>
           </div>
@@ -505,9 +524,11 @@ export const DSPPanel: React.FC = () => {
 
         {/* 8D Spatial Orbit */}
         <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-          <div>
-            <div className="text-xs font-semibold text-white">8D Binaural Spatial</div>
-            <div className="text-[10px] font-mono text-white/40">360° LFO stereo azimuth sweep</div>
+          <div className="min-w-0 pr-2">
+            <div className="text-xs font-semibold text-white">{t('dsp.spatial8dTitle')}</div>
+            <div className="text-[10px] font-mono text-white/40 leading-snug">
+              {t('dsp.spatial8dDesc')}
+            </div>
           </div>
           <button
             type="button"
@@ -515,7 +536,7 @@ export const DSPPanel: React.FC = () => {
             className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
               is8D ? 'bg-[var(--accent)]' : 'bg-white/15'
             }`}
-            aria-label="Toggle 8D Spatial Panning"
+            aria-label={t('dsp.spatial8dAria')}
           >
             <div
               className={`w-4 h-4 rounded-full transition-transform ${
@@ -528,23 +549,23 @@ export const DSPPanel: React.FC = () => {
 
       {/* 4. 10-Band Parametric Equalizer */}
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-            10-Band Parametric EQ
+            {t('dsp.eqTitle')}
           </span>
           <div className="flex flex-wrap gap-1">
-            {['flat', 'sub-bass', 'dark', 'vocal', 'club'].map((preset) => (
+            {eqPresetItems.map((preset) => (
               <button
-                key={preset}
+                key={preset.id}
                 type="button"
-                onClick={() => handleEQPreset(preset)}
+                onClick={() => handleEQPreset(preset.id)}
                 className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase transition-colors ${
-                  activeEQPreset === preset
+                  activeEQPreset === preset.id
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
                     : 'bg-white/[0.06] text-white/60 hover:text-white'
                 }`}
               >
-                {preset}
+                {preset.label}
               </button>
             ))}
           </div>
@@ -565,7 +586,7 @@ export const DSPPanel: React.FC = () => {
                   step={0.5}
                   value={val}
                   onChange={(e) => handleEQSliderChange(idx, parseFloat(e.target.value))}
-                  aria-label={`${freq}Hz EQ Band`}
+                  aria-label={t('dsp.eqBandAria', { freq })}
                   className="h-20 w-2 appearance-none accent-[var(--accent)] cursor-pointer"
                   style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
                 />
@@ -586,7 +607,7 @@ export const DSPPanel: React.FC = () => {
               }`}
             />
             <span className="text-[10px] font-mono uppercase tracking-widest text-white/65">
-              Sleep Timer
+              {t('dsp.sleepTimerTitle')}
             </span>
           </div>
           {sleepTimerMode !== 'off' && (
@@ -596,14 +617,14 @@ export const DSPPanel: React.FC = () => {
               className="flex items-center gap-1 text-[10px] font-mono text-rose-300 hover:text-rose-200"
             >
               <X className="w-3 h-3" />
-              <span>Cancel</span>
+              <span>{t('common.cancel')}</span>
             </button>
           )}
         </div>
 
         {sleepTimerMode !== 'off' && (
           <div className="px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] flex items-center justify-between text-xs font-mono">
-            <span className="text-white/80">Fade-out & pause in</span>
+            <span className="text-white/80">{t('dsp.sleepFadeOutIn')}</span>
             <span className="text-[var(--accent)] font-bold">
               {formatTimerClock(sleepTimerRemainingSec)}
             </span>
@@ -613,11 +634,11 @@ export const DSPPanel: React.FC = () => {
         <div className="grid grid-cols-3 gap-1.5">
           {(
             [
-              { id: '15m', label: '15 min' },
-              { id: '30m', label: '30 min' },
-              { id: '45m', label: '45 min' },
-              { id: '60m', label: '60 min' },
-              { id: 'end-of-track', label: 'End of Track' },
+              { id: '15m', label: t('dsp.sleepMinutes', { m: 15 }) },
+              { id: '30m', label: t('dsp.sleepMinutes', { m: 30 }) },
+              { id: '45m', label: t('dsp.sleepMinutes', { m: 45 }) },
+              { id: '60m', label: t('dsp.sleepMinutes', { m: 60 }) },
+              { id: 'end-of-track', label: t('dsp.sleepEndOfTrack') },
             ] as const
           ).map((item) => {
             const active = sleepTimerMode === item.id;
@@ -643,15 +664,15 @@ export const DSPPanel: React.FC = () => {
 
       {/* 6. Offline Master DSP Render & Export */}
       <div className="space-y-2 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between text-[10px] font-mono text-white/50 uppercase">
-          <span>Offline Master Render</span>
-          <span className="text-[var(--accent)]">{dspPreset}</span>
+        <div className="flex items-center justify-between text-[10px] font-mono text-white/50 uppercase gap-2">
+          <span>{t('dsp.offlineRenderTitle')}</span>
+          <span className="text-[var(--accent)] truncate">{activePresetLabel}</span>
         </div>
 
         {currentTrack ? (
           currentTrack.duration > 900 ? (
             <div className="text-[11px] font-mono text-white/40 py-1">
-              DSP export disabled for tracks &gt; 15 min (memory guard)
+              {t('dsp.exportMemoryGuard')}
             </div>
           ) : (
             <button
@@ -662,20 +683,24 @@ export const DSPPanel: React.FC = () => {
             >
               {isExporting ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Rendering DSP Chain ({Math.round(exportProgress * 100)}%)...</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>
+                    {t('dsp.renderingChain', { pct: Math.round(exportProgress * 100) })}
+                  </span>
                 </>
               ) : (
                 <>
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="truncate">Export Processed WAV ({currentTrack.title})</span>
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t('dsp.exportWavBtn', { title: currentTrack.title })}
+                  </span>
                 </>
               )}
             </button>
           )
         ) : (
           <div className="text-[11px] font-mono text-white/40">
-            Select a track to render &amp; export with active DSP
+            {t('dsp.selectTrackExportHint')}
           </div>
         )}
       </div>

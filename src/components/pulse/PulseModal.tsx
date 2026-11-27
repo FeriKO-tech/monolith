@@ -24,26 +24,25 @@ import {
 } from '@/lib/tasteEngine';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { useTranslation } from '@/lib/i18n';
 
-const BUCKET_META: Record<
+const BUCKET_KEYS: Record<
   TimeOfDayBucket,
-  { label: string; range: string; icon: React.ComponentType<{ className?: string }> }
+  {
+    labelKey: 'pulse.morning' | 'pulse.afternoon' | 'pulse.evening' | 'pulse.night';
+    rangeKey:
+      | 'pulse.rangeMorning'
+      | 'pulse.rangeAfternoon'
+      | 'pulse.rangeEvening'
+      | 'pulse.rangeNight';
+    icon: React.ComponentType<{ className?: string }>;
+  }
 > = {
-  morning: { label: 'Morning', range: '05–12h', icon: Sun },
-  afternoon: { label: 'Daylight', range: '12–18h', icon: Sunset },
-  evening: { label: 'Evening', range: '18–23h', icon: Sparkles },
-  night: { label: 'Late Night', range: '23–05h', icon: Moon },
+  morning: { labelKey: 'pulse.morning', rangeKey: 'pulse.rangeMorning', icon: Sun },
+  afternoon: { labelKey: 'pulse.afternoon', rangeKey: 'pulse.rangeAfternoon', icon: Sunset },
+  evening: { labelKey: 'pulse.evening', rangeKey: 'pulse.rangeEvening', icon: Sparkles },
+  night: { labelKey: 'pulse.night', rangeKey: 'pulse.rangeNight', icon: Moon },
 };
-
-function formatDurationHuman(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
 
 export const PulseModal: React.FC = () => {
   const {
@@ -55,6 +54,8 @@ export const PulseModal: React.FC = () => {
     playTrack,
     openArtistPage,
   } = useMonolithStore();
+  const { t, formatDurationHuman, formatDaysCount, formatPlaysCount, formatTracksCount } =
+    useTranslation();
 
   const [snapshot, setSnapshot] = useState<PulseSnapshot | null>(null);
 
@@ -147,22 +148,24 @@ export const PulseModal: React.FC = () => {
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-5 h-5 text-[var(--accent)]" />
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Activity className="w-5 h-5 text-[var(--accent)] shrink-0" />
                   <h2 className="font-display font-black text-xl tracking-tight text-white">
-                    MONOLITH PULSE
+                    {t('pulse.title')}
                   </h2>
                   <span className="px-2 py-0.5 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] uppercase">
-                    24/7 WRAPPED
+                    {t('pulse.badge')}
                   </span>
                 </div>
                 <p className="text-xs font-mono text-white/45 flex items-center gap-1.5">
-                  <User className="w-3 h-3" />
-                  <span>
+                  <User className="w-3 h-3 shrink-0" />
+                  <span className="truncate">
                     {authUser
-                      ? `Synced Profile • ${authUser.displayName || authUser.email}`
-                      : 'Guest Local Telemetry (Sign in to sync across devices)'}
+                      ? t('pulse.syncedProfile', {
+                          name: authUser.displayName || authUser.email || '',
+                        })
+                      : t('pulse.guestTelemetry')}
                   </span>
                 </p>
               </div>
@@ -170,8 +173,8 @@ export const PulseModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPulseModalOpen(false)}
-                className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
-                aria-label="Close MONOLITH Pulse"
+                className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
+                aria-label={t('pulse.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -185,72 +188,72 @@ export const PulseModal: React.FC = () => {
                 <Activity className="w-10 h-10 text-white/20 mx-auto" />
                 <div className="space-y-1">
                   <h3 className="font-display font-bold text-base text-white">
-                    No listening signal yet
+                    {t('pulse.emptyTitle')}
                   </h3>
                   <p className="text-xs font-mono text-white/45 max-w-md mx-auto">
-                    Start streaming tracks in Discover or Library — MONOLITH Pulse automatically compiles your streak, listening windows, and Top Mix.
+                    {t('pulse.emptyDesc')}
                   </p>
                 </div>
               </div>
             ) : (
               <>
                 {/* Summary KPI Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/45">
-                      <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Total Time</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-stretch">
+                  <div className="h-full flex flex-col justify-between gap-2 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/50">
+                      <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{t('pulse.totalTime')}</span>
                     </div>
-                    <div className="font-display font-black text-lg text-white">
+                    <div className="font-mono font-bold tabular-nums text-xl sm:text-2xl leading-snug py-0.5 text-white whitespace-nowrap">
                       {formatDurationHuman(snapshot.totalListenSeconds)}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/45">
-                      <Music className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Streams Played</span>
+                  <div className="h-full flex flex-col justify-between gap-2 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/50">
+                      <Music className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{t('pulse.streamsPlayed')}</span>
                     </div>
-                    <div className="font-display font-black text-lg text-white">
+                    <div className="font-mono font-bold tabular-nums text-xl sm:text-2xl leading-snug py-0.5 text-white whitespace-nowrap">
                       {snapshot.tracksPlayedCount}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/45">
-                      <Flame className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Active Streak</span>
+                  <div className="h-full flex flex-col justify-between gap-2 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/50">
+                      <Flame className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{t('pulse.activeStreak')}</span>
                     </div>
-                    <div className="font-display font-black text-lg text-white">
-                      {snapshot.streakDays} {snapshot.streakDays === 1 ? 'Day' : 'Days'}
+                    <div className="font-mono font-bold tabular-nums text-xl sm:text-2xl leading-snug py-0.5 text-white whitespace-nowrap">
+                      {formatDaysCount(snapshot.streakDays)}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/45">
-                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Peak Window</span>
+                  <div className="h-full flex flex-col justify-between gap-2 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-white/50">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{t('pulse.peakWindow')}</span>
                     </div>
-                    <div className="font-display font-black text-lg text-[var(--accent)]">
-                      {BUCKET_META[snapshot.dominantBucket].label}
+                    <div className="font-sans font-bold text-lg sm:text-2xl leading-snug py-0.5 text-[var(--accent)] whitespace-nowrap">
+                      {t(BUCKET_KEYS[snapshot.dominantBucket].labelKey)}
                     </div>
                   </div>
                 </div>
 
                 {/* Time of Day Breakdown */}
                 <div className="p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      Circadian Frequency Breakdown
+                      {t('pulse.circadianTitle')}
                     </span>
                     <span className="text-[10px] font-mono text-white/40">
-                      Based on real listening time
+                      {t('pulse.circadianSubtitle')}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {buckets.map((bKey) => {
-                      const meta = BUCKET_META[bKey];
+                      const meta = BUCKET_KEYS[bKey];
                       const Icon = meta.icon;
                       const sec = snapshot.timeBuckets[bKey] || 0;
                       const pct = Math.round((sec / totalBucketSec) * 100);
@@ -271,9 +274,11 @@ export const PulseModal: React.FC = () => {
                                   isDominant ? 'text-[var(--accent)]' : 'text-white/50'
                                 }`}
                               />
-                              <span>{meta.label}</span>
+                              <span>{t(meta.labelKey)}</span>
                             </span>
-                            <span className="font-mono text-[10px] text-white/60">{pct}%</span>
+                            <span className="font-mono text-[10px] text-white/60 tabular-nums">
+                              {pct}%
+                            </span>
                           </div>
                           <div className="h-1.5 rounded-full bg-white/10 overflow-hidden mb-1">
                             <div
@@ -282,8 +287,8 @@ export const PulseModal: React.FC = () => {
                             />
                           </div>
                           <div className="flex items-center justify-between font-mono text-[9px] text-white/40">
-                            <span>{meta.range}</span>
-                            <span>{formatDurationHuman(sec)}</span>
+                            <span>{t(meta.rangeKey)}</span>
+                            <span className="tabular-nums">{formatDurationHuman(sec)}</span>
                           </div>
                         </div>
                       );
@@ -296,11 +301,11 @@ export const PulseModal: React.FC = () => {
                   {/* Top 5 Artists */}
                   <div className="p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-3">
                     <div className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      Top 5 Artists (Click to Explore)
+                      {t('pulse.topArtistsTitle')}
                     </div>
                     {snapshot.topArtists.length === 0 ? (
                       <div className="text-xs font-mono text-white/35 py-6 text-center">
-                        Play more tracks to rank artists
+                        {t('pulse.topArtistsEmpty')}
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -319,8 +324,11 @@ export const PulseModal: React.FC = () => {
                                 {artist.name}
                               </span>
                             </div>
-                            <span className="font-mono text-[10px] text-white/45 shrink-0 ml-2">
-                              {artist.plays} plays • {formatDurationHuman(artist.seconds)}
+                            <span className="font-mono text-[10px] text-white/45 shrink-0 ml-2 tabular-nums">
+                              {t('pulse.artistStats', {
+                                playsLabel: formatPlaysCount(artist.plays),
+                                duration: formatDurationHuman(artist.seconds),
+                              })}
                             </span>
                           </button>
                         ))}
@@ -331,11 +339,11 @@ export const PulseModal: React.FC = () => {
                   {/* Top 5 Tracks */}
                   <div className="p-4 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-3">
                     <div className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      Top 5 Heavy Rotation Tracks
+                      {t('pulse.topTracksTitle')}
                     </div>
                     {snapshot.topTracks.length === 0 ? (
                       <div className="text-xs font-mono text-white/35 py-6 text-center">
-                        Play more tracks to rank rotation
+                        {t('pulse.topTracksEmpty')}
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -363,7 +371,7 @@ export const PulseModal: React.FC = () => {
                                 {stat.artist}
                               </div>
                             </div>
-                            <span className="font-mono text-[10px] text-white/45 shrink-0">
+                            <span className="font-mono text-[10px] text-white/45 shrink-0 tabular-nums">
                               {stat.plays}x
                             </span>
                           </button>
@@ -382,7 +390,11 @@ export const PulseModal: React.FC = () => {
                       className="flex items-center gap-2 px-5 py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
                     >
                       <Play className="w-4 h-4 fill-current" />
-                      <span>Play My Top Mix ({snapshot.topMixTracks.length} Tracks)</span>
+                      <span>
+                        {t('pulse.playTopMix', {
+                          tracksLabel: formatTracksCount(snapshot.topMixTracks.length),
+                        })}
+                      </span>
                     </button>
                   </div>
                 )}
