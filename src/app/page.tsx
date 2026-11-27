@@ -36,6 +36,7 @@ import { importAudioFile } from '@/lib/audioImporter';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
+import { isTauri } from '@/lib/platform';
 
 export default function Home() {
   const {
@@ -80,13 +81,30 @@ export default function Home() {
     };
   }, [themeConfig.adaptiveCover, currentTrack?.coverUrl, setDynamicCoverColors]);
 
-  // Production Service Worker registration for PWA App Shell & Offline support
+  // Production Service Worker registration for PWA App Shell & Offline support (disabled in Tauri desktop shell)
   useEffect(() => {
-    if (
-      process.env.NODE_ENV === 'production' &&
-      typeof window !== 'undefined' &&
-      'serviceWorker' in navigator
-    ) {
+    if (typeof window === 'undefined') return;
+
+    if (isTauri()) {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((registrations) =>
+            Promise.allSettled(registrations.map((registration) => registration.unregister()))
+          )
+          .catch((err) => console.warn('[TAURI SW UNREGISTER ERROR]', err));
+      }
+
+      if (typeof window.caches !== 'undefined') {
+        window.caches
+          .keys()
+          .then((keys) => Promise.allSettled(keys.map((key) => window.caches.delete(key))))
+          .catch((err) => console.warn('[TAURI CACHE CLEAR ERROR]', err));
+      }
+      return;
+    }
+
+    if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js')
         .catch((err) => console.warn('[SW REGISTRATION ERROR]', err));
