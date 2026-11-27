@@ -85,6 +85,8 @@ export const ru: Dictionary = {
     cloudLabel: 'ОБЛАКО',
     syncLabel: 'СИНХР',
     dspFx: 'DSP / FX',
+    dspShort: 'DSP',
+    menuLabel: 'Меню и профиль',
   },
   discover: {
     heroTag: 'ПРЯМОЙ DSP ПОТОК • 48 кГц',
@@ -338,6 +340,9 @@ export const ru: Dictionary = {
     startRadioTooltip: 'Запустить радио по текущему треку',
     dislikeTooltip: 'Дизлайк — пропустить и исключить',
     sleepTimerTooltip: 'Таймер сна активен (настроить)',
+    handoffTitle: 'Продолжить здесь',
+    handoffResume: 'Продолжить',
+    handoffDismiss: 'Скрыть',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

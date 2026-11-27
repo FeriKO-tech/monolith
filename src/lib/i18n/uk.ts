@@ -85,6 +85,8 @@ export const uk: Dictionary = {
     cloudLabel: 'ХМАРА',
     syncLabel: 'СИНХР',
     dspFx: 'DSP / FX',
+    dspShort: 'DSP',
+    menuLabel: 'Меню та профіль',
   },
   discover: {
     heroTag: 'ПРЯМИЙ DSP ПОТІК • 48 кГц',
@@ -338,6 +340,9 @@ export const uk: Dictionary = {
     startRadioTooltip: 'Запустити радіо на основі цього треку',
     dislikeTooltip: 'Дизлайк — пропустити та виключити',
     sleepTimerTooltip: 'Таймер сну активний (налаштувати)',
+    handoffTitle: 'Продовжити тут',
+    handoffResume: 'Продовжити',
+    handoffDismiss: 'Приховати',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

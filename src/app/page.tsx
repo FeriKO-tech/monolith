@@ -227,7 +227,7 @@ export default function Home() {
         <Header />
 
         {/* Scrollable Center Body Area (with guaranteed DockPlayer clearance) */}
-        <main className="flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 pb-[calc(10.5rem+env(safe-area-inset-bottom))] md:pb-36 scroll-smooth">
+        <main className="flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28 scroll-smooth">
           {/* Active Dynamic Route */}
           <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
             {activePage === 'discover' && (

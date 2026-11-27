@@ -85,6 +85,8 @@ export const en: Dictionary = {
     cloudLabel: 'CLOUD',
     syncLabel: 'SYNC',
     dspFx: 'DSP / FX',
+    dspShort: 'DSP',
+    menuLabel: 'Menu & Profile',
   },
   discover: {
     heroTag: 'DIRECT DSP STREAM • 48 kHz',
@@ -339,6 +341,9 @@ export const en: Dictionary = {
     startRadioTooltip: 'Start Infinite Radio from current track',
     dislikeTooltip: 'Dislike — Exclude & advance to next track',
     sleepTimerTooltip: 'Sleep Timer Active (Click to configure)',
+    handoffTitle: 'Continue here',
+    handoffResume: 'Resume',
+    handoffDismiss: 'Dismiss',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

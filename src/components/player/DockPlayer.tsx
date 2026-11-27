@@ -574,7 +574,7 @@ export const DockPlayer: React.FC = () => {
         style={{
           transform: swipeOffsetX ? `translateX(${swipeOffsetX}px)` : undefined,
         }}
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-35 h-14 rounded-[var(--radius-md)] glass-panel px-3 flex items-center justify-between gap-2.5 shadow-2xl overflow-hidden cursor-pointer select-none touch-none transition-all duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-xl border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-none transition-all duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >

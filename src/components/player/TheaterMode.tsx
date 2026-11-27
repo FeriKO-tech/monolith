@@ -326,7 +326,7 @@ export const TheaterMode: React.FC = () => {
             <div
               className={`absolute inset-0 z-0 pointer-events-none transition-opacity duration-500 ${visualizerOpacityClass}`}
             >
-              <AudioVisualizer fullscreen paused={isCinemaActive} />
+              <AudioVisualizer fullscreen paused={isVideoActive} />
             </div>
           )}
 

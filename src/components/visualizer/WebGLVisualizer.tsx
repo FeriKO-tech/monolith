@@ -163,10 +163,21 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
+  const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const colorSyncRef = useRef<((accent: string, secondary: string) => void) | null>(null);
+
   const themeColorsRef = useRef<{ accent: string; secondary: string }>({
     accent: '#ffffff',
     secondary: '#a1a1aa',
   });
+
+  useEffect(() => {
+    if (paused) {
+      loopControlRef.current?.stop();
+    } else {
+      loopControlRef.current?.start();
+    }
+  }, [paused]);
 
   useEffect(() => {
     const readCssHex = () => {
@@ -177,6 +188,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
         '#ffffff';
       const secondary = st.getPropertyValue('--accent-secondary').trim() || '#a1a1aa';
       themeColorsRef.current = { accent, secondary };
+      colorSyncRef.current?.(accent, secondary);
     };
     readCssHex();
     window.addEventListener('monolith-theme-applied', readCssHex);
@@ -189,6 +201,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const width = container.clientWidth || 300;
     const height = container.clientHeight || 200;
+    const isMobileViewport =
+      width < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
 
     // 1. Scene, Camera, Renderer
     const scene = new THREE.Scene();
@@ -197,11 +211,11 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: true,
+      antialias: !isMobileViewport,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.5));
     renderer.setClearColor(0x000000, 0);
 
     const canvas = renderer.domElement;
@@ -210,8 +224,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     canvas.style.height = '100%';
     container.appendChild(canvas);
 
-    // 2. Central High-Poly Sphere Geometry & ShaderMaterial
-    const detailLevel = mini ? 32 : fullscreen ? 48 : 40;
+    // 2. Central Sphere Geometry & ShaderMaterial (balanced detail for steady 60 FPS)
+    const detailLevel = mini ? 20 : isMobileViewport ? 24 : fullscreen ? 36 : 32;
     const sphereRadius = mini ? 1.2 : 1.55;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
@@ -239,7 +253,10 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     scene.add(sphereMesh);
 
     // 3. Vivid Outer Additive Wireframe Cage + Halo Grid (Dynamic 0.35 - 0.85 opacity)
-    const wireframeGeo = new THREE.IcosahedronGeometry(sphereRadius * 1.18, mini ? 6 : 12);
+    const wireframeGeo = new THREE.IcosahedronGeometry(
+      sphereRadius * 1.18,
+      mini ? 6 : isMobileViewport ? 8 : 10
+    );
     const wireframeMat = new THREE.MeshBasicMaterial({
       color: initialAccent.clone(),
       wireframe: true,
@@ -263,12 +280,21 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const outerHaloMesh = new THREE.Mesh(outerHaloGeo, outerHaloMat);
     scene.add(outerHaloMesh);
 
+    colorSyncRef.current = (accentHex: string, secondaryHex: string) => {
+      uniforms.uAccent.value.set(accentHex);
+      uniforms.uAccentSecondary.value.set(secondaryHex);
+      wireframeMat.color.set(accentHex);
+      outerHaloMat.color.set(secondaryHex);
+    };
+
     // 4. Responsive Resize
     const handleResize = () => {
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
+      const mobileResize = w < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.5));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -277,18 +303,26 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    // 5. 60 FPS Audio-Reactive Animation Loop
-    let animId: number;
+    // 5. 60 FPS Audio-Reactive Animation Loop (genuinely pauses when hidden or paused)
+    let animId = 0;
+    let isDisposed = false;
     const clock = new THREE.Clock();
 
     let bassLerp = 0.08;
     let midLerp = 0.06;
     let highLerp = 0.05;
 
-    const render = () => {
-      animId = requestAnimationFrame(render);
+    const stopLoop = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+      clock.stop();
+    };
 
-      if (document.hidden || pausedRef.current) return;
+    const render = () => {
+      animId = 0;
+      if (isDisposed || document.hidden || pausedRef.current) return;
 
       const elapsed = clock.getElapsedTime();
       const currentlyPlaying = isPlayingRef.current;
@@ -305,12 +339,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       uniforms.uBass.value = bassLerp;
       uniforms.uMid.value = midLerp;
       uniforms.uHigh.value = highLerp;
-
-      // Keep Theme Studio accent live-updated inside WebGL uniforms & wireframes
-      uniforms.uAccent.value.set(themeColorsRef.current.accent);
-      uniforms.uAccentSecondary.value.set(themeColorsRef.current.secondary);
-      wireframeMat.color.set(themeColorsRef.current.accent);
-      outerHaloMat.color.set(themeColorsRef.current.secondary);
 
       // Rotate sphere and counter-rotate dual wireframe cages
       sphereMesh.rotation.y += 0.0055 + bassLerp * 0.018;
@@ -330,13 +358,36 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       outerHaloMesh.scale.setScalar(1.0 + midLerp * 0.16 + bassLerp * 0.12);
 
       renderer.render(scene, camera);
+
+      if (!isDisposed && !document.hidden && !pausedRef.current) {
+        animId = requestAnimationFrame(render);
+      }
     };
 
-    render();
+    const startLoop = () => {
+      if (!isDisposed && !animId && !document.hidden && !pausedRef.current) {
+        clock.start();
+        animId = requestAnimationFrame(render);
+      }
+    };
+
+    loopControlRef.current = { start: startLoop, stop: stopLoop };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    startLoop();
 
     // 6. Strict WebGL Context & Resource Disposal
     return () => {
-      cancelAnimationFrame(animId);
+      isDisposed = true;
+      loopControlRef.current = null;
+      colorSyncRef.current = null;
+      stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       resizeObserver.disconnect();
 
       geometry.dispose();

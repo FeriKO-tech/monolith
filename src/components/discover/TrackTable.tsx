@@ -259,8 +259,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
 
       {/* Table Container */}
       <div className="w-full">
-        {/* Header Columns */}
-        <div className="flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-[10px] font-mono uppercase tracking-wider text-white/40 border-b border-white/[0.04]">
+        {/* Header Columns (desktop only >= md; mobile stays Spotify-clean) */}
+        <div className="hidden md:flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-[10px] font-mono uppercase tracking-wider text-white/40 border-b border-white/[0.04]">
           <div className="hidden sm:block w-7 text-center shrink-0">#</div>
           <div className="min-w-0 flex-1">{t('table.colTitleArtist')}</div>
           <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>

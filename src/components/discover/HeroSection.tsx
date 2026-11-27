@@ -85,8 +85,8 @@ export const HeroSection: React.FC = () => {
       </div>
 
       {/* Centerpiece Audio-Reactive Typography */}
-      <div className="relative z-10 space-y-1.5 sm:space-y-2">
-        <h1 className="font-display text-4xl sm:text-7xl font-black tracking-tight text-white leading-none">
+      <div className="relative z-10 space-y-1.5 sm:space-y-2 min-w-0 max-w-full overflow-hidden">
+        <h1 className="font-display text-[clamp(1.85rem,9vw,3.75rem)] md:text-7xl font-black tracking-[0.06em] md:tracking-tight text-white leading-none max-w-full overflow-hidden">
           MONOLITH
         </h1>
         <p className="text-white/60 text-xs sm:text-base max-w-lg font-medium">
@@ -95,11 +95,11 @@ export const HeroSection: React.FC = () => {
       </div>
 
       {/* Bottom Action Strip */}
-      <div className="relative z-10 flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+      <div className="relative z-10 flex flex-wrap items-center gap-2 sm:gap-3 pt-1">
         <button
           onClick={handleStartRadio}
           disabled={isLaunching}
-          className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-all hover:scale-105 shadow-[var(--glow-shadow)] disabled:opacity-70"
+          className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-all hover:scale-105 shadow-[var(--glow-shadow)] disabled:opacity-70 shrink-0 whitespace-nowrap"
         >
           {isLaunching ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
@@ -111,7 +111,7 @@ export const HeroSection: React.FC = () => {
 
         <button
           onClick={() => setActivePage('sonic-radar')}
-          className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white text-xs font-medium transition-colors"
+          className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white text-xs font-medium transition-colors shrink-0 whitespace-nowrap"
         >
           <Activity className="w-3.5 h-3.5" />
           <span>{t('nav.sonicRadar')}</span>

@@ -87,6 +87,8 @@ export interface Dictionary {
     cloudLabel: string;
     syncLabel: string;
     dspFx: string;
+    dspShort: string;
+    menuLabel: string;
   };
   discover: {
     heroTag: string;
@@ -334,6 +336,9 @@ export interface Dictionary {
     startRadioTooltip: string;
     dislikeTooltip: string;
     sleepTimerTooltip: string;
+    handoffTitle: string;
+    handoffResume: string;
+    handoffDismiss: string;
   };
   theater: {
     zenTheater: string;
