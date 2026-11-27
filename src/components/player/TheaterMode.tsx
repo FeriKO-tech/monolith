@@ -370,7 +370,7 @@ export const TheaterMode: React.FC = () => {
               setTheaterMode(false);
             }
           }}
-          className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col justify-between p-5 sm:p-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))] overflow-y-auto select-none"
+          className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col justify-between p-5 sm:p-10 pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))] overflow-y-auto select-none"
         >
           {/* BACKGROUND LAYER: Either Full-Bleed Cinema YouTube Backdrop OR Vivid Audio Visualizer */}
           {isCinemaActive && ytVideoId ? (

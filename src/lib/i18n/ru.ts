@@ -515,4 +515,9 @@ export const ru: Dictionary = {
     inviteLabel: 'Инвайт-код (необязательно)',
     invitePlaceholder: 'MNL-XXXXXX',
   },
+  update: {
+    availableBadge: 'ОБНОВЛЕНИЕ',
+    availableText: 'Доступна новая версия MONOLITH {{version}}',
+    updateBtn: 'Обновить',
+  },
 };

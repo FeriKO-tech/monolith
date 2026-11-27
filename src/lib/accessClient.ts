@@ -6,6 +6,7 @@ import {
   isLocalOrigin,
   resolveApiUrl,
 } from './streamNode';
+import { isNativeApp } from './platform';
 
 const PENDING_INVITE_KEY = 'monolith_pending_invite_code';
 
@@ -51,9 +52,10 @@ export function buildInviteShareUrl(code: string): string {
   if (typeof window === 'undefined') {
     return `https://monolith-audio.web.app/?invite=${encodeURIComponent(clean)}`;
   }
-  const origin = isLocalOrigin()
-    ? 'https://monolith-audio.web.app'
-    : window.location.origin;
+  const origin =
+    isLocalOrigin() || isNativeApp()
+      ? 'https://monolith-audio.web.app'
+      : window.location.origin;
   return `${origin}/?invite=${encodeURIComponent(clean)}`;
 }
 

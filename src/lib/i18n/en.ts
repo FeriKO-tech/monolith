@@ -516,4 +516,9 @@ export const en: Dictionary = {
     inviteLabel: 'Invite Code (Optional)',
     invitePlaceholder: 'MNL-XXXXXX',
   },
+  update: {
+    availableBadge: 'UPDATE',
+    availableText: 'MONOLITH {{version}} is available',
+    updateBtn: 'Update',
+  },
 };

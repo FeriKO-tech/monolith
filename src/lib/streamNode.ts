@@ -3,6 +3,7 @@
 
 import { doc, onSnapshot, Unsubscribe } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
+import { isNativeApp } from './platform';
 
 export type StreamNodeStatus = 'local' | 'online' | 'offline' | 'checking';
 
@@ -70,6 +71,7 @@ export function setActiveAudiusHost(host: string) {
 
 export function isLocalOrigin(): boolean {
   if (typeof window === 'undefined') return true;
+  if (isNativeApp()) return false;
   const h = window.location.hostname.toLowerCase();
   return h === 'localhost' || h === '127.0.0.1';
 }

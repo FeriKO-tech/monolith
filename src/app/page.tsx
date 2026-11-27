@@ -8,6 +8,7 @@ import audioEngine from '@/lib/audioEngine';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
+import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { RightPanel } from '@/components/layout/RightPanel';
 import { DockPlayer } from '@/components/player/DockPlayer';
 import { HandoffBanner } from '@/components/player/HandoffBanner';
@@ -217,6 +218,9 @@ export default function Home() {
       <div className="relative flex-1 flex flex-col h-screen overflow-hidden min-w-0">
         {/* Sticky Glass Header */}
         <Header />
+
+        {/* Native App Release Update Notification (Tauri / Capacitor only) */}
+        <UpdateBanner />
 
         {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
         <main

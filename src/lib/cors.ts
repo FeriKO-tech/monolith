@@ -6,6 +6,12 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://monolith-audio.firebaseapp.com',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'tauri://localhost',
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
 ];
 
 interface CachedOriginsState {

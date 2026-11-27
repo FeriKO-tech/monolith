@@ -515,4 +515,9 @@ export const uk: Dictionary = {
     inviteLabel: 'Код запрошення (необов’язково)',
     invitePlaceholder: 'MNL-XXXXXX',
   },
+  update: {
+    availableBadge: 'ОНОВЛЕННЯ',
+    availableText: 'Доступна нова версія MONOLITH {{version}}',
+    updateBtn: 'Оновити',
+  },
 };

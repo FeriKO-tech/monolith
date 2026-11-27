@@ -508,4 +508,9 @@ export interface Dictionary {
     inviteLabel: string;
     invitePlaceholder: string;
   };
+  update: {
+    availableBadge: string;
+    availableText: string;
+    updateBtn: string;
+  };
 }

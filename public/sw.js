@@ -1,5 +1,5 @@
 // MONOLITH — Progressive Web App Service Worker (Production App Shell & Offline Launch)
-const CACHE_NAME = 'monolith-shell-v5';
+const CACHE_NAME = 'monolith-shell-v6';
 
 const CORE_ASSETS = [
   '/',
