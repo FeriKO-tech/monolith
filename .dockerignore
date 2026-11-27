@@ -10,3 +10,4 @@ launcher/*.log
 launcher/tunnel-url.txt
 cookies.txt
 .env*.local
+src-tauri
