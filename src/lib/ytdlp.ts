@@ -17,7 +17,7 @@ const WINDOWS_YTDLP_CANDIDATES = [
 
 const DEFAULT_MAX_CONCURRENT_YTDLP = 2;
 const MAX_QUEUED_YTDLP = 8;
-const DEFAULT_YTDLP_TIMEOUT_MS = 20_000;
+const DEFAULT_YTDLP_TIMEOUT_MS = 50_000;
 const DEFAULT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export class YtDlpBusyError extends Error {
@@ -73,6 +73,14 @@ export function getMaxConcurrentYtDlp(): number {
     return Math.min(8, parsed);
   }
   return DEFAULT_MAX_CONCURRENT_YTDLP;
+}
+
+export function getDefaultYtDlpTimeoutMs(): number {
+  const parsed = Number.parseInt(process.env.YTDLP_TIMEOUT_MS || '', 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.max(2000, Math.min(600_000, parsed));
+  }
+  return DEFAULT_YTDLP_TIMEOUT_MS;
 }
 
 export function getYtDlpPoolTelemetry(): {
@@ -202,14 +210,63 @@ export function getYtDlpPath(): string {
   return 'yt-dlp';
 }
 
+const FLAGS_WITH_VALUE = new Set([
+  '--js-runtimes',
+  '--cache-dir',
+  '--extractor-args',
+  '--cookies',
+  '--paths',
+  '--print',
+  '-f',
+  '--format',
+  '-o',
+  '--output',
+  '--user-agent',
+  '--referer',
+]);
+
 /**
- * Append PO-token provider and Round-Robin (or fallback) cookies flags to yt-dlp arguments.
+ * Append safe default flags, PO-token provider and Round-Robin (or fallback) cookies flags to yt-dlp arguments.
  */
 export function buildYtDlpArgs(
   baseArgs: string[],
   slotOverride?: SelectedCookieSlot | null
 ): { args: string[]; slot: SelectedCookieSlot | null } {
+  const sanitizedBaseArgs: string[] = [];
+  let expectFlagValue = false;
+  let pastEndOfOptions = false;
+
+  for (const arg of baseArgs) {
+    if (pastEndOfOptions || expectFlagValue) {
+      sanitizedBaseArgs.push(arg);
+      expectFlagValue = false;
+      continue;
+    }
+    if (arg === '--') {
+      pastEndOfOptions = true;
+      sanitizedBaseArgs.push(arg);
+      continue;
+    }
+    if (arg === '-v' || arg === '--verbose') {
+      continue;
+    }
+    if (FLAGS_WITH_VALUE.has(arg)) {
+      expectFlagValue = true;
+    }
+    sanitizedBaseArgs.push(arg);
+  }
+
   const prefixArgs: string[] = [];
+
+  if (!sanitizedBaseArgs.includes('--force-ipv4') && !sanitizedBaseArgs.includes('-4')) {
+    prefixArgs.push('--force-ipv4');
+  }
+  if (!sanitizedBaseArgs.includes('--no-playlist')) {
+    prefixArgs.push('--no-playlist');
+  }
+  if (!sanitizedBaseArgs.includes('--no-warnings')) {
+    prefixArgs.push('--no-warnings');
+  }
 
   const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim();
   if (potBaseUrl) {
@@ -225,13 +282,13 @@ export function buildYtDlpArgs(
   }
 
   return {
-    args: [...prefixArgs, ...baseArgs],
+    args: [...prefixArgs, ...sanitizedBaseArgs],
     slot,
   };
 }
 
 /**
- * Execute yt-dlp inside the concurrency semaphore with hard 20s timeout + SIGKILL protection.
+ * Execute yt-dlp inside the concurrency semaphore with configurable timeout (default 50s) + SIGKILL protection.
  */
 export async function runYtDlp(
   baseArgs: string[],
@@ -250,7 +307,7 @@ export async function runYtDlp(
   try {
     const ytDlp = getYtDlpPath();
     const { args, slot } = buildYtDlpArgs(baseArgs, options?.slotOverride);
-    const timeoutMs = Math.max(2000, options?.timeoutMs ?? DEFAULT_YTDLP_TIMEOUT_MS);
+    const timeoutMs = Math.max(2000, options?.timeoutMs ?? getDefaultYtDlpTimeoutMs());
     const maxBuffer = options?.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
 
     const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {

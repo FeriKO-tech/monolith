@@ -391,7 +391,6 @@ async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null
 
     try {
       const { stdout } = await runYtDlp(baseArgs, {
-        timeoutMs: 20_000,
         maxBuffer: YTDLP_MAX_BUFFER,
         slotOverride: slot,
       });
@@ -491,13 +490,14 @@ export async function resolveYtStream(videoId: string): Promise<ResolvedYtStream
     return null;
   })();
 
-  checkMemoryThresholdAndAlert();
-
   inflight.set(videoId, job);
   try {
+    checkMemoryThresholdAndAlert();
     return await job;
   } finally {
-    inflight.delete(videoId);
+    if (inflight.get(videoId) === job) {
+      inflight.delete(videoId);
+    }
   }
 }
 
