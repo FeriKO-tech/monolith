@@ -489,7 +489,7 @@ export const en: Dictionary = {
   },
   auth: {
     vaultTitle: 'MONOLITH CLOUD VAULT',
-    vaultSubtitle: 'Cross-Device Sync & Taste Profile',
+    vaultSubtitle: 'Cross-Device Sync',
     localOnlyTitle: 'LOCAL-ONLY MODE ACTIVE',
     localOnlyDesc:
       'Firebase credentials are not configured in environment variables. All Vault playlists, DSP presets, and Offline tracks operate locally in IndexedDB.',

@@ -73,7 +73,11 @@ import {
   decodeThemeCode,
 } from './themeEngine';
 export type { UserThemeConfig, ThemePresetId };
-import { subscribeToAuthChanges, isFirebaseConfigured } from './firebase';
+import {
+  subscribeToAuthChanges,
+  consumeGoogleRedirectResult,
+  isFirebaseConfigured,
+} from './firebase';
 import {
   getPendingInviteCode,
   redeemInviteWithNode,
@@ -3601,6 +3605,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
 
       if (isFirebaseConfigured) {
+        consumeGoogleRedirectResult().then((outcome) => {
+          if (outcome.error) {
+            set({
+              authRestrictedError: outcome.error,
+              isAuthModalOpen: true,
+            });
+          }
+        });
+
         subscribeToAuthChanges((user, restrictedError) => {
           const previousUid = get().authUser?.uid || getLastSignedInUid();
 

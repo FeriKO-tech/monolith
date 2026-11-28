@@ -7,6 +7,8 @@ import {
   Auth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -21,6 +23,7 @@ import {
   redeemInviteWithNode,
   setPendingInviteCode,
 } from './accessClient';
+import { isCapacitor, isTauri } from './platform';
 
 // Static env reads required for Next.js / Turbopack client bundle replacement
 const firebaseConfig = {
@@ -113,10 +116,37 @@ export function formatFirebaseAuthError(err: unknown): string {
   if (code.includes('popup-closed-by-user')) {
     return 'Google sign-in popup was closed before completing authentication.';
   }
+  if (code.includes('popup-blocked')) {
+    return 'Popup sign-in was blocked — switching to redirect authentication.';
+  }
+  if (code.includes('account-exists-with-different-credential')) {
+    return 'An account already exists with the same email using a different sign-in method.';
+  }
   return message || 'Authentication failed';
 }
 
+export interface GoogleSignInResult {
+  user: User | null;
+  redirected: boolean;
+}
+
+export interface RedirectAuthOutcome {
+  user: User | null;
+  error: string | null;
+}
+
 const inflightAccessChecks = new Map<string, Promise<{ allowed: boolean; reason?: string }>>();
+const verifiedRedirectEmails = new Map<string, { allowed: boolean; reason?: string }>();
+let consumedRedirectPromise: Promise<RedirectAuthOutcome> | null = null;
+let lastRedirectAuthError: string | null = null;
+
+export function getLastGoogleRedirectError(): string | null {
+  return lastRedirectAuthError;
+}
+
+export function clearLastGoogleRedirectError(): void {
+  lastRedirectAuthError = null;
+}
 
 async function runDynamicAccessCheck(
   normalized: string,
@@ -188,17 +218,88 @@ async function verifyDynamicAccessAfterAuth(
   return promise;
 }
 
-export async function signInWithGoogle(): Promise<User> {
+function shouldFallbackToRedirect(err: unknown): boolean {
+  const code = String((err as { code?: unknown })?.code || '').toLowerCase();
+  const message =
+    err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return (
+    code.includes('auth/popup-blocked') ||
+    code.includes('auth/operation-not-supported-in-this-environment') ||
+    message.includes('auth/popup-blocked') ||
+    message.includes('operation-not-supported-in-this-environment')
+  );
+}
+
+export async function signInWithGoogle(): Promise<GoogleSignInResult> {
   if (!auth || !googleProvider) {
     throw new Error('Firebase Auth is not configured');
   }
-  const result = await signInWithPopup(auth, googleProvider);
-  const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
-  if (!access.allowed) {
-    await signOut(auth);
-    throw new Error(access.reason || 'Access restricted to invited accounts');
+
+  // Native WebViews (Tauri Desktop / Capacitor Mobile) cannot rely on OAuth popups
+  if (isTauri() || isCapacitor()) {
+    await signInWithRedirect(auth, googleProvider);
+    return { user: null, redirected: true };
   }
-  return result.user;
+
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+    if (!access.allowed) {
+      await signOut(auth);
+      throw new Error(access.reason || 'Access restricted to invited accounts');
+    }
+    return { user: result.user, redirected: false };
+  } catch (err) {
+    if (shouldFallbackToRedirect(err)) {
+      await signInWithRedirect(auth, googleProvider);
+      return { user: null, redirected: true };
+    }
+    throw err;
+  }
+}
+
+export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
+  if (typeof window === 'undefined' || !isFirebaseConfigured || !auth) {
+    return Promise.resolve({ user: null, error: null });
+  }
+  if (consumedRedirectPromise) {
+    return consumedRedirectPromise;
+  }
+
+  const activeAuth = auth;
+  consumedRedirectPromise = (async (): Promise<RedirectAuthOutcome> => {
+    try {
+      const result = await getRedirectResult(activeAuth);
+      if (!result?.user) {
+        return { user: null, error: null };
+      }
+
+      // Ensure any ?invite= code is captured cleanly before running dynamic access check
+      getPendingInviteCode();
+
+      const normalized = (result.user.email || '').trim().toLowerCase();
+      const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+      if (normalized) {
+        verifiedRedirectEmails.set(normalized, access);
+      }
+
+      if (!access.allowed) {
+        const reason = access.reason || 'Access restricted to invited accounts';
+        lastRedirectAuthError = reason;
+        await signOut(activeAuth);
+        return { user: null, error: reason };
+      }
+
+      lastRedirectAuthError = null;
+      return { user: result.user, error: null };
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      lastRedirectAuthError = msg;
+      return { user: null, error: msg };
+    }
+  })();
+
+  return consumedRedirectPromise;
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {
@@ -273,6 +374,32 @@ export function subscribeToAuthChanges(
   return onAuthStateChanged(auth, async (user) => {
     if (!user) {
       onUserChange(null);
+      return;
+    }
+
+    // Wait for any in-flight redirect result check so whitelist/invite redemption runs once
+    if (consumedRedirectPromise) {
+      await consumedRedirectPromise;
+    }
+
+    const normalized = (user.email || '').trim().toLowerCase();
+    const cachedRedirectAccess = normalized
+      ? verifiedRedirectEmails.get(normalized)
+      : undefined;
+
+    if (cachedRedirectAccess) {
+      verifiedRedirectEmails.delete(normalized);
+      if (!cachedRedirectAccess.allowed) {
+        try {
+          await signOut(auth!);
+        } catch {}
+        onUserChange(
+          null,
+          cachedRedirectAccess.reason || 'Access restricted to invited accounts'
+        );
+        return;
+      }
+      onUserChange(user);
       return;
     }
 

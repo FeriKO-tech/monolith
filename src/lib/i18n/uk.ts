@@ -488,7 +488,7 @@ export const uk: Dictionary = {
   },
   auth: {
     vaultTitle: 'MONOLITH CLOUD VAULT',
-    vaultSubtitle: 'Міжпристроєва синхронізація та профіль смаку',
+    vaultSubtitle: 'Міжпристроєва синхронізація',
     localOnlyTitle: 'ЛОКАЛЬНИЙ РЕЖИМ АКТИВНИЙ',
     localOnlyDesc:
       'Конфігурацію Firebase не задано. Усі плейлисти, пресети DSP та офлайн-треки працюють локально в IndexedDB.',

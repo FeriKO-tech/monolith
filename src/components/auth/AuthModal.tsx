@@ -18,7 +18,9 @@ import {
 import { useMonolithStore } from '@/lib/store';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 import {
+  clearLastGoogleRedirectError,
   formatFirebaseAuthError,
+  getLastGoogleRedirectError,
   isFirebaseConfigured,
   resetPasswordForEmail,
   signInWithGoogle,
@@ -60,8 +62,22 @@ export const AuthModal: React.FC = () => {
         setPendingInviteCodeState(activeInvite);
       }
     }
+    const redirectErr = getLastGoogleRedirectError();
+    if (redirectErr && !authRestrictedError) {
+      setLocalError(redirectErr);
+    }
     setInfoMessage(null);
-  }, [isAuthModalOpen, pendingInviteCode, setPendingInviteCodeState]);
+  }, [isAuthModalOpen, pendingInviteCode, setPendingInviteCodeState, authRestrictedError]);
+
+  useEffect(() => {
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        setIsLoading(false);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
 
   const errorMessage = localError || authRestrictedError;
 
@@ -70,6 +86,7 @@ export const AuthModal: React.FC = () => {
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
+    clearLastGoogleRedirectError();
     setAuthModalOpen(false);
   }, [isLoading, setAuthModalOpen, setAuthRestrictedError]);
 
@@ -94,14 +111,22 @@ export const AuthModal: React.FC = () => {
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
+    clearLastGoogleRedirectError();
     setIsLoading(true);
+    let didRedirect = false;
     try {
-      await signInWithGoogle();
+      const result = await signInWithGoogle();
+      if (result.redirected) {
+        didRedirect = true;
+        return;
+      }
       setAuthModalOpen(false);
     } catch (err) {
       setLocalError(formatFirebaseAuthError(err));
     } finally {
-      setIsLoading(false);
+      if (!didRedirect) {
+        setIsLoading(false);
+      }
     }
   };
 
