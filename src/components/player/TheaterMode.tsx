@@ -373,14 +373,7 @@ export const TheaterMode: React.FC = () => {
 
   const handleTogglePlay = async () => {
     if (!currentTrack) return;
-    if (isPlaying) {
-      audioEngine.pause();
-      setIsPlaying(false);
-    } else {
-      if (!audioEngine.isInitialized) await audioEngine.init();
-      await audioEngine.resume(currentTrack.buffer, currentTime);
-      setIsPlaying(true);
-    }
+    await useMonolithStore.getState().togglePlay();
   };
 
   const openPanelFromTheater = (panel: 'queue' | 'lyrics' | 'dsp') => {
@@ -440,7 +433,7 @@ export const TheaterMode: React.FC = () => {
         >
           {/* BACKGROUND LAYER: Full-Bleed Cinema YouTube Backdrop OR Fullscreen Audio Visualizer */}
           {isCinemaActive && ytVideoId ? (
-            <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+            <div className="absolute inset-0 z-0 overflow-hidden bg-black pointer-events-none">
               <SyncedYouTubeVideo
                 key={`cinema-${ytVideoId}`}
                 videoId={ytVideoId}

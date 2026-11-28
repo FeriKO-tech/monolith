@@ -32,7 +32,12 @@ import {
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from '@/components/discover/TrackTable';
-import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
+import {
+  resolveApiUrl,
+  isLocalOrigin,
+  fetchSoundCloudPlaylist,
+  SoundCloudImportPreviewData,
+} from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import {
   pickBestYouTubeMatch,
@@ -156,9 +161,9 @@ export const PlaylistsView: React.FC = () => {
   const [editDesc, setEditDesc] = useState('');
   const [editCoverUrl, setEditCoverUrl] = useState('');
 
-  // Import Playlist Modal State (YouTube Playlist OR Spotify Playlist / Album)
+  // Import Playlist Modal State (YouTube Playlist, Spotify, or SoundCloud)
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importTab, setImportTab] = useState<'youtube' | 'spotify'>('youtube');
+  const [importTab, setImportTab] = useState<'youtube' | 'spotify' | 'soundcloud'>('youtube');
   const [importUrl, setImportUrl] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -168,19 +173,26 @@ export const PlaylistsView: React.FC = () => {
   } | null>(null);
   const [previewEditableName, setPreviewEditableName] = useState('');
 
-  // Spotify Import State
+  // Spotify & SoundCloud External Import State + Shared YouTube Batch Matcher
   const [spotifyUrl, setSpotifyUrl] = useState('');
   const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
   const [spotifyPreview, setSpotifyPreview] = useState<SpotifyImportPreviewData | null>(null);
   const [spotifyEditableName, setSpotifyEditableName] = useState('');
-  const [isMatchingSpotify, setIsMatchingSpotify] = useState(false);
-  const [spotifyMatchProgress, setSpotifyMatchProgress] = useState({
+  const [soundcloudUrl, setSoundcloudUrl] = useState('');
+  const [isLoadingSoundcloud, setIsLoadingSoundcloud] = useState(false);
+  const [soundcloudError, setSoundcloudError] = useState<string | null>(null);
+  const [soundcloudPreview, setSoundcloudPreview] = useState<SoundCloudImportPreviewData | null>(
+    null
+  );
+  const [soundcloudEditableName, setSoundcloudEditableName] = useState('');
+  const [isMatchingExternal, setIsMatchingExternal] = useState(false);
+  const [externalMatchProgress, setExternalMatchProgress] = useState({
     done: 0,
     total: 0,
     matched: 0,
   });
-  const spotifyAbortRef = React.useRef<AbortController | null>(null);
+  const externalAbortRef = React.useRef<AbortController | null>(null);
 
   // Share link copy feedback
   const [sharedFeedbackId, setSharedFeedbackId] = useState<string | null>(null);
@@ -511,25 +523,58 @@ export const PlaylistsView: React.FC = () => {
     }
   };
 
-  const handleCancelSpotifyMatch = () => {
-    spotifyAbortRef.current?.abort();
-  };
-
-  const handleMatchAndImportSpotify = async () => {
-    if (!spotifyPreview || spotifyPreview.tracks.length === 0) return;
+  const handleLoadSoundcloudPreview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = soundcloudUrl.trim();
+    if (!trimmed) return;
 
     if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
-      setSpotifyError('Home Stream Node offline — connect your node to match Spotify tracks.');
+      setSoundcloudError('Home Stream Node offline — connect your node to load SoundCloud tracks.');
+      return;
+    }
+
+    setIsLoadingSoundcloud(true);
+    setSoundcloudError(null);
+    try {
+      const payload = await fetchSoundCloudPlaylist(trimmed);
+      setSoundcloudPreview(payload);
+      setSoundcloudEditableName(payload.title);
+    } catch (err) {
+      setSoundcloudError(err instanceof Error ? err.message : 'Failed loading SoundCloud link.');
+    } finally {
+      setIsLoadingSoundcloud(false);
+    }
+  };
+
+  const handleCancelExternalMatch = () => {
+    externalAbortRef.current?.abort();
+  };
+
+  const handleMatchAndImportExternal = async (opts: {
+    tracks: { title: string; artist: string; durationSec: number }[];
+    finalName: string;
+    coverUrl?: string;
+    descriptionPrefix: string;
+    sourceLabel: string;
+    setError: (msg: string | null) => void;
+    onComplete: () => void;
+  }) => {
+    if (opts.tracks.length === 0) return;
+
+    if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
+      opts.setError(
+        `Home Stream Node offline — connect your node to match ${opts.sourceLabel} tracks.`
+      );
       return;
     }
 
     const controller = new AbortController();
-    spotifyAbortRef.current = controller;
-    setIsMatchingSpotify(true);
-    setSpotifyError(null);
+    externalAbortRef.current = controller;
+    setIsMatchingExternal(true);
+    opts.setError(null);
 
-    const total = spotifyPreview.tracks.length;
-    setSpotifyMatchProgress({ done: 0, total, matched: 0 });
+    const total = opts.tracks.length;
+    setExternalMatchProgress({ done: 0, total, matched: 0 });
 
     const matched: TrackItem[] = [];
     const seenTrackIds = new Set<string>();
@@ -538,7 +583,7 @@ export const PlaylistsView: React.FC = () => {
     try {
       for (let i = 0; i < total; i += BATCH_SIZE) {
         if (controller.signal.aborted) break;
-        const batch = spotifyPreview.tracks.slice(i, i + BATCH_SIZE);
+        const batch = opts.tracks.slice(i, i + BATCH_SIZE);
 
         const batchHits = await Promise.all(
           batch.map(async (st) => {
@@ -569,7 +614,7 @@ export const PlaylistsView: React.FC = () => {
           }
         }
 
-        setSpotifyMatchProgress({
+        setExternalMatchProgress({
           done: Math.min(total, i + batch.length),
           total,
           matched: matched.length,
@@ -577,42 +622,75 @@ export const PlaylistsView: React.FC = () => {
       }
 
       if (controller.signal.aborted) {
-        setSpotifyError(
+        opts.setError(
           `Import canceled at ${matched.length} matched track(s). You can retry or return back.`
         );
         return;
       }
 
       if (matched.length === 0) {
-        setSpotifyError('Could not find YouTube Audio matches for any tracks in this Spotify link.');
+        opts.setError(
+          `Could not find YouTube Audio matches for any tracks in this ${opts.sourceLabel} link.`
+        );
         return;
       }
 
-      const finalName = spotifyEditableName.trim() || spotifyPreview.title;
-      const newId = addImportedPlaylist(finalName, matched, {
-        coverUrl: spotifyPreview.coverUrl,
-        description: `Imported from Spotify ${spotifyPreview.kind} • ${spotifyPreview.ownerOrArtist} (${matched.length}/${total} matched)`,
+      const newId = addImportedPlaylist(opts.finalName, matched, {
+        coverUrl: opts.coverUrl,
+        description: `${opts.descriptionPrefix} (${matched.length}/${total} matched)`,
       });
 
-      setSpotifyUrl('');
-      setSpotifyPreview(null);
-      setSpotifyEditableName('');
-      setSpotifyMatchProgress({ done: 0, total: 0, matched: 0 });
+      opts.onComplete();
+      setExternalMatchProgress({ done: 0, total: 0, matched: 0 });
       setShowImportModal(false);
       setPlaylistSearch('');
       setSelectedPlaylistId(newId);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        setSpotifyError('Spotify matching canceled.');
+        opts.setError(`${opts.sourceLabel} matching canceled.`);
       } else {
-        setSpotifyError(err instanceof Error ? err.message : 'Spotify import failed.');
+        opts.setError(err instanceof Error ? err.message : `${opts.sourceLabel} import failed.`);
       }
     } finally {
-      if (spotifyAbortRef.current === controller) {
-        spotifyAbortRef.current = null;
+      if (externalAbortRef.current === controller) {
+        externalAbortRef.current = null;
       }
-      setIsMatchingSpotify(false);
+      setIsMatchingExternal(false);
     }
+  };
+
+  const handleMatchAndImportSpotify = () => {
+    if (!spotifyPreview) return;
+    return handleMatchAndImportExternal({
+      tracks: spotifyPreview.tracks,
+      finalName: spotifyEditableName.trim() || spotifyPreview.title,
+      coverUrl: spotifyPreview.coverUrl,
+      descriptionPrefix: `Imported from Spotify ${spotifyPreview.kind} • ${spotifyPreview.ownerOrArtist}`,
+      sourceLabel: 'Spotify',
+      setError: setSpotifyError,
+      onComplete: () => {
+        setSpotifyUrl('');
+        setSpotifyPreview(null);
+        setSpotifyEditableName('');
+      },
+    });
+  };
+
+  const handleMatchAndImportSoundcloud = () => {
+    if (!soundcloudPreview) return;
+    return handleMatchAndImportExternal({
+      tracks: soundcloudPreview.tracks,
+      finalName: soundcloudEditableName.trim() || soundcloudPreview.title,
+      coverUrl: soundcloudPreview.coverUrl,
+      descriptionPrefix: 'Imported from SoundCloud',
+      sourceLabel: 'SoundCloud',
+      setError: setSoundcloudError,
+      onComplete: () => {
+        setSoundcloudUrl('');
+        setSoundcloudPreview(null);
+        setSoundcloudEditableName('');
+      },
+    });
   };
 
   const handleSharePlaylist = async (
@@ -661,6 +739,8 @@ export const PlaylistsView: React.FC = () => {
               setImportPreview(null);
               setSpotifyError(null);
               setSpotifyPreview(null);
+              setSoundcloudError(null);
+              setSoundcloudPreview(null);
               setShowImportModal(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs active:scale-95 transition-all shadow-sm"
@@ -1798,7 +1878,7 @@ export const PlaylistsView: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* Modal: Import YouTube / Spotify Playlist & Album */}
+      {/* Modal: Import YouTube / Spotify / SoundCloud Playlist & Album */}
       <AnimatePresence>
         {showImportModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
@@ -1808,383 +1888,468 @@ export const PlaylistsView: React.FC = () => {
               exit={{ scale: 0.95, opacity: 0 }}
               className="w-full max-w-lg p-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] space-y-5 max-h-[86dvh] flex flex-col"
             >
-              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3 shrink-0">
-                <div className="flex items-center gap-2">
-                  {importTab === 'spotify' ? (
-                    <Disc3 className="w-4 h-4 text-[var(--accent)]" />
-                  ) : (
-                    <Download className="w-4 h-4 text-[var(--accent)]" />
-                  )}
-                  <h3 className="font-display font-bold text-base text-white">
-                    {importTab === 'spotify'
-                      ? spotifyPreview
-                        ? t('playlists.importModalTitleSpotifyPreview')
-                        : t('playlists.importModalTitleSpotify')
-                      : importPreview
-                      ? t('playlists.importModalTitleYtPreview')
-                      : t('playlists.importModalTitleYt')}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => {
-                    if (!isImporting && !isLoadingSpotify && !isMatchingSpotify) {
-                      setShowImportModal(false);
-                      setImportPreview(null);
-                      setSpotifyPreview(null);
-                    }
-                  }}
-                  disabled={isImporting || isLoadingSpotify || isMatchingSpotify}
-                  className="p-1 rounded-lg text-white/50 hover:text-white disabled:opacity-30"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              {(() => {
+                const importBusy =
+                  isImporting || isLoadingSpotify || isLoadingSoundcloud || isMatchingExternal;
+                const isSoundcloudTab = importTab === 'soundcloud';
+                const activeExternalPreview = isSoundcloudTab ? soundcloudPreview : spotifyPreview;
+                const activeExternalError = isSoundcloudTab ? soundcloudError : spotifyError;
+                const activeExternalLoading = isSoundcloudTab
+                  ? isLoadingSoundcloud
+                  : isLoadingSpotify;
+                const activeExternalUrl = isSoundcloudTab ? soundcloudUrl : spotifyUrl;
+                const activeExternalEditableName = isSoundcloudTab
+                  ? soundcloudEditableName
+                  : spotifyEditableName;
 
-              {/* Source Tabs: YouTube Playlist vs Spotify Playlist / Album */}
-              <div className="flex p-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
-                <button
-                  type="button"
-                  disabled={isImporting || isLoadingSpotify || isMatchingSpotify}
-                  onClick={() => {
-                    setImportTab('youtube');
-                    setImportError(null);
-                    setSpotifyError(null);
-                  }}
-                  className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
-                    importTab === 'youtube'
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                      : 'text-white/55 hover:text-white'
-                  }`}
-                >
-                  {t('playlists.tabYtPlaylist')}
-                </button>
-                <button
-                  type="button"
-                  disabled={isImporting || isLoadingSpotify || isMatchingSpotify}
-                  onClick={() => {
-                    setImportTab('spotify');
-                    setImportError(null);
-                    setSpotifyError(null);
-                  }}
-                  className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
-                    importTab === 'spotify'
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                      : 'text-white/55 hover:text-white'
-                  }`}
-                >
-                  {t('playlists.tabSpotifyPlaylist')}
-                </button>
-              </div>
-
-              {importTab === 'youtube' ? (
-                !importPreview ? (
-                  <form onSubmit={handleImportPreview} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
-                        {t('playlists.ytUrlLabel')}
-                      </label>
-                      <input
-                        type="text"
-                        value={importUrl}
-                        onChange={(e) => setImportUrl(e.target.value)}
-                        placeholder="https://music.youtube.com/playlist?list=..."
-                        autoFocus
-                        disabled={isImporting}
-                        className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
-                      />
-                      <p className="text-[10px] text-white/40 font-mono mt-1.5">
-                        {t('playlists.ytUrlHint')}
-                      </p>
-                    </div>
-
-                    {importError && (
-                      <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
-                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                        <span>{importError}</span>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-end gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowImportModal(false)}
-                        disabled={isImporting}
-                        className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
-                      >
-                        {t('common.cancel')}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isImporting || !importUrl.trim()}
-                        className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] disabled:opacity-50 disabled:pointer-events-none"
-                      >
-                        {isImporting ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>{t('playlists.fetchingTracklist')}</span>
-                          </>
+                return (
+                  <>
+                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3 shrink-0">
+                      <div className="flex items-center gap-2">
+                        {importTab === 'spotify' ? (
+                          <Disc3 className="w-4 h-4 text-[var(--accent)]" />
+                        ) : importTab === 'soundcloud' ? (
+                          <Cloud className="w-4 h-4 text-[var(--accent)]" />
                         ) : (
-                          <>
-                            <Download className="w-3.5 h-3.5" />
-                            <span>{t('playlists.fetchPreview')}</span>
-                          </>
+                          <Download className="w-4 h-4 text-[var(--accent)]" />
                         )}
+                        <h3 className="font-display font-bold text-base text-white">
+                          {importTab === 'spotify'
+                            ? spotifyPreview
+                              ? t('playlists.importModalTitleSpotifyPreview')
+                              : t('playlists.importModalTitleSpotify')
+                            : importTab === 'soundcloud'
+                            ? soundcloudPreview
+                              ? t('playlists.importModalTitleSoundcloudPreview')
+                              : t('playlists.importModalTitleSoundcloud')
+                            : importPreview
+                            ? t('playlists.importModalTitleYtPreview')
+                            : t('playlists.importModalTitleYt')}
+                        </h3>
+                      </div>
+                      <button
+                        onClick={() => {
+                          if (!importBusy) {
+                            setShowImportModal(false);
+                            setImportPreview(null);
+                            setSpotifyPreview(null);
+                            setSoundcloudPreview(null);
+                          }
+                        }}
+                        disabled={importBusy}
+                        className="p-1 rounded-lg text-white/50 hover:text-white disabled:opacity-30"
+                      >
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-col flex-1 min-h-0 space-y-4">
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-white/55 mb-1">
-                        {t('playlists.savePlaylistTitleLabel', {
-                          tracksLabel: formatTracksCount(importPreview.tracks.length),
-                        })}
-                      </label>
-                      <input
-                        type="text"
-                        value={previewEditableName}
-                        onChange={(e) => setPreviewEditableName(e.target.value)}
-                        className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white focus:outline-none"
-                      />
-                    </div>
 
-                    <div className="flex-1 min-h-0 max-h-64 overflow-y-auto space-y-1.5 pr-1">
-                      {importPreview.tracks.map((t, idx) => (
-                        <div
-                          key={`prev-${t.id}-${idx}`}
-                          className="flex items-center gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
+                    {/* Source Tabs: YouTube vs Spotify vs SoundCloud */}
+                    <div className="flex p-1 gap-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
+                      {(
+                        [
+                          { id: 'youtube', label: t('playlists.tabYtPlaylist') },
+                          { id: 'spotify', label: t('playlists.tabSpotifyPlaylist') },
+                          { id: 'soundcloud', label: t('playlists.tabSoundcloudPlaylist') },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          disabled={importBusy}
+                          onClick={() => {
+                            setImportTab(tab.id);
+                            setImportError(null);
+                            setSpotifyError(null);
+                            setSoundcloudError(null);
+                          }}
+                          className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
+                            importTab === tab.id
+                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                              : 'text-white/55 hover:text-white'
+                          }`}
                         >
-                          <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
-                            {idx + 1}
-                          </span>
-                          <CoverArt
-                            seed={t.coverSeed}
-                            coverUrl={t.coverUrl}
-                            size={30}
-                            className="rounded-[var(--radius-sm)] shrink-0"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">{t.title}</div>
-                            <div className="text-[10px] text-white/45 truncate">{t.artist}</div>
-                          </div>
-                          {t.duration > 0 && (
-                            <span className="font-mono text-[10px] text-white/40 shrink-0">
-                              {formatTime(t.duration)}
-                            </span>
-                          )}
-                        </div>
+                          {tab.label}
+                        </button>
                       ))}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setImportPreview(null)}
-                        className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
-                      >
-                        ← {t('common.back')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleConfirmSavePreview}
-                        className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>
-                          {t('playlists.savePlaylistBtn', {
-                            tracksLabel: formatTracksCount(importPreview.tracks.length),
-                          })}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                )
-              ) : !spotifyPreview ? (
-                <form onSubmit={handleLoadSpotifyPreview} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
-                      {t('playlists.spotifyUrlLabel')}
-                    </label>
-                    <input
-                      type="text"
-                      value={spotifyUrl}
-                      onChange={(e) => setSpotifyUrl(e.target.value)}
-                      placeholder="https://open.spotify.com/playlist/..."
-                      autoFocus
-                      disabled={isLoadingSpotify}
-                      className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
-                    />
-                    <p className="text-[10px] text-white/40 font-mono mt-1.5">
-                      {t('playlists.spotifyUrlHint')}
-                    </p>
-                  </div>
+                    {importTab === 'youtube' ? (
+                      !importPreview ? (
+                        <form onSubmit={handleImportPreview} className="space-y-4">
+                          <div>
+                            <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
+                              {t('playlists.ytUrlLabel')}
+                            </label>
+                            <input
+                              type="text"
+                              value={importUrl}
+                              onChange={(e) => setImportUrl(e.target.value)}
+                              placeholder="https://music.youtube.com/playlist?list=..."
+                              autoFocus
+                              disabled={isImporting}
+                              className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
+                            />
+                            <p className="text-[10px] text-white/40 font-mono mt-1.5">
+                              {t('playlists.ytUrlHint')}
+                            </p>
+                          </div>
 
-                  {spotifyError && (
-                    <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                      <span>{spotifyError}</span>
-                    </div>
-                  )}
+                          {importError && (
+                            <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
+                              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                              <span>{importError}</span>
+                            </div>
+                          )}
 
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowImportModal(false)}
-                      disabled={isLoadingSpotify}
-                      className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isLoadingSpotify || !spotifyUrl.trim()}
-                      className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] disabled:opacity-50 disabled:pointer-events-none"
-                    >
-                      {isLoadingSpotify ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{t('playlists.loadingSpotify')}</span>
-                        </>
+                          <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowImportModal(false)}
+                              disabled={isImporting}
+                              className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={isImporting || !importUrl.trim()}
+                              className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] disabled:opacity-50 disabled:pointer-events-none"
+                            >
+                              {isImporting ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>{t('playlists.fetchingTracklist')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>{t('playlists.fetchPreview')}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </form>
                       ) : (
-                        <>
-                          <Disc3 className="w-3.5 h-3.5" />
-                          <span>{t('playlists.loadSpotifyTracks')}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="flex flex-col flex-1 min-h-0 space-y-4">
-                  {/* Spotify Header Summary & Editable Title */}
-                  <div className="flex items-center gap-3">
-                    <CoverArt
-                      seed={hashString(spotifyPreview.spotifyId || spotifyPreview.title)}
-                      coverUrl={spotifyPreview.coverUrl}
-                      size={56}
-                      className="rounded-[var(--radius-md)] shrink-0"
-                    />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <input
-                        type="text"
-                        value={spotifyEditableName}
-                        onChange={(e) => setSpotifyEditableName(e.target.value)}
-                        disabled={isMatchingSpotify}
-                        className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm font-bold text-white focus:outline-none disabled:opacity-60"
-                      />
-                      <div className="text-[10px] font-mono text-white/45 truncate">
-                        Spotify {spotifyPreview.kind} • {spotifyPreview.ownerOrArtist} •{' '}
-                        {formatTracksCount(spotifyPreview.tracks.length)}
-                      </div>
-                    </div>
-                  </div>
+                        <div className="flex flex-col flex-1 min-h-0 space-y-4">
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase tracking-wider text-white/55 mb-1">
+                              {t('playlists.savePlaylistTitleLabel', {
+                                tracksLabel: formatTracksCount(importPreview.tracks.length),
+                              })}
+                            </label>
+                            <input
+                              type="text"
+                              value={previewEditableName}
+                              onChange={(e) => setPreviewEditableName(e.target.value)}
+                              className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white focus:outline-none"
+                            />
+                          </div>
 
-                  {/* Live Match Progress Bar */}
-                  {isMatchingSpotify && (
-                    <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] space-y-2">
-                      <div className="flex items-center justify-between text-xs font-mono">
-                        <span className="text-white flex items-center gap-1.5">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
-                          <span>
-                            {t('playlists.matchingProgress', {
-                              matched: spotifyMatchProgress.matched,
-                              total: spotifyMatchProgress.total,
-                              done: spotifyMatchProgress.done,
-                            })}
-                          </span>
-                        </span>
-                        <span className="text-[var(--accent)] font-bold">
-                          {spotifyMatchProgress.total > 0
-                            ? Math.round((spotifyMatchProgress.done / spotifyMatchProgress.total) * 100)
-                            : 0}
-                          %
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--accent)] transition-all duration-300"
-                          style={{
-                            width: `${
-                              spotifyMatchProgress.total > 0
-                                ? Math.round(
-                                    (spotifyMatchProgress.done / spotifyMatchProgress.total) * 100
-                                  )
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
+                          <div className="flex-1 min-h-0 max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                            {importPreview.tracks.map((t, idx) => (
+                              <div
+                                key={`prev-${t.id}-${idx}`}
+                                className="flex items-center gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
+                              >
+                                <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <CoverArt
+                                  seed={t.coverSeed}
+                                  coverUrl={t.coverUrl}
+                                  size={30}
+                                  className="rounded-[var(--radius-sm)] shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold text-white truncate">
+                                    {t.title}
+                                  </div>
+                                  <div className="text-[10px] text-white/45 truncate">
+                                    {t.artist}
+                                  </div>
+                                </div>
+                                {t.duration > 0 && (
+                                  <span className="font-mono text-[10px] text-white/40 shrink-0">
+                                    {formatTime(t.duration)}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
 
-                  {spotifyError && (
-                    <div className="p-2.5 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-300 shrink-0">
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                      <span>{spotifyError}</span>
-                    </div>
-                  )}
-
-                  {/* Spotify Tracklist Preview */}
-                  <div className="flex-1 min-h-0 max-h-56 overflow-y-auto space-y-1.5 pr-1">
-                    {spotifyPreview.tracks.map((st, idx) => (
-                      <div
-                        key={`sp-${idx}-${st.title}`}
-                        className="flex items-center justify-between gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">{st.title}</div>
-                            <div className="text-[10px] text-white/45 truncate">{st.artist}</div>
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setImportPreview(null)}
+                              className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
+                            >
+                              ← {t('common.back')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleConfirmSavePreview}
+                              className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {t('playlists.savePlaylistBtn', {
+                                  tracksLabel: formatTracksCount(importPreview.tracks.length),
+                                })}
+                              </span>
+                            </button>
                           </div>
                         </div>
-                        {st.durationSec > 0 && (
-                          <span className="font-mono text-[10px] text-white/40 shrink-0">
-                            {formatTime(st.durationSec)}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Footer Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
-                    {isMatchingSpotify ? (
-                      <button
-                        type="button"
-                        onClick={handleCancelSpotifyMatch}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono font-bold text-rose-200 transition-colors"
+                      )
+                    ) : !activeExternalPreview ? (
+                      <form
+                        onSubmit={
+                          isSoundcloudTab ? handleLoadSoundcloudPreview : handleLoadSpotifyPreview
+                        }
+                        className="space-y-4"
                       >
-                        <StopCircle className="w-4 h-4" />
-                        <span>{t('playlists.cancelImport')}</span>
-                      </button>
+                        <div>
+                          <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1.5">
+                            {isSoundcloudTab
+                              ? t('playlists.soundcloudUrlLabel')
+                              : t('playlists.spotifyUrlLabel')}
+                          </label>
+                          <input
+                            type="text"
+                            value={activeExternalUrl}
+                            onChange={(e) =>
+                              isSoundcloudTab
+                                ? setSoundcloudUrl(e.target.value)
+                                : setSpotifyUrl(e.target.value)
+                            }
+                            placeholder={
+                              isSoundcloudTab
+                                ? 'https://soundcloud.com/user/sets/playlist'
+                                : 'https://open.spotify.com/playlist/...'
+                            }
+                            autoFocus
+                            disabled={activeExternalLoading}
+                            className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
+                          />
+                          <p className="text-[10px] text-white/40 font-mono mt-1.5">
+                            {isSoundcloudTab
+                              ? t('playlists.soundcloudUrlHint')
+                              : t('playlists.spotifyUrlHint')}
+                          </p>
+                        </div>
+
+                        {activeExternalError && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
+                            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                            <span>{activeExternalError}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowImportModal(false)}
+                            disabled={activeExternalLoading}
+                            className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-40"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={activeExternalLoading || !activeExternalUrl.trim()}
+                            className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] disabled:opacity-50 disabled:pointer-events-none"
+                          >
+                            {activeExternalLoading ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>
+                                  {isSoundcloudTab
+                                    ? t('playlists.loadingSoundcloud')
+                                    : t('playlists.loadingSpotify')}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                {isSoundcloudTab ? (
+                                  <Cloud className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Disc3 className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {isSoundcloudTab
+                                    ? t('playlists.loadSoundcloudTracks')
+                                    : t('playlists.loadSpotifyTracks')}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </form>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSpotifyPreview(null);
-                            setSpotifyError(null);
-                          }}
-                          className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
-                        >
-                          ← {t('common.back')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleMatchAndImportSpotify}
-                          className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>{t('playlists.spotifyMatchBtn')}</span>
-                        </button>
-                      </>
+                      <div className="flex flex-col flex-1 min-h-0 space-y-4">
+                        {/* External Playlist Header Summary & Editable Title */}
+                        <div className="flex items-center gap-3">
+                          <CoverArt
+                            seed={hashString(
+                              !isSoundcloudTab && spotifyPreview?.spotifyId
+                                ? spotifyPreview.spotifyId
+                                : activeExternalPreview.title
+                            )}
+                            coverUrl={activeExternalPreview.coverUrl}
+                            size={56}
+                            className="rounded-[var(--radius-md)] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <input
+                              type="text"
+                              value={activeExternalEditableName}
+                              onChange={(e) =>
+                                isSoundcloudTab
+                                  ? setSoundcloudEditableName(e.target.value)
+                                  : setSpotifyEditableName(e.target.value)
+                              }
+                              disabled={isMatchingExternal}
+                              className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm font-bold text-white focus:outline-none disabled:opacity-60"
+                            />
+                            <div className="text-[10px] font-mono text-white/45 truncate">
+                              {isSoundcloudTab
+                                ? `${t('playlists.soundcloudSourceLabel')} • ${formatTracksCount(
+                                    activeExternalPreview.tracks.length
+                                  )}`
+                                : `Spotify ${spotifyPreview?.kind || 'playlist'} • ${
+                                    spotifyPreview?.ownerOrArtist || 'Spotify'
+                                  } • ${formatTracksCount(activeExternalPreview.tracks.length)}`}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Live Match Progress Bar */}
+                        {isMatchingExternal && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] space-y-2">
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="text-white flex items-center gap-1.5">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                                <span>
+                                  {t('playlists.matchingProgress', {
+                                    matched: externalMatchProgress.matched,
+                                    total: externalMatchProgress.total,
+                                    done: externalMatchProgress.done,
+                                  })}
+                                </span>
+                              </span>
+                              <span className="text-[var(--accent)] font-bold">
+                                {externalMatchProgress.total > 0
+                                  ? Math.round(
+                                      (externalMatchProgress.done /
+                                        externalMatchProgress.total) *
+                                        100
+                                    )
+                                  : 0}
+                                %
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--accent)] transition-all duration-300"
+                                style={{
+                                  width: `${
+                                    externalMatchProgress.total > 0
+                                      ? Math.round(
+                                          (externalMatchProgress.done /
+                                            externalMatchProgress.total) *
+                                            100
+                                        )
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {activeExternalError && (
+                          <div className="p-2.5 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-300 shrink-0">
+                            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                            <span>{activeExternalError}</span>
+                          </div>
+                        )}
+
+                        {/* External Tracklist Preview */}
+                        <div className="flex-1 min-h-0 max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                          {activeExternalPreview.tracks.map((st, idx) => (
+                            <div
+                              key={`${importTab}-${idx}-${st.title}`}
+                              className="flex items-center justify-between gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold text-white truncate">
+                                    {st.title}
+                                  </div>
+                                  <div className="text-[10px] text-white/45 truncate">
+                                    {st.artist}
+                                  </div>
+                                </div>
+                              </div>
+                              {st.durationSec > 0 && (
+                                <span className="font-mono text-[10px] text-white/40 shrink-0">
+                                  {formatTime(st.durationSec)}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Footer Actions */}
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
+                          {isMatchingExternal ? (
+                            <button
+                              type="button"
+                              onClick={handleCancelExternalMatch}
+                              className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono font-bold text-rose-200 transition-colors"
+                            >
+                              <StopCircle className="w-4 h-4" />
+                              <span>{t('playlists.cancelImport')}</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isSoundcloudTab) {
+                                    setSoundcloudPreview(null);
+                                    setSoundcloudError(null);
+                                  } else {
+                                    setSpotifyPreview(null);
+                                    setSpotifyError(null);
+                                  }
+                                }}
+                                className="px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white transition-colors"
+                              >
+                                ← {t('common.back')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={
+                                  isSoundcloudTab
+                                    ? handleMatchAndImportSoundcloud
+                                    : handleMatchAndImportSpotify
+                                }
+                                className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                                <span>{t('playlists.spotifyMatchBtn')}</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     )}
-                  </div>
-                </div>
-              )}
+                  </>
+                );
+              })()}
             </motion.div>
           </div>
         )}

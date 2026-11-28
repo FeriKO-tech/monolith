@@ -18,6 +18,7 @@ export const RATE_LIMITS = {
   accessCheck: 30,
   accessRedeem: 10,
   importSpotify: 10,
+  importSoundcloud: 15,
 } as const;
 
 interface RateLimitEntry {

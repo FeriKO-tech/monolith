@@ -386,3 +386,43 @@ export function resolveStreamUrl(
   // Return empty or resolved if offline and YouTube (caller checks nodeState.status for toast)
   return nodeState.activeUrl ? `${nodeState.activeUrl}${resolved}` : '';
 }
+
+export interface SoundCloudTrackPreviewItem {
+  title: string;
+  artist: string;
+  durationSec: number;
+  coverUrl?: string;
+}
+
+export interface SoundCloudImportPreviewData {
+  source: 'soundcloud';
+  title: string;
+  coverUrl?: string;
+  tracks: SoundCloudTrackPreviewItem[];
+}
+
+export async function fetchSoundCloudPlaylist(
+  url: string
+): Promise<SoundCloudImportPreviewData> {
+  const res = await fetch(resolveApiUrl('/api/music/import-soundcloud'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ url }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || `Failed to load SoundCloud (${res.status})`);
+  }
+  if (!Array.isArray(data?.tracks) || data.tracks.length === 0) {
+    throw new Error('No tracks found in this SoundCloud link.');
+  }
+
+  return {
+    source: 'soundcloud',
+    title: String(data.title || 'SoundCloud Playlist'),
+    coverUrl: typeof data.coverUrl === 'string' ? data.coverUrl : undefined,
+    tracks: data.tracks,
+  };
+}
