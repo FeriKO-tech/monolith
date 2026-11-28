@@ -25,6 +25,9 @@ import {
   setLastSignedInUid,
   getOrCreateDeviceId,
   getDeviceLabel,
+  PersistedPlaybackSession,
+  saveSessionSnapshotToStorage,
+  loadSessionSnapshotFromStorage,
 } from './storage';
 import {
   downloadTrackOffline as cacheTrackOfflineBinary,
@@ -43,7 +46,7 @@ import {
   hydrateSnapshotTracks,
   loadSharedPlaylistFromParams,
 } from './shareUtils';
-import audioEngine, { VisualizerMode, DSPPreset } from './audioEngine';
+import audioEngine, { VisualizerMode, DSPPreset, StreamSourceType } from './audioEngine';
 export type { VisualizerMode, DSPPreset };
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
@@ -253,6 +256,10 @@ interface MonolithState {
   isPlaying: boolean;
   isBuffering: boolean;
   playbackError: string | null;
+  sleepTimerNotice: string | null;
+  playlistToast: string | null;
+  standbyReady: boolean;
+  audioSampleRate: number;
   currentTime: number;
   volume: number;
   isMuted: boolean;
@@ -387,8 +394,11 @@ interface MonolithState {
   playTrack: (
     track: TrackItem,
     index?: number,
-    contextQueue?: TrackItem[]
+    contextQueue?: TrackItem[],
+    options?: { startAtSec?: number }
   ) => Promise<void>;
+  restoreLastSession: () => boolean;
+  showPlaylistToast: (msg: string) => void;
   crossfadeToTrack: (
     track: TrackItem,
     index?: number,
@@ -460,7 +470,7 @@ interface MonolithState {
   deletePlaylist: (id: string) => void;
   hideSystemPlaylist: (id: string) => void;
   restoreSystemPlaylists: () => void;
-  addTrackToPlaylist: (playlistId: string, track: TrackItem, forceDuplicate?: boolean) => void;
+  addTrackToPlaylist: (playlistId: string, track: TrackItem, forceDuplicate?: boolean) => boolean;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   removeTrackAtIndexFromPlaylist: (playlistId: string, index: number) => void;
   moveTrackInPlaylist: (playlistId: string, fromIndex: number, toIndex: number) => void;
@@ -562,10 +572,93 @@ let hasTriggeredAutoCacheForSession = false;
 let isHydratedSubscriptionsWired = false;
 let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let sleepTimerFadeTriggered = false;
+let sleepTimerNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+let playlistToastTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSessionSaveAt = 0;
+let hasDirectShareLaunchParam = false;
 let lastHandoffSyncAt = 0;
 let lastLocalPlaybackStartedAt = 0;
 const playlistDownloadAbortMap = new Map<string, AbortController>();
 const backgroundAutoCacheInflight = new Set<string>();
+
+function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSourceType {
+  if (isOffline) return 'OFFLINE VAULT';
+  if (track.isLocal || track.source === 'local') return 'LOCAL FILE';
+  if (track.source === 'audius') return 'AUDIUS';
+  return 'YT STREAM';
+}
+
+function stripTrackForSession(track: TrackItem): PersistedPlaybackSession['track'] {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album || 'Stream',
+    genre: track.genre || 'Electronic',
+    bpm: track.bpm || 120,
+    duration: track.duration || 0,
+    mood: track.mood || { x: 0.5, y: 0.5 },
+    tags: (track.tags || []) as string[],
+    coverSeed: track.coverSeed || 0,
+    coverUrl: track.coverUrl,
+    coverFallbacks: track.coverFallbacks,
+    streamUrl: track.streamUrl,
+    source: track.source,
+    bitrate: track.bitrate,
+    sampleRate: track.sampleRate,
+    hasStoredAudio: track.hasStoredAudio,
+    isLocal: track.isLocal,
+  };
+}
+
+function persistCurrentPlaybackSessionNow(): void {
+  if (typeof window === 'undefined') return;
+  const s = useMonolithStore.getState();
+  const track = s.currentTrack;
+  if (!track || isLegacyDemoTrack(track)) return;
+
+  const cleanQueue = s.queue.filter((t) => !isLegacyDemoTrack(t));
+  let idx = cleanQueue.findIndex((t) => t.id === track.id);
+  if (idx === -1 && s.queueIndex >= 0 && s.queueIndex < cleanQueue.length) {
+    idx = s.queueIndex;
+  }
+
+  let sliceStart = 0;
+  if (cleanQueue.length > 40 && idx >= 0) {
+    sliceStart = Math.max(0, Math.min(cleanQueue.length - 40, idx - 10));
+  }
+  const sliced = cleanQueue.slice(sliceStart, sliceStart + 40);
+  const slicedIdx =
+    idx >= 0 ? Math.max(0, Math.min(sliced.length - 1, idx - sliceStart)) : 0;
+
+  const livePos =
+    s.isPlaying && audioEngine.isPlaying
+      ? Math.max(0, audioEngine.getCurrentTime())
+      : Math.max(0, s.currentTime || 0);
+
+  saveSessionSnapshotToStorage(s.authUser?.uid, {
+    track: stripTrackForSession(track),
+    queue: (sliced.length > 0 ? sliced : [track]).map(stripTrackForSession),
+    queueIds: (sliced.length > 0 ? sliced : [track]).map((t) => t.id),
+    queueIndex: sliced.length > 0 ? slicedIdx : 0,
+    currentTime: Number(livePos.toFixed(2)),
+    savedAt: Date.now(),
+  });
+}
+
+function showSleepTimerPausedToast(locale: Locale): void {
+  if (sleepTimerNoticeTimer) {
+    clearTimeout(sleepTimerNoticeTimer);
+    sleepTimerNoticeTimer = null;
+  }
+  useMonolithStore.setState({
+    sleepTimerNotice: t(locale, 'player.sleepTimerTriggeredToast'),
+  });
+  sleepTimerNoticeTimer = setTimeout(() => {
+    sleepTimerNoticeTimer = null;
+    useMonolithStore.setState({ sleepTimerNotice: null });
+  }, 4500);
+}
 
 function toHandoffSnapshot(track: TrackItem): HandoffTrackSnapshot {
   return {
@@ -626,16 +719,30 @@ function flushHandoffPlaybackNow(): void {
 
 function checkSleepTimer(): void {
   const state = useMonolithStore.getState();
-  if (
-    state.sleepTimerMode === 'off' ||
-    state.sleepTimerMode === 'end-of-track' ||
-    !state.sleepTimerEndsAt
-  ) {
+  if (state.sleepTimerMode === 'off') {
+    return;
+  }
+
+  if (state.sleepTimerMode === 'end-of-track') {
+    if (state.isPlaying && state.currentTrack && !sleepTimerFadeTriggered) {
+      const dur = audioEngine.duration || state.currentTrack.duration || 0;
+      const cur = audioEngine.isPlaying ? audioEngine.getCurrentTime() : state.currentTime || 0;
+      const rate = Math.max(0.25, state.playbackRate || 1);
+      const remainingTrackMs = ((dur - cur) / rate) * 1000;
+      if (dur > 15 && remainingTrackMs <= 10000 && remainingTrackMs > 0) {
+        sleepTimerFadeTriggered = true;
+        audioEngine.rampMasterGain(0, remainingTrackMs / 1000);
+      }
+    }
+    return;
+  }
+
+  if (!state.sleepTimerEndsAt) {
     return;
   }
 
   const remainingMs = state.sleepTimerEndsAt - Date.now();
-  if (remainingMs <= 5000 && remainingMs > 0 && !sleepTimerFadeTriggered && state.isPlaying) {
+  if (remainingMs <= 10000 && remainingMs > 0 && !sleepTimerFadeTriggered && state.isPlaying) {
     sleepTimerFadeTriggered = true;
     audioEngine.rampMasterGain(0, remainingMs / 1000);
   }
@@ -654,7 +761,9 @@ function checkSleepTimer(): void {
       sleepTimerEndsAt: null,
       sleepTimerRemainingSec: null,
     });
+    persistCurrentPlaybackSessionNow();
     flushHandoffPlaybackNow();
+    showSleepTimerPausedToast(state.locale);
     setTimeout(() => {
       audioEngine.rampMasterGain(1, 0.25);
     }, 180);
@@ -1240,6 +1349,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   isPlaying: false,
   isBuffering: false,
   playbackError: null,
+  sleepTimerNotice: null,
+  playlistToast: null,
+  standbyReady: false,
+  audioSampleRate: 48000,
   currentTime: 0,
   volume: 0.8,
   isMuted: false,
@@ -1447,8 +1560,76 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }),
 
   // Actions
-  playTrack: async (track, index, contextQueue) => {
+  showPlaylistToast: (msg) => {
+    if (playlistToastTimer) {
+      clearTimeout(playlistToastTimer);
+      playlistToastTimer = null;
+    }
+    set({ playlistToast: msg || null });
+    if (msg) {
+      playlistToastTimer = setTimeout(() => {
+        playlistToastTimer = null;
+        set({ playlistToast: null });
+      }, 3200);
+    }
+  },
+
+  restoreLastSession: () => {
+    if (typeof window === 'undefined' || hasDirectShareLaunchParam) return false;
+    const s = get();
+    if (s.isPlaying || audioEngine.hasActiveSource()) return false;
+    if (s.currentTrack) return false;
+
+    const snap = loadSessionSnapshotFromStorage(s.authUser?.uid);
+    if (!snap?.track?.id || isLegacyDemoTrack(snap.track)) return false;
+
+    const hydrateSnap = (item: PersistedPlaybackSession['track']): TrackItem => {
+      const existing =
+        s.library.find((t) => t.id === item.id) ||
+        s.playlists.flatMap((p) => p.tracks).find((t) => t.id === item.id);
+      if (existing && !isLegacyDemoTrack(existing)) {
+        return existing;
+      }
+      return {
+        ...item,
+        tags: (item.tags || ['stream']) as MoodTag[],
+        waveform: generateSyntheticWaveform(item.id, 100),
+      };
+    };
+
+    const restoredQueue = (Array.isArray(snap.queue) ? snap.queue : [])
+      .filter((t) => t?.id && !isLegacyDemoTrack(t))
+      .map(hydrateSnap);
+
+    const restoredTrack = hydrateSnap(snap.track);
+    let targetIdx = restoredQueue.findIndex((t) => t.id === restoredTrack.id);
+    const finalQueue = targetIdx >= 0 ? restoredQueue : [restoredTrack, ...restoredQueue];
+    if (targetIdx < 0) targetIdx = 0;
+
+    const maxDur = restoredTrack.duration > 0 ? restoredTrack.duration : Number.MAX_SAFE_INTEGER;
+    const restoredSec = Math.max(0, Math.min(maxDur, snap.currentTime || 0));
+    const isOffline = s.offlineTrackIds.includes(restoredTrack.id);
+    const sourceType = inferStreamSourceType(restoredTrack, isOffline);
+    audioEngine.setSourceType(sourceType);
+    const tel = audioEngine.getStreamTelemetry();
+
+    set({
+      queue: finalQueue,
+      queueIndex: targetIdx,
+      currentTrack: restoredTrack,
+      currentTime: restoredSec,
+      isPlaying: false,
+      isBuffering: false,
+      playbackError: null,
+      audioSampleRate: tel.sampleRate,
+      standbyReady: tel.standbyReady,
+    });
+    return true;
+  },
+
+  playTrack: async (track, index, contextQueue, options) => {
     const reqId = ++playbackRequestToken;
+    const startAtSec = Math.max(0, options?.startAtSec || 0);
     const autoAdvancing = isAutoAdvancingOnError;
     isAutoAdvancingOnError = false;
     if (!autoAdvancing) {
@@ -1498,10 +1679,32 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       queue: resolvedQueue,
       queueIndex: targetIndex,
       currentTrack: track,
-      currentTime: 0,
+      currentTime: startAtSec,
       ...(autoAdvancing ? {} : { playbackError: null }),
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
     });
+
+    const applyStreamStartSeek = () => {
+      if (startAtSec <= 0.5 || reqId !== playbackRequestToken) return;
+      const el = audioEngine.activeAudioElement;
+      const seekNow = () => {
+        if (reqId !== playbackRequestToken) return;
+        const maxDur =
+          el && Number.isFinite(el.duration) && el.duration > 0
+            ? Math.max(0, el.duration - 0.5)
+            : startAtSec;
+        const safeSeek = Math.min(startAtSec, maxDur);
+        audioEngine.seek(safeSeek, undefined, true);
+        set({ currentTime: safeSeek });
+        lastSessionSaveAt = Date.now();
+        persistCurrentPlaybackSessionNow();
+      };
+      if (el && el.readyState < 1) {
+        el.addEventListener('loadedmetadata', seekNow, { once: true });
+      } else {
+        seekNow();
+      }
+    };
 
     // Proactively fill Up Next radio queue if playing an isolated track (only when online)
     if (get().autoRadio && resolvedQueue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
@@ -1516,10 +1719,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const offlineDetails = await getOfflineAudioDetails(track.id);
       if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
+        audioEngine.setSourceType('OFFLINE VAULT');
         set({
           currentTrack: track,
           queueIndex: targetIndex,
-          currentTime: 0,
+          currentTime: startAtSec,
           isPlaying: true,
           isBuffering: false,
           ...(autoAdvancing ? {} : { playbackError: null }),
@@ -1533,6 +1737,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         try {
           await audioEngine.playURL(offlineDetails.url, false);
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+          applyStreamStartSeek();
+          lastSessionSaveAt = Date.now();
+          persistCurrentPlaybackSessionNow();
           flushHandoffPlaybackNow();
           broadcastJamTrackChange(track, get().queue);
           return;
@@ -1580,10 +1787,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
+      audioEngine.setSourceType(inferStreamSourceType(track, false));
       set({
         currentTrack: track,
         queueIndex: targetIndex,
-        currentTime: 0,
+        currentTime: startAtSec,
         isPlaying: true,
         isBuffering: true,
         ...(autoAdvancing ? {} : { playbackError: null }),
@@ -1596,6 +1804,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       try {
         await audioEngine.playURL(resolvedUrl, false);
         if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+        applyStreamStartSeek();
         set({
           isBuffering: false,
           activeAudioMeta: {
@@ -1603,6 +1812,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
           },
         });
+        lastSessionSaveAt = Date.now();
+        persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
       } catch (err: any) {
@@ -1662,10 +1873,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     if (reqId !== playbackRequestToken) return;
 
+    const safeStart =
+      activeBuffer && startAtSec > 0
+        ? Math.min(startAtSec, Math.max(0, activeBuffer.duration - 0.25))
+        : 0;
+
     set({
       currentTrack: { ...track, buffer: activeBuffer },
       queueIndex: targetIndex,
-      currentTime: 0,
+      currentTime: safeStart,
       isPlaying: true,
       isBuffering: false,
       activeAudioMeta: localMeta,
@@ -1673,7 +1889,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     if (activeBuffer) {
       cancelErrorAutoSkip(true);
-      audioEngine.playBuffer(activeBuffer, 0);
+      audioEngine.setSourceType('LOCAL FILE');
+      await audioEngine.playBuffer(activeBuffer, safeStart);
+      lastSessionSaveAt = Date.now();
+      persistCurrentPlaybackSessionNow();
       broadcastJamTrackChange(track, get().queue);
     }
   },
@@ -1744,6 +1963,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const offlineDetails = await getOfflineAudioDetails(track.id);
       if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
+        audioEngine.setSourceType('OFFLINE VAULT');
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1759,6 +1979,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
         await audioEngine.playURL(offlineDetails.url, transitionMode);
         if (reqId !== playbackRequestToken) return;
+        lastSessionSaveAt = Date.now();
+        persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
         return;
@@ -1799,6 +2021,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
+      audioEngine.setSourceType(inferStreamSourceType(track, false));
       set({
         currentTrack: track,
         queueIndex: targetIndex,
@@ -1822,6 +2045,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
           },
         });
+        lastSessionSaveAt = Date.now();
+        persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(track, get().queue);
       } catch (err: any) {
@@ -1831,6 +2056,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         handleAudioPlaybackFailure(err?.message || '', reqId);
       }
     } else if (track.buffer) {
+      audioEngine.setSourceType('LOCAL FILE');
       set({
         currentTrack: track,
         queueIndex: targetIndex,
@@ -1838,7 +2064,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         isPlaying: true,
         isBuffering: false,
       });
-      audioEngine.playBuffer(track.buffer, 0);
+      await audioEngine.playBuffer(track.buffer, 0);
+      lastSessionSaveAt = Date.now();
+      persistCurrentPlaybackSessionNow();
       broadcastJamTrackChange(track, get().queue);
     }
 
@@ -1883,7 +2111,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   togglePlay: async () => {
-    const { currentTrack, isPlaying, currentTime, setIsPlaying } = get();
+    const {
+      currentTrack,
+      isPlaying,
+      currentTime,
+      queue,
+      queueIndex,
+      setIsPlaying,
+      playTrack,
+    } = get();
     if (!currentTrack) return;
     cancelErrorAutoSkip(true);
     if (isPlaying) {
@@ -1891,6 +2127,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       setIsPlaying(false);
     } else {
       if (!audioEngine.isInitialized) await audioEngine.init();
+      if (!audioEngine.hasActiveSource()) {
+        await playTrack(
+          currentTrack,
+          queueIndex >= 0 ? queueIndex : undefined,
+          queue.length > 0 ? queue : undefined,
+          { startAtSec: currentTime }
+        );
+        return;
+      }
       await audioEngine.resume(currentTrack.buffer, currentTime);
       setIsPlaying(true);
     }
@@ -1906,6 +2151,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       flushPulseListenBuffer(get().currentTrack);
       lastListenTickAt = 0;
       set({ isPlaying: false });
+      lastSessionSaveAt = Date.now();
+      persistCurrentPlaybackSessionNow();
       flushHandoffPlaybackNow();
     } else {
       lastLocalPlaybackStartedAt = Date.now();
@@ -1942,6 +2189,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { isPlaying, currentTrack, forYouSignalsSinceFetch } = get();
     if (isPlaying && currentTrack) {
       const now = Date.now();
+      if (now - lastSessionSaveAt >= 5000) {
+        lastSessionSaveAt = now;
+        persistCurrentPlaybackSessionNow();
+      }
       if (lastListenTickAt === 0) {
         lastListenTickAt = now;
         lastTrackAudioTime = time;
@@ -2116,9 +2367,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({
         isPlaying: false,
         sleepTimerMode: 'off',
+        sleepTimerEndsAt: null,
         sleepTimerRemainingSec: null,
       });
-      audioEngine.rampMasterGain(1, 0.25);
+      sleepTimerFadeTriggered = false;
+      persistCurrentPlaybackSessionNow();
+      showSleepTimerPausedToast(get().locale);
+      setTimeout(() => {
+        audioEngine.rampMasterGain(1, 0.25);
+      }, 180);
       return;
     }
 
@@ -2592,11 +2849,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     } finally {
       playlistDownloadAbortMap.delete(playlistId);
       const wasCancelled = controller.signal.aborted;
+      const loc = get().locale;
       const summary = wasCancelled
-        ? `Download cancelled (${successCount} cached)`
+        ? t(loc, 'playlists.batchCancelled', { saved: successCount })
         : failedCount > 0
-        ? `Cached ${successCount}/${candidates.length} tracks (${failedCount} failed)`
-        : `All ${successCount} tracks cached offline`;
+        ? t(loc, 'playlists.batchPartial', {
+            saved: successCount,
+            total: candidates.length,
+            failed: failedCount,
+          })
+        : t(loc, 'playlists.batchDone', { saved: successCount });
 
       set((s) => {
         const nextProg = { ...s.playlistDownloadProgress };
@@ -2645,7 +2907,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set((s) => ({
       playlistDownloadNotice: {
         ...s.playlistDownloadNotice,
-        [playlistId]: { message: `Removed ${targets.length} offline tracks` },
+        [playlistId]: {
+          message: t(s.locale, 'playlists.batchRemovedOffline', { count: targets.length }),
+        },
       },
     }));
 
@@ -2770,6 +3034,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const collabParam = params.get('collab')?.trim();
     const inviteParam = params.get('invite')?.trim();
     const hasHashShare = hash.includes('share=');
+
+    if (sharedTrackParam || sharedPlaylistParam || jamParam || collabParam || hasHashShare) {
+      hasDirectShareLaunchParam = true;
+    }
 
     if (inviteParam) {
       const normalizedCode = inviteParam.toUpperCase();
@@ -3019,6 +3287,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   addTrackToPlaylist: (playlistId, track, forceDuplicate = false) => {
+    const targetPlaylist = get().playlists.find((pl) => pl.id === playlistId);
+    if (!targetPlaylist) return false;
+    if (!forceDuplicate && targetPlaylist.tracks.some((t) => t.id === track.id)) {
+      get().showPlaylistToast(t(get().locale, 'playlists.alreadyInPlaylistToast'));
+      return false;
+    }
+
     // Ensure online track is preserved in Saved Online Tracks for cross-device cloud sync
     if (track.streamUrl && !get().isOnlineTrackSaved(track.id)) {
       get().saveOnlineTrackToLibrary(track);
@@ -3026,12 +3301,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      if (!forceDuplicate && pl.tracks.some((t) => t.id === track.id)) return pl;
       return { ...pl, tracks: [...pl.tracks, track] };
     });
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
     scheduleCloudSync();
+    return true;
   },
 
   removeTrackFromPlaylist: (playlistId, trackId) => {
@@ -3289,7 +3564,25 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   hydrateStorage: async () => {
     if (typeof window === 'undefined') return;
 
-    // Wire AudioEngine Error, Autoplay Blocked, User Seek, Pre-buffering, Gapless & Equal-Power Crossfade Triggers
+    // Wire AudioEngine Error, Autoplay Blocked, Telemetry, Buffering, User Seek, Pre-buffering, Gapless & Equal-Power Crossfade Triggers
+    const initialTelemetry = audioEngine.getStreamTelemetry();
+    set({
+      audioSampleRate: initialTelemetry.sampleRate,
+      standbyReady: initialTelemetry.standbyReady,
+    });
+
+    audioEngine.setOnTelemetryChange(() => {
+      const tel = audioEngine.getStreamTelemetry();
+      set({
+        audioSampleRate: tel.sampleRate,
+        standbyReady: tel.standbyReady,
+      });
+    });
+
+    audioEngine.setOnBufferingChange((buffering) => {
+      set({ isBuffering: buffering });
+    });
+
     audioEngine.setOnError((msg) => {
       handleAudioPlaybackFailure(msg);
     });
@@ -3303,6 +3596,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
 
     audioEngine.setOnUserSeek((timeSec) => {
+      lastSessionSaveAt = Date.now();
+      persistCurrentPlaybackSessionNow();
       if (isApplyingRemoteJamUpdate) return;
       const s = get();
       if (!s.jamRoom || !s.authUser) return;
@@ -3511,14 +3806,22 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       window.addEventListener('online', () => set({ isOnline: true }));
       window.addEventListener('offline', () => set({ isOnline: false }));
 
+      window.addEventListener('beforeunload', () => {
+        flushPulseListenBuffer(get().currentTrack);
+        persistCurrentPlaybackSessionNow();
+        flushHandoffPlaybackNow();
+      });
+
       window.addEventListener('pagehide', () => {
         flushPulseListenBuffer(get().currentTrack);
+        persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
       });
 
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
           flushPulseListenBuffer(get().currentTrack);
+          persistCurrentPlaybackSessionNow();
           flushHandoffPlaybackNow();
         } else if (document.visibilityState === 'visible') {
           checkSleepTimer();
@@ -3783,6 +4086,19 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             (docs) => set({ collabPlaylists: docs, collabError: null }),
             (errMsg) => set({ collabError: errMsg })
           );
+
+          if (
+            !hasDirectShareLaunchParam &&
+            !get().isPlaying &&
+            !audioEngine.hasActiveSource() &&
+            (!get().currentTrack || lastLocalPlaybackStartedAt === 0) &&
+            loadSessionSnapshotFromStorage(user.uid)?.track?.id
+          ) {
+            if (get().currentTrack) {
+              set({ currentTrack: null });
+            }
+            get().restoreLastSession();
+          }
 
           const queuedJamCode = get().pendingJamRoomId;
           if (queuedJamCode) {

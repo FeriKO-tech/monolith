@@ -99,6 +99,7 @@ export const PlaylistsView: React.FC = () => {
     closeCollabSharing,
     leaveCollabPlaylist,
     clearCollabError,
+    showPlaylistToast,
   } = useMonolithStore(
     useShallow((s) => ({
       playlists: s.playlists,
@@ -137,6 +138,7 @@ export const PlaylistsView: React.FC = () => {
       closeCollabSharing: s.closeCollabSharing,
       leaveCollabPlaylist: s.leaveCollabPlaylist,
       clearCollabError: s.clearCollabError,
+      showPlaylistToast: s.showPlaylistToast,
     }))
   );
 
@@ -1064,38 +1066,40 @@ export const PlaylistsView: React.FC = () => {
           </div>
 
           {/* Search & Filter inside Active Playlist */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={playlistSearch}
-                onChange={(e) => setPlaylistSearch(e.target.value)}
-                placeholder={t('playlists.searchInsidePlaceholder')}
-                className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
-              />
-              {playlistSearch && (
-                <button
-                  type="button"
-                  onClick={() => setPlaylistSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+          {activePlaylist.tracks.length > 5 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={playlistSearch}
+                  onChange={(e) => setPlaylistSearch(e.target.value)}
+                  placeholder={t('playlists.searchInsidePlaceholder')}
+                  className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
+                />
+                {playlistSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {!activePlaylist.isSystem && (
+                <div className="text-[11px] font-mono text-white/40">
+                  {playlistSearch.trim()
+                    ? t('playlists.showingOfTracks', {
+                        shown: filteredActiveTracks.length,
+                        tracksLabel: formatTracksCount(activePlaylist.tracks.length),
+                      })
+                    : t('playlists.reorderHint')}
+                </div>
               )}
             </div>
-
-            {!activePlaylist.isSystem && (
-              <div className="text-[11px] font-mono text-white/40">
-                {playlistSearch.trim()
-                  ? t('playlists.showingOfTracks', {
-                      shown: filteredActiveTracks.length,
-                      tracksLabel: formatTracksCount(activePlaylist.tracks.length),
-                    })
-                  : t('playlists.reorderHint')}
-              </div>
-            )}
-          </div>
+          )}
 
           {/* Collaborative Quick Add Bar & Live Sync Tracklist */}
           {activePlaylist.collabDoc && (
@@ -1109,6 +1113,12 @@ export const PlaylistsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
+                      if (
+                        activePlaylist.collabDoc!.tracks.some((ct) => ct.id === currentTrack.id)
+                      ) {
+                        showPlaylistToast(t('playlists.alreadyInPlaylistToast'));
+                        return;
+                      }
                       const ok = await addTrackToCollab(
                         activePlaylist.collabDoc!.id,
                         currentTrack
@@ -1163,6 +1173,10 @@ export const PlaylistsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
+                          if (activePlaylist.collabDoc!.tracks.some((ct) => ct.id === rt.id)) {
+                            showPlaylistToast(t('playlists.alreadyInPlaylistToast'));
+                            return;
+                          }
                           const ok = await addTrackToCollab(activePlaylist.collabDoc!.id, rt);
                           if (ok) {
                             setCollabAddedId(rt.id);

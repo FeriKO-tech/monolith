@@ -25,6 +25,7 @@ import {
   User,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
+import audioEngine from '@/lib/audioEngine';
 import { getPresetById } from '@/lib/themeEngine';
 import { signOutUser } from '@/lib/firebase';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
@@ -56,6 +57,8 @@ export const Sidebar: React.FC = () => {
     is8D,
     autoGain,
     playbackRate,
+    standbyReady,
+    audioSampleRate,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -83,6 +86,8 @@ export const Sidebar: React.FC = () => {
       is8D: s.is8D,
       autoGain: s.autoGain,
       playbackRate: s.playbackRate,
+      standbyReady: s.standbyReady,
+      audioSampleRate: s.audioSampleRate,
     }))
   );
   const { locale, setLocale, t } = useTranslation();
@@ -134,28 +139,43 @@ export const Sidebar: React.FC = () => {
     }
   };
 
-  // Compute honest stream source, real format telemetry, and active DSP flags
+  // Compute honest real-time audio telemetry from AudioEngine & store state
   const telemetry = React.useMemo(() => {
+    const engineTel = audioEngine.getStreamTelemetry();
+    const dspActiveNow =
+      engineTel.dspActive ||
+      eqGains.some((g) => Math.abs(g) > 0.1) ||
+      reverbWet > 0.01 ||
+      is8D ||
+      autoGain ||
+      Math.abs(playbackRate - 1) > 0.005;
+    const isStandbyReady = standbyReady || engineTel.standbyReady;
+
     if (!currentTrack) {
       return {
         sourceLabel: t('sidebar.idle'),
         detailLabel: t('sidebar.awaitingSignal'),
+        dspActive: dspActiveNow,
+        standbyReady: isStandbyReady,
         dspFlags: [] as string[],
       };
     }
 
-    const isOfflineCached = offlineTrackIds.includes(currentTrack.id);
-    const isLocalFile = Boolean(currentTrack.isLocal || currentTrack.source === 'local');
+    const isOfflineCached =
+      engineTel.sourceType === 'OFFLINE VAULT' || offlineTrackIds.includes(currentTrack.id);
+    const isLocalFile =
+      engineTel.sourceType === 'LOCAL FILE' ||
+      Boolean(currentTrack.isLocal || currentTrack.source === 'local');
     const isYoutube = currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-');
 
     const sourceLabel = isOfflineCached
       ? t('sidebar.offlineVaultSource')
       : isLocalFile
       ? t('sidebar.localAudioSource')
-      : isYoutube
-      ? 'YT STREAM'
-      : currentTrack.source === 'audius'
+      : engineTel.sourceType === 'AUDIUS' || currentTrack.source === 'audius'
       ? 'AUDIUS'
+      : isYoutube || engineTel.sourceType === 'YT STREAM'
+      ? 'YT STREAM'
       : 'WEB STREAM';
 
     const formatMimeShort = (mime?: string): string => {
@@ -170,27 +190,30 @@ export const Sidebar: React.FC = () => {
       return low.replace('audio/', '').toUpperCase();
     };
 
+    const effectiveHz = activeAudioMeta?.sampleRateHz || audioSampleRate || engineTel.sampleRateHz;
+    const srLabel = effectiveHz
+      ? `${(effectiveHz / 1000).toFixed(1)} kHz`
+      : currentTrack.sampleRate || '';
     const sizeLabel =
       activeAudioMeta?.sizeBytes && activeAudioMeta.sizeBytes > 0
         ? `${(activeAudioMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
         : '';
-    const srLabel = activeAudioMeta?.sampleRateHz
-      ? `${(activeAudioMeta.sampleRateHz / 1000).toFixed(1)} kHz`
-      : currentTrack.sampleRate || '';
 
-    let detailLabel = 'OPUS / AAC • STREAM';
+    let detailLabel = 'OPUS / AAC • 48.0 kHz';
     if (isLocalFile) {
       const mimeShort = activeAudioMeta?.fileExt || formatMimeShort(activeAudioMeta?.mimeType);
       const parts = [mimeShort || 'LOCAL', sizeLabel, srLabel].filter(Boolean);
       detailLabel = parts.length > 0 ? parts.join(' • ') : currentTrack.bitrate || 'LOCAL MASTER';
     } else if (isOfflineCached) {
       const mimeShort = formatMimeShort(activeAudioMeta?.mimeType) || (isYoutube ? 'OPUS/AAC' : 'MP3');
-      const parts = [mimeShort, sizeLabel || 'INDEXEDDB'].filter(Boolean);
+      const parts = [mimeShort, srLabel, sizeLabel || 'INDEXEDDB'].filter(Boolean);
       detailLabel = parts.join(' • ');
     } else if (isYoutube) {
       detailLabel = srLabel ? `OPUS / AAC • ${srLabel}` : 'OPUS / AAC • STREAM';
     } else if (currentTrack.source === 'audius') {
       detailLabel = srLabel ? `MP3 320 • ${srLabel}` : 'MP3 320 • STREAM';
+    } else if (srLabel) {
+      detailLabel = srLabel;
     }
 
     const dspFlags: string[] = [];
@@ -200,7 +223,13 @@ export const Sidebar: React.FC = () => {
     if (autoGain) dspFlags.push('AUTO-GAIN');
     if (Math.abs(playbackRate - 1) > 0.005) dspFlags.push(`${playbackRate.toFixed(2)}x`);
 
-    return { sourceLabel, detailLabel, dspFlags };
+    return {
+      sourceLabel,
+      detailLabel,
+      dspActive: dspActiveNow,
+      standbyReady: isStandbyReady,
+      dspFlags,
+    };
   }, [
     currentTrack,
     offlineTrackIds,
@@ -210,6 +239,8 @@ export const Sidebar: React.FC = () => {
     is8D,
     autoGain,
     playbackRate,
+    standbyReady,
+    audioSampleRate,
     t,
   ]);
 
@@ -713,12 +744,12 @@ export const Sidebar: React.FC = () => {
       <div className="p-3 border-t border-[var(--border-subtle)] bg-black/30">
         {!sidebarCollapsed ? (
           <div className="flex flex-col gap-1.5 p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono uppercase tracking-wider text-white/50 truncate">
                 {t('sidebar.telemetry')}
               </span>
               <span
-                className={`inline-block w-1.5 h-1.5 rounded-full ${
+                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
                   currentTrack && isPlaying ? 'animate-pulse' : ''
                 }`}
                 style={{
@@ -733,8 +764,22 @@ export const Sidebar: React.FC = () => {
             <span className="font-mono text-[10px] text-white/45 truncate">
               {telemetry.detailLabel}
             </span>
-            {telemetry.dspFlags.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
+            {currentTrack && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <span
+                  className={`px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold border ${
+                    telemetry.dspActive
+                      ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
+                      : 'bg-black/35 border-[var(--border-subtle)] text-white/45'
+                  }`}
+                >
+                  {telemetry.dspActive ? t('sidebar.dspActiveOn') : t('sidebar.dspActiveOff')}
+                </span>
+                {telemetry.standbyReady && (
+                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/35 font-mono text-[9px] text-emerald-300 font-semibold">
+                    {t('sidebar.standbyReady')}
+                  </span>
+                )}
                 {telemetry.dspFlags.map((flag) => (
                   <span
                     key={flag}
@@ -749,6 +794,8 @@ export const Sidebar: React.FC = () => {
         ) : (
           <div
             title={`${telemetry.sourceLabel} — ${telemetry.detailLabel}${
+              telemetry.standbyReady ? ` • ${t('sidebar.standbyReady')}` : ''
+            }${
               telemetry.dspFlags.length > 0 ? ` [${telemetry.dspFlags.join(', ')}]` : ''
             }`}
             className="w-8 h-8 mx-auto rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center"

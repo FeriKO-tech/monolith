@@ -668,6 +668,7 @@ export const DSPPanel: React.FC = () => {
               { id: '45m', label: t('dsp.sleepMinutes', { m: 45 }) },
               { id: '60m', label: t('dsp.sleepMinutes', { m: 60 }) },
               { id: 'end-of-track', label: t('dsp.sleepEndOfTrack') },
+              { id: 'off', label: t('dsp.sleepOffBtn') },
             ] as const
           ).map((item) => {
             const active = sleepTimerMode === item.id;
@@ -675,10 +676,8 @@ export const DSPPanel: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setSleepTimer(active ? 'off' : item.id)}
+                onClick={() => setSleepTimer(item.id === 'off' ? 'off' : active ? 'off' : item.id)}
                 className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all ${
-                  item.id === 'end-of-track' ? 'col-span-2' : ''
-                } ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold'
                     : 'bg-black/30 text-white/70 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:text-white'

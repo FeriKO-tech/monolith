@@ -24,7 +24,6 @@ import {
   ArrowUp,
   ArrowDown,
   X,
-  AlertTriangle,
   Trash2,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, Playlist } from '@/lib/store';
@@ -756,13 +755,6 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     index: number;
   } | null>(null);
 
-  // Duplicate Track in Playlist Prompt
-  const [duplicatePrompt, setDuplicatePrompt] = useState<{
-    playlistId: string;
-    playlistName: string;
-    track: TrackItem;
-  } | null>(null);
-
   // Drag-and-drop state for editable playlists
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -866,41 +858,23 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         list.every((tr, i) => liveQueue[i]?.id === tr.id);
 
       if (liveTrack?.id === track.id && isSameContextPrefix) {
-        if (livePlaying) {
-          audioEngine.pause();
-          setIsPlaying(false);
-        } else {
-          if (!audioEngine.isInitialized) await audioEngine.init();
-          await audioEngine.resume(track.buffer, liveTime);
-          setIsPlaying(true);
-        }
+        await useMonolithStore.getState().togglePlay();
       } else {
         playTrack(track, index, list);
       }
     },
-    [playTrack, setIsPlaying]
+    [playTrack]
   );
 
   const handleRequestAddToPlaylist = useCallback(
     (playlistId: string, track: TrackItem) => {
-      const targetPl = playlists.find((p) => p.id === playlistId);
-      if (!targetPl) return;
-
-      if (targetPl.tracks.some((tr) => tr.id === track.id)) {
-        setPlaylistMenuTrackId(null);
-        setDuplicatePrompt({
-          playlistId: targetPl.id,
-          playlistName: targetPl.name,
-          track,
-        });
-        return;
+      const added = addTrackToPlaylist(playlistId, track);
+      if (added) {
+        showRowFeedback('pl', track.id);
       }
-
-      addTrackToPlaylist(playlistId, track);
-      showRowFeedback('pl', track.id);
       setPlaylistMenuTrackId(null);
     },
-    [playlists, addTrackToPlaylist, showRowFeedback]
+    [addTrackToPlaylist, showRowFeedback]
   );
 
   const handleOpenArtist = useCallback(
@@ -1165,68 +1139,6 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         onRequestAddToPlaylist={handleRequestAddToPlaylist}
         onClose={() => setActionSheetState(null)}
       />
-
-      {/* Duplicate Track Confirmation Prompt */}
-      <AnimatePresence>
-        {duplicatePrompt && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 select-none"
-            onClick={() => setDuplicatePrompt(null)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm p-5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] space-y-4"
-            >
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
-                  <AlertTriangle className="w-4 h-4" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="font-display font-bold text-sm text-white">
-                    {t('table.duplicateTitle', { name: duplicatePrompt.playlistName })}
-                  </h3>
-                  <p className="text-xs text-white/60 leading-relaxed">
-                    {t('table.duplicateDesc', { title: duplicatePrompt.track.title })}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setDuplicatePrompt(null)}
-                  className="px-3.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono text-white/60 hover:text-white bg-white/[0.04]"
-                >
-                  {t('table.duplicateSkip')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    addTrackToPlaylist(
-                      duplicatePrompt.playlistId,
-                      duplicatePrompt.track,
-                      true
-                    );
-                    setAddedFeedback({ type: 'pl', id: duplicatePrompt.track.id });
-                    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-                    feedbackTimerRef.current = setTimeout(() => {
-                      setAddedFeedback(null);
-                      feedbackTimerRef.current = null;
-                    }, 1200);
-                    setDuplicatePrompt(null);
-                  }}
-                  className="px-4 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 shadow-[var(--glow-shadow)]"
-                >
-                  {t('table.duplicateAddAnyway')}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };

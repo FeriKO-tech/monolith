@@ -68,6 +68,10 @@ export interface Dictionary {
     offlineVaultSource: string;
     localAudioSource: string;
     customTheme: string;
+    dspActiveOn: string;
+    dspActiveOff: string;
+    standbyReady: string;
+    standbyBuffer: string;
   };
   header: {
     audioLab: string;
@@ -241,6 +245,11 @@ export interface Dictionary {
     removeOffline: string;
     removeOfflineTooltip: string;
     downloadPlaylistOffline: string;
+    batchCancelled: string;
+    batchPartial: string;
+    batchDone: string;
+    batchRemovedOffline: string;
+    alreadyInPlaylistToast: string;
     shareTooltip: string;
     makeCollab: string;
     shareCollabLink: string;
@@ -340,6 +349,8 @@ export interface Dictionary {
     startRadioTooltip: string;
     dislikeTooltip: string;
     sleepTimerTooltip: string;
+    sleepTimerTriggeredToast: string;
+    sleepTimerShortBtn: string;
     handoffTitle: string;
     handoffResume: string;
     handoffDismiss: string;
@@ -451,6 +462,7 @@ export interface Dictionary {
     sleepStopsAfterTrack: string;
     sleepMinutes: string;
     sleepEndOfTrack: string;
+    sleepOffBtn: string;
     offlineRenderTitle: string;
     exportMemoryGuard: string;
     renderingChain: string;

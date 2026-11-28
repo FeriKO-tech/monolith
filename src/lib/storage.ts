@@ -770,3 +770,53 @@ export function clearRecentSearchesInStorage(): void {
     localStorage.removeItem(RECENT_SEARCHES_KEY);
   } catch {}
 }
+
+export interface PersistedPlaybackSession {
+  track: Omit<StoredOnlineTrack, 'waveform' | 'savedAt'> & {
+    waveform?: number[];
+    hasStoredAudio?: boolean;
+    isLocal?: boolean;
+    savedAt?: number;
+  };
+  queue: Array<
+    Omit<StoredOnlineTrack, 'waveform' | 'savedAt'> & {
+      waveform?: number[];
+      hasStoredAudio?: boolean;
+      isLocal?: boolean;
+      savedAt?: number;
+    }
+  >;
+  queueIds: string[];
+  queueIndex: number;
+  currentTime: number;
+  savedAt: number;
+}
+
+function getSessionSnapshotKey(uid?: string | null): string {
+  return `monolith_playback_session_${uid ? uid : 'guest'}`;
+}
+
+export function saveSessionSnapshotToStorage(
+  uid: string | null | undefined,
+  session: PersistedPlaybackSession
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(getSessionSnapshotKey(uid), JSON.stringify(session));
+  } catch {}
+}
+
+export function loadSessionSnapshotFromStorage(
+  uid?: string | null
+): PersistedPlaybackSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(getSessionSnapshotKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedPlaybackSession;
+    if (!parsed || !parsed.track?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}

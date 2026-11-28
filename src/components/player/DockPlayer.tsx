@@ -44,6 +44,9 @@ export const DockPlayer: React.FC = () => {
     isPlaying,
     isBuffering,
     playbackError,
+    sleepTimerNotice,
+    playlistToast,
+    togglePlay,
     setIsPlaying,
     currentTime,
     setCurrentTime,
@@ -80,6 +83,9 @@ export const DockPlayer: React.FC = () => {
       isPlaying: s.isPlaying,
       isBuffering: s.isBuffering,
       playbackError: s.playbackError,
+      sleepTimerNotice: s.sleepTimerNotice,
+      playlistToast: s.playlistToast,
+      togglePlay: s.togglePlay,
       setIsPlaying: s.setIsPlaying,
       currentTime: s.currentTime,
       setCurrentTime: s.setCurrentTime,
@@ -166,16 +172,7 @@ export const DockPlayer: React.FC = () => {
   // Handle Play / Pause Toggle
   const handleTogglePlay = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (!currentTrack) return;
-
-    if (isPlaying) {
-      audioEngine.pause();
-      setIsPlaying(false);
-    } else {
-      if (!audioEngine.isInitialized) await audioEngine.init();
-      await audioEngine.resume(currentTrack.buffer, currentTime);
-      setIsPlaying(true);
-    }
+    await togglePlay();
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -189,9 +186,16 @@ export const DockPlayer: React.FC = () => {
     audioEngine.toggleMute();
   };
 
+  const activeToastMessage = playbackError || sleepTimerNotice || playlistToast;
+  const activeToastKind = playbackError
+    ? 'error'
+    : sleepTimerNotice
+    ? 'sleep'
+    : 'playlist';
+
   const errorToast = (
     <AnimatePresence>
-      {playbackError && (
+      {activeToastMessage && (
         <motion.div
           initial={{ opacity: 0, y: 12, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -199,8 +203,14 @@ export const DockPlayer: React.FC = () => {
           transition={{ duration: 0.2 }}
           className="fixed md:absolute bottom-36 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-[#111111]/95 border border-white/20 text-white text-[11px] font-mono shadow-2xl backdrop-blur-md pointer-events-auto max-w-[90vw] truncate"
         >
-          <AlertCircle className="w-3.5 h-3.5 text-white/90 shrink-0 animate-pulse" />
-          <span className="tracking-wide truncate">{playbackError}</span>
+          {activeToastKind === 'sleep' ? (
+            <Moon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          ) : activeToastKind === 'playlist' ? (
+            <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          ) : (
+            <AlertCircle className="w-3.5 h-3.5 text-white/90 shrink-0 animate-pulse" />
+          )}
+          <span className="tracking-wide truncate">{activeToastMessage}</span>
         </motion.div>
       )}
     </AnimatePresence>
@@ -495,17 +505,23 @@ export const DockPlayer: React.FC = () => {
               <span>JAM · {Object.keys(jamRoom.participants || {}).length}</span>
             </button>
           )}
-          {sleepTimerMode !== 'off' && (
-            <button
-              type="button"
-              onClick={() => toggleRightPanel('dsp')}
-              className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] hover:bg-[var(--accent)]/25 transition-colors shrink-0"
-              title={t('player.sleepTimerTooltip')}
-            >
-              <Moon className="w-3 h-3" />
-              <span>{formatTimerShort(sleepTimerRemainingSec)}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => toggleRightPanel('dsp')}
+            className={`hidden md:flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] font-mono text-[10px] transition-colors shrink-0 border ${
+              sleepTimerMode !== 'off'
+                ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)] font-semibold hover:bg-[var(--accent)]/25'
+                : 'bg-white/[0.04] border-[var(--border-subtle)] text-white/55 hover:text-white hover:border-[var(--border-active)]'
+            }`}
+            title={t('player.sleepTimerTooltip')}
+          >
+            <Moon className="w-3 h-3 shrink-0" />
+            <span className={sleepTimerMode !== 'off' ? '' : 'hidden xl:inline'}>
+              {sleepTimerMode !== 'off'
+                ? formatTimerShort(sleepTimerRemainingSec)
+                : t('player.sleepTimerShortBtn')}
+            </span>
+          </button>
           <div className="flex items-center gap-2 group">
             <button
               onClick={handleToggleMute}

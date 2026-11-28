@@ -176,6 +176,7 @@ export default function Home() {
 
         if (!isCancelled) {
           await useMonolithStore.getState().handleUrlShareParams();
+          useMonolithStore.getState().restoreLastSession();
         }
       } catch (err) {
         console.error('Vault hydration failed:', err);
