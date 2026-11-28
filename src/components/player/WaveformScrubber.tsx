@@ -172,14 +172,8 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     let animId = 0;
     let isDisposed = false;
-    let lastProgressPx = -1;
-    let lastHoverPx = -1;
-    let lastPhysWidth = 0;
-    let lastPhysHeight = 0;
-    let lastTrackSig = '';
-    let lastAccentSig = '';
 
-    const drawFrame = (force = false) => {
+    const drawFrame = () => {
       if (isDisposed) return;
 
       const width = canvas.clientWidth;
@@ -195,37 +189,13 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
       const dur = Math.max(0.001, durationRef.current);
       const currentPos =
-        isPlayingRef.current && audioEngine.isPlaying
+        audioEngine.isPlaying
           ? audioEngine.getCurrentTime()
           : useMonolithStore.getState().currentTime;
       const progressRatio = Math.min(1, Math.max(0, currentPos / dur));
-      const progressPx = Math.round(progressRatio * physW);
 
       const currentHoverX = hoverXRef.current;
-      const hoverPx = currentHoverX === null ? -1 : Math.round(currentHoverX * dpr);
-      const trackSig = `${useMonolithStore.getState().currentTrack?.id || ''}:${currentPeaks.length}:${dur}`;
       const { accent, accentRgb } = themeAccentRef.current;
-      const accentSig = `${accent}:${accentRgb}`;
-
-      // Redraw only when progress shifts by >= 1 physical pixel or layout/hover/track/theme changes
-      if (
-        !force &&
-        lastProgressPx === progressPx &&
-        lastHoverPx === hoverPx &&
-        lastPhysWidth === physW &&
-        lastPhysHeight === physH &&
-        lastTrackSig === trackSig &&
-        lastAccentSig === accentSig
-      ) {
-        return;
-      }
-
-      lastProgressPx = progressPx;
-      lastHoverPx = hoverPx;
-      lastPhysWidth = physW;
-      lastPhysHeight = physH;
-      lastTrackSig = trackSig;
-      lastAccentSig = accentSig;
 
       if (canvas.width !== physW || canvas.height !== physH) {
         canvas.width = physW;
@@ -238,8 +208,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       const barSpacing = width / numBars;
       const barWidth = Math.max(1.5, barSpacing - 1.2);
       const activeBarThreshold = progressRatio * numBars;
-
-      ctx.shadowBlur = 0;
+      const activeTipIndex = Math.floor(activeBarThreshold);
 
       for (let i = 0; i < numBars; i++) {
         let peak = currentPeaks[i];
@@ -257,6 +226,13 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         const barY = (h - barH) / 2;
         const isPast = i <= activeBarThreshold;
 
+        if (isPast && i === activeTipIndex && isPlayingRef.current) {
+          ctx.shadowColor = accent;
+          ctx.shadowBlur = 5;
+        } else {
+          ctx.shadowBlur = 0;
+        }
+
         ctx.fillStyle = isPast ? accent : '#262626';
         ctx.beginPath();
         ctx.roundRect(barX, barY, barWidth, barH, 1.5);
@@ -264,8 +240,11 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       }
 
       if (currentHoverX !== null) {
-        ctx.fillStyle = `rgba(${accentRgb}, 0.85)`;
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 5;
+        ctx.fillStyle = `rgba(${accentRgb}, 0.9)`;
         ctx.fillRect(currentHoverX - 0.5, 0, 1, h);
+        ctx.shadowBlur = 0;
       }
     };
 
@@ -278,23 +257,22 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     const tick = () => {
       animId = 0;
-      if (isDisposed || document.hidden || (!isPlayingRef.current && !isDraggingRef.current)) {
+      if (isDisposed || document.hidden) {
         return;
       }
-      drawFrame(false);
+      drawFrame();
       animId = requestAnimationFrame(tick);
     };
 
     const syncLoop = () => {
       if (isDisposed) return;
-      if (!document.hidden && (isPlayingRef.current || isDraggingRef.current)) {
+      if (!document.hidden) {
+        drawFrame();
         if (!animId) {
-          drawFrame(false);
           animId = requestAnimationFrame(tick);
         }
       } else {
         stopLoop();
-        drawFrame(true);
       }
     };
 
@@ -303,28 +281,15 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    const resizeObserver = new ResizeObserver(() => drawFrame(true));
+    const resizeObserver = new ResizeObserver(() => drawFrame());
     resizeObserver.observe(container);
 
-    // Repaint cleanly on paused/external seeks without keeping an active rAF loop
-    let lastSeenTime = useMonolithStore.getState().currentTime;
-    const unsubscribeTime = useMonolithStore.subscribe((state) => {
-      if (state.currentTime !== lastSeenTime) {
-        lastSeenTime = state.currentTime;
-        if (!isPlayingRef.current && !isDraggingRef.current) {
-          drawFrame(false);
-        }
-      }
-    });
-
-    drawFrame(true);
     syncLoop();
 
     return () => {
       isDisposed = true;
       drawControllerRef.current = null;
       stopLoop();
-      unsubscribeTime();
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };

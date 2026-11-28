@@ -163,7 +163,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
-  const isVisibleRef = useRef(true);
   const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const colorSyncRef = useRef<((accent: string, secondary: string) => void) | null>(null);
 
@@ -173,8 +172,10 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   });
 
   useEffect(() => {
-    loopControlRef.current?.sync();
-  }, [paused, isPlaying]);
+    if (!paused) {
+      loopControlRef.current?.sync();
+    }
+  }, [paused]);
 
   useEffect(() => {
     const readCssHex = () => {
@@ -300,10 +301,11 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    // 5. 60 FPS Audio-Reactive Animation Loop (genuinely pauses when hidden or paused)
+    // 5. Continuous 60-120 FPS Audio-Reactive Animation Loop (only suspends when tab is hidden)
     let animId = 0;
     let isDisposed = false;
-    const clock = new THREE.Clock();
+    let elapsed = 0;
+    let lastFrameTime = performance.now();
 
     let bassLerp = 0.08;
     let midLerp = 0.06;
@@ -314,11 +316,13 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
         cancelAnimationFrame(animId);
         animId = 0;
       }
-      clock.stop();
     };
 
     const drawScene = () => {
-      const elapsed = clock.getElapsedTime();
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      elapsed += dt;
       const currentlyPlaying = isPlayingRef.current;
       const bands = currentlyPlaying
         ? audioEngine.getFrequencyBands()
@@ -360,33 +364,30 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       renderer.render(scene, camera);
     };
 
-    const shouldAnimate = () =>
-      !isDisposed &&
-      !document.hidden &&
-      !pausedRef.current &&
-      isPlayingRef.current &&
-      isVisibleRef.current;
+    const shouldRunLoop = () => !isDisposed && !document.hidden;
 
     const render = () => {
       animId = 0;
-      if (!shouldAnimate()) return;
-      drawScene();
-      if (shouldAnimate()) {
-        animId = requestAnimationFrame(render);
+      if (!shouldRunLoop()) return;
+      if (!pausedRef.current) {
+        drawScene();
+      } else {
+        lastFrameTime = performance.now();
       }
+      animId = requestAnimationFrame(render);
     };
 
     const syncLoop = () => {
-      if (shouldAnimate()) {
+      if (shouldRunLoop()) {
+        lastFrameTime = performance.now();
+        if (!pausedRef.current) {
+          drawScene();
+        }
         if (!animId) {
-          clock.start();
           animId = requestAnimationFrame(render);
         }
       } else {
         stopLoop();
-        if (!isDisposed && !pausedRef.current && isVisibleRef.current) {
-          renderer.render(scene, camera);
-        }
       }
     };
 
@@ -394,18 +395,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    let visibilityObserver: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      visibilityObserver = new IntersectionObserver(
-        (entries) => {
-          isVisibleRef.current = Boolean(entries[0]?.isIntersecting);
-          syncLoop();
-        },
-        { threshold: 0.01 }
-      );
-      visibilityObserver.observe(container);
-    }
 
     drawScene();
     syncLoop();
@@ -416,7 +405,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       loopControlRef.current = null;
       colorSyncRef.current = null;
       stopLoop();
-      visibilityObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       resizeObserver.disconnect();
 

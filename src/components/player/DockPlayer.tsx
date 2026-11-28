@@ -132,7 +132,7 @@ export const DockPlayer: React.FC = () => {
     const startClock = () => {
       if (intervalId !== null || document.hidden) return;
       syncClock();
-      intervalId = setInterval(syncClock, 250);
+      intervalId = setInterval(syncClock, 100);
     };
 
     const stopClock = () => {
@@ -264,8 +264,6 @@ export const DockPlayer: React.FC = () => {
               style={{
                 backgroundColor:
                   'color-mix(in srgb, color-mix(in srgb, var(--bg-surface) 75%, #0c0c14) 96%, transparent)',
-                transform: 'translateZ(0)',
-                willChange: 'transform',
               }}
               className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] bg-[#0c0c14]/95 backdrop-blur-md border border-white/10 hover:border-[var(--border-active)] px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
                 isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
@@ -637,10 +635,11 @@ export const DockPlayer: React.FC = () => {
           }
           setTheaterMode(true);
         }}
-        style={{
-          transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translateZ(0)',
-          willChange: 'transform',
-        }}
+        style={
+          swipeOffsetX
+            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+            : undefined
+        }
         className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-md border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-none transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}

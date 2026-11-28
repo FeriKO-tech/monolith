@@ -8,7 +8,7 @@
   --surface-2: #111111;
   --surface-glass: rgba(8, 8, 8, 0.82);
   --surface-header: rgba(0, 0, 0, 0.88);
-  --glass-blur: 12px;
+  --glass-blur: 16px;
   --glass-opacity: 0.82;
   --accent: #ffffff;
   --accent-rgb: 255, 255, 255;
@@ -67,11 +67,13 @@ body {
   font-feature-settings: "tnum" on, "zero" on;
 }
 
-/* Dense Translucent Panel (zero scroll-container backdrop-blur overhead) */
+/* Translucent Panel */
 .glass-panel {
   background: var(--surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
   border: 1px solid var(--border-subtle);
-  transition: background-color 0.25s ease, border-color 0.2s ease;
+  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease, backdrop-filter 0.3s ease;
 }
 
 .glass-panel:hover {

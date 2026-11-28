@@ -136,6 +136,8 @@ export const TheaterMode: React.FC = () => {
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
 
   const coverAuraRef = useRef<HTMLDivElement | null>(null);
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
   const theaterTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const videoToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -162,6 +164,7 @@ export const TheaterMode: React.FC = () => {
       setBlockedVideoIds((prev) => ({ ...prev, [ytVideoId]: true }));
     }
     setStageMode('cover');
+    setIsCinemaBackdrop(false);
     setIsIdleHidden(false);
     showToastNotice(t('theater.videoEmbedRestrictedToast'));
   }, [ytVideoId, showToastNotice, t]);
@@ -173,6 +176,7 @@ export const TheaterMode: React.FC = () => {
         showToastNotice(t('theater.videoEmbedRestrictedToast'));
       }
       setStageMode('cover');
+      setIsCinemaBackdrop(false);
       setIsIdleHidden(false);
     }
   }, [stageMode, isYouTubeTrack, isCurrentEmbedBlocked, showToastNotice, t]);
@@ -231,9 +235,9 @@ export const TheaterMode: React.FC = () => {
     };
   }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, resetIdleActivity]);
 
-  // Audio-reactive Bass Aura (runs strictly while playing & visible in Theater cover stage)
+  // Continuous Audio-Reactive Bass Aura while Cover stage is shown (only suspends when tab is hidden)
   useEffect(() => {
-    if (!isTheaterMode || isVideoActive || !isPlaying) {
+    if (!isTheaterMode || isVideoActive) {
       if (coverAuraRef.current) {
         coverAuraRef.current.style.boxShadow = '0 30px 60px -12px rgba(0, 0, 0, 0.85)';
         coverAuraRef.current.style.transform = 'scale(1)';
@@ -247,22 +251,26 @@ export const TheaterMode: React.FC = () => {
 
     const updateAura = () => {
       animId = 0;
-      if (isDisposed || document.hidden || !coverAuraRef.current) return;
+      if (isDisposed || document.hidden) return;
 
-      const bands = audioEngine.getFrequencyBands();
-      const targetBass = bands.bass || 0;
+      if (coverAuraRef.current) {
+        const bands = audioEngine.getFrequencyBands();
+        const targetBass = isPlayingRef.current
+          ? bands.bass || 0
+          : 0.14 + Math.sin(performance.now() * 0.0022) * 0.03;
 
-      // Smooth lerp for organic kick breathing
-      bassAura += (targetBass - bassAura) * 0.18;
+        // Smooth lerp for organic kick & idle breathing
+        bassAura += (targetBass - bassAura) * 0.18;
 
-      const kick = Math.max(0, bassAura - 0.12) * 1.4;
-      const spread = Math.round(kick * 45);
-      const blur = Math.round(kick * 65 + 20);
-      const alpha = (kick * 0.55).toFixed(3);
-      const scale = (1 + kick * 0.035).toFixed(3);
+        const kick = Math.max(0, bassAura - 0.12) * 1.4;
+        const spread = Math.round(kick * 45);
+        const blur = Math.round(kick * 65 + 20);
+        const alpha = (kick * 0.55).toFixed(3);
+        const scale = (1 + kick * 0.035).toFixed(3);
 
-      coverAuraRef.current.style.boxShadow = `0 0 ${blur}px ${spread}px rgba(255, 255, 255, ${alpha}), 0 30px 60px -12px rgba(0, 0, 0, 0.85)`;
-      coverAuraRef.current.style.transform = `scale(${scale})`;
+        coverAuraRef.current.style.boxShadow = `0 0 ${blur}px ${spread}px rgba(255, 255, 255, ${alpha}), 0 30px 60px -12px rgba(0, 0, 0, 0.85)`;
+        coverAuraRef.current.style.transform = `scale(${scale})`;
+      }
 
       animId = requestAnimationFrame(updateAura);
     };
@@ -288,7 +296,7 @@ export const TheaterMode: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [isTheaterMode, isVideoActive, isPlaying]);
+  }, [isTheaterMode, isVideoActive]);
 
   // Keyboard shortcut Esc to exit
   useEffect(() => {
@@ -428,21 +436,11 @@ export const TheaterMode: React.FC = () => {
               setTheaterMode(false);
             }
           }}
-          className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col justify-between p-5 sm:p-10 pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))] overflow-y-auto select-none"
+          className="fixed inset-0 z-50 bg-[#000000] text-white overflow-hidden select-none"
         >
-          {/* BACKGROUND LAYER: Either Full-Bleed Cinema YouTube Backdrop OR Vivid Audio Visualizer */}
+          {/* BACKGROUND LAYER: Full-Bleed Cinema YouTube Backdrop OR Fullscreen Audio Visualizer */}
           {isCinemaActive && ytVideoId ? (
-            <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-              {/* Dimmed Cover Art backdrop underneath while YouTube player buffers (no full-screen blur filter) */}
-              <div className="absolute inset-0 scale-105 opacity-20">
-                <CoverArt
-                  seed={currentTrack.coverSeed}
-                  coverUrl={currentTrack.coverUrl}
-                  coverFallbacks={currentTrack.coverFallbacks}
-                  size={340}
-                  className="w-full h-full object-cover"
-                />
-              </div>
+            <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
               <SyncedYouTubeVideo
                 key={`cinema-${ytVideoId}`}
                 videoId={ytVideoId}
@@ -457,20 +455,20 @@ export const TheaterMode: React.FC = () => {
             <div
               className={`absolute inset-0 z-0 pointer-events-none transition-opacity duration-500 ${visualizerOpacityClass}`}
             >
-              <AudioVisualizer fullscreen paused={isVideoActive} />
+              <AudioVisualizer fullscreen />
             </div>
           )}
 
-          {/* Ambient Vignette Overlays (stronger readability behind Cinema clip; balanced over MESH/3D) */}
+          {/* Ambient Vignette Overlays */}
           <div
-            className={`fixed inset-0 pointer-events-none z-[1] transition-all duration-500 ${
+            className={`absolute inset-0 pointer-events-none z-[1] transition-all duration-500 ${
               isCinemaActive
                 ? 'bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.72)_72%,rgba(0,0,0,0.92)_100%)]'
                 : 'bg-gradient-to-b from-black/65 via-black/15 to-black/80'
             }`}
           />
           {isCinemaActive && (
-            <div className="fixed inset-0 pointer-events-none z-[1] bg-gradient-to-b from-black/75 via-transparent to-black/90" />
+            <div className="absolute inset-0 pointer-events-none z-[1] bg-gradient-to-b from-black/75 via-transparent to-black/90" />
           )}
 
           {/* Embed Restriction / Video Mode Toast */}
@@ -480,13 +478,16 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, y: -12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
-                className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-md max-w-[92vw]"
+                className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-md max-w-[92vw]"
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span className="truncate">{videoToast}</span>
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* FOREGROUND SCROLLABLE CONTENT */}
+          <div className="relative z-10 w-full h-full overflow-y-auto flex flex-col justify-between p-5 sm:p-10 pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
 
           {/* TOP BAR: Header, Visualizer, Cover/Video Switcher & Cinema Controls */}
           <div
@@ -555,6 +556,7 @@ export const TheaterMode: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setStageMode('cover');
+                    setIsCinemaBackdrop(false);
                     setIsIdleHidden(false);
                   }}
                   className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
@@ -1027,6 +1029,7 @@ export const TheaterMode: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
         </motion.div>
       )}
     </AnimatePresence>

@@ -38,7 +38,6 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   pausedRef.current = paused;
 
   const particlesRef = useRef<Particle[]>([]);
-  const isVisibleRef = useRef(true);
   const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const themeColorRef = useRef<{
     accent: string;
@@ -53,8 +52,10 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   });
 
   useEffect(() => {
-    loopControlRef.current?.sync();
-  }, [paused, isPlaying]);
+    if (!paused) {
+      loopControlRef.current?.sync();
+    }
+  }, [paused]);
 
   useEffect(() => {
     const syncColors = () => {
@@ -318,32 +319,27 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       }
     };
 
-    const shouldAnimate = () =>
-      !isDisposed &&
-      !document.hidden &&
-      !pausedRef.current &&
-      isPlayingRef.current &&
-      isVisibleRef.current;
+    const shouldRunLoop = () => !isDisposed && !document.hidden;
 
     const render = () => {
       animId = 0;
-      if (!shouldAnimate()) return;
-      drawFrame();
-      if (shouldAnimate()) {
-        animId = requestAnimationFrame(render);
+      if (!shouldRunLoop()) return;
+      if (!pausedRef.current) {
+        drawFrame();
       }
+      animId = requestAnimationFrame(render);
     };
 
     const syncLoop = () => {
-      if (shouldAnimate()) {
+      if (shouldRunLoop()) {
+        if (!pausedRef.current) {
+          drawFrame();
+        }
         if (!animId) {
           animId = requestAnimationFrame(render);
         }
       } else {
         stopLoop();
-        if (!isDisposed && !pausedRef.current && isVisibleRef.current) {
-          drawFrame();
-        }
       }
     };
 
@@ -352,17 +348,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    let observer: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      observer = new IntersectionObserver(
-        (entries) => {
-          isVisibleRef.current = Boolean(entries[0]?.isIntersecting);
-          syncLoop();
-        },
-        { threshold: 0.01 }
-      );
-      observer.observe(canvas);
-    }
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resizeCanvas) : null;
+    resizeObserver?.observe(canvas);
 
     drawFrame();
     syncLoop();
@@ -371,7 +359,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       isDisposed = true;
       loopControlRef.current = null;
       stopLoop();
-      observer?.disconnect();
+      resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
     };
