@@ -13,9 +13,9 @@ import {
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
-  'https://api.github.com/repos/FeriKO-tech/monolith/releases/latest';
+  'https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/latest';
 const FALLBACK_RELEASE_URL =
-  'https://github.com/FeriKO-tech/monolith/releases/latest';
+  'https://github.com/FeriKO-tech/monolith-releases/releases/latest';
 const SESSION_DISMISSED_KEY = 'monolith_update_dismissed_tag';
 
 interface GithubReleaseAsset {

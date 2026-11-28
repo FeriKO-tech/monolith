@@ -19,15 +19,126 @@ interface InstallAppModalProps {
   onClose: () => void;
 }
 
-const RELEASES_LATEST_URL = 'https://github.com/FeriKO-tech/monolith/releases/latest';
+const RELEASES_API_URL =
+  'https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/latest';
+const RELEASES_LATEST_URL =
+  'https://github.com/FeriKO-tech/monolith-releases/releases/latest';
+
+interface GithubReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+}
+
+interface GithubLatestRelease {
+  tag_name?: string;
+  assets?: GithubReleaseAsset[];
+}
+
+interface ReleaseDownloadLinks {
+  tag: string | null;
+  windowsUrl: string;
+  androidUrl: string;
+  iosUrl: string;
+}
+
+const FALLBACK_DOWNLOAD_LINKS: ReleaseDownloadLinks = {
+  tag: null,
+  windowsUrl: RELEASES_LATEST_URL,
+  androidUrl: RELEASES_LATEST_URL,
+  iosUrl: RELEASES_LATEST_URL,
+};
+
+let cachedReleaseLinks: ReleaseDownloadLinks | null = null;
+let inflightReleaseRequest: Promise<ReleaseDownloadLinks | null> | null = null;
+
+function isSafeHttpsUrl(raw?: string): raw is string {
+  if (!raw || typeof raw !== 'string') return false;
+  try {
+    return new URL(raw).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function findAssetDownloadUrl(
+  assets: GithubReleaseAsset[],
+  extension: '.exe' | '.apk' | '.ipa'
+): string {
+  const match = assets.find((asset) => {
+    const name = (asset?.name || '').toLowerCase();
+    return name.endsWith(extension) && isSafeHttpsUrl(asset?.browser_download_url);
+  });
+  return match?.browser_download_url || RELEASES_LATEST_URL;
+}
+
+async function fetchLatestReleaseLinks(): Promise<ReleaseDownloadLinks | null> {
+  if (cachedReleaseLinks) return cachedReleaseLinks;
+  if (inflightReleaseRequest) return inflightReleaseRequest;
+
+  inflightReleaseRequest = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(RELEASES_API_URL, {
+        method: 'GET',
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as GithubLatestRelease | null;
+      const assets = Array.isArray(data?.assets) ? data.assets : [];
+      const tag =
+        typeof data?.tag_name === 'string' && data.tag_name.trim()
+          ? data.tag_name.trim()
+          : null;
+
+      const resolved: ReleaseDownloadLinks = {
+        tag,
+        windowsUrl: findAssetDownloadUrl(assets, '.exe'),
+        androidUrl: findAssetDownloadUrl(assets, '.apk'),
+        iosUrl: findAssetDownloadUrl(assets, '.ipa'),
+      };
+      cachedReleaseLinks = resolved;
+      return resolved;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      inflightReleaseRequest = null;
+    }
+  })();
+
+  return inflightReleaseRequest;
+}
 
 export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClose }) => {
   const { t } = useTranslation();
   const [iosSafariDetected, setIosSafariDetected] = useState(false);
+  const [releaseLinks, setReleaseLinks] = useState<ReleaseDownloadLinks>(
+    () => cachedReleaseLinks || FALLBACK_DOWNLOAD_LINKS
+  );
 
   useEffect(() => {
     setIosSafariDetected(isIOSBrowser());
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (cachedReleaseLinks) {
+      setReleaseLinks(cachedReleaseLinks);
+      return;
+    }
+
+    let cancelled = false;
+    fetchLatestReleaseLinks().then((resolved) => {
+      if (!cancelled && resolved) {
+        setReleaseLinks(resolved);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -37,6 +148,10 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
+
+  const hasDirectWindows = releaseLinks.windowsUrl !== RELEASES_LATEST_URL;
+  const hasDirectAndroid = releaseLinks.androidUrl !== RELEASES_LATEST_URL;
+  const hasDirectIos = releaseLinks.iosUrl !== RELEASES_LATEST_URL;
 
   return (
     <AnimatePresence>
@@ -56,11 +171,16 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
             {/* Header */}
             <div className="flex items-start justify-between gap-3 px-6 py-4 border-b border-[var(--border-subtle)] bg-black/30 shrink-0">
               <div className="space-y-0.5 min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <Download className="w-4 h-4 text-[var(--accent)] shrink-0" />
                   <h2 className="font-display font-black tracking-tight text-base text-white truncate">
                     {t('install.modalTitle')}
                   </h2>
+                  {releaseLinks.tag && (
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[10px] font-semibold text-[var(--accent)] shrink-0">
+                      {releaseLinks.tag}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] font-mono text-white/50">
                   {t('install.modalSubtitle')}
@@ -100,14 +220,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     </p>
                   </div>
                   <a
-                    href={RELEASES_LATEST_URL}
+                    href={releaseLinks.windowsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-[0.98] transition-all shadow-[var(--glow-shadow)]"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('install.windowsBtn')}</span>
-                    <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                    {!hasDirectWindows && <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />}
                   </a>
                 </div>
 
@@ -124,14 +244,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     </p>
                   </div>
                   <a
-                    href={RELEASES_LATEST_URL}
+                    href={releaseLinks.androidUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-[0.98] transition-all shadow-[var(--glow-shadow)]"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('install.androidBtn')}</span>
-                    <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                    {!hasDirectAndroid && <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />}
                   </a>
                 </div>
               </div>
@@ -183,13 +303,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     {t('install.iosSideloadNote')}
                   </p>
                   <a
-                    href={RELEASES_LATEST_URL}
+                    href={releaseLinks.iosUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-colors shrink-0"
                   >
+                    {hasDirectIos && <Download className="w-3 h-3 text-[var(--accent)] shrink-0" />}
                     <span>{t('install.iosIpaBtn')}</span>
-                    <ExternalLink className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                    {!hasDirectIos && <ExternalLink className="w-3 h-3 text-[var(--accent)] shrink-0" />}
                   </a>
                 </div>
               </div>
