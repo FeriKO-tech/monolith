@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ListMusic,
   Plus,
@@ -98,7 +99,46 @@ export const PlaylistsView: React.FC = () => {
     closeCollabSharing,
     leaveCollabPlaylist,
     clearCollabError,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      playlists: s.playlists,
+      library: s.library,
+      playTrack: s.playTrack,
+      createPlaylist: s.createPlaylist,
+      addImportedPlaylist: s.addImportedPlaylist,
+      updatePlaylistMeta: s.updatePlaylistMeta,
+      deletePlaylist: s.deletePlaylist,
+      hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
+      hideSystemPlaylist: s.hideSystemPlaylist,
+      restoreSystemPlaylists: s.restoreSystemPlaylists,
+      moveTrackInPlaylist: s.moveTrackInPlaylist,
+      removeTrackAtIndexFromPlaylist: s.removeTrackAtIndexFromPlaylist,
+      likedIds: s.likedIds,
+      offlineTrackIds: s.offlineTrackIds,
+      playlistDownloadProgress: s.playlistDownloadProgress,
+      playlistDownloadNotice: s.playlistDownloadNotice,
+      downloadPlaylistOffline: s.downloadPlaylistOffline,
+      cancelPlaylistDownload: s.cancelPlaylistDownload,
+      removePlaylistOffline: s.removePlaylistOffline,
+      incomingSharedPlaylist: s.incomingSharedPlaylist,
+      setIncomingSharedPlaylist: s.setIncomingSharedPlaylist,
+      authUser: s.authUser,
+      setAuthModalOpen: s.setAuthModalOpen,
+      currentTrack: s.currentTrack,
+      streamNodeStatus: s.streamNodeStatus,
+      collabPlaylists: s.collabPlaylists,
+      collabError: s.collabError,
+      incomingCollabPlaylist: s.incomingCollabPlaylist,
+      makePlaylistCollaborative: s.makePlaylistCollaborative,
+      joinIncomingCollabPlaylist: s.joinIncomingCollabPlaylist,
+      dismissIncomingCollabPlaylist: s.dismissIncomingCollabPlaylist,
+      addTrackToCollab: s.addTrackToCollab,
+      removeTrackFromCollab: s.removeTrackFromCollab,
+      closeCollabSharing: s.closeCollabSharing,
+      leaveCollabPlaylist: s.leaveCollabPlaylist,
+      clearCollabError: s.clearCollabError,
+    }))
+  );
 
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -1276,7 +1316,7 @@ export const PlaylistsView: React.FC = () => {
                   setPlaylistSearch('');
                   setSelectedPlaylistId(pl.id);
                 }}
-                className="group flex flex-col justify-between p-5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-all shadow-xl relative"
+                className="group flex flex-col justify-between p-5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors duration-150 shadow-xl relative"
               >
                 <div className="space-y-4">
                   <div className="relative aspect-square w-full rounded-[var(--radius-md)] overflow-hidden">
@@ -1440,7 +1480,7 @@ export const PlaylistsView: React.FC = () => {
       {/* Modal: Create New Playlist */}
       <AnimatePresence>
         {showCreateModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -1523,7 +1563,7 @@ export const PlaylistsView: React.FC = () => {
       {/* Modal: Edit Playlist Meta (Name, Description, Custom Cover) */}
       <AnimatePresence>
         {editingPlaylistId && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}

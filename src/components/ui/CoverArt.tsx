@@ -14,7 +14,7 @@ interface CoverArtProps {
   forceMonochrome?: boolean;
 }
 
-export const CoverArt: React.FC<CoverArtProps> = ({
+export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   seed = 0,
   coverUrl,
   coverFallbacks,
@@ -74,7 +74,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
         aria-hidden="true"
         width={size}
         height={size}
-        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-all duration-500 ${
+        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-[filter] duration-300 ${
           isMonochrome || forceMonochrome
             ? 'monochrome-cover'
             : 'grayscale-0 brightness-100'
@@ -108,6 +108,8 @@ export const CoverArt: React.FC<CoverArtProps> = ({
       <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black/40 via-transparent to-white/[0.03]" />
     </div>
   );
-};
+});
+
+CoverArt.displayName = 'CoverArt';
 
 export default CoverArt;

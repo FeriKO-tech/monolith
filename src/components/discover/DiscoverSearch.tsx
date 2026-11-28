@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
   Radio,
@@ -86,7 +87,22 @@ export const DiscoverSearch: React.FC = () => {
     openArtistPage,
     playTrack,
     addImportedPlaylist,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      library: s.library,
+      likedIds: s.likedIds,
+      streamNodeStatus: s.streamNodeStatus,
+      authUser: s.authUser,
+      forYouTracks: s.forYouTracks,
+      forYouBasedOn: s.forYouBasedOn,
+      forYouColdStart: s.forYouColdStart,
+      setForYouFeed: s.setForYouFeed,
+      setDiscoverFeedTracks: s.setDiscoverFeedTracks,
+      openArtistPage: s.openArtistPage,
+      playTrack: s.playTrack,
+      addImportedPlaylist: s.addImportedPlaylist,
+    }))
+  );
 
   const [activeTab, setActiveTab] = useState<ProviderTab>('youtube');
   const [searchQuery, setSearchQuery] = useState('');
@@ -671,7 +687,7 @@ export const DiscoverSearch: React.FC = () => {
 
             {/* Live Suggest / Recent Searches Dropdown */}
             {showDropdown && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 rounded-[var(--radius-md)] bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-[var(--border-active)] shadow-2xl overflow-hidden z-40">
+              <div className="absolute left-0 right-0 top-full mt-1.5 rounded-[var(--radius-md)] bg-[#0d0e15]/[0.98] border border-[var(--border-active)] shadow-2xl overflow-hidden z-40">
                 <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)] bg-black/30">
                   <span className="text-[10px] font-mono uppercase tracking-widest text-white/45 flex items-center gap-1.5">
                     {isTyping ? (
@@ -760,7 +776,7 @@ export const DiscoverSearch: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-all whitespace-nowrap border ${
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap border ${
                     isActive
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
@@ -788,7 +804,7 @@ export const DiscoverSearch: React.FC = () => {
                   key={chip.id}
                   type="button"
                   onClick={() => setResultFilter(chip.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono uppercase tracking-wider transition-all border ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono uppercase tracking-wider transition-colors duration-150 border ${
                     isActive
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-white/[0.03] text-white/55 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
@@ -831,7 +847,7 @@ export const DiscoverSearch: React.FC = () => {
                       key={genre}
                       type="button"
                       onClick={() => handleToggleGenreChip(genre)}
-                      className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono transition-all border ${
+                      className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono transition-colors duration-150 border ${
                         isSelected
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                           : 'bg-white/[0.03] text-white/50 border-[var(--border-subtle)] hover:bg-white/[0.07] hover:text-white'
@@ -916,7 +932,7 @@ export const DiscoverSearch: React.FC = () => {
                   key={artist.id}
                   type="button"
                   onClick={() => openArtistPage({ id: artist.id, name: artist.name })}
-                  className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex items-center gap-3 text-left ${
+                  className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 text-left ${
                     resultFilter === 'artists' ? '' : 'shrink-0 w-60'
                   }`}
                 >
@@ -971,7 +987,7 @@ export const DiscoverSearch: React.FC = () => {
                   <div
                     key={pl.id}
                     onClick={() => handlePlaylistAction(pl, false)}
-                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex items-center gap-3 cursor-pointer ${
+                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 cursor-pointer ${
                       resultFilter === 'playlists' ? '' : 'shrink-0 w-72'
                     }`}
                   >

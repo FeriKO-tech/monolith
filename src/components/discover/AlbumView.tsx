@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   Play,
@@ -32,7 +33,15 @@ export const AlbumView: React.FC = () => {
     openArtistPage,
     playTrack,
     addImportedPlaylist,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      albumTargetId: s.albumTargetId,
+      goBackFromEntityPage: s.goBackFromEntityPage,
+      openArtistPage: s.openArtistPage,
+      playTrack: s.playTrack,
+      addImportedPlaylist: s.addImportedPlaylist,
+    }))
+  );
 
   const [album, setAlbum] = useState<AlbumDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);

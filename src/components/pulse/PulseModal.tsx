@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Activity,
   X,
@@ -53,7 +54,17 @@ export const PulseModal: React.FC = () => {
     playlists,
     playTrack,
     openArtistPage,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isPulseModalOpen: s.isPulseModalOpen,
+      setPulseModalOpen: s.setPulseModalOpen,
+      authUser: s.authUser,
+      library: s.library,
+      playlists: s.playlists,
+      playTrack: s.playTrack,
+      openArtistPage: s.openArtistPage,
+    }))
+  );
   const { t, formatDurationHuman, formatDaysCount, formatPlaysCount, formatTracksCount } =
     useTranslation();
 

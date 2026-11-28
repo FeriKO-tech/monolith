@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
   Play,
@@ -73,7 +74,39 @@ export const CommandPalette: React.FC = () => {
     setAdminModalOpen,
     setJamModalOpen,
     applyThemePreset,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      commandPaletteOpen: s.commandPaletteOpen,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      library: s.library,
+      currentTrack: s.currentTrack,
+      playTrack: s.playTrack,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      playNext: s.playNext,
+      playPrevious: s.playPrevious,
+      toggleShuffle: s.toggleShuffle,
+      cycleRepeat: s.cycleRepeat,
+      toggleMute: s.toggleMute,
+      setTheaterMode: s.setTheaterMode,
+      isTheaterMode: s.isTheaterMode,
+      toggleRightPanel: s.toggleRightPanel,
+      setActivePage: s.setActivePage,
+      setDSPPreset: s.setDSPPreset,
+      setPlaybackRate: s.setPlaybackRate,
+      setPreservesPitch: s.setPreservesPitch,
+      setReverbWet: s.setReverbWet,
+      setIs8D: s.setIs8D,
+      setEQGains: s.setEQGains,
+      toggleLike: s.toggleLike,
+      setThemeStudioOpen: s.setThemeStudioOpen,
+      setPulseModalOpen: s.setPulseModalOpen,
+      setShortcutsModalOpen: s.setShortcutsModalOpen,
+      setAdminModalOpen: s.setAdminModalOpen,
+      setJamModalOpen: s.setJamModalOpen,
+      applyThemePreset: s.applyThemePreset,
+    }))
+  );
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);

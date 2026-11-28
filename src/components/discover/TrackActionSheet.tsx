@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   CornerDownRight,
@@ -71,7 +72,24 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
     isOnlineTrackSaved,
     dislikeTrack,
     playlists,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      likedIds: s.likedIds,
+      toggleLike: s.toggleLike,
+      playNextInQueue: s.playNextInQueue,
+      addToQueue: s.addToQueue,
+      offlineTrackIds: s.offlineTrackIds,
+      downloadingTrackIds: s.downloadingTrackIds,
+      downloadProgress: s.downloadProgress,
+      downloadTrackOffline: s.downloadTrackOffline,
+      removeOfflineTrack: s.removeOfflineTrack,
+      startRadioForTrack: s.startRadioForTrack,
+      saveOnlineTrackToLibrary: s.saveOnlineTrackToLibrary,
+      isOnlineTrackSaved: s.isOnlineTrackSaved,
+      dislikeTrack: s.dislikeTrack,
+      playlists: s.playlists,
+    }))
+  );
 
   const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);

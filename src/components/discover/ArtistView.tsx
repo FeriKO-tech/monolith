@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   Play,
@@ -52,7 +53,16 @@ export const ArtistView: React.FC = () => {
     openArtistPage,
     playTrack,
     setAutoRadio,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      artistTarget: s.artistTarget,
+      goBackFromEntityPage: s.goBackFromEntityPage,
+      openAlbumPage: s.openAlbumPage,
+      openArtistPage: s.openArtistPage,
+      playTrack: s.playTrack,
+      setAutoRadio: s.setAutoRadio,
+    }))
+  );
 
   const [profile, setProfile] = useState<ArtistProfileData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -173,7 +183,7 @@ export const ArtistView: React.FC = () => {
             {(profile.bannerUrl || profile.avatarUrl) && (
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-cover bg-center opacity-20 blur-2xl scale-110 pointer-events-none"
+                className="absolute inset-0 bg-cover bg-center opacity-15 pointer-events-none"
                 style={{ backgroundImage: `url(${profile.bannerUrl || profile.avatarUrl})` }}
               />
             )}

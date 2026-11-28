@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Minimize2,
   Play,
@@ -91,7 +92,40 @@ export const TheaterMode: React.FC = () => {
     setVolume,
     isMuted,
     toggleMute,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isTheaterMode: s.isTheaterMode,
+      setTheaterMode: s.setTheaterMode,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      currentTime: s.isTheaterMode ? s.currentTime : 0,
+      isShuffled: s.isShuffled,
+      toggleShuffle: s.toggleShuffle,
+      repeatMode: s.repeatMode,
+      cycleRepeat: s.cycleRepeat,
+      playNext: s.playNext,
+      playPrevious: s.playPrevious,
+      visualizerMode: s.visualizerMode,
+      setVisualizerMode: s.setVisualizerMode,
+      likedIds: s.likedIds,
+      toggleLike: s.toggleLike,
+      startRadioForTrack: s.startRadioForTrack,
+      dislikeTrack: s.dislikeTrack,
+      offlineTrackIds: s.offlineTrackIds,
+      downloadingTrackIds: s.downloadingTrackIds,
+      downloadProgress: s.downloadProgress,
+      downloadTrackOffline: s.downloadTrackOffline,
+      removeOfflineTrack: s.removeOfflineTrack,
+      openArtistPage: s.openArtistPage,
+      setShareCardModalOpen: s.setShareCardModalOpen,
+      setRightPanel: s.setRightPanel,
+      volume: s.volume,
+      setVolume: s.setVolume,
+      isMuted: s.isMuted,
+      toggleMute: s.toggleMute,
+    }))
+  );
 
   const [showLyrics, setShowLyrics] = useState(false);
   const [stageMode, setStageMode] = useState<'cover' | 'video'>('cover');
@@ -197,19 +231,25 @@ export const TheaterMode: React.FC = () => {
     };
   }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, resetIdleActivity]);
 
-  // Audio-reactive Bass Aura (direct DOM updates in rAF, zero React re-renders)
+  // Audio-reactive Bass Aura (runs strictly while playing & visible in Theater cover stage)
   useEffect(() => {
-    if (!isTheaterMode || isVideoActive) return;
+    if (!isTheaterMode || isVideoActive || !isPlaying) {
+      if (coverAuraRef.current) {
+        coverAuraRef.current.style.boxShadow = '0 30px 60px -12px rgba(0, 0, 0, 0.85)';
+        coverAuraRef.current.style.transform = 'scale(1)';
+      }
+      return;
+    }
 
-    let animId: number;
+    let animId = 0;
+    let isDisposed = false;
     let bassAura = 0;
 
     const updateAura = () => {
-      animId = requestAnimationFrame(updateAura);
-      if (!coverAuraRef.current) return;
+      animId = 0;
+      if (isDisposed || document.hidden || !coverAuraRef.current) return;
 
-      const currentlyPlaying = useMonolithStore.getState().isPlaying;
-      const bands = currentlyPlaying ? audioEngine.getFrequencyBands() : { bass: 0, mid: 0, high: 0 };
+      const bands = audioEngine.getFrequencyBands();
       const targetBass = bands.bass || 0;
 
       // Smooth lerp for organic kick breathing
@@ -223,14 +263,32 @@ export const TheaterMode: React.FC = () => {
 
       coverAuraRef.current.style.boxShadow = `0 0 ${blur}px ${spread}px rgba(255, 255, 255, ${alpha}), 0 30px 60px -12px rgba(0, 0, 0, 0.85)`;
       coverAuraRef.current.style.transform = `scale(${scale})`;
+
+      animId = requestAnimationFrame(updateAura);
     };
 
-    updateAura();
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (!animId && !isDisposed) {
+        animId = requestAnimationFrame(updateAura);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    if (!document.hidden) {
+      animId = requestAnimationFrame(updateAura);
+    }
 
     return () => {
-      cancelAnimationFrame(animId);
+      isDisposed = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (animId) cancelAnimationFrame(animId);
     };
-  }, [isTheaterMode, isVideoActive]);
+  }, [isTheaterMode, isVideoActive, isPlaying]);
 
   // Keyboard shortcut Esc to exit
   useEffect(() => {
@@ -375,8 +433,8 @@ export const TheaterMode: React.FC = () => {
           {/* BACKGROUND LAYER: Either Full-Bleed Cinema YouTube Backdrop OR Vivid Audio Visualizer */}
           {isCinemaActive && ytVideoId ? (
             <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-              {/* Blurred Cover Art backdrop underneath while YouTube player buffers */}
-              <div className="absolute inset-0 scale-110 blur-2xl opacity-35">
+              {/* Dimmed Cover Art backdrop underneath while YouTube player buffers (no full-screen blur filter) */}
+              <div className="absolute inset-0 scale-105 opacity-20">
                 <CoverArt
                   seed={currentTrack.coverSeed}
                   coverUrl={currentTrack.coverUrl}
@@ -422,7 +480,7 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, y: -12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
-                className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-xl max-w-[92vw]"
+                className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-md max-w-[92vw]"
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span className="truncate">{videoToast}</span>
@@ -759,7 +817,7 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, x: 30 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 30 }}
-                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/65 backdrop-blur-xl border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
+                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/75 backdrop-blur-md border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
                   isCinemaActive ? 'lg:ml-auto' : ''
                 }`}
               >

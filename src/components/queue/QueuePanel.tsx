@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ListMusic,
   ArrowUp,
@@ -34,7 +35,22 @@ export const QueuePanel: React.FC = () => {
     saveQueueAsPlaylist,
     autoRadio,
     toggleAutoRadio,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      history: s.history,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      playTrack: s.playTrack,
+      removeFromQueue: s.removeFromQueue,
+      moveInQueue: s.moveInQueue,
+      clearQueue: s.clearQueue,
+      saveQueueAsPlaylist: s.saveQueueAsPlaylist,
+      autoRadio: s.autoRadio,
+      toggleAutoRadio: s.toggleAutoRadio,
+    }))
+  );
   const { t } = useTranslation();
 
   const [saveName, setSaveName] = useState('');

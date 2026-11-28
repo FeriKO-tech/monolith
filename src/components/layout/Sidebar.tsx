@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Compass,
   Activity,
@@ -10,6 +11,7 @@ import {
   HardDriveDownload,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Disc3,
   Cloud,
   LogOut,
@@ -19,6 +21,8 @@ import {
   Palette,
   Radio,
   Globe,
+  Settings,
+  User,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { getPresetById } from '@/lib/themeEngine';
@@ -52,14 +56,64 @@ export const Sidebar: React.FC = () => {
     is8D,
     autoGain,
     playbackRate,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      activePage: s.activePage,
+      setActivePage: s.setActivePage,
+      sidebarCollapsed: s.sidebarCollapsed,
+      toggleSidebar: s.toggleSidebar,
+      playlists: s.playlists,
+      themeConfig: s.themeConfig,
+      setThemeStudioOpen: s.setThemeStudioOpen,
+      setPulseModalOpen: s.setPulseModalOpen,
+      authUser: s.authUser,
+      cloudSyncStatus: s.cloudSyncStatus,
+      setAuthModalOpen: s.setAuthModalOpen,
+      streamNodeStatus: s.streamNodeStatus,
+      setNodeModalOpen: s.setNodeModalOpen,
+      setAdminModalOpen: s.setAdminModalOpen,
+      jamRoom: s.jamRoom,
+      setJamModalOpen: s.setJamModalOpen,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      offlineTrackIds: s.offlineTrackIds,
+      activeAudioMeta: s.activeAudioMeta,
+      eqGains: s.eqGains,
+      reverbWet: s.reverbWet,
+      is8D: s.is8D,
+      autoGain: s.autoGain,
+      playbackRate: s.playbackRate,
+    }))
+  );
   const { locale, setLocale, t } = useTranslation();
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const cycleCollapsedLocale = () => {
-    const idx = SUPPORTED_LOCALES.indexOf(locale);
-    const next = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length];
-    setLocale(next);
-  };
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        profileContainerRef.current &&
+        !profileContainerRef.current.contains(e.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [profileMenuOpen]);
 
   const brandClickRef = React.useRef<{ count: number; lastAt: number }>({
     count: 0,
@@ -188,12 +242,23 @@ export const Sidebar: React.FC = () => {
   const userInitial =
     (authUser?.displayName || authUser?.email || 'M').charAt(0).toUpperCase();
 
+  const nodeDotColorClass =
+    streamNodeStatus === 'local' || streamNodeStatus === 'online'
+      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+      : streamNodeStatus === 'checking'
+      ? 'bg-amber-300 animate-pulse'
+      : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]';
+
+  const nodeStatusTooltip = `${t('sidebar.nodeLabel')}: ${nodeStatusText}`;
+
   return (
     <motion.aside
       initial={false}
       animate={{ width: sidebarCollapsed ? 72 : 240 }}
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-      className="hidden md:flex relative z-30 flex-col h-screen bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none shrink-0 transition-colors duration-300"
+      className={`hidden md:flex relative ${
+        profileMenuOpen ? 'z-40' : 'z-30'
+      } flex-col h-screen bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none shrink-0 transition-colors duration-200`}
     >
       {/* Brand Header */}
       <div className="flex items-center justify-between h-18 px-3.5 border-b border-[var(--border-subtle)]">
@@ -250,7 +315,7 @@ export const Sidebar: React.FC = () => {
               key={item.id}
               onClick={() => setActivePage(item.id)}
               title={sidebarCollapsed ? item.label : undefined}
-              className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-[var(--radius-md)] text-sm transition-all duration-200 group ${
+              className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-[var(--radius-md)] text-sm transition-colors duration-150 group ${
                 isActive
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
                   : 'text-white/60 hover:text-white hover:bg-white/[0.04]'
@@ -297,248 +362,351 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
 
-      {/* MONOLITH Jam Listen Together Launcher */}
-      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setJamModalOpen(true)}
-          title={t('sidebar.jamTooltip')}
-          className={`w-full flex items-center ${
-            sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
-          } rounded-[var(--radius-md)] border transition-all text-xs ${
-            jamRoom
-              ? 'bg-[var(--accent)]/15 border-[var(--border-active)]'
-              : 'bg-white/[0.03] hover:bg-white/[0.07] border-[var(--border-subtle)] hover:border-[var(--border-active)]'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Radio
-              className={`w-3.5 h-3.5 text-[var(--accent)] shrink-0 ${
-                jamRoom ? 'animate-pulse' : ''
-              }`}
-            />
-            {!sidebarCollapsed && (
-              <span className="text-white/85 font-medium truncate">
-                {jamRoom ? `Jam · ${jamRoom.roomId}` : 'MONOLITH Jam'}
-              </span>
-            )}
-          </span>
-          {!sidebarCollapsed && (
-            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0 whitespace-nowrap">
-              {jamRoom
-                ? `${Object.keys(jamRoom.participants || {}).length} ${t('sidebar.jamLiveBadge')}`
-                : t('sidebar.jamSyncBadge')}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* MONOLITH Pulse Stats Launcher */}
-      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setPulseModalOpen(true)}
-          title={t('sidebar.pulseTooltip')}
-          className={`w-full flex items-center ${
-            sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
-          } rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all text-xs`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            {!sidebarCollapsed && (
-              <span className="text-white/85 font-medium truncate">MONOLITH Pulse</span>
-            )}
-          </span>
-          {!sidebarCollapsed && (
-            <span className="font-mono text-[10px] text-[var(--accent)] shrink-0 whitespace-nowrap">
-              {t('sidebar.pulseStatsBadge')}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* Theme Studio Launcher */}
-      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setThemeStudioOpen(true)}
-          title={`Theme Studio: ${currentThemeName}`}
-          className={`w-full flex items-center ${
-            sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
-          } rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all text-xs`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <span
-              className="w-3 h-3 rounded-full shrink-0 border border-white/25"
-              style={{
-                backgroundColor: 'var(--accent)',
-                boxShadow: '0 0 8px var(--accent)',
-              }}
-            />
-            {!sidebarCollapsed && (
-              <span className="text-white/85 font-medium truncate">
-                {currentThemeName}
-              </span>
-            )}
-          </span>
-          {!sidebarCollapsed && (
-            <span className="flex items-center gap-1 font-mono text-[10px] text-white/45 shrink-0 whitespace-nowrap">
-              <Palette className="w-3 h-3 text-[var(--accent)]" />
-              <span>{t('sidebar.studioBadge')}</span>
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* Compact Language Switcher (EN / UA / RU) */}
-      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
-        {!sidebarCollapsed ? (
-          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)]">
-            <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/55 min-w-0 truncate">
-              <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              <span className="truncate">{t('sidebar.language')}</span>
-            </span>
-            <div className="flex items-center gap-0.5 bg-black/45 p-0.5 rounded-[var(--radius-sm)] border border-white/[0.06] shrink-0">
-              {SUPPORTED_LOCALES.map((loc) => {
-                const isSelected = locale === loc;
-                return (
-                  <button
-                    key={loc}
-                    type="button"
-                    onClick={() => setLocale(loc)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-sm'
-                        : 'text-white/50 hover:text-white'
-                    }`}
-                  >
-                    {LOCALE_BUTTON_LABELS[loc]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={cycleCollapsedLocale}
-            title={`${t('sidebar.language')}: ${LOCALE_BUTTON_LABELS[locale]}`}
-            className="w-full flex items-center justify-center gap-1 p-1.5 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors"
-          >
-            <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            <span>{LOCALE_BUTTON_LABELS[locale]}</span>
-          </button>
-        )}
-      </div>
-
-      {/* Home Stream Node Status Indicator */}
-      <div className="px-3 py-2 border-t border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setNodeModalOpen(true)}
-          title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
-          className={`w-full flex items-center ${
-            sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-1.5'
-          } rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors text-[10px] font-mono`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                streamNodeStatus === 'local' || streamNodeStatus === 'online'
-                  ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
-                  : streamNodeStatus === 'checking'
-                  ? 'bg-white/60 animate-ping'
-                  : 'bg-white/25'
-              }`}
-            />
-            {!sidebarCollapsed && (
-              <span className="text-white/80 uppercase tracking-wider truncate">
-                {t('sidebar.nodeLabel')}: {nodeStatusText}
-              </span>
-            )}
-          </span>
-          {!sidebarCollapsed && <Server className="w-3 h-3 text-white/40 shrink-0" />}
-        </button>
-      </div>
-
-      {/* Account & Cloud Sync Block */}
+      {/* Account & Settings Popover Footer */}
       <div className="px-3 py-2.5 border-t border-white/[0.06]">
-        {authUser ? (
-          !sidebarCollapsed ? (
-            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.08]">
-              <div className="flex items-center gap-2.5 min-w-0">
+        <div ref={profileContainerRef} className="relative">
+          {/* Popover Menu */}
+          <AnimatePresence>
+            {profileMenuOpen && (
+              <motion.div
+                role="menu"
+                aria-label={t('header.menuLabel')}
+                initial={
+                  sidebarCollapsed
+                    ? { opacity: 0, x: -8, scale: 0.97 }
+                    : { opacity: 0, y: 8, scale: 0.97 }
+                }
+                animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                exit={
+                  sidebarCollapsed
+                    ? { opacity: 0, x: -6, scale: 0.97 }
+                    : { opacity: 0, y: 6, scale: 0.97 }
+                }
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className={`absolute z-50 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-1 text-xs ${
+                  sidebarCollapsed
+                    ? 'left-full ml-2 bottom-0 w-64'
+                    : 'bottom-full mb-2 left-0 right-0'
+                }`}
+              >
+                {/* 1. MONOLITH Jam */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setJamModalOpen(true);
+                  }}
+                  title={t('sidebar.jamTooltip')}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] transition-colors duration-150 ${
+                    jamRoom
+                      ? 'bg-[var(--accent)]/15 text-white border border-[var(--border-active)]'
+                      : 'hover:bg-white/[0.06] text-white/85'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Radio
+                      className={`w-3.5 h-3.5 text-[var(--accent)] shrink-0 ${
+                        jamRoom ? 'animate-pulse' : ''
+                      }`}
+                    />
+                    <span className="truncate font-medium">
+                      {jamRoom ? `Jam · ${jamRoom.roomId}` : 'MONOLITH Jam'}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
+                    {jamRoom
+                      ? `${Object.keys(jamRoom.participants || {}).length} ${t('sidebar.jamLiveBadge')}`
+                      : t('sidebar.jamSyncBadge')}
+                  </span>
+                </button>
+
+                {/* 2. MONOLITH Pulse */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setPulseModalOpen(true);
+                  }}
+                  title={t('sidebar.pulseTooltip')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate font-medium">MONOLITH Pulse</span>
+                  </span>
+                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
+                    {t('sidebar.pulseStatsBadge')}
+                  </span>
+                </button>
+
+                {/* 3. Theme Studio */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setThemeStudioOpen(true);
+                  }}
+                  title={`Theme Studio: ${currentThemeName}`}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0 border border-white/25"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        boxShadow: '0 0 6px var(--accent)',
+                      }}
+                    />
+                    <span className="truncate font-medium">{currentThemeName}</span>
+                  </span>
+                  <span className="flex items-center gap-1 font-mono text-[9px] uppercase text-white/45 shrink-0 whitespace-nowrap">
+                    <Palette className="w-3 h-3 text-[var(--accent)]" />
+                    <span>{t('sidebar.studioBadge')}</span>
+                  </span>
+                </button>
+
+                {/* 4. Divider */}
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                {/* 5. Inline Language Switcher (EN | UA | RU) */}
+                <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.05]">
+                  <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/60 min-w-0 truncate">
+                    <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate">{t('sidebar.language')}</span>
+                  </span>
+                  <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-[var(--radius-sm)] border border-white/[0.08] shrink-0">
+                    {SUPPORTED_LOCALES.map((loc) => {
+                      const isSelected = locale === loc;
+                      return (
+                        <button
+                          key={loc}
+                          type="button"
+                          onClick={() => setLocale(loc)}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition-colors ${
+                            isSelected
+                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-sm'
+                              : 'text-white/55 hover:text-white'
+                          }`}
+                        >
+                          {LOCALE_BUTTON_LABELS[loc]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 6. Stream Node Status */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setNodeModalOpen(true);
+                  }}
+                  title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 font-mono text-[10px]"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${nodeDotColorClass}`} />
+                    <span className="uppercase tracking-wider truncate">
+                      {t('sidebar.nodeLabel')}: {nodeStatusText}
+                    </span>
+                  </span>
+                  <Server className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                </button>
+
+                {/* 7. Sign Out (when authenticated) or Sign In (collapsed guest quick access) */}
+                {authUser ? (
+                  <>
+                    <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        signOutUser();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-rose-300/90 hover:text-rose-200 hover:bg-rose-500/15 transition-colors duration-150 font-mono text-[11px]"
+                    >
+                      <LogOut className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('sidebar.signOut')}</span>
+                    </button>
+                  </>
+                ) : (
+                  sidebarCollapsed && (
+                    <>
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          setAuthModalOpen(true);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-opacity"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Cloud className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{t('sidebar.signInSync')}</span>
+                        </span>
+                        <LogIn className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </>
+                  )
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Compact Profile / Guest Trigger */}
+          {authUser ? (
+            !sidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+                title={nodeStatusTooltip}
+                className={`w-full flex items-center justify-between gap-2 p-2 rounded-[var(--radius-md)] border transition-colors duration-150 ${
+                  profileMenuOpen
+                    ? 'bg-white/[0.08] border-[var(--border-active)]'
+                    : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="relative shrink-0">
+                    {authUser.photoURL ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={authUser.photoURL}
+                        alt="Profile"
+                        className="w-8 h-8 rounded-full object-cover grayscale contrast-125 border border-white/20"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-white text-black font-bold text-xs flex items-center justify-center">
+                        {userInitial}
+                      </div>
+                    )}
+                    <span
+                      title={nodeStatusTooltip}
+                      className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
+                    />
+                  </div>
+
+                  <div className="min-w-0 text-left">
+                    <div className="text-xs font-medium text-white truncate">
+                      {authUser.displayName || authUser.email?.split('@')[0]}
+                    </div>
+                    <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50 truncate">
+                      {cloudSyncStatus === 'syncing' ? (
+                        <RefreshCw className="w-2.5 h-2.5 animate-spin text-white shrink-0" />
+                      ) : (
+                        <Cloud className="w-2.5 h-2.5 text-white/80 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {cloudSyncStatus === 'syncing'
+                          ? t('sidebar.cloudSyncing')
+                          : t('sidebar.cloudSynced')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <ChevronUp
+                  className={`w-4 h-4 text-white/45 shrink-0 transition-transform duration-200 ${
+                    profileMenuOpen ? 'rotate-180 text-white' : ''
+                  }`}
+                />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+                aria-label={t('header.menuLabel')}
+                title={`${authUser.displayName || authUser.email} • ${nodeStatusTooltip}`}
+                className={`relative w-9 h-9 mx-auto rounded-full border flex items-center justify-center transition-colors duration-150 ${
+                  profileMenuOpen
+                    ? 'bg-white/[0.16] border-[var(--border-active)]'
+                    : 'bg-white/[0.08] border-white/20 hover:bg-white/[0.15]'
+                }`}
+              >
                 {authUser.photoURL ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={authUser.photoURL}
                     alt="Profile"
-                    className="w-7 h-7 rounded-full object-cover grayscale contrast-125 border border-white/20 shrink-0"
+                    className="w-full h-full rounded-full object-cover grayscale contrast-125"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-full bg-white text-black font-bold text-xs flex items-center justify-center shrink-0">
-                    {userInitial}
-                  </div>
+                  <span className="text-white text-xs font-bold">{userInitial}</span>
                 )}
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-white truncate">
-                    {authUser.displayName || authUser.email?.split('@')[0]}
-                  </div>
-                  <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50 truncate">
-                    {cloudSyncStatus === 'syncing' ? (
-                      <RefreshCw className="w-2.5 h-2.5 animate-spin text-white shrink-0" />
-                    ) : (
-                      <Cloud className="w-2.5 h-2.5 text-white/80 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {cloudSyncStatus === 'syncing'
-                        ? t('sidebar.cloudSyncing')
-                        : t('sidebar.cloudSynced')}
-                    </span>
-                  </div>
-                </div>
-              </div>
+                <span
+                  title={nodeStatusTooltip}
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
+                />
+              </button>
+            )
+          ) : !sidebarCollapsed ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="flex-1 min-w-0 flex items-center justify-between px-3 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-[0.98] transition-opacity shadow-[var(--glow-shadow)]"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t('sidebar.signInSync')}</span>
+                </span>
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
+              </button>
 
               <button
                 type="button"
-                onClick={() => signOutUser()}
-                className="p-1.5 rounded-md text-white/40 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
-                title={t('sidebar.signOut')}
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+                aria-label={t('header.menuLabel')}
+                title={`${t('header.menuLabel')} • ${nodeStatusTooltip}`}
+                className={`relative w-9 h-9 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 transition-colors duration-150 ${
+                  profileMenuOpen
+                    ? 'bg-white/[0.12] border-[var(--border-active)] text-white'
+                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-[var(--border-subtle)] text-white/75 hover:text-white'
+                }`}
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <Settings className="w-4 h-4" />
+                <span
+                  title={nodeStatusTooltip}
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
+                />
               </button>
             </div>
           ) : (
             <button
               type="button"
-              onClick={() => signOutUser()}
-              title={`${authUser.email} — ${t('sidebar.signOut')}`}
-              className="w-9 h-9 mx-auto rounded-full bg-white/[0.08] border border-white/20 flex items-center justify-center text-white text-xs font-bold hover:bg-white/20 transition-colors"
+              onClick={() => setProfileMenuOpen((v) => !v)}
+              aria-expanded={profileMenuOpen}
+              aria-haspopup="menu"
+              aria-label={t('header.menuLabel')}
+              title={`${t('header.menuLabel')} • ${nodeStatusTooltip}`}
+              className={`relative w-9 h-9 mx-auto rounded-[var(--radius-md)] border flex items-center justify-center transition-colors duration-150 ${
+                profileMenuOpen
+                  ? 'bg-white/[0.14] border-[var(--border-active)] text-white'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-[var(--border-subtle)] text-white/80 hover:text-white'
+              }`}
             >
-              {userInitial}
+              <User className="w-4 h-4" />
+              <span
+                title={nodeStatusTooltip}
+                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
+              />
             </button>
-          )
-        ) : !sidebarCollapsed ? (
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-[0.98] transition-all shadow-[var(--glow-shadow)]"
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Cloud className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{t('sidebar.signInSync')}</span>
-            </span>
-            <LogIn className="w-3.5 h-3.5 shrink-0" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            title={t('sidebar.signInSyncTooltip')}
-            className="w-9 h-9 mx-auto rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center hover:opacity-90 transition-colors shadow-[var(--glow-shadow)]"
-          >
-            <Cloud className="w-4 h-4" />
-          </button>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Bottom Stream Telemetry Badge */}

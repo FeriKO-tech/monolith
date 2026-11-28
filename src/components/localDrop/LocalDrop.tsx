@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   UploadCloud,
   FileAudio,
@@ -28,10 +29,22 @@ export const LocalDrop: React.FC = () => {
     currentTrack,
     isPlaying,
     setIsPlaying,
-    currentTime,
     playTrack,
     deleteTrack,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      library: s.library,
+      addToLibrary: s.addToLibrary,
+      addToQueue: s.addToQueue,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      playTrack: s.playTrack,
+      deleteTrack: s.deleteTrack,
+    }))
+  );
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -120,7 +133,7 @@ export const LocalDrop: React.FC = () => {
         setIsPlaying(false);
       } else {
         if (!audioEngine.isInitialized) await audioEngine.init();
-        await audioEngine.resume(track.buffer, currentTime);
+        await audioEngine.resume(track.buffer, useMonolithStore.getState().currentTime);
         setIsPlaying(true);
       }
     } else {
@@ -228,7 +241,7 @@ export const LocalDrop: React.FC = () => {
                 <div
                   key={track.id}
                   onClick={() => handlePlayLocal(track)}
-                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border ${
+                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-colors duration-150 border ${
                     isCurrent
                       ? 'bg-white text-black border-white shadow-md'
                       : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.05] hover:border-white/[0.15] text-white'

@@ -38,7 +38,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   pausedRef.current = paused;
 
   const particlesRef = useRef<Particle[]>([]);
-  const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const isVisibleRef = useRef(true);
+  const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const themeColorRef = useRef<{
     accent: string;
     accentRgb: string;
@@ -52,12 +53,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   });
 
   useEffect(() => {
-    if (paused) {
-      loopControlRef.current?.stop();
-    } else {
-      loopControlRef.current?.start();
-    }
-  }, [paused]);
+    loopControlRef.current?.sync();
+  }, [paused, isPlaying]);
 
   useEffect(() => {
     const syncColors = () => {
@@ -133,16 +130,10 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       }
     };
 
-    const render = () => {
-      animId = 0;
-      if (isDisposed || document.hidden || pausedRef.current) return;
-
+    const drawFrame = () => {
       const width = viewWidth;
       const height = viewHeight;
-      if (width <= 0 || height <= 0) {
-        animId = requestAnimationFrame(render);
-        return;
-      }
+      if (width <= 0 || height <= 0) return;
 
       ctx.clearRect(0, 0, width, height);
 
@@ -325,32 +316,62 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
 
         ctx.restore();
       }
+    };
 
-      if (!isDisposed && !document.hidden && !pausedRef.current) {
+    const shouldAnimate = () =>
+      !isDisposed &&
+      !document.hidden &&
+      !pausedRef.current &&
+      isPlayingRef.current &&
+      isVisibleRef.current;
+
+    const render = () => {
+      animId = 0;
+      if (!shouldAnimate()) return;
+      drawFrame();
+      if (shouldAnimate()) {
         animId = requestAnimationFrame(render);
       }
     };
 
-    const startLoop = () => {
-      if (!isDisposed && !animId && !document.hidden && !pausedRef.current) {
-        animId = requestAnimationFrame(render);
+    const syncLoop = () => {
+      if (shouldAnimate()) {
+        if (!animId) {
+          animId = requestAnimationFrame(render);
+        }
+      } else {
+        stopLoop();
+        if (!isDisposed && !pausedRef.current && isVisibleRef.current) {
+          drawFrame();
+        }
       }
     };
 
-    loopControlRef.current = { start: startLoop, stop: stopLoop };
+    loopControlRef.current = { sync: syncLoop };
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) stopLoop();
-      else startLoop();
-    };
-
+    const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    startLoop();
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          isVisibleRef.current = Boolean(entries[0]?.isIntersecting);
+          syncLoop();
+        },
+        { threshold: 0.01 }
+      );
+      observer.observe(canvas);
+    }
+
+    drawFrame();
+    syncLoop();
 
     return () => {
       isDisposed = true;
       loopControlRef.current = null;
       stopLoop();
+      observer?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
     };

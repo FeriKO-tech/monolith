@@ -340,7 +340,7 @@ export function buildThemeCssVars(
     '--surface-2': mixHex(safe.bgSurface, '#ffffff', 0.05),
     '--surface-glass': `rgba(${surf.r}, ${surf.g}, ${surf.b}, ${opacityFrac.toFixed(2)})`,
     '--surface-header': `rgba(${base.r}, ${base.g}, ${base.b}, ${headerOpacity.toFixed(2)})`,
-    '--glass-blur': `${safe.glassBlur}px`,
+    '--glass-blur': `${Math.min(12, safe.glassBlur)}px`,
     '--glass-opacity': opacityFrac.toFixed(2),
     '--accent': effectiveAccent,
     '--accent-rgb': accentRgb,

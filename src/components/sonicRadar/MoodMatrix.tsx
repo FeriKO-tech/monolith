@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { Play, Pause, Sparkles, Activity, Radio, Globe, HardDrive, Loader2 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -16,13 +17,24 @@ export const MoodMatrix: React.FC = () => {
     currentTrack,
     isPlaying,
     setIsPlaying,
-    currentTime,
     playTrack,
     queue,
     queueIndex,
     startRadioForTrack,
     streamNodeStatus,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      library: s.library,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      playTrack: s.playTrack,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      startRadioForTrack: s.startRadioForTrack,
+      streamNodeStatus: s.streamNodeStatus,
+    }))
+  );
 
   const matrixRef = useRef<HTMLDivElement | null>(null);
 
@@ -150,7 +162,7 @@ export const MoodMatrix: React.FC = () => {
         setIsPlaying(false);
       } else {
         if (!audioEngine.isInitialized) await audioEngine.init();
-        await audioEngine.resume(track.buffer, currentTime);
+        await audioEngine.resume(track.buffer, useMonolithStore.getState().currentTime);
         setIsPlaying(true);
       }
     } else {
@@ -313,7 +325,7 @@ export const MoodMatrix: React.FC = () => {
 
                     {/* Hover Tooltip */}
                     <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center pointer-events-none whitespace-nowrap z-30">
-                      <div className="bg-black/90 border border-white/[0.2] backdrop-blur-md px-2.5 py-1 rounded shadow-xl text-center">
+                      <div className="bg-black/95 border border-white/[0.2] px-2.5 py-1 rounded shadow-xl text-center">
                         <div className="text-xs font-bold text-white">{track.title}</div>
                         <div className="text-[10px] text-white/60">{track.artist}</div>
                       </div>

@@ -9,14 +9,14 @@ export const FilmGrain: React.FC = () => {
       aria-hidden="true"
     >
       <svg
-        className="w-[200%] h-[200%] -top-[50%] -left-[50%] absolute animate-grain"
+        className="w-full h-full absolute inset-0"
         xmlns="http://www.w3.org/2000/svg"
       >
         <filter id="monolith-grain">
           <feTurbulence
             type="fractalNoise"
             baseFrequency="0.8"
-            numOctaves="3"
+            numOctaves="2"
             stitchTiles="stitch"
           />
           <feColorMatrix type="saturate" values="0" />

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Play,
   Pause,
@@ -73,30 +74,87 @@ export const DockPlayer: React.FC = () => {
     setShareCardModalOpen,
     jamRoom,
     setJamModalOpen,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      isBuffering: s.isBuffering,
+      playbackError: s.playbackError,
+      setIsPlaying: s.setIsPlaying,
+      currentTime: s.currentTime,
+      setCurrentTime: s.setCurrentTime,
+      volume: s.volume,
+      setVolume: s.setVolume,
+      isMuted: s.isMuted,
+      toggleMute: s.toggleMute,
+      isShuffled: s.isShuffled,
+      toggleShuffle: s.toggleShuffle,
+      repeatMode: s.repeatMode,
+      cycleRepeat: s.cycleRepeat,
+      playNext: s.playNext,
+      playPrevious: s.playPrevious,
+      openArtistPage: s.openArtistPage,
+      rightPanel: s.rightPanel,
+      toggleRightPanel: s.toggleRightPanel,
+      setTheaterMode: s.setTheaterMode,
+      isTheaterMode: s.isTheaterMode,
+      startRadioForTrack: s.startRadioForTrack,
+      dislikeTrack: s.dislikeTrack,
+      offlineTrackIds: s.offlineTrackIds,
+      downloadingTrackIds: s.downloadingTrackIds,
+      downloadProgress: s.downloadProgress,
+      downloadTrackOffline: s.downloadTrackOffline,
+      removeOfflineTrack: s.removeOfflineTrack,
+      sleepTimerMode: s.sleepTimerMode,
+      sleepTimerRemainingSec: s.sleepTimerRemainingSec,
+      setShareCardModalOpen: s.setShareCardModalOpen,
+      jamRoom: s.jamRoom,
+      setJamModalOpen: s.setJamModalOpen,
+    }))
+  );
 
   const [shareCopied, setShareCopied] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
-  const animFrameRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressMiniClickRef = useRef(false);
 
-  // Sync Audio Engine Playback Loop
+  // Sync Audio Engine Playback Clock (~4 Hz only while playing & tab is visible)
   useEffect(() => {
-    const updateLoop = () => {
-      if (audioEngine.isPlaying) {
-        const time = audioEngine.getCurrentTime();
-        setCurrentTime(time);
-      }
-      animFrameRef.current = requestAnimationFrame(updateLoop);
+    if (!isPlaying) return;
+
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const syncClock = () => {
+      if (document.hidden || !audioEngine.isPlaying) return;
+      setCurrentTime(audioEngine.getCurrentTime());
     };
 
-    animFrameRef.current = requestAnimationFrame(updateLoop);
+    const startClock = () => {
+      if (intervalId !== null || document.hidden) return;
+      syncClock();
+      intervalId = setInterval(syncClock, 250);
+    };
+
+    const stopClock = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopClock();
+      else startClock();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    startClock();
 
     return () => {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      stopClock();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [setCurrentTime]);
+  }, [isPlaying, setCurrentTime]);
 
   // Hook audioEngine onEnded
   useEffect(() => {
@@ -139,7 +197,7 @@ export const DockPlayer: React.FC = () => {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 8, scale: 0.94 }}
           transition={{ duration: 0.2 }}
-          className="fixed md:absolute bottom-36 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-[#111111]/95 border border-white/20 text-white text-[11px] font-mono shadow-2xl backdrop-blur-xl pointer-events-auto max-w-[90vw] truncate"
+          className="fixed md:absolute bottom-36 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-[#111111]/95 border border-white/20 text-white text-[11px] font-mono shadow-2xl backdrop-blur-md pointer-events-auto max-w-[90vw] truncate"
         >
           <AlertCircle className="w-3.5 h-3.5 text-white/90 shrink-0 animate-pulse" />
           <span className="tracking-wide truncate">{playbackError}</span>
@@ -206,8 +264,10 @@ export const DockPlayer: React.FC = () => {
               style={{
                 backgroundColor:
                   'color-mix(in srgb, color-mix(in srgb, var(--bg-surface) 75%, #0c0c14) 96%, transparent)',
+                transform: 'translateZ(0)',
+                willChange: 'transform',
               }}
-              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] bg-[#0c0c14]/95 backdrop-blur-2xl border border-white/10 hover:border-[var(--border-active)] px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-300 ${
+              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] bg-[#0c0c14]/95 backdrop-blur-md border border-white/10 hover:border-[var(--border-active)] px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
                 isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
               }`}
             >
@@ -578,9 +638,10 @@ export const DockPlayer: React.FC = () => {
           setTheaterMode(true);
         }}
         style={{
-          transform: swipeOffsetX ? `translateX(${swipeOffsetX}px)` : undefined,
+          transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translateZ(0)',
+          willChange: 'transform',
         }}
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-xl border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-none transition-all duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-md border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-none transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >

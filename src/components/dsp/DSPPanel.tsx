@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Sliders,
   Gauge,
@@ -51,7 +52,35 @@ export const DSPPanel: React.FC = () => {
     sleepTimerRemainingSec,
     setSleepTimer,
     cancelSleepTimer,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      dspPreset: s.dspPreset,
+      setDSPPreset: s.setDSPPreset,
+      eqGains: s.eqGains,
+      setEQGains: s.setEQGains,
+      playbackRate: s.playbackRate,
+      setPlaybackRate: s.setPlaybackRate,
+      reverbWet: s.reverbWet,
+      setReverbWet: s.setReverbWet,
+      is8D: s.is8D,
+      setIs8D: s.setIs8D,
+      autoGain: s.autoGain,
+      setAutoGain: s.setAutoGain,
+      preservesPitch: s.preservesPitch,
+      setPreservesPitch: s.setPreservesPitch,
+      crossfadeDuration: s.crossfadeDuration,
+      setCrossfadeDuration: s.setCrossfadeDuration,
+      customDSPPresets: s.customDSPPresets,
+      saveCustomDSPPreset: s.saveCustomDSPPreset,
+      deleteCustomDSPPreset: s.deleteCustomDSPPreset,
+      applyCustomDSPPreset: s.applyCustomDSPPreset,
+      sleepTimerMode: s.sleepTimerMode,
+      sleepTimerRemainingSec: s.sleepTimerRemainingSec,
+      setSleepTimer: s.setSleepTimer,
+      cancelSleepTimer: s.cancelSleepTimer,
+    }))
+  );
 
   const [activeEQPreset, setActiveEQPreset] = useState<string>('flat');
   const [isSavingPreset, setIsSavingPreset] = useState(false);

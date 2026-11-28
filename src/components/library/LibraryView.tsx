@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   HardDrive,
   Library,
@@ -39,9 +40,30 @@ export const LibraryView: React.FC = () => {
     clearAllOfflineCache,
     removeTrackFromVault,
     removeOfflineTrack,
-    libraryFilterTab: activeTab,
-    setLibraryFilterTab: setActiveTab,
-  } = useMonolithStore();
+    activeTab,
+    setActiveTab,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      library: s.library,
+      playlists: s.playlists,
+      queue: s.queue,
+      currentTrack: s.currentTrack,
+      likedIds: s.likedIds,
+      pinnedOfflineIds: s.pinnedOfflineIds,
+      autoOfflineIds: s.autoOfflineIds,
+      pinnedStorageBytes: s.pinnedStorageBytes,
+      autoStorageBytes: s.autoStorageBytes,
+      offlineStorageBytes: s.offlineStorageBytes,
+      autoCacheEnabled: s.autoCacheEnabled,
+      setAutoCacheEnabled: s.setAutoCacheEnabled,
+      clearAutoCache: s.clearAutoCache,
+      clearAllOfflineCache: s.clearAllOfflineCache,
+      removeTrackFromVault: s.removeTrackFromVault,
+      removeOfflineTrack: s.removeOfflineTrack,
+      activeTab: s.libraryFilterTab,
+      setActiveTab: s.setLibraryFilterTab,
+    }))
+  );
 
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [vaultToast, setVaultToast] = useState<string | null>(null);

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Play, Activity, Radio, Loader2 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
@@ -18,7 +19,18 @@ export const HeroSection: React.FC = () => {
     setCommandPaletteOpen,
     isTheaterMode,
     streamNodeStatus,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      library: s.library,
+      discoverFeedTracks: s.discoverFeedTracks,
+      forYouTracks: s.forYouTracks,
+      playTrack: s.playTrack,
+      setActivePage: s.setActivePage,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      isTheaterMode: s.isTheaterMode,
+      streamNodeStatus: s.streamNodeStatus,
+    }))
+  );
   const { t } = useTranslation();
   const [isLaunching, setIsLaunching] = useState(false);
 
@@ -88,10 +100,10 @@ export const HeroSection: React.FC = () => {
       {/* Top Meta Tag */}
       <div className="relative z-10 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[var(--radius-pill)] text-[9px] sm:text-[10px] font-mono tracking-widest uppercase bg-white/[0.08] text-white/90 border border-[var(--border-subtle)] backdrop-blur-md">
+          <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[var(--radius-pill)] text-[9px] sm:text-[10px] font-mono tracking-widest uppercase bg-[#12131c]/90 text-white/90 border border-[var(--border-subtle)]">
             <Radio
               className="w-3 h-3 animate-pulse"
-              style={{ color: 'var(--accent)', filter: 'drop-shadow(0 0 6px var(--accent))' }}
+              style={{ color: 'var(--accent)' }}
             />
             <span>{t('discover.heroTag')}</span>
           </span>
@@ -117,7 +129,7 @@ export const HeroSection: React.FC = () => {
         <button
           onClick={handleStartRadio}
           disabled={isLaunching}
-          className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-all hover:scale-105 shadow-[var(--glow-shadow)] disabled:opacity-70 shrink-0 whitespace-nowrap"
+          className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-[opacity,transform] duration-150 hover:scale-105 shadow-[var(--glow-shadow)] disabled:opacity-70 shrink-0 whitespace-nowrap"
         >
           {isLaunching ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />

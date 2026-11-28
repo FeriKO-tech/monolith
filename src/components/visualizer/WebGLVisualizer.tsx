@@ -163,7 +163,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
-  const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const isVisibleRef = useRef(true);
+  const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const colorSyncRef = useRef<((accent: string, secondary: string) => void) | null>(null);
 
   const themeColorsRef = useRef<{ accent: string; secondary: string }>({
@@ -172,12 +173,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   });
 
   useEffect(() => {
-    if (paused) {
-      loopControlRef.current?.stop();
-    } else {
-      loopControlRef.current?.start();
-    }
-  }, [paused]);
+    loopControlRef.current?.sync();
+  }, [paused, isPlaying]);
 
   useEffect(() => {
     const readCssHex = () => {
@@ -320,10 +317,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       clock.stop();
     };
 
-    const render = () => {
-      animId = 0;
-      if (isDisposed || document.hidden || pausedRef.current) return;
-
+    const drawScene = () => {
       const elapsed = clock.getElapsedTime();
       const currentlyPlaying = isPlayingRef.current;
       const bands = currentlyPlaying
@@ -351,35 +345,70 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       outerHaloMesh.rotation.x -= 0.002 + bassLerp * 0.007;
 
       // Always legible dynamic 0.35 - 0.85 opacity & punchy bass breathing scale
-      wireframeMat.opacity = Math.max(0.35, Math.min(0.85, 0.35 + bassLerp * 0.65 + midLerp * 0.18));
+      wireframeMat.opacity = Math.max(
+        0.35,
+        Math.min(0.85, 0.35 + bassLerp * 0.65 + midLerp * 0.18)
+      );
       wireframeMesh.scale.setScalar(1.0 + bassLerp * 0.24);
 
-      outerHaloMat.opacity = Math.max(0.18, Math.min(0.55, 0.18 + highLerp * 0.42 + bassLerp * 0.18));
+      outerHaloMat.opacity = Math.max(
+        0.18,
+        Math.min(0.55, 0.18 + highLerp * 0.42 + bassLerp * 0.18)
+      );
       outerHaloMesh.scale.setScalar(1.0 + midLerp * 0.16 + bassLerp * 0.12);
 
       renderer.render(scene, camera);
+    };
 
-      if (!isDisposed && !document.hidden && !pausedRef.current) {
+    const shouldAnimate = () =>
+      !isDisposed &&
+      !document.hidden &&
+      !pausedRef.current &&
+      isPlayingRef.current &&
+      isVisibleRef.current;
+
+    const render = () => {
+      animId = 0;
+      if (!shouldAnimate()) return;
+      drawScene();
+      if (shouldAnimate()) {
         animId = requestAnimationFrame(render);
       }
     };
 
-    const startLoop = () => {
-      if (!isDisposed && !animId && !document.hidden && !pausedRef.current) {
-        clock.start();
-        animId = requestAnimationFrame(render);
+    const syncLoop = () => {
+      if (shouldAnimate()) {
+        if (!animId) {
+          clock.start();
+          animId = requestAnimationFrame(render);
+        }
+      } else {
+        stopLoop();
+        if (!isDisposed && !pausedRef.current && isVisibleRef.current) {
+          renderer.render(scene, camera);
+        }
       }
     };
 
-    loopControlRef.current = { start: startLoop, stop: stopLoop };
+    loopControlRef.current = { sync: syncLoop };
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) stopLoop();
-      else startLoop();
-    };
-
+    const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    startLoop();
+
+    let visibilityObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      visibilityObserver = new IntersectionObserver(
+        (entries) => {
+          isVisibleRef.current = Boolean(entries[0]?.isIntersecting);
+          syncLoop();
+        },
+        { threshold: 0.01 }
+      );
+      visibilityObserver.observe(container);
+    }
+
+    drawScene();
+    syncLoop();
 
     // 6. Strict WebGL Context & Resource Disposal
     return () => {
@@ -387,6 +416,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       loopControlRef.current = null;
       colorSyncRef.current = null;
       stopLoop();
+      visibilityObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       resizeObserver.disconnect();
 

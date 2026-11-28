@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { Laptop, Play, X } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { formatTime } from '@/lib/utils';
@@ -15,7 +16,15 @@ export const HandoffBanner: React.FC = () => {
     isTheaterMode,
     resumeFromHandoff,
     dismissHandoff,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      handoffCandidate: s.handoffCandidate,
+      isPlaying: s.isPlaying,
+      isTheaterMode: s.isTheaterMode,
+      resumeFromHandoff: s.resumeFromHandoff,
+      dismissHandoff: s.dismissHandoff,
+    }))
+  );
 
   const visible = Boolean(handoffCandidate?.track?.id && !isPlaying && !isTheaterMode);
 
@@ -29,7 +38,7 @@ export const HandoffBanner: React.FC = () => {
           transition={{ duration: 0.22 }}
           className="fixed md:absolute bottom-[calc(8rem+env(safe-area-inset-bottom))] md:bottom-25 left-1/2 -translate-x-1/2 z-[39] w-[calc(100%-1.25rem)] max-w-xl"
         >
-          <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-2.5 rounded-[var(--radius-lg)] bg-[#12121a]/[0.98] backdrop-blur-xl border border-[var(--border-active)] shadow-2xl">
+          <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-2.5 rounded-[var(--radius-lg)] bg-[#12121a]/[0.98] backdrop-blur-md border border-[var(--border-active)] shadow-2xl">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <div className="w-8 h-8 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] flex items-center justify-center text-[var(--accent)] shrink-0">
                 <Laptop className="w-4 h-4" />

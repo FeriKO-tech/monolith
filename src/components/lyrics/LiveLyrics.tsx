@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   AlignLeft,
   Disc3,
@@ -27,7 +28,14 @@ interface LiveLyricsProps {
 }
 
 export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
-  const { currentTrack, currentTime, setCurrentTime, setShareCardModalOpen } = useMonolithStore();
+  const { currentTrack, currentTime, setCurrentTime, setShareCardModalOpen } = useMonolithStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      currentTime: s.currentTime,
+      setCurrentTime: s.setCurrentTime,
+      setShareCardModalOpen: s.setShareCardModalOpen,
+    }))
+  );
   const { t } = useTranslation();
 
   const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[] | null>(null);
@@ -377,12 +385,12 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                   ref={isActive ? activeLineRef : undefined}
                   type="button"
                   onClick={() => handleSeekToLine(line.time)}
-                  className={`block w-full text-left font-display leading-snug transition-all duration-300 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                  className={`block w-full text-left font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
                     isActive
                       ? 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] origin-left bg-white/[0.04]'
                       : isPast
-                      ? 'text-sm sm:text-base font-semibold text-white/30 blur-[0.3px] hover:blur-none hover:text-white/80'
-                      : 'text-sm sm:text-base font-semibold text-white/45 blur-[0.35px] hover:blur-none hover:text-white/85'
+                      ? 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                      : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
                   }`}
                   style={
                     isActive

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 
@@ -46,10 +47,24 @@ export default function Home() {
     setLibrary,
     addToLibrary,
     addToQueue,
-    currentTrack,
-    themeConfig,
+    hasCurrentTrack,
+    currentCoverUrl,
+    adaptiveCover,
     setDynamicCoverColors,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      activePage: s.activePage,
+      tracksLoaded: s.tracksLoaded,
+      setTracksLoaded: s.setTracksLoaded,
+      setLibrary: s.setLibrary,
+      addToLibrary: s.addToLibrary,
+      addToQueue: s.addToQueue,
+      hasCurrentTrack: Boolean(s.currentTrack),
+      currentCoverUrl: s.currentTrack?.coverUrl,
+      adaptiveCover: s.themeConfig.adaptiveCover,
+      setDynamicCoverColors: s.setDynamicCoverColors,
+    }))
+  );
 
   // System OS integration: Media Session API, hardware keys & Global Hotkeys
   useMediaSession();
@@ -59,12 +74,12 @@ export default function Home() {
   useEffect(() => {
     let isCancelled = false;
 
-    if (!themeConfig.adaptiveCover || !currentTrack?.coverUrl) {
+    if (!adaptiveCover || !currentCoverUrl) {
       setDynamicCoverColors(null);
       return;
     }
 
-    extractDominantCoverColors(currentTrack.coverUrl)
+    extractDominantCoverColors(currentCoverUrl)
       .then((colors) => {
         if (!isCancelled) {
           setDynamicCoverColors(colors);
@@ -79,7 +94,7 @@ export default function Home() {
     return () => {
       isCancelled = true;
     };
-  }, [themeConfig.adaptiveCover, currentTrack?.coverUrl, setDynamicCoverColors]);
+  }, [adaptiveCover, currentCoverUrl, setDynamicCoverColors]);
 
   // Production Service Worker registration for PWA App Shell & Offline support (disabled in Tauri desktop shell)
   useEffect(() => {
@@ -243,7 +258,7 @@ export default function Home() {
         {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
         <main
           className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 scroll-smooth transition-[padding] duration-300 ${
-            currentTrack
+            hasCurrentTrack
               ? 'pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'
           }`}

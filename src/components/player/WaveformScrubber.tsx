@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { formatTime } from '@/lib/utils';
@@ -21,36 +22,49 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     accentRgb: '255, 255, 255',
   });
 
-  useEffect(() => {
-    const syncColors = () => {
-      const st = getComputedStyle(document.documentElement);
-      const accent = st.getPropertyValue('--accent').trim() || '#ffffff';
-      const accentRgb = st.getPropertyValue('--accent-rgb').trim() || '255, 255, 255';
-      themeAccentRef.current = { accent, accentRgb };
-    };
-    syncColors();
-    window.addEventListener('monolith-theme-applied', syncColors);
-    return () => window.removeEventListener('monolith-theme-applied', syncColors);
-  }, []);
-
-  const { currentTrack, setCurrentTime } = useMonolithStore();
+  const {
+    currentTrackId,
+    coverSeed,
+    waveform,
+    duration,
+    isPlaying,
+    setCurrentTime,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      currentTrackId: s.currentTrack?.id || '',
+      coverSeed: s.currentTrack?.coverSeed || 1,
+      waveform: s.currentTrack?.waveform,
+      duration: s.currentTrack?.duration || 1,
+      isPlaying: s.isPlaying,
+      setCurrentTime: s.setCurrentTime,
+    }))
+  );
 
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const duration = currentTrack?.duration || 1;
-  const waveform = currentTrack?.waveform || [];
+  const hoverXRef = useRef<number | null>(null);
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+
+  const drawControllerRef = useRef<{
+    draw: (force?: boolean) => void;
+    syncLoop: () => void;
+  } | null>(null);
 
   // Generate fallback peaks if none provided
   const peaks = useRef<number[]>([]);
   useEffect(() => {
-    if (waveform.length > 0) {
+    if (waveform && waveform.length > 0) {
       peaks.current = waveform;
     } else {
-      // 120 procedural peaks
       const count = 120;
-      const seed = currentTrack?.coverSeed || 1;
+      const seed = coverSeed || 1;
       const temp: number[] = [];
       for (let i = 0; i < count; i++) {
         const val =
@@ -62,26 +76,47 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       }
       peaks.current = temp;
     }
-  }, [waveform, currentTrack]);
+    drawControllerRef.current?.draw(true);
+  }, [waveform, currentTrackId, coverSeed]);
+
+  useEffect(() => {
+    const syncColors = () => {
+      const st = getComputedStyle(document.documentElement);
+      const accent = st.getPropertyValue('--accent').trim() || '#ffffff';
+      const accentRgb = st.getPropertyValue('--accent-rgb').trim() || '255, 255, 255';
+      themeAccentRef.current = { accent, accentRgb };
+      drawControllerRef.current?.draw(true);
+    };
+    syncColors();
+    window.addEventListener('monolith-theme-applied', syncColors);
+    return () => window.removeEventListener('monolith-theme-applied', syncColors);
+  }, []);
+
+  useEffect(() => {
+    drawControllerRef.current?.syncLoop();
+  }, [isPlaying, isDragging, duration]);
 
   // Handle Seek Calculation
   const seekAtPosition = useCallback(
     (clientX: number) => {
       const container = containerRef.current;
-      if (!container || !duration) return;
+      const dur = durationRef.current;
+      if (!container || !dur) return;
 
       const rect = container.getBoundingClientRect();
       const clickRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const targetTime = clickRatio * duration;
+      const targetTime = clickRatio * dur;
 
       audioEngine.seek(targetTime);
       setCurrentTime(targetTime);
+      drawControllerRef.current?.draw(true);
     },
-    [duration, setCurrentTime]
+    [setCurrentTime]
   );
 
   // Mouse / Pointer handlers
   const handlePointerDown = (e: React.PointerEvent) => {
+    isDraggingRef.current = true;
     setIsDragging(true);
     seekAtPosition(e.clientX);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -93,75 +128,125 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     const rect = container.getBoundingClientRect();
     const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    hoverXRef.current = x;
     setHoverX(x);
-    setHoverTime((x / rect.width) * duration);
+    setHoverTime((x / Math.max(1, rect.width)) * durationRef.current);
 
-    if (isDragging) {
+    if (isDraggingRef.current) {
       seekAtPosition(e.clientX);
+    } else {
+      drawControllerRef.current?.draw(true);
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (isDragging) {
+    if (isDraggingRef.current) {
+      isDraggingRef.current = false;
       setIsDragging(false);
       try {
         (e.target as HTMLElement).releasePointerCapture(e.pointerId);
       } catch {
         // Ignored
       }
+      drawControllerRef.current?.draw(true);
     }
   };
 
   const handlePointerLeave = () => {
-    if (!isDragging) {
+    if (!isDraggingRef.current) {
+      hoverXRef.current = null;
       setHoverX(null);
       setHoverTime(null);
+      drawControllerRef.current?.draw(true);
     }
   };
 
-  // 60 FPS Canvas Waveform Draw
+  // Sub-pixel-gated Canvas Waveform Renderer (0 rAF frames when paused/hidden)
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
+    let isDisposed = false;
+    let lastProgressPx = -1;
+    let lastHoverPx = -1;
+    let lastPhysWidth = 0;
+    let lastPhysHeight = 0;
+    let lastTrackSig = '';
+    let lastAccentSig = '';
 
-    const render = () => {
-      animId = requestAnimationFrame(render);
+    const drawFrame = (force = false) => {
+      if (isDisposed) return;
 
-      const dpr = window.devicePixelRatio || 1;
       const width = canvas.clientWidth;
       const h = canvas.clientHeight;
-
-      if (canvas.width !== width * dpr || canvas.height !== h * dpr) {
-        canvas.width = width * dpr;
-        canvas.height = h * dpr;
-        ctx.scale(dpr, dpr);
-      }
-
-      ctx.clearRect(0, 0, width, h);
+      if (width <= 0 || h <= 0) return;
 
       const currentPeaks = peaks.current;
       if (currentPeaks.length === 0) return;
 
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const physW = Math.round(width * dpr);
+      const physH = Math.round(h * dpr);
+
+      const dur = Math.max(0.001, durationRef.current);
+      const currentPos =
+        isPlayingRef.current && audioEngine.isPlaying
+          ? audioEngine.getCurrentTime()
+          : useMonolithStore.getState().currentTime;
+      const progressRatio = Math.min(1, Math.max(0, currentPos / dur));
+      const progressPx = Math.round(progressRatio * physW);
+
+      const currentHoverX = hoverXRef.current;
+      const hoverPx = currentHoverX === null ? -1 : Math.round(currentHoverX * dpr);
+      const trackSig = `${useMonolithStore.getState().currentTrack?.id || ''}:${currentPeaks.length}:${dur}`;
+      const { accent, accentRgb } = themeAccentRef.current;
+      const accentSig = `${accent}:${accentRgb}`;
+
+      // Redraw only when progress shifts by >= 1 physical pixel or layout/hover/track/theme changes
+      if (
+        !force &&
+        lastProgressPx === progressPx &&
+        lastHoverPx === hoverPx &&
+        lastPhysWidth === physW &&
+        lastPhysHeight === physH &&
+        lastTrackSig === trackSig &&
+        lastAccentSig === accentSig
+      ) {
+        return;
+      }
+
+      lastProgressPx = progressPx;
+      lastHoverPx = hoverPx;
+      lastPhysWidth = physW;
+      lastPhysHeight = physH;
+      lastTrackSig = trackSig;
+      lastAccentSig = accentSig;
+
+      if (canvas.width !== physW || canvas.height !== physH) {
+        canvas.width = physW;
+        canvas.height = physH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, h);
+
       const numBars = currentPeaks.length;
       const barSpacing = width / numBars;
       const barWidth = Math.max(1.5, barSpacing - 1.2);
-
-      const currentPos = useMonolithStore.getState().currentTime;
-      const progressRatio = Math.min(1, Math.max(0, currentPos / duration));
       const activeBarThreshold = progressRatio * numBars;
+
+      ctx.shadowBlur = 0;
 
       for (let i = 0; i < numBars; i++) {
         let peak = currentPeaks[i];
         const barX = i * barSpacing;
 
-        // Magnetic hover elevation
-        if (hoverX !== null) {
-          const distToCursor = Math.abs(barX - hoverX);
+        if (currentHoverX !== null) {
+          const distToCursor = Math.abs(barX - currentHoverX);
           if (distToCursor < 35) {
             const lift = (1 - distToCursor / 35) * 0.45;
             peak = Math.min(1, peak + lift);
@@ -170,43 +255,80 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
         const barH = Math.max(3, peak * (h * 0.88));
         const barY = (h - barH) / 2;
-
         const isPast = i <= activeBarThreshold;
-        const { accent, accentRgb } = themeAccentRef.current;
 
-        if (isPast) {
-          ctx.fillStyle = accent;
-          if (Math.abs(i - activeBarThreshold) < 1.5) {
-            ctx.shadowBlur = 6;
-            ctx.shadowColor = accent;
-          } else {
-            ctx.shadowBlur = 0;
-          }
-        } else {
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = '#262626';
-        }
-
-        // Draw rounded capsule bar
+        ctx.fillStyle = isPast ? accent : '#262626';
         ctx.beginPath();
         ctx.roundRect(barX, barY, barWidth, barH, 1.5);
         ctx.fill();
       }
 
-      // Draw hover cursor guide line
-      if (hoverX !== null) {
-        const { accent, accentRgb } = themeAccentRef.current;
-        ctx.shadowBlur = 4;
-        ctx.shadowColor = accent;
-        ctx.fillStyle = `rgba(${accentRgb}, 0.75)`;
-        ctx.fillRect(hoverX - 0.5, 0, 1, h);
+      if (currentHoverX !== null) {
+        ctx.fillStyle = `rgba(${accentRgb}, 0.85)`;
+        ctx.fillRect(currentHoverX - 0.5, 0, 1, h);
       }
     };
 
-    render();
+    const stopLoop = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+    };
 
-    return () => cancelAnimationFrame(animId);
-  }, [duration, hoverX, isDragging]);
+    const tick = () => {
+      animId = 0;
+      if (isDisposed || document.hidden || (!isPlayingRef.current && !isDraggingRef.current)) {
+        return;
+      }
+      drawFrame(false);
+      animId = requestAnimationFrame(tick);
+    };
+
+    const syncLoop = () => {
+      if (isDisposed) return;
+      if (!document.hidden && (isPlayingRef.current || isDraggingRef.current)) {
+        if (!animId) {
+          drawFrame(false);
+          animId = requestAnimationFrame(tick);
+        }
+      } else {
+        stopLoop();
+        drawFrame(true);
+      }
+    };
+
+    drawControllerRef.current = { draw: drawFrame, syncLoop };
+
+    const handleVisibilityChange = () => syncLoop();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const resizeObserver = new ResizeObserver(() => drawFrame(true));
+    resizeObserver.observe(container);
+
+    // Repaint cleanly on paused/external seeks without keeping an active rAF loop
+    let lastSeenTime = useMonolithStore.getState().currentTime;
+    const unsubscribeTime = useMonolithStore.subscribe((state) => {
+      if (state.currentTime !== lastSeenTime) {
+        lastSeenTime = state.currentTime;
+        if (!isPlayingRef.current && !isDraggingRef.current) {
+          drawFrame(false);
+        }
+      }
+    });
+
+    drawFrame(true);
+    syncLoop();
+
+    return () => {
+      isDisposed = true;
+      drawControllerRef.current = null;
+      stopLoop();
+      unsubscribeTime();
+      resizeObserver.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   return (
     <div

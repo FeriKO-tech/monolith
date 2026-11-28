@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Compass,
   Activity,
@@ -12,7 +13,12 @@ import { useMonolithStore, Page } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 
 export const MobileNav: React.FC = () => {
-  const { activePage, setActivePage } = useMonolithStore();
+  const { activePage, setActivePage } = useMonolithStore(
+    useShallow((s) => ({
+      activePage: s.activePage,
+      setActivePage: s.setActivePage,
+    }))
+  );
   const { t } = useTranslation();
 
   const navItems: {
@@ -30,7 +36,8 @@ export const MobileNav: React.FC = () => {
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#08080d]/[0.97] backdrop-blur-xl border-t border-white/[0.12] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] select-none"
+      style={{ transform: 'translateZ(0)', willChange: 'transform' }}
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#08080d]/[0.97] backdrop-blur-md border-t border-white/[0.12] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] select-none"
     >
       <div className="flex items-center justify-around h-14 px-1">
         {navItems.map((item) => {
