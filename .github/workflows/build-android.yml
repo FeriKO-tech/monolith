@@ -51,6 +51,7 @@ jobs:
           cp public/icons/icon-512.png assets/splash.png
           cp public/icons/icon-512.png assets/splash-dark.png
           npx --yes @capacitor/assets generate --android --iconBackgroundColor '#09090d' --splashBackgroundColor '#09090d'
+          node scripts/configure-mobile.mjs android-icons
 
       - name: Build Android APK
         shell: bash

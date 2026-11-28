@@ -236,6 +236,107 @@ function patchAndroidManifest(manifestPath, packageName) {
   fs.writeFileSync(manifestPath, xml, 'utf8');
 }
 
+function hasMipmapResource(resDir, baseName) {
+  if (!fs.existsSync(resDir)) return false;
+  const entries = fs.readdirSync(resDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!entry.name.startsWith('mipmap-') || entry.name === 'mipmap-anydpi-v26') {
+      continue;
+    }
+    const dirPath = path.join(resDir, entry.name);
+    const files = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const file of files) {
+      if (!file.isFile()) continue;
+      if (path.parse(file.name).name === baseName) return true;
+    }
+  }
+  return false;
+}
+
+function fixAndroidLauncherIcons(resDirOverride) {
+  const resDir =
+    resDirOverride || path.join(rootDir, 'android', 'app', 'src', 'main', 'res');
+  if (!fs.existsSync(resDir)) {
+    throw new Error(`Android res directory does not exist at ${resDir}`);
+  }
+
+  const valuesDir = path.join(resDir, 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+
+  // Prevent duplicate color/ic_launcher_background definitions across other values/*.xml files
+  for (const fileName of fs.readdirSync(valuesDir)) {
+    if (!fileName.endsWith('.xml') || fileName === 'ic_launcher_background.xml') continue;
+    const otherXmlPath = path.join(valuesDir, fileName);
+    const otherXml = fs.readFileSync(otherXmlPath, 'utf8');
+    const deduped = otherXml.replace(
+      /^[ \t]*<color\s+name=["']ic_launcher_background["'][^>]*>[\s\S]*?<\/color>[ \t]*\r?\n?/gm,
+      ''
+    );
+    if (deduped !== otherXml) {
+      fs.writeFileSync(otherXmlPath, deduped, 'utf8');
+    }
+  }
+
+  const bgColorXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
+  const bgColorXml =
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+    `<resources>\n` +
+    `    <color name="ic_launcher_background">#09090d</color>\n` +
+    `</resources>\n`;
+  fs.writeFileSync(bgColorXmlPath, bgColorXml, 'utf8');
+
+  const srcIcon = path.join(rootDir, 'public', 'icons', 'icon-512.png');
+  const hasBgMipmap = hasMipmapResource(resDir, 'ic_launcher_background');
+  const hasFgMipmap = hasMipmapResource(resDir, 'ic_launcher_foreground');
+  const hasMonochromeMipmap = hasMipmapResource(resDir, 'ic_launcher_monochrome');
+
+  if (fs.existsSync(srcIcon)) {
+    const xxxhdpiDir = path.join(resDir, 'mipmap-xxxhdpi');
+    const copyIfMissingMipmap = (baseName, destName) => {
+      if (hasMipmapResource(resDir, baseName)) return;
+      fs.mkdirSync(xxxhdpiDir, { recursive: true });
+      fs.copyFileSync(srcIcon, path.join(xxxhdpiDir, destName));
+    };
+
+    if (!hasFgMipmap) {
+      copyIfMissingMipmap('ic_launcher_foreground', 'ic_launcher_foreground.png');
+    }
+    copyIfMissingMipmap('ic_launcher', 'ic_launcher.png');
+    copyIfMissingMipmap('ic_launcher_round', 'ic_launcher_round.png');
+  }
+
+  const anydpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+  for (const xmlName of ['ic_launcher.xml', 'ic_launcher_round.xml']) {
+    const xmlPath = path.join(anydpiDir, xmlName);
+    if (!fs.existsSync(xmlPath)) continue;
+
+    let xml = fs.readFileSync(xmlPath, 'utf8');
+    let changed = false;
+
+    if (!hasBgMipmap && xml.includes('@mipmap/ic_launcher_background')) {
+      xml = xml.replace(/@mipmap\/ic_launcher_background/g, '@color/ic_launcher_background');
+      changed = true;
+    }
+
+    if (!hasMonochromeMipmap && xml.includes('@mipmap/ic_launcher_monochrome')) {
+      xml = xml.replace(
+        /[ \t]*<monochrome\b[^>]*@mipmap\/ic_launcher_monochrome[^>]*\/>[ \t]*\r?\n?/g,
+        ''
+      );
+      changed = true;
+    }
+
+    if (changed) {
+      fs.writeFileSync(xmlPath, xml, 'utf8');
+    }
+  }
+
+  console.log(
+    `[configure-mobile] Android launcher icons validated (mipmapBg=${hasBgMipmap}, mipmapFg=${hasFgMipmap}).`
+  );
+}
+
 function populateAndroidFallbackIcons(resDir) {
   const srcIcon = path.join(rootDir, 'public', 'icons', 'icon-512.png');
   if (!fs.existsSync(srcIcon) || !fs.existsSync(resDir)) return;
@@ -290,7 +391,9 @@ function configureAndroid() {
   fs.writeFileSync(mainActivityPath, buildMainActivityJava(packageName), 'utf8');
 
   patchAndroidManifest(manifestPath, packageName);
-  populateAndroidFallbackIcons(path.join(androidDir, 'app', 'src', 'main', 'res'));
+  const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+  populateAndroidFallbackIcons(resDir);
+  fixAndroidLauncherIcons(resDir);
 
   console.log(`[configure-mobile] Android configured cleanly (${packageName}).`);
 }
@@ -406,6 +509,10 @@ function main() {
     configureAndroid();
     return;
   }
+  if (target === 'android-icons') {
+    fixAndroidLauncherIcons();
+    return;
+  }
   if (target === 'ios') {
     configureIOS();
     return;
@@ -419,7 +526,7 @@ function main() {
     }
     return;
   }
-  throw new Error(`Unknown target "${target}". Expected android, ios, or all.`);
+  throw new Error(`Unknown target "${target}". Expected android, android-icons, ios, or all.`);
 }
 
 main();
