@@ -6,6 +6,7 @@ import { useMonolithStore, TrackItem } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 
 // Components
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
@@ -259,7 +260,7 @@ export default function Home() {
         <main
           className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 scroll-smooth transition-[padding] duration-300 ${
             hasCurrentTrack
-              ? 'pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
+              ? 'pb-36 sm:pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'
           }`}
         >
@@ -267,22 +268,50 @@ export default function Home() {
           <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
             {activePage === 'discover' && (
               <>
-                <HeroSection />
-                <DiscoverSearch />
+                <ErrorBoundary moduleName="Hero">
+                  <HeroSection />
+                </ErrorBoundary>
+                <ErrorBoundary moduleName="Discover">
+                  <DiscoverSearch />
+                </ErrorBoundary>
               </>
             )}
 
-            {activePage === 'sonic-radar' && <MoodMatrix />}
+            {activePage === 'sonic-radar' && (
+              <ErrorBoundary moduleName="Sonic Radar">
+                <MoodMatrix />
+              </ErrorBoundary>
+            )}
 
-            {activePage === 'library' && <LibraryView />}
+            {activePage === 'library' && (
+              <ErrorBoundary moduleName="Library">
+                <LibraryView />
+              </ErrorBoundary>
+            )}
 
-            {activePage === 'playlists' && <PlaylistsView />}
+            {activePage === 'playlists' && (
+              <ErrorBoundary moduleName="Playlists">
+                <PlaylistsView />
+              </ErrorBoundary>
+            )}
 
-            {activePage === 'local-drop' && <LocalDrop />}
+            {activePage === 'local-drop' && (
+              <ErrorBoundary moduleName="Local Drop">
+                <LocalDrop />
+              </ErrorBoundary>
+            )}
 
-            {activePage === 'artist' && <ArtistView />}
+            {activePage === 'artist' && (
+              <ErrorBoundary moduleName="Artist">
+                <ArtistView />
+              </ErrorBoundary>
+            )}
 
-            {activePage === 'album' && <AlbumView />}
+            {activePage === 'album' && (
+              <ErrorBoundary moduleName="Album">
+                <AlbumView />
+              </ErrorBoundary>
+            )}
           </div>
         </main>
 
@@ -290,17 +319,23 @@ export default function Home() {
         <HandoffBanner />
 
         {/* 5. Floating Bottom Dock Player (Desktop) / Mini-Player (Mobile) */}
-        <DockPlayer />
+        <ErrorBoundary moduleName="Player">
+          <DockPlayer />
+        </ErrorBoundary>
 
         {/* Mobile Bottom Tab Navigation (< md) */}
         <MobileNav />
       </div>
 
       {/* 4. Sliding Context Right Drawer (Queue / Lyrics / DSP Studio) */}
-      <RightPanel />
+      <ErrorBoundary moduleName="Side Panel">
+        <RightPanel />
+      </ErrorBoundary>
 
       {/* 6. Fullscreen Theater / Zen Mode */}
-      <TheaterMode />
+      <ErrorBoundary moduleName="Zen Theater">
+        <TheaterMode />
+      </ErrorBoundary>
 
       {/* 7. Raycast-style Command Palette (Cmd+K / Ctrl+K) */}
       <CommandPalette />

@@ -83,6 +83,10 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     let animId = 0;
     let isDisposed = false;
     let phase = 0;
+    let bassSmooth = 0.08;
+    let midSmooth = 0.06;
+    let highSmooth = 0.05;
+    let waveIdleMix = isPlayingRef.current ? 0 : 1;
     let viewWidth = 300;
     let viewHeight = 150;
     let isMobileViewport = false;
@@ -144,14 +148,25 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       const bands = audioEngine.getFrequencyBands();
 
       const currentlyPlaying = isPlayingRef.current;
-      const bassReaction = currentlyPlaying ? bands.bass : 0.08;
-      const midReaction = currentlyPlaying ? bands.mid : 0.06;
-      const highReaction = currentlyPlaying ? bands.high : 0.05;
-      phase += currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.008;
+      const targetBass = currentlyPlaying ? bands.bass : 0.08;
+      const targetMid = currentlyPlaying ? bands.mid : 0.06;
+      const targetHigh = currentlyPlaying ? bands.high : 0.05;
+
+      // Smooth attack & soft decay on pause so waveforms settle organically instead of snapping/freezing
+      const smoothRate = currentlyPlaying ? 0.22 : 0.08;
+      bassSmooth += (targetBass - bassSmooth) * smoothRate;
+      midSmooth += (targetMid - midSmooth) * smoothRate;
+      highSmooth += (targetHigh - highSmooth) * smoothRate;
+      waveIdleMix += ((currentlyPlaying ? 0 : 1) - waveIdleMix) * smoothRate;
+
+      const bassReaction = bassSmooth;
+      const midReaction = midSmooth;
+      const highReaction = highSmooth;
+      phase += currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012;
       const { accent, accentRgb, secondary } = themeColorRef.current;
 
       if (visualizerMode === 'wave') {
-        // Mode 1: Oscilloscope (2-pass cheap glow stroke without shadowBlur)
+        // Mode 1: Oscilloscope (2-pass cheap glow stroke without shadowBlur, smooth idle breath on pause)
         ctx.save();
         ctx.strokeStyle = accent;
         ctx.beginPath();
@@ -160,7 +175,15 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         let x = 0;
 
         for (let i = 0; i < len; i++) {
-          const v = (timeData[i] || 128) / 128.0;
+          const norm = i / len;
+          const liveV = (timeData[i] || 128) / 128.0;
+          const envelope = Math.sin(norm * Math.PI);
+          const idleV =
+            1 +
+            (Math.sin(phase * 1.5 + norm * Math.PI * 4) * 0.045 +
+              Math.sin(phase * 0.8 - norm * Math.PI * 7) * 0.02) *
+              envelope;
+          const v = liveV * (1 - waveIdleMix) + idleV * waveIdleMix;
           const y = (v * height) / 2;
           if (i === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
@@ -187,9 +210,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         for (let i = 0; i < barCount; i++) {
           const sampleIndex = Math.floor((i / barCount) * (freqData.length * 0.65));
           const rawVal = (freqData[sampleIndex] || 0) / 255;
-          const barHeight = currentlyPlaying
-            ? Math.max(2, rawVal * height * 0.85)
-            : 3 + Math.sin(idleNow + i * 0.2) * 2;
+          const activeBarH = Math.max(2, rawVal * height * 0.85);
+          const idleBarH = 3 + Math.sin(idleNow + i * 0.2) * 2;
+          const barHeight = activeBarH * (1 - waveIdleMix) + idleBarH * waveIdleMix;
 
           const x = i * slotWidth;
           const y = height - barHeight;

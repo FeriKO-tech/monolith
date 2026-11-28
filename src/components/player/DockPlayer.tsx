@@ -613,7 +613,7 @@ export const DockPlayer: React.FC = () => {
           const dx = e.changedTouches[0].clientX - start.x;
           const dy = e.changedTouches[0].clientY - start.y;
 
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.15) {
             suppressMiniClickRef.current = true;
             if (dx < 0) {
               playNext(false);
@@ -628,6 +628,10 @@ export const DockPlayer: React.FC = () => {
             setTheaterMode(true);
           }
         }}
+        onTouchCancel={() => {
+          touchStartRef.current = null;
+          setSwipeOffsetX(0);
+        }}
         onClick={() => {
           if (suppressMiniClickRef.current) {
             suppressMiniClickRef.current = false;
@@ -640,7 +644,7 @@ export const DockPlayer: React.FC = () => {
             ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
             : undefined
         }
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-md border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-none transition-opacity duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-md border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >
