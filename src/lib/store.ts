@@ -3605,12 +3605,66 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
 
       if (isFirebaseConfigured) {
+        const applyAuthenticatedUserToStore = (user: {
+          uid: string;
+          email: string | null;
+          displayName: string | null;
+          photoURL: string | null;
+        }) => {
+          if (get().authUser?.uid === user.uid) return;
+          const previousUid = get().authUser?.uid || getLastSignedInUid();
+          // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
+          if (previousUid && previousUid !== user.uid) {
+            stopCloudSync();
+            resetAccountSessionInStore();
+          }
+          setLastSignedInUid(user.uid);
+          set({
+            authUser: {
+              uid: user.uid,
+              email: user.email,
+              displayName: user.displayName,
+              photoURL: user.photoURL,
+            },
+            authRestrictedError: null,
+            isAuthModalOpen: false,
+            pendingInviteCode: getPendingInviteCode(),
+          });
+          startCloudSync(user.uid);
+          subscribeUserCollabPlaylists(
+            user.uid,
+            (docs) => set({ collabPlaylists: docs, collabError: null }),
+            (errMsg) => set({ collabError: errMsg })
+          );
+
+          const queuedJamCode = get().pendingJamRoomId;
+          if (queuedJamCode) {
+            set({ pendingJamRoomId: null });
+            get().joinJamRoom(queuedJamCode);
+          }
+
+          const queuedCollabId = get().pendingCollabId;
+          if (queuedCollabId && !get().incomingCollabPlaylist) {
+            fetchCollabPlaylistPreview(queuedCollabId)
+              .then((preview) => {
+                if (preview) set({ incomingCollabPlaylist: preview });
+              })
+              .catch((err) => {
+                set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+              });
+          }
+        };
+
         consumeGoogleRedirectResult().then((outcome) => {
           if (outcome.error) {
             set({
               authRestrictedError: outcome.error,
               isAuthModalOpen: true,
             });
+            return;
+          }
+          if (outcome.user) {
+            applyAuthenticatedUserToStore(outcome.user);
           }
         });
 
@@ -3631,46 +3685,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           }
 
           if (user) {
-            // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
-            if (previousUid && previousUid !== user.uid) {
-              stopCloudSync();
-              resetAccountSessionInStore();
-            }
-            setLastSignedInUid(user.uid);
-            set({
-              authUser: {
-                uid: user.uid,
-                email: user.email,
-                displayName: user.displayName,
-                photoURL: user.photoURL,
-              },
-              authRestrictedError: null,
-              isAuthModalOpen: false,
-              pendingInviteCode: getPendingInviteCode(),
-            });
-            startCloudSync(user.uid);
-            subscribeUserCollabPlaylists(
-              user.uid,
-              (docs) => set({ collabPlaylists: docs, collabError: null }),
-              (errMsg) => set({ collabError: errMsg })
-            );
-
-            const queuedJamCode = get().pendingJamRoomId;
-            if (queuedJamCode) {
-              set({ pendingJamRoomId: null });
-              get().joinJamRoom(queuedJamCode);
-            }
-
-            const queuedCollabId = get().pendingCollabId;
-            if (queuedCollabId && !get().incomingCollabPlaylist) {
-              fetchCollabPlaylistPreview(queuedCollabId)
-                .then((preview) => {
-                  if (preview) set({ incomingCollabPlaylist: preview });
-                })
-                .catch((err) => {
-                  set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
-                });
-            }
+            applyAuthenticatedUserToStore(user);
           } else {
             stopCloudSync();
             stopJamRoomListeners();

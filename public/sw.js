@@ -1,5 +1,5 @@
 // MONOLITH — Progressive Web App Service Worker (Production App Shell & Offline Launch)
-const CACHE_NAME = 'monolith-shell-v6';
+const CACHE_NAME = 'monolith-shell-v7';
 
 const CORE_ASSETS = [
   '/',
@@ -85,6 +85,9 @@ self.addEventListener('fetch', (event) => {
   } catch {
     return;
   }
+
+  // Strictly bypass Firebase Hosting reserved paths (/__/auth/handler, /__/auth/iframe)
+  if (url.pathname.startsWith('/__/')) return;
 
   if (shouldBypassCache(req, url)) return;
 
