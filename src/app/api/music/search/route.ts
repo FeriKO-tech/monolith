@@ -3,7 +3,7 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
-import { runYtDlp } from '@/lib/ytdlp';
+import { runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import {
   ArtistSummary,
@@ -19,7 +19,7 @@ async function searchYouTubeViaYtDlp(query: string, limit = 12) {
       '--flat-playlist',
       '--no-warnings',
     ],
-    { timeoutMs: 20_000 }
+    { timeoutMs: getDefaultYtDlpTimeoutMs() }
   );
   const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
   const results: { videoId: string; title: string; author?: { name?: string }; seconds?: number; thumbnail?: string }[] = [];

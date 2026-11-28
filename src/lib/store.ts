@@ -149,6 +149,7 @@ import {
   detectBrowserLocale,
   normalizeLocale,
   applyLocaleToDocument,
+  t,
 } from './i18n/core';
 export type { Locale };
 export type { StreamNodeStatus };
@@ -545,6 +546,10 @@ interface MonolithState {
 }
 
 let playbackErrorTimer: NodeJS.Timeout | null = null;
+let autoSkipTimer: ReturnType<typeof setTimeout> | null = null;
+let consecutiveErrors = 0;
+let lastHandledErrorToken = -1;
+let isAutoAdvancingOnError = false;
 let isAutoRadioFetching = false;
 let activeListenSeconds = 0;
 let pendingPulseListenSeconds = 0;
@@ -707,7 +712,11 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
     return;
   }
 
-  const downloadUrl = resolveStreamUrl(track.streamUrl, { download: true });
+  const downloadUrl = resolveStreamUrl(track.streamUrl, {
+    download: true,
+    title: track.title,
+    artist: track.artist,
+  });
   const isYoutube = track.source === 'youtube' || track.id.startsWith('yt-');
   if (!downloadUrl || (isYoutube && !isLocalOrigin() && state.streamNodeStatus === 'offline')) {
     return;
@@ -1044,6 +1053,118 @@ function resolveUpcomingQueueTarget(): { track: TrackItem; index: number } | nul
   return null;
 }
 
+function cancelErrorAutoSkip(resetCounter = true): void {
+  if (autoSkipTimer) {
+    clearTimeout(autoSkipTimer);
+    autoSkipTimer = null;
+  }
+  if (resetCounter) {
+    consecutiveErrors = 0;
+  }
+}
+
+const RAW_MEDIA_ERROR_PATTERNS = [
+  'no supported source',
+  'supported sources',
+  'media_err_',
+  'stream source playback error',
+  'could not be loaded',
+  'deck audio stream error',
+  'failed to resume stream playback',
+  'failed to play audio buffer',
+  'format error',
+  'network error',
+];
+
+function formatFriendlyPlaybackError(
+  rawMessage: string | null | undefined,
+  track: TrackItem | null,
+  locale: Locale,
+  mode: 'skipping' | 'stopped_fuse' | 'single'
+): string {
+  if (mode === 'stopped_fuse') {
+    return t(locale, 'player.playbackStoppedErrors');
+  }
+  const isYoutube = Boolean(track && (track.source === 'youtube' || track.id.startsWith('yt-')));
+  const lower = (rawMessage || '').trim().toLowerCase();
+  const isRawBrowserMediaError =
+    !lower || RAW_MEDIA_ERROR_PATTERNS.some((pat) => lower.includes(pat));
+
+  if (isRawBrowserMediaError) {
+    if (isYoutube) {
+      return t(
+        locale,
+        mode === 'skipping' ? 'player.trackUnavailableYtSkipping' : 'player.trackUnavailableYt'
+      );
+    }
+    return t(
+      locale,
+      mode === 'skipping' ? 'player.streamUnavailableSkipping' : 'player.streamUnavailable'
+    );
+  }
+
+  return rawMessage!.trim();
+}
+
+function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number): void {
+  if (sourceReqToken !== undefined && sourceReqToken !== playbackRequestToken) {
+    return;
+  }
+
+  useMonolithStore.setState({ isPlaying: false, isBuffering: false });
+
+  if (lastHandledErrorToken === playbackRequestToken) {
+    return;
+  }
+  lastHandledErrorToken = playbackRequestToken;
+
+  if (autoSkipTimer) {
+    clearTimeout(autoSkipTimer);
+    autoSkipTimer = null;
+  }
+
+  const state = useMonolithStore.getState();
+  const failedTrack = state.currentTrack;
+  const locale = state.locale;
+  const atPlaybackStart = activeListenSeconds < 3 && (state.currentTime || 0) < 3;
+  const nextTarget =
+    !isApplyingRemoteJamUpdate && atPlaybackStart ? resolveUpcomingQueueTarget() : null;
+  const hasDistinctNext = Boolean(
+    nextTarget && failedTrack && nextTarget.track.id !== failedTrack.id
+  );
+
+  if (hasDistinctNext) {
+    consecutiveErrors += 1;
+    if (consecutiveErrors >= 3) {
+      state.setPlaybackError(
+        formatFriendlyPlaybackError(rawMessage, failedTrack, locale, 'stopped_fuse')
+      );
+      return;
+    }
+
+    state.setPlaybackError(
+      formatFriendlyPlaybackError(rawMessage, failedTrack, locale, 'skipping')
+    );
+    const failedTrackId = failedTrack!.id;
+    const capturedToken = playbackRequestToken;
+
+    autoSkipTimer = setTimeout(() => {
+      autoSkipTimer = null;
+      const latest = useMonolithStore.getState();
+      if (playbackRequestToken !== capturedToken) return;
+      if (latest.isPlaying || latest.currentTrack?.id !== failedTrackId) return;
+
+      isAutoAdvancingOnError = true;
+      void latest.playTrack(nextTarget!.track, nextTarget!.index);
+    }, 1100);
+    return;
+  }
+
+  state.setPlaybackError(
+    formatFriendlyPlaybackError(rawMessage, failedTrack, locale, 'single')
+  );
+}
+
 async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | null> {
   try {
     const offlineDetails = await getOfflineAudioDetails(track.id);
@@ -1061,7 +1182,10 @@ async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | 
     return null;
   }
 
-  const resolved = resolveStreamUrl(track.streamUrl);
+  const resolved = resolveStreamUrl(track.streamUrl, {
+    title: track.title,
+    artist: track.artist,
+  });
   return resolved || null;
 }
 
@@ -1325,6 +1449,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Actions
   playTrack: async (track, index, contextQueue) => {
     const reqId = ++playbackRequestToken;
+    const autoAdvancing = isAutoAdvancingOnError;
+    isAutoAdvancingOnError = false;
+    if (!autoAdvancing) {
+      cancelErrorAutoSkip(true);
+    }
     pendingShufflePick = null;
     cancelStandbyAndPendingRadio();
     audioEngine.cancelActiveTransition(true);
@@ -1370,7 +1499,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       queueIndex: targetIndex,
       currentTrack: track,
       currentTime: 0,
-      playbackError: null,
+      ...(autoAdvancing ? {} : { playbackError: null }),
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
     });
 
@@ -1393,7 +1522,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           currentTime: 0,
           isPlaying: true,
           isBuffering: false,
-          playbackError: null,
+          ...(autoAdvancing ? {} : { playbackError: null }),
           activeAudioMeta: {
             mimeType: offlineDetails.mimeType,
             sizeBytes: offlineDetails.sizeBytes,
@@ -1403,7 +1532,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
         try {
           await audioEngine.playURL(offlineDetails.url, false);
-          if (reqId !== playbackRequestToken) return;
+          if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
           flushHandoffPlaybackNow();
           broadcastJamTrackChange(track, get().queue);
           return;
@@ -1430,11 +1559,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isPlaying: false,
           isBuffering: false,
         });
-        get().setPlaybackError('Track not cached offline — reconnect to stream');
+        get().setPlaybackError(t(get().locale, 'player.offlineNotCachedError'));
         return;
       }
 
-      const resolvedUrl = resolveStreamUrl(track.streamUrl);
+      const resolvedUrl = resolveStreamUrl(track.streamUrl, {
+        title: track.title,
+        artist: track.artist,
+      });
       const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
         if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
@@ -1444,7 +1576,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isPlaying: false,
           isBuffering: false,
         });
-        get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+        get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
         return;
       }
 
@@ -1454,7 +1586,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         currentTime: 0,
         isPlaying: true,
         isBuffering: true,
-        playbackError: null,
+        ...(autoAdvancing ? {} : { playbackError: null }),
         activeAudioMeta: {
           mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
           sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
@@ -1463,7 +1595,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       try {
         await audioEngine.playURL(resolvedUrl, false);
-        if (reqId !== playbackRequestToken) return;
+        if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
         set({
           isBuffering: false,
           activeAudioMeta: {
@@ -1477,11 +1609,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         if (reqId !== playbackRequestToken) return;
         if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         console.error('Streaming playback error:', err);
-        set({
-          isPlaying: false,
-          isBuffering: false,
-        });
-        get().setPlaybackError('Stream unavailable — try another source or Audius');
+        handleAudioPlaybackFailure(err?.message || '', reqId);
       }
       return;
     }
@@ -1544,6 +1672,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
 
     if (activeBuffer) {
+      cancelErrorAutoSkip(true);
       audioEngine.playBuffer(activeBuffer, 0);
       broadcastJamTrackChange(track, get().queue);
     }
@@ -1552,6 +1681,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Seamless Dual-Deck Transition Action (Equal-Power Crossfade or 0ms Gapless; IndexedDB first)
   crossfadeToTrack: async (track, index, transitionMode = 'crossfade', contextQueue) => {
     const reqId = ++playbackRequestToken;
+    const autoAdvancing = isAutoAdvancingOnError;
+    isAutoAdvancingOnError = false;
+    if (!autoAdvancing) {
+      cancelErrorAutoSkip(true);
+    }
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
@@ -1644,11 +1778,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isPlaying: false,
           isBuffering: false,
         });
-        get().setPlaybackError('Track not cached offline — reconnect to stream');
+        get().setPlaybackError(t(get().locale, 'player.offlineNotCachedError'));
         return;
       }
 
-      const resolvedUrl = resolveStreamUrl(track.streamUrl);
+      const resolvedUrl = resolveStreamUrl(track.streamUrl, {
+        title: track.title,
+        artist: track.artist,
+      });
       const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
         if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
@@ -1658,7 +1795,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isPlaying: false,
           isBuffering: false,
         });
-        get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+        get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
         return;
       }
 
@@ -1677,7 +1814,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       try {
         await audioEngine.playURL(resolvedUrl, transitionMode);
-        if (reqId !== playbackRequestToken) return;
+        if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
         set({
           isBuffering: false,
           activeAudioMeta: {
@@ -1691,7 +1828,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         if (reqId !== playbackRequestToken) return;
         if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
         console.error('Dual-Deck transition playback error:', err);
-        set({ isBuffering: false });
+        handleAudioPlaybackFailure(err?.message || '', reqId);
       }
     } else if (track.buffer) {
       set({
@@ -1748,6 +1885,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   togglePlay: async () => {
     const { currentTrack, isPlaying, currentTime, setIsPlaying } = get();
     if (!currentTrack) return;
+    cancelErrorAutoSkip(true);
     if (isPlaying) {
       audioEngine.pause();
       setIsPlaying(false);
@@ -1827,6 +1965,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       if (!hasRecordedPlayStart && (time >= 0.25 || activeListenSeconds >= 0.25)) {
         hasRecordedPlayStart = true;
+        consecutiveErrors = 0;
         recordPlayStart(currentTrack);
         recordPulsePlayStart(currentTrack);
         scheduleCloudSync();
@@ -1911,6 +2050,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
   },
   clearQueue: () => {
+    cancelErrorAutoSkip(true);
     playbackRequestToken++;
     pendingShufflePick = null;
     cancelStandbyAndPendingRadio();
@@ -1958,6 +2098,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   setQueueIndex: (index) => set({ queueIndex: index }),
 
   playNext: (fromNaturalEnd = false) => {
+    cancelErrorAutoSkip(true);
     const {
       queue,
       queueIndex,
@@ -2115,6 +2256,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   playPrevious: () => {
+    cancelErrorAutoSkip(true);
     const { queue, queueIndex, currentTime, currentTrack } = get();
     if (currentTime > 3 && currentTrack) {
       set({ currentTime: 0 });
@@ -2322,10 +2464,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       return false;
     }
 
-    const downloadUrl = resolveStreamUrl(track.streamUrl, { download: true });
+    const downloadUrl = resolveStreamUrl(track.streamUrl, {
+    download: true,
+    title: track.title,
+    artist: track.artist,
+  });
     const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
     if (!downloadUrl || (isYoutubeTrack && !isLocalOrigin() && streamNodeStatus === 'offline')) {
-      get().setPlaybackError('Home Stream Node offline — play Offline Vault or Audius');
+      get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
       return false;
     }
 
@@ -2714,7 +2860,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           coverUrl: `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`,
           coverFallbacks: [`https://i.ytimg.com/vi/${ytVid}/mqdefault.jpg`],
           waveform: generateSyntheticWaveform(trackId, 100),
-          streamUrl: `/api/music/youtube/stream?v=${ytVid}`,
+          streamUrl: `/api/music/stream?provider=youtube&id=${ytVid}`,
           source: 'youtube',
           bitrate: '160 kbps OPUS',
           sampleRate: '48.0 kHz',
@@ -3057,6 +3203,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     const isRemovingCurrent = currentTrack?.id === trackId;
     if (isRemovingCurrent) {
+      cancelErrorAutoSkip(true);
       playbackRequestToken++;
       pendingShufflePick = null;
       cancelStandbyAndPendingRadio();
@@ -3144,8 +3291,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     // Wire AudioEngine Error, Autoplay Blocked, User Seek, Pre-buffering, Gapless & Equal-Power Crossfade Triggers
     audioEngine.setOnError((msg) => {
-      set({ isPlaying: false, isBuffering: false });
-      get().setPlaybackError(msg);
+      handleAudioPlaybackFailure(msg);
     });
 
     audioEngine.setOnAutoplayBlocked(() => {
@@ -3533,6 +3679,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
 
       const resetAccountSessionInStore = () => {
+        cancelErrorAutoSkip(true);
         const activeJam = get().jamRoom;
         const activeUid = get().authUser?.uid;
         if (activeJam && activeUid) {

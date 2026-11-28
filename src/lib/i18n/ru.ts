@@ -347,6 +347,13 @@ export const ru: Dictionary = {
     handoffTitle: 'Продолжить здесь',
     handoffResume: 'Продолжить',
     handoffDismiss: 'Скрыть',
+    trackUnavailableYt: 'Трек недоступен на YouTube',
+    trackUnavailableYtSkipping: 'Трек недоступен на YouTube — переключение на следующий',
+    streamUnavailable: 'Поток недоступен — попробуйте другой трек или Audius',
+    streamUnavailableSkipping: 'Не удалось загрузить трек — переключение на следующий',
+    playbackStoppedErrors: 'Воспроизведение остановлено: 3 недоступных трека подряд',
+    offlineNotCachedError: 'Трек не сохранён офлайн — подключите сеть для стрима',
+    nodeOfflineError: 'Стриминг-нода офлайн — включите Offline Vault или Audius',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

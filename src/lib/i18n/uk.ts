@@ -347,6 +347,13 @@ export const uk: Dictionary = {
     handoffTitle: 'Продовжити тут',
     handoffResume: 'Продовжити',
     handoffDismiss: 'Приховати',
+    trackUnavailableYt: 'Трек недоступний на YouTube',
+    trackUnavailableYtSkipping: 'Трек недоступний на YouTube — перемикання на наступний',
+    streamUnavailable: 'Потік недоступний — спробуйте інший трек або Audius',
+    streamUnavailableSkipping: 'Не вдалося завантажити трек — перемикання на наступний',
+    playbackStoppedErrors: 'Відтворення зупинено: 3 недоступні треки поспіль',
+    offlineNotCachedError: 'Трек не збережено офлайн — підключіть мережу для стриму',
+    nodeOfflineError: 'Вузол стримінгу офлайн — увімкніть Offline Vault або Audius',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

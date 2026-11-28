@@ -5,7 +5,7 @@ import path from 'path';
 import os from 'os';
 import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import { getDefaultYtDlpTimeoutMs, isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
 import {
   classifyCookieError,
   getAvailableCookieSlotCount,
@@ -14,13 +14,35 @@ import {
   selectNextCookieSlot,
 } from '@/lib/cookiePool';
 import {
+  getMirrorVideoId,
   invalidateInnertubeSlot,
   invalidateYtStream,
+  isFatalVideoUnavailableError,
   isValidYtVideoId,
+  isYtVideoUnavailable,
+  markYtVideoUnavailable,
   recordStreamError,
   recordYtdlpFallback,
   resolveYtStream,
 } from '@/lib/yt-stream-resolver';
+
+class VideoUnavailableError extends Error {
+  readonly videoId: string;
+  constructor(videoId: string, detail?: string) {
+    super(detail || `Video ${videoId} unavailable on YouTube`);
+    this.name = 'VideoUnavailableError';
+    this.videoId = videoId;
+  }
+}
+
+function isVideoUnavailableErr(err: unknown): boolean {
+  return (
+    err instanceof VideoUnavailableError ||
+    (Boolean(err) &&
+      typeof err === 'object' &&
+      (err as { name?: string }).name === 'VideoUnavailableError')
+  );
+}
 
 const CACHE_DIR = path.join(os.tmpdir(), 'monolith-yt-cache');
 try {
@@ -85,6 +107,10 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
     return existing;
   }
 
+  if (isYtVideoUnavailable(id)) {
+    throw new VideoUnavailableError(id);
+  }
+
   const inflight = downloadJobs.get(id);
   if (inflight) return inflight;
 
@@ -111,7 +137,7 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
 
       try {
         await runYtDlp(baseArgs, {
-          timeoutMs: 20_000,
+          timeoutMs: getDefaultYtDlpTimeoutMs(),
           slotOverride: slot,
         });
         reportCookieSlotSuccess(slot?.id);
@@ -122,6 +148,10 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
         }
         lastError = err;
         const msg = err instanceof Error ? err.message : String(err);
+        if (isFatalVideoUnavailableError(msg)) {
+          markYtVideoUnavailable(id);
+          throw new VideoUnavailableError(id, msg);
+        }
         const severity = classifyCookieError(msg);
         if (severity && slot && !slot.isLegacy) {
           reportCookieSlotFailure(slot.id, msg, severity);
@@ -223,6 +253,8 @@ export async function GET(req: NextRequest) {
   const provider = searchParams.get('provider')?.toLowerCase();
   const id = searchParams.get('id');
   const isDownload = searchParams.get('download') === '1';
+  const title = searchParams.get('title')?.trim().slice(0, 120) || undefined;
+  const artist = searchParams.get('artist')?.trim().slice(0, 120) || undefined;
 
   if (!provider || !id) {
     return corsJson({ error: 'Missing provider or id' }, { status: 400 }, req);
@@ -230,7 +262,12 @@ export async function GET(req: NextRequest) {
 
   const corsHeaders = getCorsHeaders(req);
   const clientRange = req.headers.get('range');
-  const ytWatchUrl = `https://www.youtube.com/watch?v=${id}`;
+  const unavailableResponse = () =>
+    corsJson(
+      { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE' },
+      { status: 410 },
+      req
+    );
 
   try {
     // 1. AUDIUS STREAM
@@ -282,21 +319,71 @@ export async function GET(req: NextRequest) {
         return corsJson({ error: 'Invalid YouTube video ID' }, { status: 400 }, req);
       }
 
-      // Step A: Serve immediately if cached on disk
-      const cachedDiskFile = findCachedFile(id);
+      const downloadWithMirrorFallback = async (
+        initialTargetId: string,
+        canFallbackToMirror = true
+      ): Promise<Response> => {
+        try {
+          const cachedPath = findCachedFile(initialTargetId);
+          if (cachedPath) {
+            return await streamFile(cachedPath, req);
+          }
+          const downloadedPath = await downloadAndCacheYtAudio(
+            initialTargetId,
+            `https://www.youtube.com/watch?v=${initialTargetId}`
+          );
+          return await streamFile(downloadedPath, req);
+        } catch (dlErr) {
+          if (!isVideoUnavailableErr(dlErr)) {
+            throw dlErr;
+          }
+          if (canFallbackToMirror && initialTargetId === id && (title || artist)) {
+            const mirrorRes = await resolveYtStream(id, { title, artist });
+            if (mirrorRes?.mirrorId && !mirrorRes.unavailable) {
+              return await downloadWithMirrorFallback(mirrorRes.mirrorId, false);
+            }
+          }
+          return unavailableResponse();
+        }
+      };
+
+      const knownMirrorId = getMirrorVideoId(id);
+      let effectiveId = knownMirrorId || id;
+
+      // Step A: Serve immediately if cached on disk (original or resolved mirror)
+      const cachedDiskFile =
+        findCachedFile(effectiveId) || (effectiveId !== id ? findCachedFile(id) : null);
       if (cachedDiskFile) {
         return await streamFile(cachedDiskFile, req);
       }
 
       // Fast Offline Download Mode: skip throttled GoogleVideo fetch when download=1 or no Range header
       if (isDownload || !clientRange) {
+        if (effectiveId === id && isYtVideoUnavailable(id)) {
+          const mirrorRes = await resolveYtStream(id, { title, artist });
+          if (mirrorRes?.unavailable || !mirrorRes?.mirrorId) {
+            return unavailableResponse();
+          }
+          effectiveId = mirrorRes.mirrorId;
+        }
         recordYtdlpFallback();
-        const downloadedPath = await downloadAndCacheYtAudio(id, ytWatchUrl);
-        return await streamFile(downloadedPath, req);
+        return await downloadWithMirrorFallback(effectiveId);
       }
 
-      // Step B: Direct Range-proxy via Innertube / cached resolver for low-latency start & seek
-      const resolved = await resolveYtStream(id);
+      // Step B: Direct Range-proxy via Innertube / cached resolver + Smart Mirror Fallback
+      const resolved = await resolveYtStream(id, { title, artist });
+      if (resolved?.unavailable) {
+        return unavailableResponse();
+      }
+
+      effectiveId = resolved?.mirrorId || effectiveId;
+      if (effectiveId !== id) {
+        const mirrorDiskFile = findCachedFile(effectiveId);
+        if (mirrorDiskFile) {
+          return await streamFile(mirrorDiskFile, req);
+        }
+      }
+
       if (resolved?.url) {
         const fetchHeaders: HeadersInit = { ...resolved.headers, Range: clientRange };
 
@@ -330,26 +417,38 @@ export async function GET(req: NextRequest) {
 
           upstreamRes.body?.cancel().catch(() => {});
           if (upstreamRes.status === 403 || upstreamRes.status === 410) {
-            invalidateYtStream(id);
+            invalidateYtStream(effectiveId);
           }
         } catch (fetchErr: any) {
           if (req.signal.aborted) {
             throw fetchErr;
           }
-          invalidateYtStream(id);
-          console.warn(`[YT STREAM] Direct fetch error for ${id}:`, fetchErr?.message || fetchErr);
+          invalidateYtStream(effectiveId);
+          console.warn(
+            `[YT STREAM] Direct fetch error for ${effectiveId}:`,
+            fetchErr?.message || fetchErr
+          );
         }
       }
 
-      // Step C: Reliable disk cache fallback
-      invalidateYtStream(id);
+      // Step C: Reliable disk cache fallback (uses mirrorId when a mirror was resolved)
+      invalidateYtStream(effectiveId);
+      if (isYtVideoUnavailable(effectiveId)) {
+        return unavailableResponse();
+      }
       recordYtdlpFallback(true);
-      const downloadedPath = await downloadAndCacheYtAudio(id, ytWatchUrl);
-      return await streamFile(downloadedPath, req);
+      return await downloadWithMirrorFallback(effectiveId);
     }
 
     return corsJson({ error: `Unsupported provider: ${provider}` }, { status: 400 }, req);
   } catch (err: any) {
+    if (isVideoUnavailableErr(err)) {
+      return corsJson(
+        { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE' },
+        { status: 410 },
+        req
+      );
+    }
     if (isYtDlpBusyError(err)) {
       return corsJson(
         { error: 'Server busy: yt-dlp worker queue is full. Retry shortly.' },

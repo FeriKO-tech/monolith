@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
 import { extractCleanVideoId, getRelatedTracks } from '@/lib/yt-recommend';
@@ -79,7 +79,7 @@ async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
         '--no-warnings',
         watchUrl,
       ],
-      { timeoutMs: 20_000 }
+      { timeoutMs: getDefaultYtDlpTimeoutMs() }
     );
     const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
     const results: any[] = [];
@@ -143,7 +143,7 @@ async function fetchYouTubeSearch(query: string, limit = 12) {
         '--flat-playlist',
         '--no-warnings',
       ],
-      { timeoutMs: 20_000 }
+      { timeoutMs: getDefaultYtDlpTimeoutMs() }
     );
     const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
     const results: any[] = [];

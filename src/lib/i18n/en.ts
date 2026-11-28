@@ -348,6 +348,13 @@ export const en: Dictionary = {
     handoffTitle: 'Continue here',
     handoffResume: 'Resume',
     handoffDismiss: 'Dismiss',
+    trackUnavailableYt: 'Track unavailable on YouTube',
+    trackUnavailableYtSkipping: 'Track unavailable on YouTube — skipping to next',
+    streamUnavailable: 'Stream unavailable — try another source or Audius',
+    streamUnavailableSkipping: 'Track failed to load — skipping to next',
+    playbackStoppedErrors: 'Playback stopped after 3 consecutive unavailable tracks',
+    offlineNotCachedError: 'Track not cached offline — reconnect to stream',
+    nodeOfflineError: 'Home Stream Node offline — play Offline Vault or Audius',
   },
   theater: {
     zenTheater: 'ZEN THEATER',

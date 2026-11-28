@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 
 function cleanTitle(raw: string): string {
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
           ],
           {
             maxBuffer: 20 * 1024 * 1024,
-            timeoutMs: 20_000,
+            timeoutMs: getDefaultYtDlpTimeoutMs(),
           }
         );
 

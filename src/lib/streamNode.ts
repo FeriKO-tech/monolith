@@ -20,6 +20,25 @@ const AUDIUS_FALLBACK_HOST = 'https://discoveryprovider.audius.co';
 const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const prefetchedYtIds = new Set<string>();
 
+const PLACEHOLDER_TITLE_RE = /^YouTube Stream \([a-zA-Z0-9_-]{11}\)$/i;
+const PLACEHOLDER_ARTIST_RE =
+  /^(?:shared track|youtube audio|youtube creator|youtube artist)$/i;
+
+function appendYoutubeMetaParams(
+  params: URLSearchParams,
+  title?: string,
+  artist?: string
+): void {
+  const cleanTitle = title?.trim().slice(0, 120);
+  const cleanArtist = artist?.trim().slice(0, 120);
+  if (cleanTitle && !params.has('title') && !PLACEHOLDER_TITLE_RE.test(cleanTitle)) {
+    params.set('title', cleanTitle);
+  }
+  if (cleanArtist && !params.has('artist') && !PLACEHOLDER_ARTIST_RE.test(cleanArtist)) {
+    params.set('artist', cleanArtist);
+  }
+}
+
 export function extractYoutubeId(track?: { id?: string; source?: string } | null): string | null {
   if (!track?.id) return null;
   const isYt = track.source === 'youtube' || track.id.startsWith('yt-');
@@ -32,7 +51,9 @@ export function isYoutubePrefetched(idOrVideoId: string): boolean {
   return prefetchedYtIds.has(idOrVideoId.replace(/^yt-/, ''));
 }
 
-export function prefetchYoutubeTrack(track?: { id?: string; source?: string } | null): void {
+export function prefetchYoutubeTrack(
+  track?: { id?: string; source?: string; title?: string; artist?: string } | null
+): void {
   if (typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   if (!isLocalOrigin() && nodeState.status !== 'online') return;
@@ -46,7 +67,10 @@ export function prefetchYoutubeTrack(track?: { id?: string; source?: string } | 
     if (oldest) prefetchedYtIds.delete(oldest);
   }
 
-  const prefetchUrl = resolveApiUrl(`/api/music/prefetch?id=${encodeURIComponent(videoId)}`);
+  const params = new URLSearchParams({ id: videoId });
+  appendYoutubeMetaParams(params, track?.title, track?.artist);
+
+  const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
   fetch(prefetchUrl, { method: 'GET', keepalive: true }).catch(() => {});
 }
 
@@ -298,7 +322,7 @@ export function resolveApiUrl(path: string): string {
  */
 export function resolveStreamUrl(
   streamUrl: string,
-  options?: { download?: boolean }
+  options?: { download?: boolean; title?: string; artist?: string }
 ): string {
   if (!streamUrl) return '';
 
@@ -316,21 +340,32 @@ export function resolveStreamUrl(
     } catch {}
   }
 
-  // Extract provider & id
+  // Extract & normalize query parameters
   let provider = '';
   let id = '';
   try {
     const qIdx = resolved.indexOf('?');
-    if (qIdx !== -1) {
-      const sp = new URLSearchParams(resolved.slice(qIdx + 1));
-      provider = (sp.get('provider') || '').toLowerCase();
-      id = sp.get('id') || '';
-    }
-  } catch {}
+    const basePath = qIdx !== -1 ? resolved.slice(0, qIdx) : resolved;
+    const sp = new URLSearchParams(qIdx !== -1 ? resolved.slice(qIdx + 1) : '');
+    provider = (sp.get('provider') || '').toLowerCase();
+    id = sp.get('id') || '';
 
-  // Append download=1 for fast disk-cached full download mode
-  if (options?.download && resolved.includes('/api/music/stream') && !resolved.includes('download=1')) {
-    resolved += resolved.includes('?') ? '&download=1' : '?download=1';
+    // Append download=1 for fast disk-cached full download mode
+    if (options?.download && basePath.includes('/api/music/stream') && !sp.has('download')) {
+      sp.set('download', '1');
+    }
+
+    // Attach title & artist for YouTube Smart Mirror Fallback when original video is unavailable
+    if (provider === 'youtube' && basePath.includes('/api/music/stream')) {
+      appendYoutubeMetaParams(sp, options?.title, options?.artist);
+    }
+
+    const nextQuery = sp.toString();
+    resolved = nextQuery ? `${basePath}?${nextQuery}` : basePath;
+  } catch {
+    if (options?.download && resolved.includes('/api/music/stream') && !resolved.includes('download=1')) {
+      resolved += resolved.includes('?') ? '&download=1' : '?download=1';
+    }
   }
 
   // If on localhost, use relative Next.js route directly

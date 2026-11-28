@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { Innertube, Log, Platform, Types } from 'youtubei.js';
+import ytSearch from 'yt-search';
 import {
+  getDefaultYtDlpTimeoutMs,
   isYtDlpBusyError,
   runYtDlp,
 } from './ytdlp';
@@ -24,6 +26,11 @@ export function isValidYtVideoId(id: string | null | undefined): id is string {
   return Boolean(id && YT_VIDEO_ID_REGEX.test(id));
 }
 
+export interface ResolveYtOptions {
+  title?: string;
+  artist?: string;
+}
+
 export interface ResolvedYtStream {
   url: string;
   ext: string;
@@ -31,11 +38,35 @@ export interface ResolvedYtStream {
   headers: Record<string, string>;
   expiresAt: number;
   source: 'innertube' | 'yt-dlp';
+  mirrorId?: string;
+  unavailable?: false;
+}
+
+export interface UnavailableYtStream {
+  unavailable: true;
+  url?: undefined;
+  source?: undefined;
+  mirrorId?: string;
+}
+
+export type ResolveYtStreamResult = ResolvedYtStream | UnavailableYtStream;
+
+interface MirrorCacheEntry {
+  targetId: string;
+  expiresAt: number;
+}
+
+interface DirectResolveOutcome {
+  stream: ResolvedYtStream | null;
+  unavailable: boolean;
 }
 
 interface MonolithYtState {
   cache: Map<string, ResolvedYtStream>;
-  inflight: Map<string, Promise<ResolvedYtStream | null>>;
+  unavailableCache: Map<string, number>;
+  mirrorMap: Map<string, MirrorCacheEntry>;
+  inflight: Map<string, Promise<DirectResolveOutcome>>;
+  mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
 }
 
@@ -58,8 +89,15 @@ export interface MonolithResolverTelemetry extends MonolithResolverStats {
 }
 
 const MAX_CACHE_ENTRIES = 300;
+const MAX_UNAVAILABLE_ENTRIES = 500;
+const MAX_MIRROR_ENTRIES = 500;
 const MAX_INNERTUBE_INSTANCES = 10;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
+const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MIRROR_SEARCH_TIMEOUT_MS = 5000;
+const MIN_MIRROR_DURATION_SEC = 25;
+const MAX_MIRROR_DURATION_SEC = 12 * 60;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 const POT_TIMEOUT_MS = 4000;
 const YTDLP_MAX_BUFFER = 4 * 1024 * 1024;
@@ -68,6 +106,39 @@ const DEFAULT_USER_AGENT =
 const IOS_USER_AGENT =
   'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)';
 const INNERTUBE_CLIENT_CANDIDATES: Types.InnerTubeClient[] = ['YTMUSIC', 'IOS', 'WEB', 'TV'];
+
+const HARD_UNAVAILABLE_PATTERNS = [
+  'private video',
+  'this video is private',
+  'not available in your country',
+  'video has been removed',
+  'has been removed by the uploader',
+  'members-only',
+  'members only',
+];
+
+const FATAL_UNAVAILABLE_PATTERNS = [
+  ...HARD_UNAVAILABLE_PATTERNS,
+  'video unavailable',
+  'this video is not available',
+  'video is not available',
+];
+
+const PLACEHOLDER_ARTIST_RE =
+  /^(?:shared track|youtube audio|youtube creator|youtube artist)$/i;
+const PLACEHOLDER_TITLE_RE = /^YouTube Stream \([a-zA-Z0-9_-]{11}\)$/i;
+
+export function isFatalVideoUnavailableError(message?: string | null): boolean {
+  const msg = (message || '').toLowerCase();
+  if (!msg) return false;
+  return FATAL_UNAVAILABLE_PATTERNS.some((pat) => msg.includes(pat));
+}
+
+function isHardFatalUnavailableError(message?: string | null): boolean {
+  const msg = (message || '').toLowerCase();
+  if (!msg) return false;
+  return HARD_UNAVAILABLE_PATTERNS.some((pat) => msg.includes(pat));
+}
 
 let isEvaluatorRegistered = false;
 function ensureYoutubeJsEvaluator(): void {
@@ -98,9 +169,25 @@ function getYtState(): MonolithYtState {
   if (!globalStore.__monolithYt) {
     globalStore.__monolithYt = {
       cache: new Map<string, ResolvedYtStream>(),
-      inflight: new Map<string, Promise<ResolvedYtStream | null>>(),
+      unavailableCache: new Map<string, number>(),
+      mirrorMap: new Map<string, MirrorCacheEntry>(),
+      inflight: new Map<string, Promise<DirectResolveOutcome>>(),
+      mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
     };
+  } else {
+    if (!globalStore.__monolithYt.unavailableCache) {
+      globalStore.__monolithYt.unavailableCache = new Map<string, number>();
+    }
+    if (!globalStore.__monolithYt.mirrorMap) {
+      globalStore.__monolithYt.mirrorMap = new Map<string, MirrorCacheEntry>();
+    }
+    if (!globalStore.__monolithYt.mirrorInflight) {
+      globalStore.__monolithYt.mirrorInflight = new Map<
+        string,
+        Promise<ResolveYtStreamResult | null>
+      >();
+    }
   }
   return globalStore.__monolithYt;
 }
@@ -147,17 +234,74 @@ function computeExpiresAt(streamUrl: string): number {
   return now + FALLBACK_TTL_MS;
 }
 
+function evictIfNeeded<V>(map: Map<string, V>, maxEntries: number): void {
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (!oldestKey) break;
+    map.delete(oldestKey);
+  }
+}
+
 function setCachedStream(videoId: string, entry: ResolvedYtStream): void {
   const { cache } = getYtState();
   if (cache.has(videoId)) {
     cache.delete(videoId);
   }
-  while (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (!oldestKey) break;
-    cache.delete(oldestKey);
-  }
+  evictIfNeeded(cache, MAX_CACHE_ENTRIES);
   cache.set(videoId, entry);
+}
+
+export function isYtVideoUnavailable(videoId: string): boolean {
+  if (!videoId) return false;
+  const { unavailableCache } = getYtState();
+  const expiresAt = unavailableCache.get(videoId);
+  if (!expiresAt) return false;
+  if (Date.now() >= expiresAt) {
+    unavailableCache.delete(videoId);
+    return false;
+  }
+  return true;
+}
+
+export function markYtVideoUnavailable(videoId: string): void {
+  if (!isValidYtVideoId(videoId)) return;
+  const state = getYtState();
+  state.cache.delete(videoId);
+  if (state.unavailableCache.has(videoId)) {
+    state.unavailableCache.delete(videoId);
+  }
+  evictIfNeeded(state.unavailableCache, MAX_UNAVAILABLE_ENTRIES);
+  state.unavailableCache.set(videoId, Date.now() + UNAVAILABLE_TTL_MS);
+}
+
+export function getMirrorVideoId(originalVideoId: string): string | null {
+  if (!originalVideoId) return null;
+  const { mirrorMap } = getYtState();
+  const entry = mirrorMap.get(originalVideoId);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt || isYtVideoUnavailable(entry.targetId)) {
+    mirrorMap.delete(originalVideoId);
+    return null;
+  }
+  // Refresh LRU order
+  mirrorMap.delete(originalVideoId);
+  mirrorMap.set(originalVideoId, entry);
+  return entry.targetId;
+}
+
+function setMirrorVideoId(originalVideoId: string, targetId: string): void {
+  if (!isValidYtVideoId(originalVideoId) || !isValidYtVideoId(targetId) || originalVideoId === targetId) {
+    return;
+  }
+  const { mirrorMap } = getYtState();
+  if (mirrorMap.has(originalVideoId)) {
+    mirrorMap.delete(originalVideoId);
+  }
+  evictIfNeeded(mirrorMap, MAX_MIRROR_ENTRIES);
+  mirrorMap.set(originalVideoId, {
+    targetId,
+    expiresAt: Date.now() + MIRROR_TTL_MS,
+  });
 }
 
 export function invalidateInnertubeSlot(slotId?: string): void {
@@ -259,7 +403,7 @@ function appendPoTokenIfMissing(rawUrl: string, poToken: string | null): string 
   }
 }
 
-async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | null> {
+async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcome> {
   const potBaseUrl = getPotBaseUrl();
   const maxSlotAttempts = Math.min(5, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
@@ -273,6 +417,7 @@ async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | 
 
     let lastClientErr = '';
     let playabilityReason = '';
+    let sawSoftUnavailable = false;
 
     try {
       const [yt, poToken] = await Promise.all([
@@ -292,6 +437,17 @@ async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | 
             '';
           if (statusReason) {
             playabilityReason = statusReason;
+            if (!classifyCookieError(statusReason)) {
+              if (
+                isHardFatalUnavailableError(statusReason) ||
+                (client !== 'YTMUSIC' && isFatalVideoUnavailableError(statusReason))
+              ) {
+                return { stream: null, unavailable: true };
+              }
+              if (isFatalVideoUnavailableError(statusReason)) {
+                sawSoftUnavailable = true;
+              }
+            }
           }
 
           const adaptiveAudio = info.streaming_data?.adaptive_formats?.some((f) => f.has_audio);
@@ -317,24 +473,43 @@ async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | 
 
           reportCookieSlotSuccess(slot?.id);
           return {
-            url: finalUrl,
-            ext,
-            mimeType,
-            headers: {
-              'User-Agent': userAgent,
-              Accept: '*/*',
-              'Accept-Language': 'en-US,en;q=0.9',
+            stream: {
+              url: finalUrl,
+              ext,
+              mimeType,
+              headers: {
+                'User-Agent': userAgent,
+                Accept: '*/*',
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
+              expiresAt: computeExpiresAt(finalUrl),
+              source: 'innertube',
             },
-            expiresAt: computeExpiresAt(finalUrl),
-            source: 'innertube',
+            unavailable: false,
           };
         } catch (clientErr) {
-          lastClientErr = clientErr instanceof Error ? clientErr.message : String(clientErr);
+          const msg = clientErr instanceof Error ? clientErr.message : String(clientErr);
+          lastClientErr = msg;
+          if (!classifyCookieError(msg)) {
+            if (
+              isHardFatalUnavailableError(msg) ||
+              (client !== 'YTMUSIC' && isFatalVideoUnavailableError(msg))
+            ) {
+              return { stream: null, unavailable: true };
+            }
+            if (isFatalVideoUnavailableError(msg)) {
+              sawSoftUnavailable = true;
+            }
+          }
         }
       }
 
       const combinedErr = [playabilityReason, lastClientErr].filter(Boolean).join(' | ');
       const severity = classifyCookieError(combinedErr);
+      if (!severity && (sawSoftUnavailable || isFatalVideoUnavailableError(combinedErr))) {
+        return { stream: null, unavailable: true };
+      }
+
       if (severity && slot && !slot.isLegacy) {
         reportCookieSlotFailure(slot.id, combinedErr, severity);
         invalidateInnertubeSlot(slot.id);
@@ -344,9 +519,12 @@ async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | 
       if (severity && slot?.isLegacy) {
         recordYtDegradationEvent(`Innertube failure on ${videoId}: ${combinedErr}`);
       }
-      return null;
+      return { stream: null, unavailable: false };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      if (!classifyCookieError(errMsg) && isFatalVideoUnavailableError(errMsg)) {
+        return { stream: null, unavailable: true };
+      }
       const severity = classifyCookieError(errMsg) || 'auth_or_ratelimit';
       console.warn(`[YT RESOLVER] Innertube error on slot ${slot?.label || 'anon'} for ${videoId}:`, errMsg);
       if (slot && !slot.isLegacy) {
@@ -355,14 +533,14 @@ async function resolveViaInnertube(videoId: string): Promise<ResolvedYtStream | 
         continue;
       }
       recordYtDegradationEvent(`Innertube failure on ${videoId}: ${errMsg}`);
-      return null;
+      return { stream: null, unavailable: false };
     }
   }
 
-  return null;
+  return { stream: null, unavailable: false };
 }
 
-async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null> {
+async function resolveViaYtDlp(videoId: string): Promise<DirectResolveOutcome> {
   const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
 
@@ -391,6 +569,7 @@ async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null
 
     try {
       const { stdout } = await runYtDlp(baseArgs, {
+        timeoutMs: getDefaultYtDlpTimeoutMs(),
         maxBuffer: YTDLP_MAX_BUFFER,
         slotOverride: slot,
       });
@@ -400,35 +579,42 @@ async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null
         .map((l) => l.trim())
         .find((l) => l.startsWith('http'));
       if (!firstLine) {
-        return null;
+        return { stream: null, unavailable: false };
       }
 
       const [rawUrl, extRaw] = firstLine.split('\t');
       const finalUrl = rawUrl?.trim();
       if (!finalUrl || !finalUrl.startsWith('http')) {
-        return null;
+        return { stream: null, unavailable: false };
       }
 
       reportCookieSlotSuccess(slot?.id);
       const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
 
       return {
-        url: finalUrl,
-        ext,
-        mimeType,
-        headers: {
-          'User-Agent': DEFAULT_USER_AGENT,
-          Accept: '*/*',
-          'Accept-Language': 'en-US,en;q=0.9',
+        stream: {
+          url: finalUrl,
+          ext,
+          mimeType,
+          headers: {
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: '*/*',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          expiresAt: computeExpiresAt(finalUrl),
+          source: 'yt-dlp',
         },
-        expiresAt: computeExpiresAt(finalUrl),
-        source: 'yt-dlp',
+        unavailable: false,
       };
     } catch (err) {
       if (isYtDlpBusyError(err)) {
         throw err;
       }
       const errMsg = err instanceof Error ? err.message : String(err);
+      if (isFatalVideoUnavailableError(errMsg)) {
+        console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
+        return { stream: null, unavailable: true };
+      }
       console.warn(`[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`, errMsg);
 
       const severity = classifyCookieError(errMsg);
@@ -437,28 +623,27 @@ async function resolveViaYtDlp(videoId: string): Promise<ResolvedYtStream | null
         invalidateInnertubeSlot(slot.id);
         continue; // Retry immediately on next healthy slot
       }
-      return null;
+      return { stream: null, unavailable: false };
     }
   }
 
-  return null;
+  return { stream: null, unavailable: false };
 }
 
-/**
- * Resolve a direct googlevideo audio URL for a YouTube video ID with caching and inflight deduplication.
- */
-export async function resolveYtStream(videoId: string): Promise<ResolvedYtStream | null> {
-  if (!isValidYtVideoId(videoId)) return null;
-
+async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cached = cache.get(videoId);
   if (cached) {
     if (Date.now() < cached.expiresAt) {
       cache.delete(videoId);
       cache.set(videoId, cached);
-      return cached;
+      return { stream: cached, unavailable: false };
     }
     cache.delete(videoId);
+  }
+
+  if (isYtVideoUnavailable(videoId)) {
+    return { stream: null, unavailable: true };
   }
 
   const existingJob = inflight.get(videoId);
@@ -466,28 +651,42 @@ export async function resolveYtStream(videoId: string): Promise<ResolvedYtStream
     return existingJob;
   }
 
-  const job = (async (): Promise<ResolvedYtStream | null> => {
+  const job = (async (): Promise<DirectResolveOutcome> => {
     const stats = getStatsState();
     const primary = await resolveViaInnertube(videoId);
-    if (primary) {
+    if (primary.stream) {
       stats.innertubeHits += 1;
-      setCachedStream(videoId, primary);
-      return primary;
+      setCachedStream(videoId, primary.stream);
+      return { stream: primary.stream, unavailable: false };
+    }
+    if (primary.unavailable) {
+      markYtVideoUnavailable(videoId);
+      stats.streamErrors += 1;
+      stats.lastError = `Video unavailable on YouTube for ${videoId}`;
+      stats.lastErrorAt = Date.now();
+      return { stream: null, unavailable: true };
     }
 
     const fallback = await resolveViaYtDlp(videoId);
-    if (fallback) {
+    if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       recordYtDegradationEvent(`Innertube miss -> yt-dlp fallback for ${videoId}`);
-      setCachedStream(videoId, fallback);
-      return fallback;
+      setCachedStream(videoId, fallback.stream);
+      return { stream: fallback.stream, unavailable: false };
+    }
+    if (fallback.unavailable) {
+      markYtVideoUnavailable(videoId);
+      stats.streamErrors += 1;
+      stats.lastError = `Video unavailable on YouTube for ${videoId}`;
+      stats.lastErrorAt = Date.now();
+      return { stream: null, unavailable: true };
     }
 
     stats.streamErrors += 1;
     stats.lastError = `Stream resolution returned empty for ${videoId}`;
     stats.lastErrorAt = Date.now();
     recordYtDegradationEvent(stats.lastError);
-    return null;
+    return { stream: null, unavailable: false };
   })();
 
   inflight.set(videoId, job);
@@ -499,6 +698,130 @@ export async function resolveYtStream(videoId: string): Promise<ResolvedYtStream
       inflight.delete(videoId);
     }
   }
+}
+
+async function runMirrorSearchWithTimeout(query: string): Promise<ytSearch.SearchResult | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), MIRROR_SEARCH_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([ytSearch(query), timeoutPromise]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function resolveMirrorForUnavailableVideo(
+  originalVideoId: string,
+  meta?: ResolveYtOptions
+): Promise<ResolveYtStreamResult> {
+  const { mirrorMap, mirrorInflight } = getYtState();
+
+  const cachedTargetId = getMirrorVideoId(originalVideoId);
+  if (cachedTargetId) {
+    const cachedHit = await resolveDirectYtStream(cachedTargetId);
+    if (cachedHit.stream) {
+      return {
+        ...cachedHit.stream,
+        mirrorId: cachedTargetId,
+        unavailable: false,
+      };
+    }
+    if (cachedHit.unavailable) {
+      mirrorMap.delete(originalVideoId);
+    }
+  }
+
+  const rawTitle = meta?.title?.trim().slice(0, 120) || '';
+  const rawArtist = meta?.artist?.trim().slice(0, 120) || '';
+  const cleanTitle = rawTitle && !PLACEHOLDER_TITLE_RE.test(rawTitle) ? rawTitle : '';
+  const cleanArtist = rawArtist && !PLACEHOLDER_ARTIST_RE.test(rawArtist) ? rawArtist : '';
+  const searchQuery = [cleanArtist, cleanTitle].filter(Boolean).join(' ').slice(0, 120);
+
+  if (!searchQuery) {
+    return { unavailable: true };
+  }
+
+  const existingMirrorJob = mirrorInflight.get(originalVideoId);
+  if (existingMirrorJob) {
+    const res = await existingMirrorJob;
+    if (res) return res;
+  }
+
+  const mirrorJob = (async (): Promise<ResolveYtStreamResult> => {
+    const searchRes = await runMirrorSearchWithTimeout(searchQuery);
+    const videos = Array.isArray(searchRes?.videos) ? searchRes.videos : [];
+    const candidates: string[] = [];
+    const seenIds = new Set<string>([originalVideoId]);
+
+    for (const v of videos) {
+      const vid = v?.videoId;
+      if (!isValidYtVideoId(vid) || seenIds.has(vid)) continue;
+      if (isYtVideoUnavailable(vid)) continue;
+      const dur = typeof v.seconds === 'number' ? v.seconds : 0;
+      if (!Number.isFinite(dur) || dur < MIN_MIRROR_DURATION_SEC || dur > MAX_MIRROR_DURATION_SEC) {
+        continue;
+      }
+      seenIds.add(vid);
+      candidates.push(vid);
+      if (candidates.length >= 2) break;
+    }
+
+    for (const candidateId of candidates) {
+      const candidateOutcome = await resolveDirectYtStream(candidateId);
+      if (candidateOutcome.stream) {
+        setMirrorVideoId(originalVideoId, candidateId);
+        console.log(
+          `[YT MIRROR] ${originalVideoId} -> ${candidateId} ("${searchQuery}")`
+        );
+        return {
+          ...candidateOutcome.stream,
+          mirrorId: candidateId,
+          unavailable: false,
+        };
+      }
+    }
+
+    return { unavailable: true };
+  })();
+
+  mirrorInflight.set(originalVideoId, mirrorJob);
+  try {
+    return await mirrorJob;
+  } finally {
+    if (mirrorInflight.get(originalVideoId) === mirrorJob) {
+      mirrorInflight.delete(originalVideoId);
+    }
+  }
+}
+
+/**
+ * Resolve a direct googlevideo audio URL for a YouTube video ID with negative cache,
+ * Smart Mirror Fallback (via title/artist yt-search), and inflight deduplication.
+ */
+export async function resolveYtStream(
+  videoId: string,
+  meta?: ResolveYtOptions
+): Promise<ResolveYtStreamResult | null> {
+  if (!isValidYtVideoId(videoId)) return null;
+
+  const directOutcome = await resolveDirectYtStream(videoId);
+  if (directOutcome.stream) {
+    return {
+      ...directOutcome.stream,
+      unavailable: false,
+    };
+  }
+
+  if (directOutcome.unavailable) {
+    return resolveMirrorForUnavailableVideo(videoId, meta);
+  }
+
+  return null;
 }
 
 /**
@@ -532,7 +855,10 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
   }
   state.innertubeBySlot.clear();
   state.cache.clear();
+  state.unavailableCache.clear();
+  state.mirrorMap.clear();
   state.inflight.clear();
+  state.mirrorInflight.clear();
 }
 
 export function getResolverTelemetry(recommendCacheSize = 0): MonolithResolverTelemetry {

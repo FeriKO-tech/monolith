@@ -343,6 +343,13 @@ export interface Dictionary {
     handoffTitle: string;
     handoffResume: string;
     handoffDismiss: string;
+    trackUnavailableYt: string;
+    trackUnavailableYtSkipping: string;
+    streamUnavailable: string;
+    streamUnavailableSkipping: string;
+    playbackStoppedErrors: string;
+    offlineNotCachedError: string;
+    nodeOfflineError: string;
   };
   theater: {
     zenTheater: string;
