@@ -3,17 +3,61 @@
 
 export const APP_VERSION = '1.0.0';
 
+type CapacitorWindow = Window & {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+  };
+};
+
 export function isTauri(): boolean {
   if (typeof window === 'undefined') return false;
   return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
 }
 
+export function getCapacitorPlatform(): 'android' | 'ios' | 'web' {
+  if (typeof window === 'undefined') return 'web';
+  const cap = (window as CapacitorWindow).Capacitor;
+  if (!cap?.isNativePlatform?.()) return 'web';
+  const platform = cap.getPlatform?.();
+  if (platform === 'android' || platform === 'ios') return platform;
+  return 'web';
+}
+
 export function isCapacitor(): boolean {
   if (typeof window === 'undefined') return false;
+  return Boolean((window as CapacitorWindow).Capacitor?.isNativePlatform?.());
+}
+
+export function isAndroidApp(): boolean {
+  return getCapacitorPlatform() === 'android';
+}
+
+export function isIOSApp(): boolean {
+  return getCapacitorPlatform() === 'ios';
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
   return Boolean(
-    (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } })
-      .Capacitor?.isNativePlatform?.()
+    nav.standalone === true ||
+      window.matchMedia?.('(display-mode: standalone)')?.matches
   );
+}
+
+/**
+ * Returns true in mobile/tablet iOS Safari when not yet installed to Home Screen or running in Capacitor.
+ */
+export function isIOSBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isTauri() || isCapacitor() || isStandalonePwa()) return false;
+  const ua = window.navigator.userAgent || '';
+  const isIosDevice =
+    /iP(?:hone|ad|od)/i.test(ua) ||
+    (/Macintosh/i.test(ua) && (window.navigator.maxTouchPoints || 0) > 1);
+  if (!isIosDevice) return false;
+  return /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
 }
 
 export function isNativeApp(): boolean {

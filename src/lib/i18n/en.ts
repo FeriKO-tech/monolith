@@ -559,4 +559,25 @@ export const en: Dictionary = {
     availableText: 'MONOLITH {{version}} is available',
     updateBtn: 'Update',
   },
+  install: {
+    appsBtn: 'Apps',
+    appsTooltip: 'Install MONOLITH for Windows, Android, or iPhone / iPad',
+    modalTitle: 'INSTALL MONOLITH',
+    modalSubtitle: 'Native desktop & mobile apps synced with your Cloud Vault',
+    detectedIosBanner:
+      'iPhone / iPad Safari detected — follow the 2 steps below to install as a full-screen Audio App',
+    windowsTitle: 'Windows Desktop',
+    windowsDesc: 'Native Tauri v2 (.exe installer) with global media keys and zero browser chrome',
+    windowsBtn: 'Download .exe',
+    androidTitle: 'Android Mobile',
+    androidDesc: 'Capacitor native APK with background wake-lock audio service and Google Sign-In',
+    androidBtn: 'Download .apk',
+    iosTitle: 'iPhone & iPad',
+    iosPwaBadge: '2-Step PWA Install',
+    iosStep1: 'Tap the Share button in the Safari toolbar',
+    iosStep2: 'Scroll down and choose “Add to Home Screen”',
+    iosSideloadNote:
+      'Prefer sideloading? An unsigned .ipa build is also published on GitHub Releases for AltStore / SideStore:',
+    iosIpaBtn: 'Get .ipa (AltStore / SideStore)',
+  },
 };

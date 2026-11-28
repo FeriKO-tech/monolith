@@ -66,3 +66,10 @@ monolith_dump.txt
 # Tauri
 src-tauri/target
 src-tauri/gen
+
+# Capacitor native builds (generated cleanly in CI)
+android/
+ios/
+assets/
+*.apk
+*.ipa

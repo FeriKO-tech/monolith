@@ -1,0 +1,90 @@
+name: Build Android
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare lightweight shell webDir
+        run: |
+          mkdir -p out
+          echo "<!doctype html><html><body>MONOLITH</body></html>" > out/index.html
+
+      - name: Add Android platform and apply native audio patches
+        run: |
+          npx cap add android
+          node scripts/configure-mobile.mjs android
+          npx cap sync android
+
+      - name: Generate Android icons and splash assets
+        run: |
+          mkdir -p assets
+          cp public/icons/icon-512.png assets/icon-only.png
+          cp public/icons/icon-512.png assets/icon-foreground.png
+          cp public/icons/icon-512.png assets/splash.png
+          cp public/icons/icon-512.png assets/splash-dark.png
+          npx --yes @capacitor/assets generate --android --iconBackgroundColor '#09090d' --splashBackgroundColor '#09090d'
+
+      - name: Build Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/monolith-release.keystore"
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$RUNNER_TEMP/monolith-release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            cp "$RELEASE_APK" ../MONOLITH-android.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../MONOLITH-android.apk
+          fi
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monolith-android-apk
+          path: MONOLITH-android.apk
+
+      - name: Attach APK to GitHub Release for tag builds
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MONOLITH-android.apk
+          draft: false
+          prerelease: false

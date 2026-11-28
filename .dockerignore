@@ -11,3 +11,6 @@ launcher/tunnel-url.txt
 cookies.txt
 .env*.local
 src-tauri
+android
+ios
+assets

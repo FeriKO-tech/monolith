@@ -1,0 +1,76 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare lightweight shell webDir
+        run: |
+          mkdir -p out
+          echo "<!doctype html><html><body>MONOLITH</body></html>" > out/index.html
+
+      - name: Add iOS platform and apply native audio patches
+        run: |
+          npx cap add ios
+          node scripts/configure-mobile.mjs ios
+          npx cap sync ios
+
+      - name: Generate iOS icons and splash assets
+        run: |
+          mkdir -p assets
+          cp public/icons/icon-512.png assets/icon-only.png
+          cp public/icons/icon-512.png assets/splash.png
+          cp public/icons/icon-512.png assets/splash-dark.png
+          npx --yes @capacitor/assets generate --ios --iconBackgroundColor '#09090d' --splashBackgroundColor '#09090d'
+
+      - name: Build unsigned iOS Release app
+        run: |
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          cd ios/App
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r ../../MONOLITH-ios-unsigned.ipa Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monolith-ios-ipa
+          path: MONOLITH-ios-unsigned.ipa
+
+      - name: Attach IPA to GitHub Release for tag builds
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MONOLITH-ios-unsigned.ipa
+          draft: false
+          prerelease: false

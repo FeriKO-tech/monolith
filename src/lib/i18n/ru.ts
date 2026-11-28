@@ -558,4 +558,25 @@ export const ru: Dictionary = {
     availableText: 'Доступна новая версия MONOLITH {{version}}',
     updateBtn: 'Обновить',
   },
+  install: {
+    appsBtn: 'Приложения',
+    appsTooltip: 'Установить MONOLITH на Windows, Android или iPhone / iPad',
+    modalTitle: 'УСТАНОВИТЬ MONOLITH',
+    modalSubtitle: 'Нативные приложения с облачной синхронизацией и фоновым звуком',
+    detectedIosBanner:
+      'Обнаружен Safari на iPhone / iPad — выполните 2 шага ниже для установки PWA',
+    windowsTitle: 'Windows (Десктоп)',
+    windowsDesc: 'Нативный клиент Tauri v2 (.exe) с медиа-клавишами и без рамок браузера',
+    windowsBtn: 'Скачать .exe',
+    androidTitle: 'Android (APK)',
+    androidDesc: 'Нативная оболочка Capacitor с фоновым аудио-сервисом и входом через Google',
+    androidBtn: 'Скачать .apk',
+    iosTitle: 'iPhone и iPad',
+    iosPwaBadge: 'PWA за 2 шага',
+    iosStep1: 'Нажмите кнопку «Поделиться» (квадрат со стрелкой) в панели Safari',
+    iosStep2: 'Прокрутите меню и выберите «На экран „Домой“»',
+    iosSideloadNote:
+      'Также доступен неподписанный .ipa в GitHub Releases для установки через AltStore / SideStore:',
+    iosIpaBtn: 'Скачать .ipa (AltStore / SideStore)',
+  },
 };

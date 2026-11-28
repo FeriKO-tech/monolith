@@ -38,7 +38,7 @@ import { importAudioFile } from '@/lib/audioImporter';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
-import { isTauri } from '@/lib/platform';
+import { isNativeApp } from '@/lib/platform';
 
 export default function Home() {
   const {
@@ -101,21 +101,21 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (isTauri()) {
+    if (isNativeApp()) {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
           .getRegistrations()
           .then((registrations) =>
             Promise.allSettled(registrations.map((registration) => registration.unregister()))
           )
-          .catch((err) => console.warn('[TAURI SW UNREGISTER ERROR]', err));
+          .catch((err) => console.warn('[NATIVE SW UNREGISTER ERROR]', err));
       }
 
       if (typeof window.caches !== 'undefined') {
         window.caches
           .keys()
           .then((keys) => Promise.allSettled(keys.map((key) => window.caches.delete(key))))
-          .catch((err) => console.warn('[TAURI CACHE CLEAR ERROR]', err));
+          .catch((err) => console.warn('[NATIVE CACHE CLEAR ERROR]', err));
       }
       return;
     }

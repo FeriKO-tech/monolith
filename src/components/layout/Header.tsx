@@ -22,10 +22,13 @@ import {
   X,
   ChevronDown,
   ChevronRight,
+  Smartphone,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
+import { isNativeApp } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { InstallAppModal } from './InstallAppModal';
 
 export const Header: React.FC = () => {
   const {
@@ -75,6 +78,12 @@ export const Header: React.FC = () => {
   );
   const { t, locale, setLocale } = useTranslation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
+  const [isNative, setIsNative] = useState(false);
+
+  useEffect(() => {
+    setIsNative(isNativeApp());
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -317,6 +326,21 @@ export const Header: React.FC = () => {
             <Palette className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
 
+          {/* Desktop Install Apps Launcher (hidden inside native desktop/mobile wrappers) */}
+          {!isNative && (
+            <button
+              type="button"
+              onClick={() => setIsInstallModalOpen(true)}
+              title={t('install.appsTooltip')}
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
+              <span className="hidden lg:inline text-[11px] font-mono text-white/75">
+                {t('install.appsBtn')}
+              </span>
+            </button>
+          )}
+
           {/* Quick DSP Studio Toggle (icon-only h-9 on < md, label on md+) */}
           <button
             type="button"
@@ -511,6 +535,24 @@ export const Header: React.FC = () => {
                 )}
               </button>
 
+              {!isNative && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setIsInstallModalOpen(true);
+                  }}
+                  title={t('install.appsTooltip')}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/85"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Smartphone className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span>{t('install.appsBtn')}</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                </button>
+              )}
+
               {/* Node Status Badge with quick modal navigation */}
               <button
                 type="button"
@@ -585,6 +627,13 @@ export const Header: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {!isNative && (
+        <InstallAppModal
+          isOpen={isInstallModalOpen}
+          onClose={() => setIsInstallModalOpen(false)}
+        />
+      )}
     </>
   );
 };

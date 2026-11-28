@@ -550,4 +550,23 @@ export interface Dictionary {
     availableText: string;
     updateBtn: string;
   };
+  install: {
+    appsBtn: string;
+    appsTooltip: string;
+    modalTitle: string;
+    modalSubtitle: string;
+    detectedIosBanner: string;
+    windowsTitle: string;
+    windowsDesc: string;
+    windowsBtn: string;
+    androidTitle: string;
+    androidDesc: string;
+    androidBtn: string;
+    iosTitle: string;
+    iosPwaBadge: string;
+    iosStep1: string;
+    iosStep2: string;
+    iosSideloadNote: string;
+    iosIpaBtn: string;
+  };
 }
