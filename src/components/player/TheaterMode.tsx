@@ -480,17 +480,17 @@ export const TheaterMode: React.FC = () => {
           </AnimatePresence>
 
           {/* FOREGROUND SCROLLABLE CONTENT */}
-          <div className="relative z-10 w-full h-full overflow-y-auto flex flex-col justify-between p-5 sm:p-10 pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+          <div className="relative z-10 w-full h-full overflow-y-auto flex flex-col justify-between px-4 sm:px-10 pt-0 md:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
 
-          {/* TOP BAR: Header, Visualizer, Cover/Video Switcher & Cinema Controls */}
+          {/* TOP BAR: Clean mobile bar (Cover/Video left, Minimize right); full bar on md+ */}
           <div
-            className={`relative z-10 flex items-center justify-between gap-2 transition-all duration-500 ${
+            className={`relative z-10 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-0 transition-all duration-500 ${
               isIdleHidden
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="hidden md:flex items-center gap-2 min-w-0">
               <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60">
                 MONOLITH
               </span>
@@ -506,7 +506,7 @@ export const TheaterMode: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-2 md:gap-2.5 min-w-0">
               {/* Visualizer Mode Switcher (hidden on small screens & hidden while Cinema replaces BG) */}
               {!isCinemaActive && (
                 <div className="hidden md:flex items-center bg-white/[0.04] p-1 rounded-lg border border-white/[0.08]">
@@ -539,103 +539,114 @@ export const TheaterMode: React.FC = () => {
                 </div>
               )}
 
-              {/* Cover | Video Segmented Switcher */}
-              <div
-                className="flex items-center bg-white/[0.05] p-0.5 sm:p-1 rounded-lg border border-white/[0.1]"
-                role="group"
-                aria-label={t('theater.zenTheater')}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStageMode('cover');
-                    setIsCinemaBackdrop(false);
-                    setIsIdleHidden(false);
-                  }}
-                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
-                    stageMode === 'cover'
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                      : 'text-white/60 hover:text-white'
-                  }`}
-                  title={t('theater.staticCoverTooltip')}
-                >
-                  <ImageIcon className="w-3 h-3 shrink-0" />
-                  <span>{t('theater.coverBtn')}</span>
-                </button>
-                <span
-                  className="inline-flex"
-                  title={
-                    isYouTubeTrack
-                      ? isCurrentEmbedBlocked
-                        ? t('theater.videoEmbedRestrictedToast')
-                        : t('theater.videoTooltip')
-                      : t('theater.videoUnavailableTooltip')
-                  }
+              {/* Cover | Video Switcher (on mobile shown on left only when YouTube video exists, else spacer) */}
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!isYouTubeTrack && (
+                  <div className="md:hidden w-9 h-9 shrink-0" aria-hidden="true" />
+                )}
+
+                <div
+                  className={`${
+                    isYouTubeTrack ? 'flex' : 'hidden md:flex'
+                  } items-center bg-white/[0.05] p-0.5 sm:p-1 rounded-lg border border-white/[0.1] shrink-0`}
+                  role="group"
+                  aria-label={t('theater.zenTheater')}
                 >
                   <button
                     type="button"
-                    disabled={!isYouTubeTrack}
                     onClick={() => {
-                      if (!isYouTubeTrack || !ytVideoId) return;
-                      if (blockedVideoIds[ytVideoId]) {
-                        showToastNotice(t('theater.videoEmbedRestrictedToast'));
-                        return;
-                      }
-                      setStageMode('video');
+                      setStageMode('cover');
+                      setIsCinemaBackdrop(false);
+                      setIsIdleHidden(false);
                     }}
                     className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
-                      !isYouTubeTrack
-                        ? 'text-white/30 opacity-45 cursor-not-allowed'
-                        : stageMode === 'video' && !isCurrentEmbedBlocked
+                      stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
                     }`}
+                    title={t('theater.staticCoverTooltip')}
                   >
-                    <Video className="w-3 h-3 shrink-0" />
-                    <span>{t('theater.videoBtn')}</span>
+                    <ImageIcon className="w-3 h-3 shrink-0" />
+                    <span>{t('theater.coverBtn')}</span>
                   </button>
-                </span>
+                  <span
+                    className="inline-flex"
+                    title={
+                      isYouTubeTrack
+                        ? isCurrentEmbedBlocked
+                          ? t('theater.videoEmbedRestrictedToast')
+                          : t('theater.videoTooltip')
+                        : t('theater.videoUnavailableTooltip')
+                    }
+                  >
+                    <button
+                      type="button"
+                      disabled={!isYouTubeTrack}
+                      onClick={() => {
+                        if (!isYouTubeTrack || !ytVideoId) return;
+                        if (blockedVideoIds[ytVideoId]) {
+                          showToastNotice(t('theater.videoEmbedRestrictedToast'));
+                          return;
+                        }
+                        setStageMode('video');
+                      }}
+                      className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
+                        !isYouTubeTrack
+                          ? 'text-white/30 opacity-45 cursor-not-allowed'
+                          : stageMode === 'video' && !isCurrentEmbedBlocked
+                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                          : 'text-white/60 hover:text-white'
+                      }`}
+                    >
+                      <Video className="w-3 h-3 shrink-0" />
+                      <span>{t('theater.videoBtn')}</span>
+                    </button>
+                  </span>
+                </div>
+
+                {/* Cinema Backdrop Toggle (available in Video mode) */}
+                {isVideoActive && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCinemaBackdrop((v) => !v)}
+                    className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-all border shrink-0 ${
+                      isCinemaBackdrop
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                        : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
+                    }`}
+                    title={t('theater.cinemaTooltip')}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">{t('theater.cinemaBtn')}</span>
+                  </button>
+                )}
               </div>
 
-              {/* Cinema Backdrop Toggle (available in Video mode) */}
-              {isVideoActive && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsCinemaBackdrop((v) => !v)}
-                  className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-all border ${
-                    isCinemaBackdrop
+                  onClick={() => openPanelFromTheater('lyrics')}
+                  className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-all border ${
+                    showLyrics
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
                   }`}
-                  title={t('theater.cinemaTooltip')}
+                  title={t('theater.lyricsToggleTooltip')}
                 >
-                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{t('theater.cinemaBtn')}</span>
+                  <AlignLeft className="w-3.5 h-3.5" />
+                  <span>{showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}</span>
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => openPanelFromTheater('lyrics')}
-                className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] sm:text-xs font-mono transition-all border ${
-                  showLyrics
-                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                    : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
-                }`}
-                title={t('theater.lyricsToggleTooltip')}
-              >
-                <AlignLeft className="w-3.5 h-3.5" />
-                <span>{showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTheaterMode(false)}
-                className="p-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white/80 hover:text-white transition-colors"
-                title={t('theater.minimizeTooltip')}
-              >
-                <Minimize2 className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setTheaterMode(false)}
+                  className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-full md:rounded-lg flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] md:border-transparent text-white/85 hover:text-white transition-colors shrink-0"
+                  title={t('theater.minimizeTooltip')}
+                  aria-label={t('theater.minimizeTooltip')}
+                >
+                  <Minimize2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 

@@ -32,36 +32,148 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
-import androidx.core.app.NotificationCompat;
+import android.os.SystemClock;
 import androidx.core.app.ServiceCompat;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class AudioKeepAliveService extends Service {
 
+    public static final String ACTION_PREV = "${packageName}.ACTION_PREV";
+    public static final String ACTION_TOGGLE = "${packageName}.ACTION_TOGGLE";
+    public static final String ACTION_NEXT = "${packageName}.ACTION_NEXT";
+    public static final String ACTION_UPDATE_META = "${packageName}.ACTION_UPDATE_META";
+    public static final String ACTION_UPDATE_STATE = "${packageName}.ACTION_UPDATE_STATE";
+
+    public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_ARTIST = "artist";
+    public static final String EXTRA_ALBUM = "album";
+    public static final String EXTRA_COVER_URL = "coverUrl";
+    public static final String EXTRA_DURATION_MS = "durationMs";
+    public static final String EXTRA_IS_PLAYING = "isPlaying";
+    public static final String EXTRA_POSITION_MS = "positionMs";
+    public static final String EXTRA_PLAYBACK_RATE = "playbackRate";
+
+    public interface MediaCommandListener {
+        void onMediaCommand(String action, double positionSec);
+    }
+
     private static final String CHANNEL_ID = "monolith_playback";
     private static final int NOTIFICATION_ID = 1001;
+    private static final long SUPPORTED_ACTIONS =
+        PlaybackState.ACTION_PLAY |
+        PlaybackState.ACTION_PAUSE |
+        PlaybackState.ACTION_PLAY_PAUSE |
+        PlaybackState.ACTION_SKIP_TO_NEXT |
+        PlaybackState.ACTION_SKIP_TO_PREVIOUS |
+        PlaybackState.ACTION_SEEK_TO;
+
+    private static volatile MediaCommandListener commandListener;
+    private static volatile boolean serviceRunning = false;
+
     private PowerManager.WakeLock wakeLock;
+    private MediaSession mediaSession;
+    private NotificationManager notificationManager;
+    private ExecutorService executor;
+    private Handler mainHandler;
+    private boolean foregroundStarted = false;
+    private volatile boolean destroyed = false;
+
+    private String currentTitle = "MONOLITH";
+    private String currentArtist = "Audio Engine Active";
+    private String currentAlbum = "MONOLITH Audio Lab";
+    private String currentCoverUrl = "";
+    private String cachedCoverUrl = "";
+    private Bitmap cachedCoverBitmap = null;
+    private long currentDurationMs = 0L;
+    private long currentPositionMs = 0L;
+    private boolean currentIsPlaying = false;
+    private float currentPlaybackRate = 1.0f;
+
+    public static void setMediaCommandListener(MediaCommandListener listener) {
+        commandListener = listener;
+    }
+
+    public static boolean isServiceRunning() {
+        return serviceRunning;
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        destroyed = false;
+        serviceRunning = true;
+        mainHandler = new Handler(Looper.getMainLooper());
+        executor = Executors.newSingleThreadExecutor();
+        notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+
         createNotificationChannel();
         acquireWakeLock();
-        startForegroundCompat();
+        initMediaSession();
+        updateMediaMetadata();
+        updatePlaybackState();
+        postMediaNotification(true);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForegroundCompat();
+        serviceRunning = true;
+        if (!foregroundStarted) {
+            postMediaNotification(true);
+        }
+
+        if (intent != null) {
+            String action = intent.getAction();
+            if (ACTION_PREV.equals(action)) {
+                dispatchCommand("prev", -1.0);
+            } else if (ACTION_TOGGLE.equals(action)) {
+                dispatchCommand("toggle", -1.0);
+            } else if (ACTION_NEXT.equals(action)) {
+                dispatchCommand("next", -1.0);
+            } else if (ACTION_UPDATE_META.equals(action)) {
+                handleUpdateMetadataIntent(intent);
+            } else if (ACTION_UPDATE_STATE.equals(action)) {
+                handleUpdateStateIntent(intent);
+            }
+        }
+
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        destroyed = true;
+        serviceRunning = false;
+        foregroundStarted = false;
         releaseWakeLock();
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Throwable ignored) {}
+            mediaSession = null;
+        }
+        if (executor != null) {
+            try {
+                executor.shutdownNow();
+            } catch (Throwable ignored) {}
+        }
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
@@ -70,44 +182,307 @@ public class AudioKeepAliveService extends Service {
         return null;
     }
 
-    private void startForegroundCompat() {
+    private void dispatchCommand(String action, double positionSec) {
+        MediaCommandListener listener = commandListener;
+        if (listener != null) {
+            listener.onMediaCommand(action, positionSec);
+        }
+    }
+
+    private void initMediaSession() {
+        mediaSession = new MediaSession(this, "MonolithMediaSession");
+        mediaSession.setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS |
+            MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        );
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() {
+                currentIsPlaying = true;
+                updatePlaybackState();
+                postMediaNotification(false);
+                dispatchCommand("play", -1.0);
+            }
+
+            @Override
+            public void onPause() {
+                currentIsPlaying = false;
+                updatePlaybackState();
+                postMediaNotification(false);
+                dispatchCommand("pause", -1.0);
+            }
+
+            @Override
+            public void onSkipToNext() {
+                dispatchCommand("next", -1.0);
+            }
+
+            @Override
+            public void onSkipToPrevious() {
+                dispatchCommand("prev", -1.0);
+            }
+
+            @Override
+            public void onSeekTo(long pos) {
+                currentPositionMs = Math.max(0L, pos);
+                updatePlaybackState();
+                dispatchCommand("seek", pos / 1000.0);
+            }
+
+            @Override
+            public void onStop() {
+                currentIsPlaying = false;
+                updatePlaybackState();
+                postMediaNotification(false);
+                dispatchCommand("pause", -1.0);
+            }
+        });
+        mediaSession.setActive(true);
+    }
+
+    private void handleUpdateMetadataIntent(Intent intent) {
+        String title = intent.getStringExtra(EXTRA_TITLE);
+        String artist = intent.getStringExtra(EXTRA_ARTIST);
+        String album = intent.getStringExtra(EXTRA_ALBUM);
+        String coverUrl = intent.getStringExtra(EXTRA_COVER_URL);
+        long durationMs = intent.getLongExtra(EXTRA_DURATION_MS, currentDurationMs);
+
+        currentTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "MONOLITH";
+        currentArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "MONOLITH Artist";
+        currentAlbum = (album != null && !album.trim().isEmpty()) ? album.trim() : "MONOLITH Audio Lab";
+        currentDurationMs = Math.max(0L, durationMs);
+
+        String normalizedCover = coverUrl != null ? coverUrl.trim() : "";
+        boolean coverChanged = !normalizedCover.equals(currentCoverUrl);
+        currentCoverUrl = normalizedCover;
+
+        updateMediaMetadata();
+        postMediaNotification(false);
+
+        if (coverChanged && !normalizedCover.isEmpty() && !normalizedCover.equals(cachedCoverUrl)) {
+            fetchCoverArtAsync(normalizedCover);
+        }
+    }
+
+    private void handleUpdateStateIntent(Intent intent) {
+        currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying);
+        currentPositionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION_MS, currentPositionMs));
+        long maybeDuration = intent.getLongExtra(EXTRA_DURATION_MS, -1L);
+        if (maybeDuration >= 0L) {
+            currentDurationMs = maybeDuration;
+        }
+        float rate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1.0f);
+        currentPlaybackRate = rate > 0f ? rate : 1.0f;
+
+        updatePlaybackState();
+        postMediaNotification(false);
+    }
+
+    private Bitmap getActiveCoverBitmap() {
+        if (currentCoverUrl != null && currentCoverUrl.equals(cachedCoverUrl)) {
+            return cachedCoverBitmap;
+        }
+        return null;
+    }
+
+    private void fetchCoverArtAsync(final String urlStr) {
+        if (executor == null || executor.isShutdown()) return;
+        if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) return;
+
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            InputStream stream = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "MONOLITH/Android");
+                conn.connect();
+
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 400) {
+                    return;
+                }
+
+                stream = conn.getInputStream();
+                Bitmap raw = BitmapFactory.decodeStream(stream);
+                if (raw == null) return;
+
+                Bitmap finalBitmap = raw;
+                int w = raw.getWidth();
+                int h = raw.getHeight();
+                if (w > 512 || h > 512) {
+                    float scale = 512f / Math.max(w, h);
+                    int targetW = Math.max(1, Math.round(w * scale));
+                    int targetH = Math.max(1, Math.round(h * scale));
+                    finalBitmap = Bitmap.createScaledBitmap(raw, targetW, targetH, true);
+                    if (finalBitmap != raw) {
+                        raw.recycle();
+                    }
+                }
+
+                final Bitmap readyBitmap = finalBitmap;
+                if (mainHandler != null && !destroyed) {
+                    mainHandler.post(() -> {
+                        if (destroyed || !urlStr.equals(currentCoverUrl)) return;
+                        cachedCoverUrl = urlStr;
+                        cachedCoverBitmap = readyBitmap;
+                        updateMediaMetadata();
+                        postMediaNotification(false);
+                    });
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (stream != null) {
+                    try {
+                        stream.close();
+                    } catch (Throwable ignored) {}
+                }
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    private void updateMediaMetadata() {
+        if (mediaSession == null) return;
+        try {
+            MediaMetadata.Builder builder = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum);
+
+            if (currentDurationMs > 0L) {
+                builder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs);
+            }
+
+            Bitmap art = getActiveCoverBitmap();
+            if (art != null && !art.isRecycled()) {
+                builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+            }
+
+            mediaSession.setMetadata(builder.build());
+        } catch (Throwable ignored) {}
+    }
+
+    private void updatePlaybackState() {
+        if (mediaSession == null) return;
+        try {
+            int state = currentIsPlaying
+                ? PlaybackState.STATE_PLAYING
+                : PlaybackState.STATE_PAUSED;
+            float speed = currentIsPlaying ? currentPlaybackRate : 0f;
+            PlaybackState playbackState = new PlaybackState.Builder()
+                .setActions(SUPPORTED_ACTIONS)
+                .setState(state, Math.max(0L, currentPositionMs), speed, SystemClock.elapsedRealtime())
+                .build();
+            mediaSession.setPlaybackState(playbackState);
+        } catch (Throwable ignored) {}
+    }
+
+    private PendingIntent createServiceActionIntent(String action, int requestCode) {
+        Intent intent = new Intent(this, AudioKeepAliveService.class);
+        intent.setAction(action);
+        int piFlags =
+            PendingIntent.FLAG_UPDATE_CURRENT |
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getService(this, requestCode, intent, piFlags);
+    }
+
+    private Notification buildMediaNotification() {
         Intent launchIntent = new Intent(this, MainActivity.class);
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int piFlags =
             PendingIntent.FLAG_UPDATE_CURRENT |
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
 
-        int iconRes = getApplicationInfo().icon != 0
+        int smallIconRes = getApplicationInfo().icon != 0
             ? getApplicationInfo().icon
             : android.R.drawable.ic_media_play;
 
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("MONOLITH")
-            .setContentText("Audio Engine Active")
-            .setSmallIcon(iconRes)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .build();
+        PendingIntent prevPi = createServiceActionIntent(ACTION_PREV, 1);
+        PendingIntent togglePi = createServiceActionIntent(ACTION_TOGGLE, 2);
+        PendingIntent nextPi = createServiceActionIntent(ACTION_NEXT, 3);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            );
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        int toggleIcon = currentIsPlaying
+            ? android.R.drawable.ic_media_pause
+            : android.R.drawable.ic_media_play;
+        String toggleLabel = currentIsPlaying ? "Pause" : "Play";
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, CHANNEL_ID)
+            : new Notification.Builder(this);
+
+        builder
+            .setSmallIcon(smallIconRes)
+            .setContentTitle(currentTitle)
+            .setContentText(currentArtist)
+            .setContentIntent(contentIntent)
+            .setOngoing(currentIsPlaying)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_TRANSPORT);
+
+        Bitmap art = getActiveCoverBitmap();
+        if (art != null && !art.isRecycled()) {
+            builder.setLargeIcon(art);
         }
+
+        builder.addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_previous,
+            "Previous",
+            prevPi
+        ).build());
+        builder.addAction(new Notification.Action.Builder(
+            toggleIcon,
+            toggleLabel,
+            togglePi
+        ).build());
+        builder.addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_next,
+            "Next",
+            nextPi
+        ).build());
+
+        if (mediaSession != null) {
+            Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
+                .setMediaSession(mediaSession.getSessionToken())
+                .setShowActionsInCompactView(0, 1, 2);
+            builder.setStyle(mediaStyle);
+        }
+
+        return builder.build();
+    }
+
+    private void postMediaNotification(boolean ensureForeground) {
+        try {
+            Notification notification = buildMediaNotification();
+            if (ensureForeground || !foregroundStarted) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } else {
+                    startForeground(NOTIFICATION_ID, notification);
+                }
+                foregroundStarted = true;
+            } else if (notificationManager != null) {
+                notificationManager.notify(NOTIFICATION_ID, notification);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager =
-                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager manager = notificationManager;
             if (manager == null) return;
             NotificationChannel existing = manager.getNotificationChannel(CHANNEL_ID);
             if (existing != null) return;
@@ -150,20 +525,114 @@ public class AudioKeepAliveService extends Service {
 function buildMainActivityJava(packageName) {
   return `package ${packageName};
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
+
+    public final class MonolithAndroidMediaBridge {
+
+        @JavascriptInterface
+        public void updateMetadata(
+            String title,
+            String artist,
+            String album,
+            String coverUrl,
+            double durationSec
+        ) {
+            long durationMs =
+                !Double.isNaN(durationSec) && !Double.isInfinite(durationSec) && durationSec > 0
+                    ? Math.round(durationSec * 1000.0)
+                    : 0L;
+
+            Intent intent = new Intent(MainActivity.this, AudioKeepAliveService.class);
+            intent.setAction(AudioKeepAliveService.ACTION_UPDATE_META);
+            intent.putExtra(AudioKeepAliveService.EXTRA_TITLE, title != null ? title : "");
+            intent.putExtra(AudioKeepAliveService.EXTRA_ARTIST, artist != null ? artist : "");
+            intent.putExtra(AudioKeepAliveService.EXTRA_ALBUM, album != null ? album : "");
+            intent.putExtra(AudioKeepAliveService.EXTRA_COVER_URL, coverUrl != null ? coverUrl : "");
+            intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, durationMs);
+            sendToAudioService(intent);
+        }
+
+        @JavascriptInterface
+        public void updatePlaybackState(
+            boolean isPlaying,
+            double positionSec,
+            double durationSec,
+            double playbackRate
+        ) {
+            long positionMs =
+                !Double.isNaN(positionSec) && !Double.isInfinite(positionSec) && positionSec >= 0
+                    ? Math.round(positionSec * 1000.0)
+                    : 0L;
+            long durationMs =
+                !Double.isNaN(durationSec) && !Double.isInfinite(durationSec) && durationSec > 0
+                    ? Math.round(durationSec * 1000.0)
+                    : -1L;
+            float rate =
+                !Double.isNaN(playbackRate) && !Double.isInfinite(playbackRate) && playbackRate > 0
+                    ? (float) playbackRate
+                    : 1.0f;
+
+            Intent intent = new Intent(MainActivity.this, AudioKeepAliveService.class);
+            intent.setAction(AudioKeepAliveService.ACTION_UPDATE_STATE);
+            intent.putExtra(AudioKeepAliveService.EXTRA_IS_PLAYING, isPlaying);
+            intent.putExtra(AudioKeepAliveService.EXTRA_POSITION_MS, positionMs);
+            if (durationMs >= 0L) {
+                intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, durationMs);
+            }
+            intent.putExtra(AudioKeepAliveService.EXTRA_PLAYBACK_RATE, rate);
+            sendToAudioService(intent);
+        }
+    }
+
+    private void sendToAudioService(Intent intent) {
+        try {
+            if (AudioKeepAliveService.isServiceRunning()) {
+                startService(intent);
+            } else {
+                ContextCompat.startForegroundService(this, intent);
+            }
+        } catch (Throwable ignored) {
+            try {
+                startService(intent);
+            } catch (Throwable ignored2) {}
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                        1002
+                    );
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        requestNotificationPermissionIfNeeded();
 
         try {
             Intent serviceIntent = new Intent(this, AudioKeepAliveService.class);
@@ -178,8 +647,31 @@ public class MainActivity extends BridgeActivity {
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setDomStorageEnabled(true);
                 settings.setJavaScriptEnabled(true);
+                webView.addJavascriptInterface(
+                    new MonolithAndroidMediaBridge(),
+                    "MonolithAndroidMedia"
+                );
             }
         } catch (Throwable ignored) {}
+
+        AudioKeepAliveService.setMediaCommandListener((action, positionSec) -> runOnUiThread(() -> {
+            try {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView == null) return;
+                String safeAction = action != null
+                    ? action.replaceAll("[^a-zA-Z0-9_-]", "")
+                    : "";
+                String posExpr = positionSec >= 0
+                    ? String.format(Locale.US, "%.3f", positionSec)
+                    : "null";
+                String js = "window.dispatchEvent(new CustomEvent('monolith-native-media', { detail: { action: '"
+                    + safeAction
+                    + "', position: "
+                    + posExpr
+                    + " } }))";
+                webView.evaluateJavascript(js, null);
+            } catch (Throwable ignored) {}
+        }));
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
