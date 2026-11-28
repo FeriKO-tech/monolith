@@ -1,0 +1,70 @@
+[33m710979f[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m)[m Add YouTube mirror fallback, negative unavailable cache and fix 20s timeout
+ src/app/api/music/playlist/route.ts  |   4 [32m+[m[31m-[m
+ src/app/api/music/prefetch/route.ts  |  34 [32m++[m[31m-[m
+ src/app/api/music/recommend/route.ts |   6 [32m+[m[31m-[m
+ src/app/api/music/search/route.ts    |   4 [32m+[m[31m-[m
+ src/app/api/music/stream/route.ts    | 131 [32m+++++++++[m[31m--[m
+ src/lib/i18n/en.ts                   |   7 [32m+[m
+ src/lib/i18n/ru.ts                   |   7 [32m+[m
+ src/lib/i18n/types.ts                |   7 [32m+[m
+ src/lib/i18n/uk.ts                   |   7 [32m+[m
+ src/lib/store.ts                     | 197 [32m++++++++++++++[m[31m--[m
+ src/lib/streamNode.ts                |  59 [32m++++[m[31m-[m
+ src/lib/yt-stream-resolver.ts        | 426 [32m+++++++++++++++++++++++++++++++[m[31m----[m
+ 12 files changed, 770 insertions(+), 119 deletions(-)
+[33m759062f[m Move sidebar utility cards into compact profile popover menu
+ src/app/globals.css                              |    8 [32m+[m[31m-[m
+ src/app/page.tsx                                 |   29 [32m+[m[31m-[m
+ src/components/auth/AuthModal.tsx                |    2 [32m+[m[31m-[m
+ src/components/commandPalette/CommandPalette.tsx |   35 [32m+[m[31m-[m
+ src/components/discover/AlbumView.tsx            |   11 [32m+[m[31m-[m
+ src/components/discover/ArtistView.tsx           |   14 [32m+[m[31m-[m
+ src/components/discover/DiscoverSearch.tsx       |   30 [32m+[m[31m-[m
+ src/components/discover/HeroSection.tsx          |   20 [32m+[m[31m-[m
+ src/components/discover/TrackActionSheet.tsx     |   20 [32m+[m[31m-[m
+ src/components/discover/TrackTable.tsx           | 1569 [32m+++++++++++++[m[31m---------[m
+ src/components/dsp/DSPPanel.tsx                  |   31 [32m+[m[31m-[m
+ src/components/layout/Header.tsx                 |   35 [32m+[m[31m-[m
+ src/components/layout/MobileNav.tsx              |   11 [32m+[m[31m-[m
+ src/components/layout/RightPanel.tsx             |   14 [32m+[m[31m-[m
+ src/components/layout/Sidebar.tsx                |  622 [32m+++++[m[31m----[m
+ src/components/library/LibraryView.tsx           |   28 [32m+[m[31m-[m
+ src/components/localDrop/LocalDrop.tsx           |   21 [32m+[m[31m-[m
+ src/components/lyrics/LiveLyrics.tsx             |   16 [32m+[m[31m-[m
+ src/components/player/DockPlayer.tsx             |   91 [32m+[m[31m-[m
+ src/components/player/HandoffBanner.tsx          |   13 [32m+[m[31m-[m
+ src/components/player/TheaterMode.tsx            |   88 [32m+[m[31m-[m
+ src/components/player/WaveformScrubber.tsx       |  264 [32m+++[m[31m-[m
+ src/components/playlists/PlaylistsView.tsx       |   48 [32m+[m[31m-[m
+ src/components/pulse/PulseModal.tsx              |   13 [32m+[m[31m-[m
+ src/components/queue/QueuePanel.tsx              |   18 [32m+[m[31m-[m
+ src/components/sonicRadar/MoodMatrix.tsx         |   20 [32m+[m[31m-[m
+ src/components/ui/CoverArt.tsx                   |    8 [32m+[m[31m-[m
+ src/components/ui/FilmGrain.tsx                  |    4 [32m+[m[31m-[m
+ src/components/visualizer/AudioVisualizer.tsx    |   73 [32m+[m[31m-[m
+ src/components/visualizer/WebGLVisualizer.tsx    |   80 [32m+[m[31m-[m
+ src/lib/themeEngine.ts                           |    2 [32m+[m[31m-[m
+ 31 files changed, 2154 insertions(+), 1084 deletions(-)
+[33ma25200c[m Use same-origin authDomain and bypass /__/auth in Service Worker
+ public/sw.js        |  5 [32m++[m[31m-[m
+ src/lib/firebase.ts |  8 [32m++++[m[31m-[m
+ src/lib/store.ts    | 95 [32m+++++++++++++++++++++++++++++++[m[31m----------------------[m
+ 3 files changed, 66 insertions(+), 42 deletions(-)
+[33ma549456[m Use signInWithRedirect for Google auth in Tauri and popup-blocked fallback
+ src/components/auth/AuthModal.tsx |  31 [32m++++++++[m[31m-[m
+ src/lib/firebase.ts               | 141 [32m++++++++++++++++++++++++++++++++++++[m[31m--[m
+ src/lib/i18n/en.ts                |   2 [32m+[m[31m-[m
+ src/lib/i18n/ru.ts                |   2 [32m+[m[31m-[m
+ src/lib/i18n/uk.ts                |   2 [32m+[m[31m-[m
+ src/lib/store.ts                  |  15 [32m+++[m[31m-[m
+ 6 files changed, 179 insertions(+), 14 deletions(-)
+[33m71efc1e[m Load live monolith-audio.web.app inside Tauri v2 desktop window
+ .github/workflows/build-desktop.yml | 48 [31m------------------------------------[m
+ src-tauri/capabilities/default.json |  6 [32m+++++[m
+ src-tauri/tauri.conf.json           |  6 [32m++[m[31m---[m
+ src/components/auth/AuthModal.tsx   | 49 [32m+++++++++++++++++++++++++++[m[31m----------[m
+ 4 files changed, 45 insertions(+), 64 deletions(-)
+[33mbc7ff6c[m Disable SW in Tauri and verify Firebase secrets in desktop CI
+ .github/workflows/build-desktop.yml | 34 [32m++++++++++++++++++++++++++++++++++[m
+ src/app/page.tsx                    | 30 [32m++++++++++++++++++++++++[m[31m------[m
+ 2 files changed, 58 insertions(+), 6 deletions(-)
