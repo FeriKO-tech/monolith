@@ -391,19 +391,77 @@ export async function fetchSearchSuggestions(query: string): Promise<string[]> {
 }
 
 /**
- * Search YouTube Music for structured Artists & Playlists alongside track results.
+ * Fast anonymous Innertube track search fallback (no Python/yt-dlp process spawn).
  */
-export async function searchMusicEntities(query: string): Promise<{
+export async function searchYouTubeSongsFast(
+  query: string,
+  timeoutMs = 3500
+): Promise<NormalizedTrackItem[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+
+  const controllerTimeout = Math.max(800, timeoutMs);
+  const yt = await withTimeout(getAnonymousInnertube(), Math.min(2500, controllerTimeout), 'Innertube init');
+  const songRes = await withTimeout(
+    yt.music.search(clean, { type: 'song' }),
+    controllerTimeout,
+    'YTMusic fast song search'
+  );
+
+  const items: any[] = songRes?.songs?.contents || [];
+  const tracks: NormalizedTrackItem[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const normalized = buildTrackFromYtItem(item);
+    if (!normalized || seen.has(normalized.id)) continue;
+    if (normalized.duration > 0 && (normalized.duration < 45 || normalized.duration > 600)) {
+      continue;
+    }
+    seen.add(normalized.id);
+    tracks.push(normalized);
+    if (tracks.length >= 24) break;
+  }
+  return tracks;
+}
+
+/**
+ * Search YouTube Music for structured Artists & Playlists alongside track results.
+ * Respects independent entity toggles and strict per-entity timeout (default 3000ms).
+ */
+export async function searchMusicEntities(
+  query: string,
+  options?: {
+    includeArtists?: boolean;
+    includePlaylists?: boolean;
+    timeoutMs?: number;
+  }
+): Promise<{
   artists: ArtistSummary[];
   playlists: PlaylistSummary[];
 }> {
   const clean = query.trim();
   if (!clean) return { artists: [], playlists: [] };
 
+  const includeArtists = options?.includeArtists !== false;
+  const includePlaylists = options?.includePlaylists !== false;
+  const timeoutMs = Math.max(500, options?.timeoutMs ?? 3000);
+  if (!includeArtists && !includePlaylists) {
+    return { artists: [], playlists: [] };
+  }
+
   const store = getHelperStore();
   const cacheKey = clean.toLowerCase();
   const cached = getCached(store.searchEntities, cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    const hasRequestedArtists = !includeArtists || cached.artists.length > 0;
+    const hasRequestedPlaylists = !includePlaylists || cached.playlists.length > 0;
+    if (hasRequestedArtists && hasRequestedPlaylists) {
+      return {
+        artists: includeArtists ? cached.artists : [],
+        playlists: includePlaylists ? cached.playlists : [],
+      };
+    }
+  }
 
   const artists: ArtistSummary[] = [];
   const playlists: PlaylistSummary[] = [];
@@ -411,13 +469,33 @@ export async function searchMusicEntities(query: string): Promise<{
   const seenPlaylists = new Set<string>();
 
   try {
-    const yt = await withTimeout(getAnonymousInnertube(), 3000, 'Innertube init');
-    const [artistRes, playlistRes] = await Promise.allSettled([
-      withTimeout(yt.music.search(clean, { type: 'artist' }), 3500, 'YTMusic artist search'),
-      withTimeout(yt.music.search(clean, { type: 'playlist' }), 3500, 'YTMusic playlist search'),
-    ]);
+    const startedAt = Date.now();
+    const yt = await withTimeout(
+      getAnonymousInnertube(),
+      Math.min(2000, timeoutMs),
+      'Innertube init'
+    );
+    const remainingBudget = Math.max(800, timeoutMs - (Date.now() - startedAt));
 
-    if (artistRes.status === 'fulfilled') {
+    const artistTask = includeArtists
+      ? withTimeout(
+          yt.music.search(clean, { type: 'artist' }),
+          remainingBudget,
+          'YTMusic artist search'
+        )
+      : Promise.resolve(null);
+
+    const playlistTask = includePlaylists
+      ? withTimeout(
+          yt.music.search(clean, { type: 'playlist' }),
+          remainingBudget,
+          'YTMusic playlist search'
+        )
+      : Promise.resolve(null);
+
+    const [artistRes, playlistRes] = await Promise.allSettled([artistTask, playlistTask]);
+
+    if (includeArtists && artistRes.status === 'fulfilled' && artistRes.value) {
       const items = artistRes.value?.artists?.contents || [];
       for (const item of items) {
         const browseId = extractBrowseId(item);
@@ -437,7 +515,7 @@ export async function searchMusicEntities(query: string): Promise<{
       }
     }
 
-    if (playlistRes.status === 'fulfilled') {
+    if (includePlaylists && playlistRes.status === 'fulfilled' && playlistRes.value) {
       const items = playlistRes.value?.playlists?.contents || [];
       for (const item of items) {
         const rawId = extractBrowseId(item);
@@ -467,7 +545,7 @@ export async function searchMusicEntities(query: string): Promise<{
   }
 
   const result = { artists, playlists };
-  if (artists.length > 0 || playlists.length > 0) {
+  if (includeArtists && includePlaylists && (artists.length > 0 || playlists.length > 0)) {
     setCached(store.searchEntities, cacheKey, result, ENTITY_SEARCH_TTL_MS, 250);
   }
   return result;

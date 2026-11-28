@@ -4,6 +4,7 @@
 import { doc, onSnapshot, Unsubscribe } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { isNativeApp } from './platform';
+import type { TrackItem } from './store';
 
 export type StreamNodeStatus = 'local' | 'online' | 'offline' | 'checking';
 
@@ -425,4 +426,183 @@ export async function fetchSoundCloudPlaylist(
     coverUrl: typeof data.coverUrl === 'string' ? data.coverUrl : undefined,
     tracks: data.tracks,
   };
+}
+
+export interface SearchArtistItem {
+  id: string;
+  name: string;
+  subscribers?: string;
+  avatarUrl?: string;
+}
+
+export interface SearchPlaylistItem {
+  id: string;
+  title: string;
+  author?: string;
+  itemCount?: string;
+  coverUrl?: string;
+}
+
+export interface CachedSearchPayload {
+  tracks: TrackItem[];
+  artists: SearchArtistItem[];
+  playlists: SearchPlaylistItem[];
+  total?: number;
+  cacheHit?: boolean;
+}
+
+interface ClientCacheEntry<T> {
+  data: T;
+  timestamp: number;
+}
+
+const MAX_CLIENT_SEARCH_CACHE = 80;
+const CLIENT_SEARCH_TTL_MS = 5 * 60 * 1000;
+const clientSearchCache = new Map<string, ClientCacheEntry<CachedSearchPayload>>();
+
+const MAX_CLIENT_SUGGEST_CACHE = 60;
+const clientSuggestCache = new Map<string, ClientCacheEntry<string[]>>();
+
+function readLruEntry<T>(
+  map: Map<string, ClientCacheEntry<T>>,
+  key: string,
+  ttlMs: number
+): T | null {
+  const entry = map.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp > ttlMs) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry.data;
+}
+
+function writeLruEntry<T>(
+  map: Map<string, ClientCacheEntry<T>>,
+  key: string,
+  data: T,
+  maxEntries: number
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, { data, timestamp: Date.now() });
+}
+
+export function buildClientSearchKey(query: string, provider: string): string {
+  return `${query.trim().toLowerCase()}::${provider.trim().toLowerCase()}`;
+}
+
+/** Synchronously checks the 80-entry / 5m client LRU cache for an instant hit. */
+export function getCachedClientSearch(
+  query: string,
+  provider: string
+): CachedSearchPayload | null {
+  return readLruEntry(
+    clientSearchCache,
+    buildClientSearchKey(query, provider),
+    CLIENT_SEARCH_TTL_MS
+  );
+}
+
+/** Stores a search response in the client LRU cache. */
+export function setCachedClientSearch(
+  query: string,
+  provider: string,
+  data: CachedSearchPayload
+): void {
+  writeLruEntry(
+    clientSearchCache,
+    buildClientSearchKey(query, provider),
+    data,
+    MAX_CLIENT_SEARCH_CACHE
+  );
+}
+
+export interface SearchMusicWithCacheParams {
+  query?: string;
+  provider: string;
+  filter?: string;
+  signal?: AbortSignal;
+  bypassCache?: boolean;
+}
+
+/** Fetches /api/music/search with AbortSignal cancellation and client LRU caching. */
+export async function searchMusicWithCache({
+  query = '',
+  provider,
+  filter = 'all',
+  signal,
+  bypassCache = false,
+}: SearchMusicWithCacheParams): Promise<CachedSearchPayload> {
+  const normalizedQuery = query.trim();
+
+  if (!bypassCache) {
+    const cached = getCachedClientSearch(normalizedQuery, provider);
+    if (cached) return cached;
+  }
+
+  const params = new URLSearchParams();
+  if (normalizedQuery) {
+    params.set('q', normalizedQuery);
+    params.set('type', filter || 'all');
+  }
+  params.set('provider', provider);
+
+  const res = await fetch(resolveApiUrl(`/api/music/search?${params.toString()}`), {
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Search request failed (${res.status})`);
+  }
+
+  const json = await res.json();
+  const payload: CachedSearchPayload = {
+    tracks: Array.isArray(json?.tracks) ? json.tracks : [],
+    artists: Array.isArray(json?.artists) ? json.artists : [],
+    playlists: Array.isArray(json?.playlists) ? json.playlists : [],
+    total: typeof json?.total === 'number' ? json.total : undefined,
+    cacheHit: res.headers.get('X-Search-Cache') === 'HIT',
+  };
+
+  if (!normalizedQuery || !filter || filter === 'all') {
+    setCachedClientSearch(normalizedQuery, provider, payload);
+  }
+
+  return payload;
+}
+
+/** Fetches autocomplete suggestions with AbortSignal support and a 5m client LRU cache. */
+export async function fetchSearchSuggestionsWithCache(
+  query: string,
+  signal?: AbortSignal
+): Promise<string[]> {
+  const key = query.trim().toLowerCase();
+  if (!key) return [];
+
+  const cached = readLruEntry(clientSuggestCache, key, CLIENT_SEARCH_TTL_MS);
+  if (cached) return cached;
+
+  const res = await fetch(
+    resolveApiUrl(`/api/music/suggest?q=${encodeURIComponent(query.trim())}`),
+    { signal }
+  );
+  if (!res.ok) return [];
+
+  const data = await res.json();
+  const items = Array.isArray(data?.suggestions)
+    ? data.suggestions.slice(0, 8).map(String)
+    : [];
+
+  if (items.length > 0) {
+    writeLruEntry(clientSuggestCache, key, items, MAX_CLIENT_SUGGEST_CACHE);
+  }
+  return items;
 }

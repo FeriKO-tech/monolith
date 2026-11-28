@@ -28,7 +28,15 @@ import {
   setSelectedGenres,
   loadTasteProfile,
 } from '@/lib/tasteEngine';
-import { prefetchYoutubeTrack, resolveApiUrl } from '@/lib/streamNode';
+import {
+  prefetchYoutubeTrack,
+  resolveApiUrl,
+  getCachedClientSearch,
+  searchMusicWithCache,
+  fetchSearchSuggestionsWithCache,
+  SearchArtistItem,
+  SearchPlaylistItem,
+} from '@/lib/streamNode';
 import {
   searchAudiusDirect,
   fetchAudiusForYouDirect,
@@ -45,21 +53,6 @@ import { useTranslation } from '@/lib/i18n';
 
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
-
-interface SearchArtistItem {
-  id: string;
-  name: string;
-  subscribers?: string;
-  avatarUrl?: string;
-}
-
-interface SearchPlaylistItem {
-  id: string;
-  title: string;
-  author?: string;
-  itemCount?: string;
-  coverUrl?: string;
-}
 
 const FREQUENCY_CHIPS = [
   'Phonk',
@@ -130,6 +123,8 @@ export const DiscoverSearch: React.FC = () => {
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const suggestTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const suggestAbortRef = useRef<AbortController | null>(null);
   const lastManualRefreshRef = useRef<number>(0);
 
   // Sync active frequency chips & recent search history on mount / account change
@@ -162,26 +157,39 @@ export const DiscoverSearch: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  // Debounce main search query by 350ms
+  // Debounce main search query by 320ms (min 2 chars; instant reset when cleared)
   useEffect(() => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      searchAbortRef.current?.abort();
+      setDebouncedQuery('');
+      setHasSearched(false);
+      return;
+    }
+
+    if (trimmed.length < 2) {
+      return;
+    }
+
     debounceTimerRef.current = setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim());
-    }, 350);
+      setDebouncedQuery(trimmed);
+    }, 320);
 
     return () => {
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     };
   }, [searchQuery]);
 
-  // Live Autocomplete Suggestions (~200ms debounce)
+  // Live Autocomplete Suggestions (~200ms debounce with AbortController + LRU cache)
   useEffect(() => {
     if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
 
     const trimmed = searchQuery.trim();
-    if (!trimmed || !isDropdownOpen || activeTab === 'vault') {
-      if (!trimmed) setSuggestions([]);
+    if (trimmed.length < 2 || !isDropdownOpen || activeTab === 'vault') {
+      suggestAbortRef.current?.abort();
+      if (trimmed.length < 2) setSuggestions([]);
       return;
     }
 
@@ -190,24 +198,24 @@ export const DiscoverSearch: React.FC = () => {
 
     let cancelled = false;
     suggestTimerRef.current = setTimeout(async () => {
+      suggestAbortRef.current?.abort();
+      const controller = new AbortController();
+      suggestAbortRef.current = controller;
       try {
-        const res = await fetch(
-          resolveApiUrl(`/api/music/suggest?q=${encodeURIComponent(trimmed)}`)
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data?.suggestions)) {
-          setSuggestions(data.suggestions.slice(0, 8));
+        const items = await fetchSearchSuggestionsWithCache(trimmed, controller.signal);
+        if (!cancelled && !controller.signal.aborted) {
+          setSuggestions(items);
           setActiveDropdownIdx(-1);
         }
       } catch {
-        // Non-fatal suggest lookup failure
+        // Aborted or non-fatal suggest lookup failure
       }
     }, 200);
 
     return () => {
       cancelled = true;
       if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+      suggestAbortRef.current?.abort();
     };
   }, [searchQuery, isDropdownOpen, activeTab, streamNodeStatus]);
 
@@ -215,6 +223,9 @@ export const DiscoverSearch: React.FC = () => {
     const clean = rawQuery.trim();
     if (!clean) return;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    searchAbortRef.current?.abort();
+    suggestAbortRef.current?.abort();
     setSearchQuery(clean);
     setDebouncedQuery(clean);
     setIsDropdownOpen(false);
@@ -267,9 +278,16 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
-  // Main track + entity loader
+  // Main track + entity loader (with AbortController cancellation and 0ms LRU client cache)
   useEffect(() => {
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     let isCancelled = false;
+
+    const isAbort = (err: unknown) =>
+      controller.signal.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError');
 
     async function loadTracks() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -286,6 +304,21 @@ export const DiscoverSearch: React.FC = () => {
 
       // Active search query takes priority across providers
       if (debouncedQuery.length > 0) {
+        const providerParam =
+          activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+
+        if (streamNodeStatus !== 'offline') {
+          const cached = getCachedClientSearch(debouncedQuery, providerParam);
+          if (cached) {
+            setOnlineResults(cached.tracks);
+            setSearchArtists(cached.artists);
+            setSearchPlaylists(cached.playlists);
+            setHasSearched(true);
+            setIsLoading(false);
+            return;
+          }
+        }
+
         setIsLoading(true);
         setHasSearched(true);
         try {
@@ -298,25 +331,20 @@ export const DiscoverSearch: React.FC = () => {
               setSearchPlaylists([]);
             }
           } else {
-            const providerParam =
-              activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
-            const res = await fetch(
-              resolveApiUrl(
-                `/api/music/search?q=${encodeURIComponent(
-                  debouncedQuery
-                )}&provider=${providerParam}&type=${resultFilter}`
-              )
-            );
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled) {
-                setOnlineResults(Array.isArray(data.tracks) ? data.tracks : []);
-                setSearchArtists(Array.isArray(data.artists) ? data.artists : []);
-                setSearchPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
-              }
+            const data = await searchMusicWithCache({
+              query: debouncedQuery,
+              provider: providerParam,
+              filter: 'all',
+              signal: controller.signal,
+            });
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults(data.tracks);
+              setSearchArtists(data.artists);
+              setSearchPlaylists(data.playlists);
             }
           }
         } catch (err) {
+          if (isAbort(err)) return;
           console.warn('Search error, trying direct Audius fallback:', err);
           if (activeTab !== 'youtube') {
             try {
@@ -329,7 +357,7 @@ export const DiscoverSearch: React.FC = () => {
             } catch {}
           }
         } finally {
-          if (!isCancelled) setIsLoading(false);
+          if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
         }
         return;
       }
@@ -374,6 +402,7 @@ export const DiscoverSearch: React.FC = () => {
             const res = await fetch(resolveApiUrl('/api/music/for-you'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
               body: JSON.stringify({
                 ...payload,
                 limit: 20,
@@ -382,7 +411,7 @@ export const DiscoverSearch: React.FC = () => {
             });
             if (res.ok) {
               const data = await res.json();
-              if (!isCancelled && Array.isArray(data?.tracks)) {
+              if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
                 setForYouFeed({
                   tracks: data.tracks,
                   basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
@@ -395,6 +424,7 @@ export const DiscoverSearch: React.FC = () => {
             }
           }
         } catch (err) {
+          if (isAbort(err)) return;
           console.warn('Personalized mix error, falling back to Audius Direct:', err);
           try {
             const { seeds, excludeIds } = getTopSeeds();
@@ -408,118 +438,60 @@ export const DiscoverSearch: React.FC = () => {
             }
           } catch {}
         } finally {
-          if (!isCancelled) setIsLoading(false);
+          if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
         }
         return;
       }
 
-      // TRENDING
-      if (activeTab === 'trending') {
+      // Browse feeds: trending / audius / youtube / all
+      if (
+        activeTab === 'trending' ||
+        activeTab === 'audius' ||
+        activeTab === 'youtube' ||
+        activeTab === 'all'
+      ) {
+        const allowAudiusFallback = activeTab !== 'youtube';
+
+        if (streamNodeStatus !== 'offline') {
+          const cached = getCachedClientSearch('', activeTab);
+          if (cached) {
+            setOnlineResults(cached.tracks);
+            if (activeTab === 'trending') setHasSearched(false);
+            setIsLoading(false);
+            return;
+          }
+        }
+
         setIsLoading(true);
         try {
           if (streamNodeStatus === 'offline') {
-            const direct = await searchAudiusDirect(undefined, 20);
+            const direct = allowAudiusFallback ? await searchAudiusDirect(undefined, 20) : [];
             if (!isCancelled) {
               setOnlineResults(direct);
-              setHasSearched(false);
+              if (activeTab === 'trending') setHasSearched(false);
             }
           } else {
-            const res = await fetch(resolveApiUrl('/api/music/search?provider=trending'));
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled && data.tracks) {
-                setOnlineResults(data.tracks);
-                setHasSearched(false);
-              }
+            const data = await searchMusicWithCache({
+              query: '',
+              provider: activeTab,
+              signal: controller.signal,
+            });
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults(data.tracks);
+              if (activeTab === 'trending') setHasSearched(false);
             }
           }
         } catch (err) {
-          console.warn('Failed to load trending tracks, trying Audius direct:', err);
-          try {
-            const direct = await searchAudiusDirect(undefined, 20);
-            if (!isCancelled) setOnlineResults(direct);
-          } catch {}
-        } finally {
-          if (!isCancelled) setIsLoading(false);
-        }
-        return;
-      }
-
-      // AUDIUS
-      if (activeTab === 'audius') {
-        setIsLoading(true);
-        try {
-          if (streamNodeStatus === 'offline') {
-            const direct = await searchAudiusDirect(undefined, 20);
-            if (!isCancelled) setOnlineResults(direct);
-          } else {
-            const res = await fetch(resolveApiUrl('/api/music/search?provider=audius'));
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled && data.tracks) {
-                setOnlineResults(data.tracks);
-              }
-            }
+          if (isAbort(err)) return;
+          console.warn(`Failed to load ${activeTab} tracks:`, err);
+          if (allowAudiusFallback) {
+            try {
+              const direct = await searchAudiusDirect(undefined, 20);
+              if (!isCancelled) setOnlineResults(direct);
+            } catch {}
           }
-        } catch (err) {
-          console.warn('Failed to load Audius tracks:', err);
-          try {
-            const direct = await searchAudiusDirect(undefined, 20);
-            if (!isCancelled) setOnlineResults(direct);
-          } catch {}
         } finally {
-          if (!isCancelled) setIsLoading(false);
-        }
-        return;
-      }
-
-      // YOUTUBE
-      if (activeTab === 'youtube') {
-        setIsLoading(true);
-        try {
-          if (streamNodeStatus === 'offline') {
-            if (!isCancelled) setOnlineResults([]);
-          } else {
-            const res = await fetch(resolveApiUrl('/api/music/search?provider=youtube'));
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled && data.tracks) {
-                setOnlineResults(data.tracks);
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('Failed to load YouTube tracks:', err);
-        } finally {
-          if (!isCancelled) setIsLoading(false);
-        }
-        return;
-      }
-
-      // ALL SOURCES
-      if (activeTab === 'all') {
-        setIsLoading(true);
-        try {
-          if (streamNodeStatus === 'offline') {
-            const direct = await searchAudiusDirect(undefined, 20);
-            if (!isCancelled) setOnlineResults(direct);
-          } else {
-            const res = await fetch(resolveApiUrl('/api/music/search?provider=all'));
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled && data.tracks) {
-                setOnlineResults(data.tracks);
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('Failed to load all streams, trying Audius direct:', err);
-          try {
-            const direct = await searchAudiusDirect(undefined, 20);
-            if (!isCancelled) setOnlineResults(direct);
-          } catch {}
-        } finally {
-          if (!isCancelled) setIsLoading(false);
+          if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
         }
       }
     }
@@ -528,8 +500,9 @@ export const DiscoverSearch: React.FC = () => {
 
     return () => {
       isCancelled = true;
+      controller.abort();
     };
-  }, [activeTab, debouncedQuery, resultFilter, refreshTrigger, streamNodeStatus, authUser?.uid]);
+  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, authUser?.uid]);
 
   const forYouStatusLabel =
     !forYouColdStart && forYouBasedOn.length > 0
@@ -639,15 +612,19 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
+  const isOnlineLoading = isLoading && activeTab !== 'vault';
   const showEntityFilters = activeTab !== 'vault' && debouncedQuery.length > 0;
   const showArtistsSection =
+    !isOnlineLoading &&
     showEntityFilters &&
     (resultFilter === 'artists' || (resultFilter === 'all' && searchArtists.length > 0));
   const showPlaylistsSection =
+    !isOnlineLoading &&
     showEntityFilters &&
     (resultFilter === 'playlists' || (resultFilter === 'all' && searchPlaylists.length > 0));
   const showTracksSection =
-    !showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks';
+    !isOnlineLoading &&
+    (!showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks');
 
   return (
     <div className="space-y-6">
@@ -673,8 +650,13 @@ export const DiscoverSearch: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                  if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+                  searchAbortRef.current?.abort();
+                  suggestAbortRef.current?.abort();
                   setSearchQuery('');
                   setDebouncedQuery('');
+                  setHasSearched(false);
                   setSuggestions([]);
                   setActiveDropdownIdx(-1);
                 }}
@@ -1042,6 +1024,49 @@ export const DiscoverSearch: React.FC = () => {
             </div>
           )}
         </section>
+      )}
+
+      {/* Fast Monochrome Skeleton Loader while fetching uncached results */}
+      {isOnlineLoading && (
+        <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading search results">
+          {showEntityFilters && resultFilter !== 'tracks' && (
+            <div className="flex items-stretch gap-3 overflow-hidden">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={`entity-skel-${idx}`}
+                  className="shrink-0 w-60 p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-3"
+                >
+                  <div className="w-12 h-12 rounded-full bg-white/[0.07] shrink-0" />
+                  <div className="flex-1 space-y-2 min-w-0">
+                    <div className="h-3 w-3/4 rounded bg-white/[0.08]" />
+                    <div className="h-2.5 w-1/2 rounded bg-white/[0.05]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(!showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks') && (
+            <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
+              <div className="h-3.5 w-44 rounded bg-white/[0.08]" />
+              <div className="space-y-2 pt-1">
+                {[0, 1, 2, 3, 4, 5, 6].map((row) => (
+                  <div
+                    key={`track-skel-${row}`}
+                    className="flex items-center gap-3 py-2 px-2 rounded-[var(--radius-sm)] bg-white/[0.02]"
+                  >
+                    <div className="w-10 h-10 rounded-[var(--radius-sm)] bg-white/[0.07] shrink-0" />
+                    <div className="flex-1 space-y-2 min-w-0">
+                      <div className="h-3 w-2/5 max-w-[220px] rounded bg-white/[0.08]" />
+                      <div className="h-2.5 w-1/4 max-w-[140px] rounded bg-white/[0.05]" />
+                    </div>
+                    <div className="h-2.5 w-10 rounded bg-white/[0.05] shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Track Table Display */}

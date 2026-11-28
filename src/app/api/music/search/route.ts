@@ -3,43 +3,12 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
-import { runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
-import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import {
   ArtistSummary,
   PlaylistSummary,
   searchMusicEntities,
+  searchYouTubeSongsFast,
 } from '@/lib/yt-music-helpers';
-
-async function searchYouTubeViaYtDlp(query: string, limit = 12) {
-  const { stdout } = await runYtDlp(
-    [
-      `ytsearch${limit}:${query}`,
-      '--dump-json',
-      '--flat-playlist',
-      '--no-warnings',
-    ],
-    { timeoutMs: getDefaultYtDlpTimeoutMs() }
-  );
-  const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-  const results: { videoId: string; title: string; author?: { name?: string }; seconds?: number; thumbnail?: string }[] = [];
-
-  for (const line of lines) {
-    try {
-      const item = JSON.parse(line);
-      if (item.id) {
-        results.push({
-          videoId: item.id,
-          title: item.title || 'YouTube Audio',
-          author: { name: item.uploader || item.channel || 'YouTube Creator' },
-          seconds: typeof item.duration === 'number' ? item.duration : 210,
-          thumbnail: item.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-        });
-      }
-    } catch {}
-  }
-  return results;
-}
 
 interface AudiusTrack {
   id: string;
@@ -59,27 +28,252 @@ interface AudiusTrack {
   };
 }
 
+interface SearchResponsePayload {
+  tracks: any[];
+  artists: ArtistSummary[];
+  playlists: PlaylistSummary[];
+  count: number;
+  query: string;
+  provider: string;
+}
+
+interface SearchLruEntry {
+  value: SearchResponsePayload;
+  expiresAt: number;
+}
+
+interface SearchRouteCacheState {
+  cache: Map<string, SearchLruEntry>;
+  inflight: Map<string, Promise<SearchResponsePayload>>;
+}
+
+const SEARCH_CACHE_MAX_ENTRIES = 250;
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const TRACKS_TIMEOUT_MS = 4500;
+const ENTITY_TIMEOUT_MS = 3000;
+const AUDIUS_TIMEOUT_MS = 3000;
+
 const AUDIUS_HOSTS = [
   'https://discoveryprovider.audius.co',
   'https://discoveryprovider2.audius.co',
   'https://discoveryprovider3.audius.co',
 ];
 
-async function fetchAudius(endpoint: string) {
+const NON_MUSIC_RE =
+  /\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream|10\s*hours)\b/i;
+
+const globalSearchRouteStore = globalThis as typeof globalThis & {
+  __monolithSearchRouteCache?: SearchRouteCacheState;
+};
+
+function getSearchCacheState(): SearchRouteCacheState {
+  if (!globalSearchRouteStore.__monolithSearchRouteCache) {
+    globalSearchRouteStore.__monolithSearchRouteCache = {
+      cache: new Map(),
+      inflight: new Map(),
+    };
+  }
+  return globalSearchRouteStore.__monolithSearchRouteCache;
+}
+
+function getLruSearchEntry(key: string): SearchResponsePayload | null {
+  const { cache } = getSearchCacheState();
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  // Refresh LRU recency
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.value;
+}
+
+function setLruSearchEntry(key: string, value: SearchResponsePayload): void {
+  const { cache } = getSearchCacheState();
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  while (cache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (!oldest) break;
+    cache.delete(oldest);
+  }
+  cache.set(key, {
+    value,
+    expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+  });
+}
+
+function sliceCachedAllByFilter(
+  fullPayload: SearchResponsePayload,
+  filter: string
+): SearchResponsePayload {
+  const tracks = filter === 'all' || filter === 'tracks' ? fullPayload.tracks : [];
+  const artists = filter === 'all' || filter === 'artists' ? fullPayload.artists : [];
+  const playlists = filter === 'all' || filter === 'playlists' ? fullPayload.playlists : [];
+  return {
+    tracks,
+    artists,
+    playlists,
+    count: tracks.length,
+    query: fullPayload.query,
+    provider: fullPayload.provider,
+  };
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallbackValue), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function fetchAudiusFast(endpoint: string): Promise<any | null> {
+  const startedAt = Date.now();
   for (const host of AUDIUS_HOSTS) {
+    const elapsed = Date.now() - startedAt;
+    const budget = Math.min(2000, AUDIUS_TIMEOUT_MS - elapsed);
+    if (budget <= 250) break;
     try {
       const res = await fetch(`${host}${endpoint}`, {
         headers: { Accept: 'application/json' },
-        next: { revalidate: 60 },
+        signal: AbortSignal.timeout(budget),
       });
       if (res.ok) {
         return await res.json();
       }
     } catch {
-      // Try next host
+      // Try next healthy host quickly within budget
     }
   }
   return null;
+}
+
+function normalizeAudiusTracks(audiusData: any): any[] {
+  if (!audiusData?.data || !Array.isArray(audiusData.data)) return [];
+  return audiusData.data.slice(0, 20).map((t: AudiusTrack) => {
+    const coverUrl =
+      t.artwork?.['480x480'] ||
+      t.artwork?.['1000x1000'] ||
+      t.artwork?.['150x150'] ||
+      undefined;
+    const fallbacks = [
+      t.artwork?.['1000x1000'],
+      t.artwork?.['150x150'],
+      t.artwork?.['480x480'],
+    ].filter((u): u is string => Boolean(u) && u !== coverUrl);
+    const artist = t.user?.name || t.user?.handle || 'Audius Creator';
+    const duration = t.duration || 180;
+    const genre = t.genre || 'Electronic';
+    const tags = t.tags
+      ? t.tags
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+          .slice(0, 3)
+      : ['stream', 'audius'];
+
+    return {
+      id: `audius-${t.id}`,
+      title: t.title || 'Untitled Stream',
+      artist,
+      album: `${genre} Single`,
+      genre,
+      bpm: t.bpm || 124,
+      duration,
+      mood: { x: 0, y: 0.1 },
+      tags,
+      coverSeed: Math.abs(parseInt(t.id, 10)) || 42,
+      coverUrl,
+      coverFallbacks: fallbacks.length > 0 ? fallbacks : undefined,
+      waveform: generateSyntheticWaveform(t.id, 100),
+      streamUrl: `/api/music/stream?provider=audius&id=${t.id}`,
+      source: 'audius',
+      bitrate: '320 kbps',
+      sampleRate: '48.0 kHz',
+    };
+  });
+}
+
+async function fetchYoutubeTracksFast(targetQuery: string): Promise<any[]> {
+  if (!targetQuery) return [];
+  const startedAt = Date.now();
+
+  let videos: {
+    videoId: string;
+    title: string;
+    author?: { name?: string };
+    seconds?: number;
+    thumbnail?: string;
+    image?: string;
+  }[] = [];
+
+  // 1. Primary fast HTML search via yt-search (capped under TRACKS_TIMEOUT_MS, no yt-dlp spawn)
+  try {
+    const ytResults = await raceWithTimeout<{ videos?: typeof videos } | null>(
+      ytSearch(targetQuery) as Promise<{ videos?: typeof videos }>,
+      3300,
+      null
+    );
+    if (ytResults?.videos && Array.isArray(ytResults.videos) && ytResults.videos.length > 0) {
+      videos = ytResults.videos.slice(0, 24);
+    }
+  } catch (err) {
+    console.warn('[SEARCH yt-search]', err instanceof Error ? err.message : err);
+  }
+
+  if (videos.length > 0) {
+    const filteredVideos = videos.filter((v) => {
+      const sec = v.seconds || 0;
+      if (sec < 45 || sec > 600) return false;
+      if (NON_MUSIC_RE.test(v.title)) return false;
+      return true;
+    });
+
+    return filteredVideos.map((v) => {
+      const duration = v.seconds || 210;
+      const mainCover = v.thumbnail || v.image;
+      const fallbacks = [
+        `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
+        `https://img.youtube.com/vi/${v.videoId}/0.jpg`,
+      ].filter((u) => u !== mainCover);
+
+      return {
+        id: `yt-${v.videoId}`,
+        title: v.title,
+        artist: v.author?.name || 'YouTube Audio',
+        album: 'YouTube Stream',
+        genre: 'Stream Audio',
+        bpm: 120,
+        duration,
+        mood: { x: 0.1, y: 0 },
+        tags: ['youtube', 'stream'],
+        coverSeed: Math.abs(v.videoId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)),
+        coverUrl: mainCover,
+        coverFallbacks: fallbacks,
+        waveform: generateSyntheticWaveform(v.videoId, 100),
+        streamUrl: `/api/music/stream?provider=youtube&id=${v.videoId}`,
+        source: 'youtube',
+        bitrate: '256 kbps',
+        sampleRate: '48.0 kHz',
+      };
+    });
+  }
+
+  // 2. Fast HTTP Innertube fallback within remaining 4500ms budget (never spawning yt-dlp)
+  const remaining = Math.max(0, TRACKS_TIMEOUT_MS - (Date.now() - startedAt));
+  if (remaining < 400) return [];
+  try {
+    return await searchYouTubeSongsFast(targetQuery, remaining);
+  } catch {
+    return [];
+  }
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -87,211 +281,153 @@ export async function OPTIONS(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const reqStartedAt = performance.now();
   const blocked = guardApiRequest(req, 'search', RATE_LIMITS.search);
   if (blocked) return blocked;
 
   const { searchParams } = new URL(req.url);
   const query = searchParams.get('q')?.trim() || '';
-  const provider = (searchParams.get('provider') || searchParams.get('source') || 'all').toLowerCase();
-  const typeFilter = (searchParams.get('type') || 'all').toLowerCase();
+  const source = (searchParams.get('provider') || searchParams.get('source') || 'all')
+    .trim()
+    .toLowerCase();
+  const filter = (searchParams.get('filter') || searchParams.get('type') || 'all')
+    .trim()
+    .toLowerCase();
 
-  const cacheKey = hashCacheKey({
-    q: query.toLowerCase(),
-    provider,
-    typeFilter,
-  });
+  const normalizedQuery = query.toLowerCase().trim();
+  const cacheKey = `${normalizedQuery}:${source}:${filter}`;
+  const state = getSearchCacheState();
 
-  const { data: payload, cacheStatus } = await getCachedOrCoalesce(
-    'search',
-    cacheKey,
-    async () => {
-      const results: any[] = [];
-      let entityPromise: Promise<{ artists: ArtistSummary[]; playlists: PlaylistSummary[] }> | null =
-        null;
-      if (
-        query &&
-        (provider === 'all' || provider === 'youtube') &&
-        (typeFilter === 'all' || typeFilter === 'artists' || typeFilter === 'playlists')
-      ) {
-        entityPromise = searchMusicEntities(query);
-      }
-
-      // 1. AUDIUS PROVIDER
-      if (provider === 'all' || provider === 'audius' || provider === 'trending') {
-        try {
-          let audiusData: any = null;
-          if (query && provider !== 'trending') {
-            audiusData = await fetchAudius(
-              `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`
-            );
-          } else {
-            audiusData = await fetchAudius(`/v1/tracks/trending?app_name=MONOLITH`);
-          }
-
-          if (audiusData?.data && Array.isArray(audiusData.data)) {
-            const audiusTracks = audiusData.data.slice(0, 20).map((t: AudiusTrack) => {
-              const coverUrl =
-                t.artwork?.['480x480'] ||
-                t.artwork?.['1000x1000'] ||
-                t.artwork?.['150x150'] ||
-                undefined;
-              const fallbacks = [
-                t.artwork?.['1000x1000'],
-                t.artwork?.['150x150'],
-                t.artwork?.['480x480'],
-              ].filter((u): u is string => Boolean(u) && u !== coverUrl);
-              const artist = t.user?.name || t.user?.handle || 'Audius Creator';
-              const duration = t.duration || 180;
-              const genre = t.genre || 'Electronic';
-              const tags = t.tags
-                ? t.tags
-                    .split(',')
-                    .map((s) => s.trim().toLowerCase())
-                    .filter(Boolean)
-                    .slice(0, 3)
-                : ['stream', 'audius'];
-
-              return {
-                id: `audius-${t.id}`,
-                title: t.title || 'Untitled Stream',
-                artist,
-                album: genre + ' Single',
-                genre,
-                bpm: t.bpm || 124,
-                duration,
-                mood: { x: 0, y: 0.1 },
-                tags,
-                coverSeed: Math.abs(parseInt(t.id, 10)) || 42,
-                coverUrl,
-                coverFallbacks: fallbacks.length > 0 ? fallbacks : undefined,
-                waveform: generateSyntheticWaveform(t.id, 100),
-                streamUrl: `/api/music/stream?provider=audius&id=${t.id}`,
-                source: 'audius',
-                bitrate: '320 kbps',
-                sampleRate: '48.0 kHz',
-              };
-            });
-            results.push(...audiusTracks);
-          }
-        } catch (err) {
-          console.warn('Audius search error:', err);
-        }
-      }
-
-      // 2. YOUTUBE PROVIDER (yt-search with semaphore-protected yt-dlp fallback)
-      const shouldSearchYouTube = provider === 'all' || provider === 'youtube';
-      const DEFAULT_YT_QUERY = 'phonk dark synthwave official audio';
-      const targetYtQuery = query || (shouldSearchYouTube ? DEFAULT_YT_QUERY : '');
-
-      if (shouldSearchYouTube && targetYtQuery) {
-        let videos: {
-          videoId: string;
-          title: string;
-          author?: { name?: string };
-          seconds?: number;
-          thumbnail?: string;
-          image?: string;
-        }[] = [];
-
-        // 1. Primary: yt-search
-        try {
-          const ytResults = await ytSearch(targetYtQuery);
-          if (ytResults?.videos && Array.isArray(ytResults.videos) && ytResults.videos.length > 0) {
-            videos = ytResults.videos.slice(0, 24);
-          }
-        } catch (err) {
-          console.warn('yt-search failed, falling back to yt-dlp:', err);
-        }
-
-        // 2. Fallback: semaphore-bounded yt-dlp flat search
-        if (videos.length === 0) {
-          try {
-            const dlpResults = await searchYouTubeViaYtDlp(targetYtQuery, 16);
-            if (dlpResults.length > 0) {
-              videos = dlpResults;
-            }
-          } catch (dlpErr) {
-            console.warn('yt-dlp fallback search error:', dlpErr);
-          }
-        }
-
-        if (videos.length > 0) {
-          const filteredVideos = videos.filter((v) => {
-            const sec = v.seconds || 0;
-            if (sec < 45 || sec > 600) return false;
-            if (/\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream|10\s*hours)\b/i.test(v.title)) {
-              return false;
-            }
-            return true;
-          });
-
-          const ytTracks = filteredVideos.map((v) => {
-            const duration = v.seconds || 210;
-            const mainCover = v.thumbnail || v.image;
-            const fallbacks = [
-              `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
-              `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
-              `https://img.youtube.com/vi/${v.videoId}/0.jpg`,
-            ].filter((u) => u !== mainCover);
-
-            return {
-              id: `yt-${v.videoId}`,
-              title: v.title,
-              artist: v.author?.name || 'YouTube Audio',
-              album: 'YouTube Stream',
-              genre: 'Stream Audio',
-              bpm: 120,
-              duration,
-              mood: { x: 0.1, y: 0 },
-              tags: ['youtube', 'stream'],
-              coverSeed: Math.abs(v.videoId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)),
-              coverUrl: mainCover,
-              coverFallbacks: fallbacks,
-              waveform: generateSyntheticWaveform(v.videoId, 100),
-              streamUrl: `/api/music/stream?provider=youtube&id=${v.videoId}`,
-              source: 'youtube',
-              bitrate: '256 kbps',
-              sampleRate: '48.0 kHz',
-            };
-          });
-          results.push(...ytTracks);
-        }
-      }
-
-      let artists: ArtistSummary[] = [];
-      let playlists: PlaylistSummary[] = [];
-      if (entityPromise) {
-        try {
-          const entities = await entityPromise;
-          artists = entities.artists;
-          playlists = entities.playlists;
-        } catch {
-          // Entity enrichment is best-effort
-        }
-      }
-
-      return {
-        tracks: results,
-        artists,
-        playlists,
-        count: results.length,
-        query,
-        provider,
-      };
-    },
-    {
-      shouldCache: (res) =>
-        res.tracks.length > 0 || res.artists.length > 0 || res.playlists.length > 0,
-    }
-  );
-
-  return corsJson(
-    payload,
-    {
-      headers: {
-        'X-Cache': cacheStatus,
+  const buildTimedResponse = (payload: SearchResponsePayload, cacheStatus: 'HIT' | 'MISS') => {
+    const elapsedMs = Math.max(0, Math.round(performance.now() - reqStartedAt));
+    return corsJson(
+      payload,
+      {
+        headers: {
+          'X-Search-Cache': cacheStatus,
+          'X-Search-Time-Ms': String(elapsedMs),
+          'X-Cache': cacheStatus,
+        },
       },
-    },
-    req
-  );
+      req
+    );
+  };
+
+  // 1. Direct LRU cache hit
+  const directHit = getLruSearchEntry(cacheKey);
+  if (directHit) {
+    return buildTimedResponse(directHit, 'HIT');
+  }
+
+  // 2. Zero-network slice from cached full `all` response when filtering tracks/artists/playlists
+  if (filter !== 'all') {
+    const allHit =
+      getLruSearchEntry(`${normalizedQuery}:${source}:all`) ||
+      (source === 'youtube' ? getLruSearchEntry(`${normalizedQuery}:all:all`) : null);
+    if (allHit) {
+      const sliced = sliceCachedAllByFilter(allHit, filter);
+      setLruSearchEntry(cacheKey, sliced);
+      return buildTimedResponse(sliced, 'HIT');
+    }
+  }
+
+  // 3. In-flight Promise coalescing for duplicate simultaneous queries
+  const existingPromise = state.inflight.get(cacheKey);
+  if (existingPromise) {
+    const coalescedPayload = await existingPromise;
+    return buildTimedResponse(coalescedPayload, 'HIT');
+  }
+
+  const job = (async (): Promise<SearchResponsePayload> => {
+    const needTracks = filter === 'all' || filter === 'tracks';
+    const needAudius =
+      needTracks && (source === 'all' || source === 'audius' || source === 'trending');
+    const needYtTracks = needTracks && (source === 'all' || source === 'youtube');
+    const needArtists =
+      (filter === 'all' || filter === 'artists') &&
+      Boolean(query) &&
+      (source === 'all' || source === 'youtube');
+    const needPlaylists =
+      (filter === 'all' || filter === 'playlists') &&
+      Boolean(query) &&
+      (source === 'all' || source === 'youtube');
+
+    const DEFAULT_YT_QUERY = 'phonk dark synthwave official audio';
+    const targetYtQuery = query || (needYtTracks ? DEFAULT_YT_QUERY : '');
+
+    const audiusTask: Promise<any[]> = needAudius
+      ? raceWithTimeout(
+          fetchAudiusFast(
+            query && source !== 'trending'
+              ? `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`
+              : '/v1/tracks/trending?app_name=MONOLITH'
+          ).then(normalizeAudiusTracks),
+          AUDIUS_TIMEOUT_MS,
+          []
+        )
+      : Promise.resolve([]);
+
+    const ytTracksTask: Promise<any[]> =
+      needYtTracks && targetYtQuery
+        ? raceWithTimeout(fetchYoutubeTracksFast(targetYtQuery), TRACKS_TIMEOUT_MS, [])
+        : Promise.resolve([]);
+
+    const entitiesTask: Promise<{ artists: ArtistSummary[]; playlists: PlaylistSummary[] }> =
+      needArtists || needPlaylists
+        ? raceWithTimeout(
+            searchMusicEntities(query, {
+              includeArtists: needArtists,
+              includePlaylists: needPlaylists,
+              timeoutMs: ENTITY_TIMEOUT_MS,
+            }),
+            ENTITY_TIMEOUT_MS,
+            { artists: [], playlists: [] }
+          )
+        : Promise.resolve({ artists: [], playlists: [] });
+
+    // Strict parallel execution across Audius, YouTube tracks, and entities
+    const [audiusSettled, ytTracksSettled, entitiesSettled] = await Promise.allSettled([
+      audiusTask,
+      ytTracksTask,
+      entitiesTask,
+    ]);
+
+    const audiusTracks = audiusSettled.status === 'fulfilled' ? audiusSettled.value : [];
+    const ytTracks = ytTracksSettled.status === 'fulfilled' ? ytTracksSettled.value : [];
+    const tracks = [...audiusTracks, ...ytTracks];
+
+    const entities =
+      entitiesSettled.status === 'fulfilled'
+        ? entitiesSettled.value
+        : { artists: [], playlists: [] };
+
+    const payload: SearchResponsePayload = {
+      tracks,
+      artists: needArtists ? entities.artists : [],
+      playlists: needPlaylists ? entities.playlists : [],
+      count: tracks.length,
+      query,
+      provider: source,
+    };
+
+    if (
+      payload.tracks.length > 0 ||
+      payload.artists.length > 0 ||
+      payload.playlists.length > 0
+    ) {
+      setLruSearchEntry(cacheKey, payload);
+    }
+
+    return payload;
+  })();
+
+  state.inflight.set(cacheKey, job);
+  try {
+    const payload = await job;
+    return buildTimedResponse(payload, 'MISS');
+  } finally {
+    if (state.inflight.get(cacheKey) === job) {
+      state.inflight.delete(cacheKey);
+    }
+  }
 }
