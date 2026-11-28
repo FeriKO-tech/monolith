@@ -4,9 +4,10 @@
   "version": "1.0.0",
   "identifier": "app.monolith.audio",
   "build": {
-    "frontendDist": "../out"
+    "frontendDist": "https://monolith-audio.web.app"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
@@ -16,8 +17,7 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "backgroundColor": "#09090d",
-        "useHttpsScheme": true
+        "backgroundColor": "#09090d"
       }
     ],
     "security": {

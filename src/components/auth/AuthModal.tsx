@@ -65,13 +65,24 @@ export const AuthModal: React.FC = () => {
 
   const errorMessage = localError || authRestrictedError;
 
-  const handleClose = () => {
-    if (isLoading) return;
+  const handleClose = React.useCallback(() => {
+    if (isLoading && isFirebaseConfigured) return;
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
     setAuthModalOpen(false);
-  };
+  }, [isLoading, setAuthModalOpen, setAuthRestrictedError]);
+
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthModalOpen, handleClose]);
 
   const handleApplyManualInvite = (val: string) => {
     const clean = val.trim().toUpperCase();
@@ -129,7 +140,12 @@ export const AuthModal: React.FC = () => {
   return (
     <AnimatePresence>
       {isAuthModalOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleClose();
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl"
+        >
           <motion.div
             initial={{ scale: 0.94, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
@@ -152,16 +168,16 @@ export const AuthModal: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="relative z-10 flex items-center gap-1.5 shrink-0 pointer-events-auto">
                 {/* Inline Language Toggle for International Invites */}
-                <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-[var(--radius-sm)] bg-black/45 border border-[var(--border-subtle)]">
-                  <Globe className="w-3 h-3 text-[var(--accent)] mx-0.5 shrink-0" />
+                <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-[var(--radius-sm)] bg-black/45 border border-[var(--border-subtle)] pointer-events-auto">
+                  <Globe className="w-3 h-3 text-[var(--accent)] mx-0.5 shrink-0 pointer-events-none" />
                   {SUPPORTED_LOCALES.map((loc) => (
                     <button
                       key={loc}
                       type="button"
                       onClick={() => setLocale(loc)}
-                      className={`px-1 py-0.5 rounded text-[9px] font-mono transition-colors ${
+                      className={`px-1 py-0.5 rounded text-[9px] font-mono transition-colors cursor-pointer ${
                         locale === loc
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
                           : 'text-white/50 hover:text-white'
@@ -174,22 +190,29 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleClose}
-                  disabled={isLoading}
-                  className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
+                  disabled={isLoading && isFirebaseConfigured}
+                  className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer pointer-events-auto"
                   aria-label={t('common.close')}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4 pointer-events-none" />
                 </button>
               </div>
             </div>
 
             {!isFirebaseConfigured ? (
-              <div className="p-4 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2 text-xs text-white/70">
+              <div className="p-4 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-3 text-xs text-white/70">
                 <div className="flex items-center gap-2 font-mono text-white font-semibold">
-                  <ShieldAlert className="w-4 h-4 text-[var(--accent)]" />
+                  <ShieldAlert className="w-4 h-4 text-[var(--accent)] shrink-0" />
                   <span>{t('auth.localOnlyTitle')}</span>
                 </div>
                 <p className="text-white/50 leading-relaxed">{t('auth.localOnlyDesc')}</p>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="w-full py-2 px-3 rounded-[var(--radius-md)] bg-white/[0.08] hover:bg-white/[0.14] text-white font-mono text-xs transition-colors cursor-pointer"
+                >
+                  {t('common.close')}
+                </button>
               </div>
             ) : (
               <>

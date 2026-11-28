@@ -3,6 +3,12 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://monolith-audio.web.app/*",
+      "https://monolith-audio.web.app"
+    ]
+  },
   "permissions": [
     "core:default",
     "opener:default"
