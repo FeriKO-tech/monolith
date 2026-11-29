@@ -7,6 +7,7 @@ import {
   ForYouSeedInput,
 } from '@/lib/yt-recommend';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 function sanitizeIdArray(raw: unknown, maxItems: number): string[] {
   if (!Array.isArray(raw)) return [];
@@ -132,8 +133,12 @@ export async function POST(req: NextRequest) {
       }
     );
 
+    const enrichedResult = result?.tracks
+      ? { ...result, tracks: enrichTracksFromMetaCache(result.tracks) }
+      : result;
+
     return corsJson(
-      result,
+      enrichedResult,
       {
         headers: {
           'X-Cache': cacheStatus,

@@ -3,6 +3,7 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchAlbumDetail } from '@/lib/yt-music-helpers';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -32,8 +33,13 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Album not found' }, { status: 404 }, req);
   }
 
+  const enrichedAlbum = {
+    ...album,
+    tracks: enrichTracksFromMetaCache(album.tracks || []),
+  };
+
   return corsJson(
-    album,
+    enrichedAlbum,
     {
       headers: {
         'X-Cache': cacheStatus,

@@ -12,8 +12,8 @@ import {
   AlertTriangle,
   RefreshCw,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem } from '@/lib/store';
-import { getCachedBpm } from '@/lib/bpmDetector';
+import { useMonolithStore, TrackItem, startTracksMetadataSync } from '@/lib/store';
+import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
@@ -51,6 +51,9 @@ export const ArtistView: React.FC = () => {
     artistTarget,
     currentTrack,
     library,
+    trackMetaRevision,
+    streamNodeStatus,
+    streamNodeUrl,
     goBackFromEntityPage,
     openAlbumPage,
     openArtistPage,
@@ -61,6 +64,9 @@ export const ArtistView: React.FC = () => {
       artistTarget: s.artistTarget,
       currentTrack: s.currentTrack,
       library: s.library,
+      trackMetaRevision: s.trackMetaRevision,
+      streamNodeStatus: s.streamNodeStatus,
+      streamNodeUrl: s.streamNodeUrl,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openAlbumPage: s.openAlbumPage,
       openArtistPage: s.openArtistPage,
@@ -115,6 +121,19 @@ export const ArtistView: React.FC = () => {
     };
   }, [artistTarget?.id, artistTarget?.name, retryCount]);
 
+  const topTracksMetaKey = useMemo(
+    () =>
+      (profile?.topTracks || [])
+        .map((t) => `${t.id}:${t.bpm}:${t.duration}`)
+        .join('|'),
+    [profile?.topTracks]
+  );
+
+  useEffect(() => {
+    if (!profile?.topTracks?.length) return;
+    return startTracksMetadataSync(profile.topTracks);
+  }, [topTracksMetaKey, streamNodeStatus, streamNodeUrl]);
+
   const syncedTopTracks = useMemo(() => {
     const rawTracks = profile?.topTracks || [];
     if (rawTracks.length === 0) return rawTracks;
@@ -126,6 +145,7 @@ export const ArtistView: React.FC = () => {
         isCurr && currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
           ? Math.round(currentTrack.duration)
           : 0;
+      const cachedDuration = getCachedDuration(track.id) ?? 0;
       const libDuration =
         libTrack && Number.isFinite(libTrack.duration) && libTrack.duration > 0
           ? Math.round(libTrack.duration)
@@ -133,15 +153,17 @@ export const ArtistView: React.FC = () => {
       const nextDuration =
         currDuration > 0 && (!track.duration || Math.abs(track.duration - currDuration) >= 2)
           ? currDuration
+          : !track.duration && cachedDuration > 0
+          ? cachedDuration
           : !track.duration && libDuration > 0
           ? libDuration
           : track.duration;
+      const currBpm = isCurr && currentTrack ? resolveVerifiedTrackBpm(currentTrack) : 0;
+      const libBpm = libTrack ? resolveVerifiedTrackBpm(libTrack) : 0;
       const nextBpm =
-        isCurr && currentTrack && typeof currentTrack.bpm === 'number' && currentTrack.bpm > 0
-          ? Math.round(currentTrack.bpm)
-          : libTrack && typeof libTrack.bpm === 'number' && libTrack.bpm > 0
-          ? Math.round(libTrack.bpm)
-          : getCachedBpm(track.id) ?? (typeof track.bpm === 'number' && track.bpm > 0 ? Math.round(track.bpm) : 0);
+        currBpm > 0
+          ? currBpm
+          : getCachedBpm(track.id) ?? (libBpm > 0 ? libBpm : resolveVerifiedTrackBpm(track));
 
       if (nextDuration === track.duration && nextBpm === track.bpm) {
         return track;
@@ -152,7 +174,14 @@ export const ArtistView: React.FC = () => {
         bpm: nextBpm,
       };
     });
-  }, [profile?.topTracks, currentTrack?.id, currentTrack?.duration, currentTrack?.bpm, library]);
+  }, [
+    profile?.topTracks,
+    currentTrack?.id,
+    currentTrack?.duration,
+    currentTrack?.bpm,
+    library,
+    trackMetaRevision,
+  ]);
 
   const handlePlayTopTracks = () => {
     if (!syncedTopTracks.length) return;

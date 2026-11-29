@@ -8,6 +8,7 @@ import {
   PlaylistSummary,
   searchYoutubeFastJSON,
 } from '@/lib/yt-music-helpers';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 interface AudiusTrack {
   id: string;
@@ -307,8 +308,12 @@ export async function GET(req: NextRequest) {
     debugHeader = 'init=0,music=0,video=0,fallback=0'
   ) => {
     const elapsedMs = Math.max(0, Math.round(performance.now() - reqStartedAt));
+    const enrichedPayload =
+      Array.isArray(payload.tracks) && payload.tracks.length > 0
+        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+        : payload;
     return corsJson(
-      payload,
+      enrichedPayload,
       {
         headers: {
           'X-Search-Cache': cacheStatus,

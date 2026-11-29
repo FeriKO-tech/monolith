@@ -26,14 +26,14 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem, Playlist } from '@/lib/store';
+import { useMonolithStore, TrackItem, Playlist, startTracksMetadataSync } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
 import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
-import { getCachedBpm } from '@/lib/bpmDetector';
+import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
@@ -68,6 +68,7 @@ const PROVIDER_ONLY_LABELS = new Set([
   'youtube stream',
   'audius',
   'soundcloud',
+  'stream audio',
 ]);
 
 function formatTrackAlbumGenre(
@@ -77,20 +78,21 @@ function formatTrackAlbumGenre(
   const albumClean = (rawAlbum || '').trim();
   const genreClean = (rawGenre || '').trim();
   const effectiveAlbum = PROVIDER_ONLY_LABELS.has(albumClean.toLowerCase()) ? '' : albumClean;
+  const effectiveGenre = PROVIDER_ONLY_LABELS.has(genreClean.toLowerCase()) ? '' : genreClean;
 
   if (effectiveAlbum) {
     const isDuplicateGenre =
-      !genreClean || genreClean.toLowerCase() === effectiveAlbum.toLowerCase();
+      !effectiveGenre || effectiveGenre.toLowerCase() === effectiveAlbum.toLowerCase();
     return {
       primary: effectiveAlbum,
-      secondary: isDuplicateGenre ? null : genreClean,
+      secondary: isDuplicateGenre ? null : effectiveGenre,
       primaryIsGenreOnly: false,
     };
   }
 
-  if (genreClean) {
+  if (effectiveGenre) {
     return {
-      primary: genreClean,
+      primary: effectiveGenre,
       secondary: null,
       primaryIsGenreOnly: true,
     };
@@ -203,10 +205,8 @@ const TrackRow = React.memo<TrackRowProps>(
       liveDuration && liveDuration > 0 && (!track.duration || Math.abs(liveDuration - track.duration) >= 2)
         ? Math.round(liveDuration)
         : track.duration;
-    const rawBpm =
-      (liveBpm && liveBpm > 0 ? liveBpm : 0) ||
-      (typeof track.bpm === 'number' && track.bpm > 0 ? track.bpm : 0) ||
-      (getCachedBpm(track.id) ?? 0);
+    const verifiedTrackBpm = resolveVerifiedTrackBpm(track);
+    const rawBpm = (liveBpm && liveBpm > 0 ? liveBpm : 0) || verifiedTrackBpm;
     const resolvedBpm = Number.isFinite(rawBpm) && rawBpm > 0 ? Math.round(rawBpm) : 0;
     const albumGenreMeta = formatTrackAlbumGenre(track.album, track.genre);
 
@@ -477,50 +477,6 @@ const TrackRow = React.memo<TrackRowProps>(
             </button>
           )}
 
-          {/* Offline Download / Cached Action */}
-          {canDownload && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleOffline(track, isOffline);
-              }}
-              className={`p-1 rounded transition-[opacity,background-color,color] duration-150 flex items-center gap-0.5 ${
-                isOffline || isDownloading
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover:opacity-100'
-              } ${
-                isCurrent
-                  ? 'opacity-85 hover:opacity-100 hover:bg-black/15'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
-              }`}
-              title={
-                isDownloading
-                  ? t('table.downloadingPct', { pct: dlPct ?? 0 })
-                  : isOffline
-                  ? t('table.cachedOfflineTooltip')
-                  : t('table.downloadOfflineTooltip')
-              }
-            >
-              {isDownloading ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  {typeof dlPct === 'number' && dlPct > 0 && (
-                    <span className="font-mono text-[9px]">{dlPct}%</span>
-                  )}
-                </>
-              ) : isOffline ? (
-                <CheckCircle2
-                  className={`w-3.5 h-3.5 ${
-                    isCurrent ? 'text-[var(--accent-foreground)]' : 'text-[var(--accent)]'
-                  }`}
-                />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
           {/* Save to Vault */}
           {(track.source === 'audius' || track.source === 'youtube') && (
             <button
@@ -719,8 +675,56 @@ const TrackRow = React.memo<TrackRowProps>(
           </span>
         </div>
 
-        {/* Rightmost controls: Mobile (Like + Menu ⋮), Desktop (Like) */}
+        {/* Rightmost controls: Desktop Offline Download (>= md) + Like + Mobile Menu (< md) */}
         <div className="flex items-center justify-end gap-0.5 sm:gap-1 shrink-0">
+          {canDownload && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleOffline(track, isOffline);
+              }}
+              className={`hidden md:flex p-1 rounded transition-[opacity,background-color,color] duration-150 items-center gap-0.5 ${
+                isOffline || isDownloading
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100'
+              } ${
+                isCurrent
+                  ? 'opacity-85 hover:opacity-100 hover:bg-black/15'
+                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
+              }`}
+              title={
+                isDownloading
+                  ? t('table.downloadingPct', { pct: dlPct ?? 0 })
+                  : isOffline
+                  ? t('table.cachedOfflineTooltip')
+                  : t('table.downloadOfflineTooltip')
+              }
+              aria-label={
+                isOffline
+                  ? t('table.cachedOfflineTooltip')
+                  : t('table.downloadOfflineTooltip')
+              }
+            >
+              {isDownloading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {typeof dlPct === 'number' && dlPct > 0 && (
+                    <span className="font-mono text-[9px]">{dlPct}%</span>
+                  )}
+                </>
+              ) : isOffline ? (
+                <CheckCircle2
+                  className={`w-3.5 h-3.5 ${
+                    isCurrent ? 'text-[var(--accent-foreground)]' : 'text-[var(--accent)]'
+                  }`}
+                />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={(e) => onToggleLike(track, e)}
@@ -786,6 +790,9 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     currentTrackId,
     currentTrackDuration,
     currentTrackBpm,
+    trackMetaRevision,
+    streamNodeStatus,
+    streamNodeUrl,
     isPlaying,
     setIsPlaying,
     playTrack,
@@ -810,7 +817,10 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     useShallow((s) => ({
       currentTrackId: s.currentTrack?.id || null,
       currentTrackDuration: s.currentTrack?.duration || 0,
-      currentTrackBpm: s.currentTrack?.bpm || 0,
+      currentTrackBpm: s.currentTrack ? resolveVerifiedTrackBpm(s.currentTrack) : 0,
+      trackMetaRevision: s.trackMetaRevision,
+      streamNodeStatus: s.streamNodeStatus,
+      streamNodeUrl: s.streamNodeUrl,
       isPlaying: s.isPlaying,
       setIsPlaying: s.setIsPlaying,
       playTrack: s.playTrack,
@@ -873,6 +883,19 @@ export const TrackTable: React.FC<TrackTableProps> = ({
       return true;
     });
   }, [tracks, selectedGenre, searchFilter]);
+
+  const displayedMetaKey = useMemo(
+    () =>
+      displayedTracks
+        .map((tr) => `${tr.id}:${tr.bpm}:${tr.duration}`)
+        .join('|'),
+    [displayedTracks]
+  );
+
+  useEffect(() => {
+    if (displayedTracks.length === 0) return;
+    return startTracksMetadataSync(displayedTracks);
+  }, [displayedMetaKey, streamNodeStatus, streamNodeUrl]);
 
   const displayedTracksRef = useRef(displayedTracks);
   displayedTracksRef.current = displayedTracks;
@@ -1131,7 +1154,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
           <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>
           <div className="hidden lg:block w-24 shrink-0">BPM</div>
           <div className="hidden md:block shrink-0 text-right pr-2">{t('table.colActionsTime')}</div>
-          <div className="w-16 md:w-8 text-center shrink-0">{t('table.colFav')}</div>
+          <div className="w-16 md:w-14 text-right pr-1 shrink-0">{t('table.colFav')}</div>
         </div>
 
         {/* Track Rows */}
@@ -1145,6 +1168,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               const isCurrent = currentTrackId === track.id;
               const isMenuOpen = playlistMenuTrackId === track.id;
               const isDownloading = downloadingSet.has(track.id);
+              const cachedBpm = trackMetaRevision >= 0 ? getCachedBpm(track.id) : null;
+              const cachedDuration = trackMetaRevision >= 0 ? getCachedDuration(track.id) : null;
               const hasPlaylistRemove = Boolean(
                 playlistReorder && (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt)
               );
@@ -1163,8 +1188,16 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   compactMode={compactMode}
                   isCurrent={isCurrent}
                   isPlaying={isCurrent && isPlaying}
-                  liveDuration={isCurrent ? currentTrackDuration : undefined}
-                  liveBpm={isCurrent ? currentTrackBpm : undefined}
+                  liveDuration={
+                    isCurrent && currentTrackDuration > 0
+                      ? currentTrackDuration
+                      : cachedDuration ?? undefined
+                  }
+                  liveBpm={
+                    isCurrent && currentTrackBpm > 0
+                      ? currentTrackBpm
+                      : cachedBpm ?? undefined
+                  }
                   isLiked={Boolean(likedIds[track.id])}
                   isOffline={offlineSet.has(track.id)}
                   isDownloading={isDownloading}

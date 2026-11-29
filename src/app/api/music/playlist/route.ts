@@ -4,6 +4,7 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 function cleanTitle(raw: string): string {
   return raw
@@ -164,8 +165,12 @@ export async function GET(req: NextRequest) {
       }
     );
 
+    const enrichedResult = result?.tracks
+      ? { ...result, tracks: enrichTracksFromMetaCache(result.tracks) }
+      : result;
+
     return corsJson(
-      result,
+      enrichedResult,
       {
         headers: {
           'X-Cache': cacheStatus,

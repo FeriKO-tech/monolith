@@ -45,11 +45,15 @@ import {
   patchOfflineTrackMeta,
 } from './offlineCache';
 import {
+  cacheTrackMetaEntriesBatch,
   detectBpmFromAudioBuffer,
   detectBpmFromBlob,
   getCachedBpm,
+  getCachedDuration,
   normalizeMusicalBpm,
+  resolveVerifiedTrackBpm,
   setCachedBpm,
+  setCachedDuration,
   shouldDetectTrackBpm,
 } from './bpmDetector';
 import {
@@ -392,6 +396,7 @@ interface MonolithState {
   forYouStale: boolean;
   forYouSignalsSinceFetch: number;
   discoverFeedTracks: TrackItem[];
+  trackMetaRevision: number;
   setDiscoverFeedTracks: (tracks: TrackItem[]) => void;
   setForYouFeed: (payload: {
     tracks: TrackItem[];
@@ -400,6 +405,9 @@ interface MonolithState {
   }) => void;
   markForYouStale: () => void;
   removeFromForYou: (trackId: string) => void;
+  applyServerTrackMetadataBatch: (
+    items: Record<string, { bpm?: number; duration?: number }>
+  ) => void;
 
   // Playback Actions
   playTrack: (
@@ -601,9 +609,192 @@ function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSour
   return 'YT STREAM';
 }
 
-function hydrateTrackWithCachedBpm<T extends { id: string; bpm: number }>(track: T): T {
-  const cachedBpm = getCachedBpm(track.id);
-  return cachedBpm !== null && track.bpm !== cachedBpm ? { ...track, bpm: cachedBpm } : track;
+const inflightMetadataIds = new Set<string>();
+const recentMetadataSyncAt = new Map<string, number>();
+const BATCH_POLL_DELAYS_MS = [1500, 3500, 6000];
+
+function resolveMetadataBatchUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  const s = useMonolithStore.getState();
+  const baseUrl = (s.streamNodeUrl || '').trim().replace(/\/+$/, '');
+  if (!isLocalOrigin() && (s.streamNodeStatus !== 'online' || !baseUrl)) {
+    return null;
+  }
+  return baseUrl
+    ? `${baseUrl}/api/music/metadata/batch`
+    : resolveApiUrl('/api/music/metadata/batch');
+}
+
+function postTrackMetaUpdatesToNode(
+  updates: Array<{ id: string; bpm?: number; duration?: number }>
+): void {
+  if (!updates.length) return;
+  const batchUrl = resolveMetadataBatchUrl();
+  if (!batchUrl) return;
+  fetch(batchUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ updates }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
+  const batchUrl = resolveMetadataBatchUrl();
+  if (!batchUrl || !Array.isArray(tracks) || tracks.length === 0) {
+    return () => {};
+  }
+
+  const now = Date.now();
+  const missingIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const tr of tracks) {
+    if (!tr?.id || tr.isLocal || tr.source === 'local') continue;
+    if (seen.has(tr.id)) continue;
+    seen.add(tr.id);
+
+    const verifiedBpm = resolveVerifiedTrackBpm(tr);
+    const cachedDuration = getCachedDuration(tr.id);
+    const verifiedDuration =
+      typeof tr.duration === 'number' && Number.isFinite(tr.duration) && tr.duration > 0
+        ? Math.round(tr.duration)
+        : cachedDuration ?? 0;
+
+    if (verifiedBpm > 0 && verifiedDuration > 0) continue;
+    if (inflightMetadataIds.has(tr.id)) continue;
+    const lastChecked = recentMetadataSyncAt.get(tr.id) || 0;
+    if (now - lastChecked < 45_000) continue;
+
+    missingIds.push(tr.id);
+    if (missingIds.length >= 50) break;
+  }
+
+  if (missingIds.length === 0) {
+    return () => {};
+  }
+
+  const claimedIds = new Set<string>(missingIds);
+  for (const id of missingIds) {
+    inflightMetadataIds.add(id);
+  }
+
+  let cancelled = false;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const releaseIds = (ids: Iterable<string>, stampCooldown: boolean) => {
+    const doneAt = Date.now();
+    for (const id of ids) {
+      inflightMetadataIds.delete(id);
+      claimedIds.delete(id);
+      if (stampCooldown) {
+        recentMetadataSyncAt.set(id, doneAt);
+      }
+    }
+  };
+
+  const runBatchAttempt = async (idsToQuery: string[], pollIdx: number) => {
+    if (cancelled || idsToQuery.length === 0) {
+      releaseIds(idsToQuery, false);
+      return;
+    }
+
+    const activeUrl = resolveMetadataBatchUrl();
+    if (!activeUrl) {
+      releaseIds(claimedIds, false);
+      return;
+    }
+
+    try {
+      const res = await fetch(activeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: idsToQuery }),
+      });
+
+      if (!res.ok) {
+        releaseIds(claimedIds, true);
+        return;
+      }
+
+      const data = (await res.json().catch(() => null)) as {
+        items?: Record<string, { bpm?: number; duration?: number }>;
+        pending?: unknown;
+      } | null;
+
+      if (cancelled) {
+        releaseIds(claimedIds, false);
+        return;
+      }
+
+      if (data?.items && typeof data.items === 'object' && Object.keys(data.items).length > 0) {
+        useMonolithStore.getState().applyServerTrackMetadataBatch(data.items);
+      }
+
+      const pendingSet = new Set<string>(
+        Array.isArray(data?.pending)
+          ? data.pending.filter((id): id is string => typeof id === 'string')
+          : []
+      );
+
+      const completedNow: string[] = [];
+      const remainingPending: string[] = [];
+      for (const id of idsToQuery) {
+        if (!claimedIds.has(id)) continue;
+        if (pendingSet.has(id)) {
+          remainingPending.push(id);
+        } else {
+          completedNow.push(id);
+        }
+      }
+      if (completedNow.length > 0) {
+        releaseIds(completedNow, true);
+      }
+
+      if (remainingPending.length === 0 || pollIdx >= BATCH_POLL_DELAYS_MS.length) {
+        releaseIds(claimedIds, true);
+        return;
+      }
+
+      const delayMs = BATCH_POLL_DELAYS_MS[pollIdx];
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        void runBatchAttempt(remainingPending, pollIdx + 1);
+      }, delayMs);
+    } catch {
+      releaseIds(claimedIds, true);
+    }
+  };
+
+  void runBatchAttempt(missingIds, 0);
+
+  return () => {
+    cancelled = true;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    releaseIds(claimedIds, false);
+  };
+}
+
+function hydrateTrackWithCachedBpm<
+  T extends { id: string; bpm: number; duration: number; source?: string; isLocal?: boolean }
+>(track: T): T {
+  const nextBpm = resolveVerifiedTrackBpm(track);
+  const cachedDuration = getCachedDuration(track.id);
+  const nextDuration =
+    (!track.duration || track.duration <= 0) && cachedDuration ? cachedDuration : track.duration;
+
+  if (nextBpm === track.bpm && nextDuration === track.duration) {
+    return track;
+  }
+  return {
+    ...track,
+    bpm: nextBpm,
+    duration: nextDuration,
+  };
 }
 
 function scheduleOfflineBpmAnalysis(
@@ -1581,10 +1772,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   forYouStale: true,
   forYouSignalsSinceFetch: 0,
   discoverFeedTracks: [],
-  setDiscoverFeedTracks: (tracks) => set({ discoverFeedTracks: tracks }),
+  trackMetaRevision: 0,
+  setDiscoverFeedTracks: (tracks) =>
+    set({ discoverFeedTracks: tracks.map((t) => hydrateTrackWithCachedBpm(t)) }),
   setForYouFeed: ({ tracks, basedOn, coldStart }) =>
     set({
-      forYouTracks: tracks,
+      forYouTracks: tracks.map((t) => hydrateTrackWithCachedBpm(t)),
       forYouBasedOn: basedOn,
       forYouColdStart: coldStart,
       forYouStale: false,
@@ -1823,7 +2016,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           isPlaying: false,
           isBuffering: false,
@@ -1832,9 +2025,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
-      audioEngine.setSourceType(inferStreamSourceType(track, false));
+      audioEngine.setSourceType(inferStreamSourceType(activeTrack, false));
       set({
-        currentTrack: track,
+        currentTrack: activeTrack,
         queueIndex: targetIndex,
         currentTime: startAtSec,
         isPlaying: true,
@@ -2331,8 +2524,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const cur = s.currentTrack;
     if (!cur) return;
 
+    setCachedDuration(cur.id, rounded);
+
     const needsUpdate = !cur.duration || cur.duration <= 0 || Math.abs(cur.duration - rounded) >= 2;
-    if (!needsUpdate) return;
+    if (!needsUpdate) {
+      if (!cur.isLocal && cur.source !== 'local') {
+        postTrackMetaUpdatesToNode([{ id: cur.id, duration: rounded }]);
+      }
+      return;
+    }
 
     const patchDuration = (tr: TrackItem): TrackItem => {
       if (tr.id !== cur.id) return tr;
@@ -2366,6 +2566,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     set({
       currentTrack: { ...cur, duration: rounded },
+      trackMetaRevision: s.trackMetaRevision + 1,
       ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
       ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
       ...(nextHistory !== s.history ? { history: nextHistory } : {}),
@@ -2388,6 +2589,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     patchOfflineTrackMeta(cur.id, { duration: rounded });
+    if (!cur.isLocal && cur.source !== 'local') {
+      postTrackMetaUpdatesToNode([{ id: cur.id, duration: rounded }]);
+    }
     if (playlistsChanged) {
       savePlaylistsToStorage(nextPlaylists);
     }
@@ -2445,6 +2649,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       playlistsChanged
     ) {
       set({
+        trackMetaRevision: s.trackMetaRevision + 1,
         ...(nextCurrent !== s.currentTrack ? { currentTrack: nextCurrent } : {}),
         ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
         ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
@@ -2453,6 +2658,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         ...(nextDiscoverFeed !== s.discoverFeedTracks ? { discoverFeedTracks: nextDiscoverFeed } : {}),
         ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
       });
+    } else {
+      set({ trackMetaRevision: s.trackMetaRevision + 1 });
     }
 
     const savedOnline = loadOnlineTracksFromStorage();
@@ -2467,8 +2674,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     patchOfflineTrackMeta(targetId, { bpm: normalizedBpm });
+    const targetTrack =
+      (s.currentTrack?.id === targetId ? s.currentTrack : undefined) ||
+      s.library.find((t) => t.id === targetId) ||
+      s.queue.find((t) => t.id === targetId);
+    const isTargetLocal = targetTrack
+      ? Boolean(targetTrack.isLocal || targetTrack.source === 'local')
+      : targetId.startsWith('local-');
     if (s.library.some((t) => t.id === targetId && t.isLocal)) {
       void patchLocalTrackMetadata(targetId, { bpm: normalizedBpm });
+    } else if (!isTargetLocal) {
+      postTrackMetaUpdatesToNode([{ id: targetId, bpm: normalizedBpm }]);
     }
     if (playlistsChanged) {
       savePlaylistsToStorage(nextPlaylists);
@@ -2477,6 +2693,119 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       scheduleCloudSync();
     }
     if (s.currentTrack?.id === targetId) {
+      persistCurrentPlaybackSessionNow();
+    }
+  },
+
+  applyServerTrackMetadataBatch: (items) => {
+    if (!items || typeof items !== 'object') return;
+    cacheTrackMetaEntriesBatch(items);
+
+    const metaMap = new Map<string, { bpm: number; duration: number }>();
+    for (const [rawId, rawMeta] of Object.entries(items)) {
+      const cleanId = rawId?.trim();
+      if (!cleanId || !rawMeta || typeof rawMeta !== 'object') continue;
+      const bpm =
+        typeof rawMeta.bpm === 'number' && rawMeta.bpm > 0
+          ? normalizeMusicalBpm(rawMeta.bpm) ?? 0
+          : 0;
+      const dur =
+        typeof rawMeta.duration === 'number' &&
+        Number.isFinite(rawMeta.duration) &&
+        rawMeta.duration > 0 &&
+        rawMeta.duration <= 36000
+          ? Math.round(rawMeta.duration)
+          : 0;
+      if (bpm > 0 || dur > 0) {
+        metaMap.set(cleanId, { bpm, duration: dur });
+      }
+    }
+
+    if (metaMap.size === 0) return;
+
+    const s = get();
+    const patchTrack = (tr: TrackItem): TrackItem => {
+      const patch = metaMap.get(tr.id);
+      if (!patch) return tr;
+      const nextBpm = patch.bpm > 0 ? patch.bpm : tr.bpm;
+      const nextDuration =
+        patch.duration > 0 &&
+        (!tr.duration || tr.duration <= 0 || Math.abs(tr.duration - patch.duration) >= 2)
+          ? patch.duration
+          : tr.duration;
+      if (nextBpm === tr.bpm && nextDuration === tr.duration) return tr;
+      return { ...tr, bpm: nextBpm, duration: nextDuration };
+    };
+
+    const patchList = (list: TrackItem[]) => {
+      let touched = false;
+      const mapped = list.map((tr) => {
+        const next = patchTrack(tr);
+        if (next !== tr) touched = true;
+        return next;
+      });
+      return touched ? mapped : list;
+    };
+
+    const nextCurrent = s.currentTrack ? patchTrack(s.currentTrack) : null;
+    const nextQueue = patchList(s.queue);
+    const nextLibrary = patchList(s.library);
+    const nextHistory = patchList(s.history);
+    const nextForYou = patchList(s.forYouTracks);
+    const nextDiscoverFeed = patchList(s.discoverFeedTracks);
+
+    let playlistsChanged = false;
+    const nextPlaylists = s.playlists.map((pl) => {
+      const patchedTracks = patchList(pl.tracks);
+      if (patchedTracks === pl.tracks) return pl;
+      playlistsChanged = true;
+      return { ...pl, tracks: patchedTracks };
+    });
+
+    set({
+      trackMetaRevision: s.trackMetaRevision + 1,
+      ...(nextCurrent !== s.currentTrack ? { currentTrack: nextCurrent } : {}),
+      ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
+      ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
+      ...(nextHistory !== s.history ? { history: nextHistory } : {}),
+      ...(nextForYou !== s.forYouTracks ? { forYouTracks: nextForYou } : {}),
+      ...(nextDiscoverFeed !== s.discoverFeedTracks ? { discoverFeedTracks: nextDiscoverFeed } : {}),
+      ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
+    });
+
+    const savedOnline = loadOnlineTracksFromStorage();
+    let onlineChanged = false;
+    const nextSavedOnline = savedOnline.map((item) => {
+      const patch = metaMap.get(item.id);
+      if (!patch) return item;
+      const nextBpm = patch.bpm > 0 ? patch.bpm : item.bpm;
+      const nextDuration =
+        patch.duration > 0 &&
+        (!item.duration || item.duration <= 0 || Math.abs(item.duration - patch.duration) >= 2)
+          ? patch.duration
+          : item.duration;
+      if (nextBpm === item.bpm && nextDuration === item.duration) return item;
+      onlineChanged = true;
+      return { ...item, bpm: nextBpm, duration: nextDuration };
+    });
+    if (onlineChanged) {
+      saveOnlineTracksToStorage(nextSavedOnline);
+    }
+
+    const offlineSet = new Set(s.offlineTrackIds);
+    for (const [id, patch] of metaMap.entries()) {
+      if (offlineSet.has(id)) {
+        patchOfflineTrackMeta(id, {
+          ...(patch.bpm > 0 ? { bpm: patch.bpm } : {}),
+          ...(patch.duration > 0 ? { duration: patch.duration } : {}),
+        });
+      }
+    }
+
+    if (playlistsChanged) {
+      savePlaylistsToStorage(nextPlaylists);
+    }
+    if (nextCurrent !== s.currentTrack) {
       persistCurrentPlaybackSessionNow();
     }
   },
@@ -3154,11 +3483,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const candidate = get().handoffCandidate;
     if (!candidate?.track?.id) return;
 
-    const hydrateSnap = (s: HandoffTrackSnapshot): TrackItem => ({
-      ...s,
-      tags: (s.tags || ['stream']) as MoodTag[],
-      waveform: generateSyntheticWaveform(s.id, 100),
-    });
+    const hydrateSnap = (s: HandoffTrackSnapshot): TrackItem =>
+      hydrateTrackWithCachedBpm({
+        ...s,
+        tags: (s.tags || ['stream']) as MoodTag[],
+        waveform: generateSyntheticWaveform(s.id, 100),
+      });
 
     const targetTrack = hydrateSnap(candidate.track);
     const hydratedQueue =

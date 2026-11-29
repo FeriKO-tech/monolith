@@ -6,6 +6,7 @@ import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdl
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
 import { extractCleanVideoId, getRelatedTracks } from '@/lib/yt-recommend';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 function parseIdFilterParam(raw: string | null): Set<string> {
   const out = new Set<string>();
@@ -352,8 +353,12 @@ export async function GET(req: NextRequest) {
         }
       );
 
+      const enrichedPayload = payload?.tracks
+        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+        : payload;
+
       return corsJson(
-        payload,
+        enrichedPayload,
         {
           headers: {
             'X-Cache': cacheStatus,
@@ -472,8 +477,12 @@ export async function GET(req: NextRequest) {
         }
       );
 
+      const enrichedForYou = payload?.tracks
+        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+        : payload;
+
       return corsJson(
-        payload,
+        enrichedForYou,
         {
           headers: {
             'X-Cache': cacheStatus,
@@ -559,8 +568,12 @@ export async function GET(req: NextRequest) {
         }
       );
 
+      const enrichedMoodPayload = payload?.tracks
+        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+        : payload;
+
       return corsJson(
-        payload,
+        enrichedMoodPayload,
         {
           headers: {
             'X-Cache': cacheStatus,
