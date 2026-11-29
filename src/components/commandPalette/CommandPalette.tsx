@@ -38,10 +38,11 @@ import {
   isLocalOrigin,
   resolveApiUrl,
 } from '@/lib/streamNode';
+import { useTranslation } from '@/lib/i18n';
 
 interface CommandItem {
   id: string;
-  category: 'Tracks' | 'Online Streams' | 'Actions' | 'DSP Presets' | 'Navigation';
+  category: string;
   title: string;
   subtitle?: string;
   shortcut?: string;
@@ -50,6 +51,7 @@ interface CommandItem {
 }
 
 export const CommandPalette: React.FC = () => {
+  const { t } = useTranslation();
   const {
     commandPaletteOpen,
     setCommandPaletteOpen,
@@ -194,13 +196,20 @@ export const CommandPalette: React.FC = () => {
   // Build Command List
   const commands = useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = [];
+    const catActions = t('commandPalette.catActions');
+    const catNavigation = t('commandPalette.catNavigation');
+    const catDspPresets = t('commandPalette.catDspPresets');
+    const catTracks = t('commandPalette.catTracks');
+    const catOnlineStreams = t('commandPalette.catOnlineStreams');
 
     // 1. Core Actions
     list.push({
       id: 'act-play-pause',
-      category: 'Actions',
-      title: isPlaying ? 'Pause Playback' : 'Resume Playback',
-      subtitle: currentTrack ? `Current: ${currentTrack.title}` : undefined,
+      category: catActions,
+      title: isPlaying ? t('commandPalette.pausePlayback') : t('commandPalette.resumePlayback'),
+      subtitle: currentTrack
+        ? t('commandPalette.currentSubtitle', { title: currentTrack.title })
+        : undefined,
       shortcut: 'Space',
       icon: isPlaying ? Pause : Play,
       action: () => {
@@ -216,8 +225,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-next',
-      category: 'Actions',
-      title: 'Skip to Next Track',
+      category: catActions,
+      title: t('commandPalette.skipNext'),
       shortcut: '⇧→',
       icon: SkipForward,
       action: () => playNext(false),
@@ -225,8 +234,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-prev',
-      category: 'Actions',
-      title: 'Previous Track (or Restart)',
+      category: catActions,
+      title: t('commandPalette.prevTrack'),
       shortcut: '⇧←',
       icon: SkipBack,
       action: () => playPrevious(),
@@ -234,8 +243,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-seek-forward',
-      category: 'Actions',
-      title: 'Seek Forward 5s',
+      category: catActions,
+      title: t('commandPalette.seekForward'),
       shortcut: '→',
       icon: SkipForward,
       action: () => {
@@ -249,8 +258,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-seek-back',
-      category: 'Actions',
-      title: 'Seek Backward 5s',
+      category: catActions,
+      title: t('commandPalette.seekBackward'),
       shortcut: '←',
       icon: SkipBack,
       action: () => {
@@ -263,8 +272,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-theater',
-      category: 'Actions',
-      title: isTheaterMode ? 'Exit Theater Mode' : 'Enter Theater Mode',
+      category: catActions,
+      title: isTheaterMode ? t('commandPalette.exitTheater') : t('commandPalette.enterTheater'),
       shortcut: 'T',
       icon: Maximize2,
       action: () => setTheaterMode(!isTheaterMode),
@@ -272,8 +281,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-queue-panel',
-      category: 'Actions',
-      title: 'Toggle Queue Drawer',
+      category: catActions,
+      title: t('commandPalette.toggleQueue'),
       shortcut: 'Q',
       icon: ListMusic,
       action: () => toggleRightPanel('queue'),
@@ -282,8 +291,8 @@ export const CommandPalette: React.FC = () => {
     if (currentTrack) {
       list.push({
         id: 'act-like-track',
-        category: 'Actions',
-        title: `Like / Unlike "${currentTrack.title}"`,
+        category: catActions,
+        title: t('commandPalette.likeUnlikeTrack', { title: currentTrack.title }),
         shortcut: 'L',
         icon: Heart,
         action: () => toggleLike(currentTrack.id, currentTrack),
@@ -292,17 +301,17 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-pulse-stats',
-      category: 'Actions',
-      title: 'Open MONOLITH Pulse (Wrapped Stats)',
-      subtitle: 'Listening time, streak days, top artists & Top Mix',
+      category: catActions,
+      title: t('commandPalette.openPulse'),
+      subtitle: t('commandPalette.openPulseSub'),
       icon: Activity,
       action: () => setPulseModalOpen(true),
     });
 
     list.push({
       id: 'act-shortcuts-help',
-      category: 'Actions',
-      title: 'Keyboard Shortcuts Reference',
+      category: catActions,
+      title: t('commandPalette.shortcutsRef'),
       shortcut: '?',
       icon: Keyboard,
       action: () => setShortcutsModalOpen(true),
@@ -310,8 +319,8 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-mute',
-      category: 'Actions',
-      title: 'Toggle Audio Mute',
+      category: catActions,
+      title: t('commandPalette.toggleMute'),
       shortcut: 'M',
       icon: Volume2,
       action: () => {
@@ -322,43 +331,43 @@ export const CommandPalette: React.FC = () => {
 
     list.push({
       id: 'act-shuffle',
-      category: 'Actions',
-      title: 'Toggle Shuffle Mode',
+      category: catActions,
+      title: t('commandPalette.toggleShuffle'),
       icon: Shuffle,
       action: () => toggleShuffle(),
     });
 
     list.push({
       id: 'act-repeat',
-      category: 'Actions',
-      title: 'Cycle Repeat Mode (Off / All / One)',
+      category: catActions,
+      title: t('commandPalette.cycleRepeat'),
       icon: Repeat,
       action: () => cycleRepeat(),
     });
 
     list.push({
       id: 'act-theme-studio',
-      category: 'Actions',
-      title: 'Open Theme Studio',
-      subtitle: 'Customize colors, glass blur, presets & cover sync',
+      category: catActions,
+      title: t('commandPalette.openTheme'),
+      subtitle: t('commandPalette.openThemeSub'),
       icon: Palette,
       action: () => setThemeStudioOpen(true),
     });
 
     list.push({
       id: 'act-jam',
-      category: 'Actions',
-      title: 'MONOLITH Jam (Listen Together)',
-      subtitle: 'Start or join a real-time synchronized Jam room',
+      category: catActions,
+      title: t('commandPalette.openJam'),
+      subtitle: t('commandPalette.openJamSub'),
       icon: Radio,
       action: () => setJamModalOpen(true),
     });
 
     list.push({
       id: 'act-node-admin',
-      category: 'Actions',
-      title: 'Node Admin (Server Telemetry & Cookies)',
-      subtitle: 'Inspect Innertube / yt-dlp metrics and hot-reload cookies.txt',
+      category: catActions,
+      title: t('commandPalette.openAdmin'),
+      subtitle: t('commandPalette.openAdminSub'),
       shortcut: 'Ctrl+Shift+A',
       icon: Shield,
       action: () => setAdminModalOpen(true),
@@ -367,8 +376,8 @@ export const CommandPalette: React.FC = () => {
     THEME_PRESETS.forEach((preset) => {
       list.push({
         id: `theme-${preset.id}`,
-        category: 'Actions',
-        title: `Theme: ${preset.name}`,
+        category: catActions,
+        title: t('commandPalette.themePrefix', { name: preset.name }),
         subtitle: preset.tagline,
         icon: Palette,
         action: () => applyThemePreset(preset.id),
@@ -378,32 +387,32 @@ export const CommandPalette: React.FC = () => {
     // 2. Navigation
     list.push({
       id: 'nav-discover',
-      category: 'Navigation',
-      title: 'Go to Discover',
+      category: catNavigation,
+      title: t('commandPalette.goDiscover'),
       icon: Compass,
       action: () => setActivePage('discover'),
     });
 
     list.push({
       id: 'nav-radar',
-      category: 'Navigation',
-      title: 'Go to Sonic Radar Matrix',
+      category: catNavigation,
+      title: t('commandPalette.goRadar'),
       icon: Activity,
       action: () => setActivePage('sonic-radar'),
     });
 
     list.push({
       id: 'nav-library',
-      category: 'Navigation',
-      title: 'Go to Vault Library',
+      category: catNavigation,
+      title: t('commandPalette.goLibrary'),
       icon: ListMusic,
       action: () => setActivePage('library'),
     });
 
     list.push({
       id: 'nav-local',
-      category: 'Navigation',
-      title: 'Go to Local Drop Master',
+      category: catNavigation,
+      title: t('commandPalette.goLocal'),
       icon: HardDriveDownload,
       action: () => setActivePage('local-drop'),
     });
@@ -420,7 +429,7 @@ export const CommandPalette: React.FC = () => {
     }[] = [
       {
         id: 'original',
-        label: 'Apply DSP: Studio Clean (1.0x Flat)',
+        label: t('commandPalette.dspOriginal'),
         rate: 1.0,
         pitch: true,
         reverb: 0,
@@ -429,7 +438,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'slowed-reverb',
-        label: 'Apply DSP: Slowed + Reverb (0.84x • 38% Space)',
+        label: t('commandPalette.dspSlowed'),
         rate: 0.84,
         pitch: false,
         reverb: 0.38,
@@ -438,7 +447,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'sped-up',
-        label: 'Apply DSP: Nightcore (1.22x High Energy)',
+        label: t('commandPalette.dspNightcore'),
         rate: 1.22,
         pitch: false,
         reverb: 0,
@@ -447,7 +456,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'bass-boosted',
-        label: 'Apply DSP: Sub-Bass Boost (+8dB + Limiter)',
+        label: t('commandPalette.dspBassBoost'),
         rate: 1.0,
         pitch: true,
         reverb: 0.05,
@@ -456,7 +465,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: '8d-spatial',
-        label: 'Apply DSP: 8D Spatial Panning',
+        label: t('commandPalette.dsp8d'),
         rate: 1.0,
         pitch: true,
         reverb: 0.2,
@@ -468,7 +477,7 @@ export const CommandPalette: React.FC = () => {
     dspList.forEach((d) => {
       list.push({
         id: `dsp-${d.id}`,
-        category: 'DSP Presets',
+        category: catDspPresets,
         title: d.label,
         icon: Sliders,
         action: () => {
@@ -487,7 +496,7 @@ export const CommandPalette: React.FC = () => {
     library.forEach((track) => {
       list.push({
         id: `track-${track.id}`,
-        category: 'Tracks',
+        category: catTracks,
         title: track.title,
         subtitle: `${track.artist} • ${track.genre}${typeof track.bpm === 'number' && track.bpm > 0 ? ` • ${Math.round(track.bpm)} BPM` : ''}`,
         icon: Disc3,
@@ -501,7 +510,7 @@ export const CommandPalette: React.FC = () => {
     onlineTracks.forEach((track) => {
       list.push({
         id: `stream-${track.id}`,
-        category: 'Online Streams',
+        category: catOnlineStreams,
         title: track.title,
         subtitle: `${track.artist} • ${track.source?.toUpperCase() || 'STREAM'} • ${formatDuration(track.duration)}`,
         icon: Radio,
@@ -513,6 +522,7 @@ export const CommandPalette: React.FC = () => {
 
     return list;
   }, [
+    t,
     isPlaying,
     setIsPlaying,
     currentTrack,
@@ -535,6 +545,8 @@ export const CommandPalette: React.FC = () => {
     setThemeStudioOpen,
     setPulseModalOpen,
     setShortcutsModalOpen,
+    setAdminModalOpen,
+    setJamModalOpen,
     applyThemePreset,
     library,
     playTrack,
@@ -605,7 +617,7 @@ export const CommandPalette: React.FC = () => {
                 ref={inputRef}
                 type="text"
                 enterKeyHint="search"
-                placeholder="Search tracks, artists, actions, DSP presets..."
+                placeholder={t('commandPalette.searchPlaceholder')}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -623,7 +635,7 @@ export const CommandPalette: React.FC = () => {
             <div className="max-h-[380px] overflow-y-auto p-2 space-y-1">
               {filteredCommands.length === 0 ? (
                 <div className="py-12 text-center text-xs text-white/40 font-mono">
-                  No matching tracks or commands found.
+                  {t('commandPalette.noResults')}
                 </div>
               ) : (
                 filteredCommands.map((item, index) => {
@@ -699,9 +711,9 @@ export const CommandPalette: React.FC = () => {
 
             {/* Footer Guide */}
             <div className="px-4 py-2 border-t border-white/[0.06] bg-black/40 flex items-center justify-between text-[10px] font-mono text-white/40">
-              <span>↑↓ Navigate</span>
-              <span>↵ Select</span>
-              <span>ESC Close</span>
+              <span>{t('commandPalette.navGuide')}</span>
+              <span>{t('commandPalette.selectGuide')}</span>
+              <span>{t('commandPalette.closeGuide')}</span>
             </div>
           </motion.div>
         </motion.div>

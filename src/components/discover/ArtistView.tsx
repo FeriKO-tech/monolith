@@ -17,6 +17,7 @@ import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
+import { useTranslation } from '@/lib/i18n';
 
 interface ArtistAlbumItem {
   id: string;
@@ -47,6 +48,7 @@ interface ArtistProfileData {
 }
 
 export const ArtistView: React.FC = () => {
+  const { t } = useTranslation();
   const {
     artistTarget,
     currentTrack,
@@ -106,7 +108,7 @@ export const ArtistView: React.FC = () => {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load artist profile');
+          setError(err instanceof Error ? err.message : t('entity.artistLoadError'));
         }
       } finally {
         if (!cancelled) {
@@ -209,12 +211,12 @@ export const ArtistView: React.FC = () => {
           className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/80 hover:text-white transition-all"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back</span>
+          <span>{t('entity.backBtn')}</span>
         </button>
 
         {artistTarget?.name && (
           <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
-            ARTIST NODE // {artistTarget.name}
+            {t('entity.artistNodePrefix', { name: artistTarget.name })}
           </span>
         )}
       </div>
@@ -223,7 +225,7 @@ export const ArtistView: React.FC = () => {
       {isLoading && (
         <div className="p-8 rounded-[var(--radius-lg)] glass-panel flex items-center justify-center gap-3 text-xs font-mono text-white/70">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
-          <span>Loading artist catalog &amp; discography...</span>
+          <span>{t('entity.loadingArtist')}</span>
         </div>
       )}
 
@@ -233,7 +235,7 @@ export const ArtistView: React.FC = () => {
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-sm font-display font-bold text-white">Artist Profile Unavailable</h3>
+              <h3 className="text-sm font-display font-bold text-white">{t('entity.artistUnavailableTitle')}</h3>
               <p className="text-xs font-mono text-white/60 mt-1">{error}</p>
             </div>
           </div>
@@ -243,7 +245,7 @@ export const ArtistView: React.FC = () => {
             className="flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry</span>
+            <span>{t('entity.retryBtn')}</span>
           </button>
         </div>
       )}
@@ -275,7 +277,7 @@ export const ArtistView: React.FC = () => {
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
                 <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
-                  VERIFIED ARTIST FREQUENCY
+                  {t('entity.verifiedArtistTag')}
                 </div>
                 <h2 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
                   {profile.name}
@@ -299,7 +301,7 @@ export const ArtistView: React.FC = () => {
                         onClick={() => setExpandBio((b) => !b)}
                         className="mt-1 text-[10px] font-mono uppercase text-[var(--accent)] hover:underline"
                       >
-                        {expandBio ? 'Show less' : 'Read bio'}
+                        {expandBio ? t('entity.showLessBtn') : t('entity.readBioBtn')}
                       </button>
                     )}
                   </div>
@@ -313,7 +315,7 @@ export const ArtistView: React.FC = () => {
                     className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Play Top Tracks</span>
+                    <span>{t('entity.playTopTracksBtn')}</span>
                   </button>
 
                   <button
@@ -323,7 +325,7 @@ export const ArtistView: React.FC = () => {
                     className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
-                    <span>Shuffle Artist Radio</span>
+                    <span>{t('entity.shuffleArtistRadioBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -334,7 +336,7 @@ export const ArtistView: React.FC = () => {
           {syncedTopTracks.length > 0 && (
             <TrackTable
               tracks={syncedTopTracks}
-              title={`Top Tracks // ${profile.name}`}
+              title={t('entity.topTracksTitle', { name: profile.name })}
             />
           )}
 
@@ -344,7 +346,7 @@ export const ArtistView: React.FC = () => {
               <div className="flex items-center gap-2 px-1">
                 <Disc3 className="w-4 h-4 text-[var(--accent)]" />
                 <h3 className="font-display text-sm font-bold tracking-wide text-white uppercase">
-                  Albums &amp; Singles
+                  {t('entity.albumsSinglesTitle')}
                 </h3>
               </div>
 
@@ -370,7 +372,7 @@ export const ArtistView: React.FC = () => {
                         {album.title}
                       </div>
                       <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-                        {[album.year, album.type].filter(Boolean).join(' • ') || 'Release'}
+                        {[album.year, album.type].filter(Boolean).join(' • ') || t('entity.releaseFallback')}
                       </div>
                     </div>
                   </button>
@@ -385,7 +387,7 @@ export const ArtistView: React.FC = () => {
               <div className="flex items-center gap-2 px-1">
                 <Users className="w-4 h-4 text-[var(--accent)]" />
                 <h3 className="font-display text-sm font-bold tracking-wide text-white uppercase">
-                  Fans Also Listen To
+                  {t('entity.fansAlsoListenTitle')}
                 </h3>
               </div>
 

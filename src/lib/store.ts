@@ -601,6 +601,7 @@ let lastHandoffSyncAt = 0;
 let lastLocalPlaybackStartedAt = 0;
 const playlistDownloadAbortMap = new Map<string, AbortController>();
 const backgroundAutoCacheInflight = new Set<string>();
+const failedMirrorAttempts = new Set<string>();
 
 function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSourceType {
   if (isOffline) return 'OFFLINE VAULT';
@@ -1410,6 +1411,12 @@ const RAW_MEDIA_ERROR_PATTERNS = [
   'no supported source',
   'supported sources',
   'media_err_',
+  'demuxer_error',
+  'pipelinestatus',
+  'pipeline_error',
+  'no_supported_streams',
+  'not supported',
+  'no_audio_source',
   'stream source playback error',
   'could not be loaded',
   'deck audio stream error',
@@ -1449,17 +1456,14 @@ function formatFriendlyPlaybackError(
   return rawMessage!.trim();
 }
 
-function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number): void {
-  if (sourceReqToken !== undefined && sourceReqToken !== playbackRequestToken) {
+function finalizeAudioPlaybackFailure(
+  rawMessage: string,
+  capturedToken: number,
+  failedTrack: TrackItem | null
+): void {
+  if (capturedToken !== playbackRequestToken) {
     return;
   }
-
-  useMonolithStore.setState({ isPlaying: false, isBuffering: false });
-
-  if (lastHandledErrorToken === playbackRequestToken) {
-    return;
-  }
-  lastHandledErrorToken = playbackRequestToken;
 
   if (autoSkipTimer) {
     clearTimeout(autoSkipTimer);
@@ -1467,7 +1471,6 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   }
 
   const state = useMonolithStore.getState();
-  const failedTrack = state.currentTrack;
   const locale = state.locale;
   const atPlaybackStart = activeListenSeconds < 3 && (state.currentTime || 0) < 3;
   const nextTarget =
@@ -1475,6 +1478,8 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   const hasDistinctNext = Boolean(
     nextTarget && failedTrack && nextTarget.track.id !== failedTrack.id
   );
+
+  useMonolithStore.setState({ isPlaying: false, isBuffering: false });
 
   if (hasDistinctNext) {
     consecutiveErrors += 1;
@@ -1489,7 +1494,6 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
       formatFriendlyPlaybackError(rawMessage, failedTrack, locale, 'skipping')
     );
     const failedTrackId = failedTrack!.id;
-    const capturedToken = playbackRequestToken;
 
     autoSkipTimer = setTimeout(() => {
       autoSkipTimer = null;
@@ -1506,6 +1510,114 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   state.setPlaybackError(
     formatFriendlyPlaybackError(rawMessage, failedTrack, locale, 'single')
   );
+}
+
+async function tryAutomaticYouTubeMirrorFallback(
+  failedTrack: TrackItem,
+  capturedToken: number
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  const state = useMonolithStore.getState();
+  if (!isLocalOrigin() && state.streamNodeStatus === 'offline') return false;
+
+  const query = `${failedTrack.artist || ''} - ${failedTrack.title || ''}`.trim();
+  if (!query || query === '-') return false;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const searchUrl = resolveApiUrl(`/api/music/search?source=youtube&q=${encodeURIComponent(query)}`);
+    const res = await fetch(searchUrl, { signal: controller.signal });
+    if (!res.ok) return false;
+    const data = await res.json();
+    const candidates: any[] = Array.isArray(data?.tracks) ? data.tracks : [];
+    const candidate = candidates.find(
+      (c) =>
+        c?.id &&
+        typeof c.id === 'string' &&
+        c.id !== failedTrack.id &&
+        c.id.startsWith('yt-') &&
+        !failedMirrorAttempts.has(c.id) &&
+        Boolean(c.streamUrl)
+    );
+    if (!candidate) return false;
+
+    const latest = useMonolithStore.getState();
+    if (playbackRequestToken !== capturedToken || latest.currentTrack?.id !== failedTrack.id) {
+      return false;
+    }
+
+    failedMirrorAttempts.add(candidate.id);
+
+    const mirrorTrack: TrackItem = hydrateTrackWithCachedBpm({
+      ...candidate,
+      title: failedTrack.title || candidate.title,
+      artist: failedTrack.artist || candidate.artist,
+      coverUrl: failedTrack.coverUrl || candidate.coverUrl,
+      album: failedTrack.album || candidate.album,
+    });
+
+    const queueIdx = latest.queue.findIndex((qt) => qt.id === failedTrack.id);
+    if (queueIdx >= 0) {
+      const updatedQueue = [...latest.queue];
+      updatedQueue[queueIdx] = mirrorTrack;
+      useMonolithStore.setState({ queue: updatedQueue });
+    }
+
+    await useMonolithStore.getState().playTrack(mirrorTrack, queueIdx >= 0 ? queueIdx : undefined);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number): void {
+  if (sourceReqToken !== undefined && sourceReqToken !== playbackRequestToken) {
+    return;
+  }
+
+  if (lastHandledErrorToken === playbackRequestToken) {
+    useMonolithStore.setState({ isPlaying: false, isBuffering: false });
+    return;
+  }
+  lastHandledErrorToken = playbackRequestToken;
+
+  if (autoSkipTimer) {
+    clearTimeout(autoSkipTimer);
+    autoSkipTimer = null;
+  }
+
+  const state = useMonolithStore.getState();
+  const failedTrack = state.currentTrack;
+  const capturedToken = playbackRequestToken;
+
+  const isEligibleForMirror = Boolean(
+    failedTrack &&
+      !failedTrack.isLocal &&
+      failedTrack.source !== 'local' &&
+      !failedTrack.hasStoredAudio &&
+      !isApplyingRemoteJamUpdate &&
+      consecutiveErrors < 3 &&
+      !failedMirrorAttempts.has(failedTrack.id) &&
+      (failedTrack.artist || failedTrack.title)
+  );
+
+  if (isEligibleForMirror && failedTrack) {
+    failedMirrorAttempts.add(failedTrack.id);
+    useMonolithStore.setState({ isPlaying: false, isBuffering: true });
+    void tryAutomaticYouTubeMirrorFallback(failedTrack, capturedToken).then((switched) => {
+      if (!switched) {
+        finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack);
+      }
+    });
+    return;
+  }
+
+  finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack);
 }
 
 async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | null> {
@@ -2143,6 +2255,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       lastSessionSaveAt = Date.now();
       persistCurrentPlaybackSessionNow();
       broadcastJamTrackChange(activeTrack, get().queue);
+    } else {
+      handleAudioPlaybackFailure('NO_AUDIO_SOURCE', reqId);
     }
   },
 
@@ -4224,6 +4338,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const cleanedQueue = state.queue.filter((t) => !isLegacyDemoTrack(t));
       const cleanedHistory = state.history.filter((t) => !isLegacyDemoTrack(t));
       const cleanedLibrary = state.library.filter((t) => !isLegacyDemoTrack(t));
+      const cleanedPlaylists = state.playlists.map((pl) => ({
+        ...pl,
+        tracks: pl.tracks.filter((t) => !isLegacyDemoTrack(t)),
+      }));
       const cleanedLiked: Record<string, boolean> = {};
       for (const [id, val] of Object.entries(state.likedIds)) {
         if (val && !isLegacyDemoTrackId(id)) cleanedLiked[id] = true;
@@ -4236,6 +4354,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         library: cleanedLibrary,
         queue: cleanedQueue,
         history: cleanedHistory,
+        playlists: cleanedPlaylists,
         likedIds: cleanedLiked,
         ...(isCurrentLegacy ? { currentTrack: null, isPlaying: false, currentTime: 0, queueIndex: -1 } : {}),
       });

@@ -454,13 +454,37 @@ async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcom
           const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
           if (!adaptiveAudio && !mixedAudio) continue;
 
-          const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-          if (!format || (!format.url && !format.signature_cipher && !format.cipher)) {
-            continue;
+          // Prefer widely supported containers: m4a (audio/mp4) first, then webm, then best audio
+          const formatCandidates = ['mp4', 'webm', undefined] as const;
+          let format: ReturnType<typeof info.chooseFormat> | null = null;
+          let deciphered = '';
+
+          for (const preferredFmt of formatCandidates) {
+            try {
+              const candidate = preferredFmt
+                ? info.chooseFormat({ type: 'audio', quality: 'best', format: preferredFmt })
+                : info.chooseFormat({ type: 'audio', quality: 'best' });
+              if (!candidate || (!candidate.url && !candidate.signature_cipher && !candidate.cipher)) {
+                continue;
+              }
+              const candidateUrl = await candidate.decipher(yt.session.player);
+              if (
+                !candidateUrl ||
+                !candidateUrl.startsWith('http') ||
+                candidateUrl.includes('.m3u8') ||
+                candidateUrl.includes('/manifest/hls')
+              ) {
+                continue;
+              }
+              format = candidate;
+              deciphered = candidateUrl;
+              break;
+            } catch {
+              continue;
+            }
           }
 
-          const deciphered = await format.decipher(yt.session.player);
-          if (!deciphered || !deciphered.startsWith('http')) {
+          if (!format || !deciphered) {
             continue;
           }
 
@@ -561,7 +585,7 @@ async function resolveViaYtDlp(videoId: string): Promise<DirectResolveOutcome> {
       '--extractor-args',
       'youtube:player_client=web_creator,mweb,web',
       '-f',
-      'bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[protocol!*=m3u8]/bestaudio',
+      'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio',
       '--print',
       '%(url)s\t%(ext)s',
       `https://www.youtube.com/watch?v=${videoId}`,

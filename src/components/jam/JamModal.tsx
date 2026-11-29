@@ -28,8 +28,10 @@ import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { useTranslation } from '@/lib/i18n';
 
 export const JamModal: React.FC = () => {
+  const { t } = useTranslation();
   const {
     isJamModalOpen,
     setJamModalOpen,
@@ -170,15 +172,15 @@ export const JamModal: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-                    <span>MONOLITH Jam</span>
+                    <span>{t('jam.title')}</span>
                     {jamRoom && (
                       <span className="px-2 py-0.5 rounded-full text-[9px] font-mono uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold">
-                        LIVE · {participantsList.length}
+                        {t('jam.liveCount', { count: participantsList.length })}
                       </span>
                     )}
                   </h2>
                   <p className="text-[10px] font-mono text-white/50">
-                    Real-time synchronized listening sessions via Firestore
+                    {t('jam.subtitle')}
                   </p>
                 </div>
               </div>
@@ -187,7 +189,7 @@ export const JamModal: React.FC = () => {
                 type="button"
                 onClick={() => setJamModalOpen(false)}
                 className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label="Close MONOLITH Jam"
+                aria-label={t('jam.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -215,34 +217,32 @@ export const JamModal: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)]">
                 <div className="flex items-center gap-2.5 text-xs font-mono text-white">
                   <Volume2 className="w-4 h-4 text-[var(--accent)] shrink-0 animate-pulse" />
-                  <span>
-                    Browser paused autoplay when joining the room. Tap once to sync audio!
-                  </span>
+                  <span>{t('jam.autoplayBanner')}</span>
                 </div>
                 <button
                   type="button"
                   onClick={tapToSyncJamAudio}
                   className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
                 >
-                  Tap to Sync Audio
+                  {t('jam.tapToSync')}
                 </button>
               </div>
             )}
 
             {!isFirebaseConfigured ? (
               <div className="p-5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] text-xs font-mono text-white/60">
-                Firebase environment variables are missing. Configure Firebase to use MONOLITH Jam.
+                {t('jam.firebaseMissing')}
               </div>
             ) : !authUser ? (
               <div className="p-5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="text-sm font-display font-bold text-white">
                     {pendingJamRoomId
-                      ? `Sign in to join Jam ${pendingJamRoomId}`
-                      : 'Sign in to host or join a Jam'}
+                      ? t('jam.signInToJoin', { roomId: pendingJamRoomId })
+                      : t('jam.signInToHostJoin')}
                   </div>
                   <p className="text-xs font-mono text-white/50">
-                    Synced sessions identify hosts &amp; listeners via Firebase Authentication.
+                    {t('jam.signInSyncDesc')}
                   </p>
                 </div>
                 <button
@@ -251,7 +251,7 @@ export const JamModal: React.FC = () => {
                   className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span>Sign In</span>
+                  <span>{t('jam.signInBtn')}</span>
                 </button>
               </div>
             ) : !jamRoom ? (
@@ -261,13 +261,13 @@ export const JamModal: React.FC = () => {
                 <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col justify-between gap-4">
                   <div className="space-y-1.5">
                     <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
-                      Host Session
+                      {t('jam.hostSessionLabel')}
                     </div>
                     <h3 className="font-display font-bold text-sm text-white">
-                      Start a Live Jam Room
+                      {t('jam.startLiveRoomTitle')}
                     </h3>
                     <p className="text-xs text-white/55 leading-relaxed">
-                      Shares your current track and queue so friends can listen in real-time sync.
+                      {t('jam.startLiveRoomDesc')}
                     </p>
                   </div>
                   <button
@@ -281,7 +281,7 @@ export const JamModal: React.FC = () => {
                     ) : (
                       <Radio className="w-3.5 h-3.5" />
                     )}
-                    <span>Start Jam Session</span>
+                    <span>{t('jam.startSessionBtn')}</span>
                   </button>
                 </div>
 
@@ -292,10 +292,10 @@ export const JamModal: React.FC = () => {
                 >
                   <div className="space-y-2">
                     <div className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      Join Session
+                      {t('jam.joinSessionLabel')}
                     </div>
                     <h3 className="font-display font-bold text-sm text-white">
-                      Join by Code
+                      {t('jam.joinByCodeTitle')}
                     </h3>
                     <input
                       type="text"
@@ -312,7 +312,7 @@ export const JamModal: React.FC = () => {
                     className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-[var(--radius-md)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-active)] text-white text-xs font-mono font-bold transition-colors disabled:opacity-50"
                   >
                     <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Join Room</span>
+                    <span>{t('jam.joinRoomBtn')}</span>
                   </button>
                 </form>
               </div>
@@ -323,7 +323,7 @@ export const JamModal: React.FC = () => {
                 <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
-                      Active Room Code
+                      {t('jam.activeRoomCode')}
                     </div>
                     <div className="font-mono text-2xl font-black tracking-widest text-white mt-0.5">
                       {jamRoom.roomId}
@@ -339,12 +339,12 @@ export const JamModal: React.FC = () => {
                       {copiedInvite ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
-                          <span>Copied Invite Link</span>
+                          <span>{t('jam.copiedInvite')}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>Copy Invite Link</span>
+                          <span>{t('jam.copyInvite')}</span>
                         </>
                       )}
                     </button>
@@ -356,7 +356,7 @@ export const JamModal: React.FC = () => {
                         className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white"
                       >
                         <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Sync</span>
+                        <span>{t('jam.syncBtn')}</span>
                       </button>
                     )}
 
@@ -367,7 +367,7 @@ export const JamModal: React.FC = () => {
                         className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200"
                       >
                         <Power className="w-3.5 h-3.5" />
-                        <span>End Session</span>
+                        <span>{t('jam.endSessionBtn')}</span>
                       </button>
                     ) : (
                       <button
@@ -376,7 +376,7 @@ export const JamModal: React.FC = () => {
                         className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-mono text-white/75 hover:text-rose-200"
                       >
                         <LogOut className="w-3.5 h-3.5" />
-                        <span>Leave</span>
+                        <span>{t('jam.leaveBtn')}</span>
                       </button>
                     )}
                   </div>
@@ -386,7 +386,7 @@ export const JamModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)]">
                   <div className="flex items-center gap-2 text-xs font-mono text-white/75">
                     <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Guests can control playback</span>
+                    <span>{t('jam.guestsControlPlayback')}</span>
                   </div>
                   {isHost ? (
                     <button
@@ -398,11 +398,11 @@ export const JamModal: React.FC = () => {
                           : 'bg-white/[0.05] text-white/55 border-[var(--border-subtle)]'
                       }`}
                     >
-                      {jamRoom.allowGuestControl ? 'ENABLED' : 'HOST ONLY'}
+                      {jamRoom.allowGuestControl ? t('jam.enabledBadge') : t('jam.hostOnlyBadge')}
                     </button>
                   ) : (
                     <span className="text-[10px] font-mono uppercase text-white/50">
-                      {jamRoom.allowGuestControl ? 'Enabled' : 'Host Only (Queue Add Only)'}
+                      {jamRoom.allowGuestControl ? t('jam.enabledStatus') : t('jam.hostOnlyStatus')}
                     </span>
                   )}
                 </div>
@@ -411,7 +411,7 @@ export const JamModal: React.FC = () => {
                 <div className="space-y-2">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-white/45 flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Listeners ({participantsList.length})</span>
+                    <span>{t('jam.listenersCount', { count: participantsList.length })}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {participantsList.map((p) => {
@@ -439,7 +439,7 @@ export const JamModal: React.FC = () => {
                           {pIsHost && (
                             <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-[9px] font-mono font-bold">
                               <Crown className="w-2.5 h-2.5" />
-                              HOST
+                              {t('jam.hostBadge')}
                             </span>
                           )}
                         </div>
@@ -452,7 +452,7 @@ export const JamModal: React.FC = () => {
                 <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      Shared Jam Queue ({jamRoom.queue?.length || 0})
+                      {t('jam.sharedQueueCount', { count: jamRoom.queue?.length || 0 })}
                     </span>
                     {currentTrack && currentTrack.streamUrl && (
                       <button
@@ -461,7 +461,7 @@ export const JamModal: React.FC = () => {
                         className="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[11px] font-mono font-semibold transition-colors"
                       >
                         <Plus className="w-3 h-3" />
-                        <span>Add Playing Track</span>
+                        <span>{t('jam.addPlayingTrack')}</span>
                       </button>
                     )}
                   </div>
@@ -474,7 +474,7 @@ export const JamModal: React.FC = () => {
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search any track to add to Jam queue..."
+                        placeholder={t('jam.searchPlaceholder')}
                         className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
                       />
                     </div>
@@ -483,7 +483,7 @@ export const JamModal: React.FC = () => {
                       disabled={isSearching || !searchQuery.trim()}
                       className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50"
                     >
-                      {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Search'}
+                      {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t('jam.searchBtn')}
                     </button>
                   </form>
 
@@ -508,12 +508,12 @@ export const JamModal: React.FC = () => {
                             {addedTrackId === resTrack.id ? (
                               <>
                                 <Check className="w-3 h-3" />
-                                <span>Added</span>
+                                <span>{t('jam.addedBtn')}</span>
                               </>
                             ) : (
                               <>
                                 <Plus className="w-3 h-3" />
-                                <span>Queue</span>
+                                <span>{t('jam.queueBtn')}</span>
                               </>
                             )}
                           </button>
@@ -526,7 +526,7 @@ export const JamModal: React.FC = () => {
                   <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                     {(jamRoom.queue || []).length === 0 ? (
                       <div className="p-4 text-center text-xs font-mono text-white/40 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)]">
-                        Queue is empty. Add a track above to play together.
+                        {t('jam.emptyQueue')}
                       </div>
                     ) : (
                       jamRoom.queue.map((item, idx) => {
@@ -557,7 +557,7 @@ export const JamModal: React.FC = () => {
                                   <span className="truncate">{item.artist}</span>
                                   <span>•</span>
                                   <span className="text-[var(--accent)] shrink-0">
-                                    Added by {item.addedByName}
+                                    {t('jam.addedBy', { name: item.addedByName })}
                                   </span>
                                 </div>
                               </div>
@@ -575,7 +575,7 @@ export const JamModal: React.FC = () => {
                                     )
                                   }
                                   className="p-1.5 rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
-                                  title="Play in Jam Room"
+                                  title={t('jam.playInJamTooltip')}
                                 >
                                   <Play className="w-3 h-3 fill-current" />
                                 </button>
@@ -585,7 +585,7 @@ export const JamModal: React.FC = () => {
                                   type="button"
                                   onClick={() => removeTrackFromJam(idx)}
                                   className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
-                                  title="Remove from Jam Queue"
+                                  title={t('jam.removeFromJamTooltip')}
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>

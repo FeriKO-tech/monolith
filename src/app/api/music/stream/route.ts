@@ -241,6 +241,120 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
   });
 }
 
+function isAcceptedAudioContentType(rawHeader: string | null): boolean {
+  if (!rawHeader) return false;
+  const normalized = rawHeader.split(';')[0].trim().toLowerCase();
+  if (!normalized) return false;
+  return normalized.startsWith('audio/') || normalized === 'application/octet-stream';
+}
+
+function looksLikeTextOrMarkupPayload(chunk: Uint8Array): boolean {
+  if (chunk.byteLength === 0) return true;
+  const sampleLen = Math.min(chunk.byteLength, 96);
+  const head = new TextDecoder('utf-8', { fatal: false })
+    .decode(chunk.subarray(0, sampleLen))
+    .trimStart()
+    .toLowerCase();
+  return (
+    head.startsWith('<!doctype') ||
+    head.startsWith('<html') ||
+    head.startsWith('<head') ||
+    head.startsWith('<body') ||
+    head.startsWith('<?xml') ||
+    head.startsWith('{"error') ||
+    head.startsWith('{"message') ||
+    head.startsWith('#extm3u')
+  );
+}
+
+async function prepareValidatedAudioProxyResponse(
+  upstreamRes: Response,
+  fallbackContentType: string,
+  corsHeaders: Record<string, string>
+): Promise<{ response: Response } | { invalidReason: string }> {
+  if (!upstreamRes.ok && upstreamRes.status !== 206) {
+    upstreamRes.body?.cancel().catch(() => {});
+    return { invalidReason: `Upstream status ${upstreamRes.status}` };
+  }
+
+  const rawContentType = upstreamRes.headers.get('content-type');
+  if (!isAcceptedAudioContentType(rawContentType)) {
+    upstreamRes.body?.cancel().catch(() => {});
+    return {
+      invalidReason: `Unsupported upstream Content-Type: ${rawContentType || 'missing'}`,
+    };
+  }
+
+  const contentLengthHeader = upstreamRes.headers.get('content-length');
+  if (contentLengthHeader !== null && Number(contentLengthHeader) === 0) {
+    upstreamRes.body?.cancel().catch(() => {});
+    return { invalidReason: 'Upstream returned Content-Length: 0' };
+  }
+
+  if (!upstreamRes.body) {
+    return { invalidReason: 'Upstream response has no body stream' };
+  }
+
+  const reader = upstreamRes.body.getReader();
+  const firstRead = await reader.read();
+  if (firstRead.done || !firstRead.value || firstRead.value.byteLength === 0) {
+    reader.cancel().catch(() => {});
+    return { invalidReason: 'Upstream returned 0-byte audio stream' };
+  }
+
+  if (looksLikeTextOrMarkupPayload(firstRead.value)) {
+    reader.cancel().catch(() => {});
+    return { invalidReason: 'Upstream returned non-audio text/HTML/JSON payload' };
+  }
+
+  const firstChunk = firstRead.value;
+  const validatedStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(firstChunk);
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        if (value && value.byteLength > 0) {
+          controller.enqueue(value);
+        }
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason).catch(() => {});
+    },
+  });
+
+  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  const finalContentType =
+    normalizedMime && normalizedMime !== 'application/octet-stream'
+      ? normalizedMime
+      : fallbackContentType;
+
+  const responseHeaders = new Headers(corsHeaders);
+  responseHeaders.set('Accept-Ranges', 'bytes');
+  responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+  responseHeaders.set('Content-Type', finalContentType);
+
+  if (contentLengthHeader) responseHeaders.set('Content-Length', contentLengthHeader);
+
+  const contentRange = upstreamRes.headers.get('content-range');
+  if (contentRange) responseHeaders.set('Content-Range', contentRange);
+
+  return {
+    response: new Response(validatedStream, {
+      status: upstreamRes.status,
+      headers: responseHeaders,
+    }),
+  };
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
@@ -288,27 +402,23 @@ export async function GET(req: NextRequest) {
         signal: req.signal,
       });
 
-      if (upstreamRes.ok || upstreamRes.status === 206) {
-        const responseHeaders = new Headers(corsHeaders);
-        responseHeaders.set('Accept-Ranges', 'bytes');
-        responseHeaders.set('Cache-Control', 'public, max-age=3600');
-        responseHeaders.set('Content-Type', upstreamRes.headers.get('content-type') || 'audio/mpeg');
-
-        const contentLength = upstreamRes.headers.get('content-length');
-        if (contentLength) responseHeaders.set('Content-Length', contentLength);
-
-        const contentRange = upstreamRes.headers.get('content-range');
-        if (contentRange) responseHeaders.set('Content-Range', contentRange);
-
-        return new Response(upstreamRes.body, {
-          status: upstreamRes.status,
-          headers: responseHeaders,
-        });
+      const prepared = await prepareValidatedAudioProxyResponse(
+        upstreamRes,
+        'audio/mpeg',
+        corsHeaders
+      );
+      if ('response' in prepared) {
+        return prepared.response;
       }
 
+      console.warn(`[AUDIUS STREAM] Invalid upstream payload for ${id}: ${prepared.invalidReason}`);
       return corsJson(
-        { error: `Audius upstream returned status ${upstreamRes.status}` },
-        { status: 503 },
+        {
+          error: 'Upstream returned non-audio or empty stream',
+          detail: prepared.invalidReason,
+          code: 'INVALID_UPSTREAM_AUDIO',
+        },
+        { status: 502 },
         req
       );
     }
@@ -394,31 +504,19 @@ export async function GET(req: NextRequest) {
             signal: req.signal,
           });
 
-          if (upstreamRes.ok || upstreamRes.status === 206) {
-            const responseHeaders = new Headers(corsHeaders);
-            responseHeaders.set('Accept-Ranges', 'bytes');
-            responseHeaders.set('Cache-Control', 'public, max-age=3600');
-            responseHeaders.set(
-              'Content-Type',
-              upstreamRes.headers.get('content-type') || resolved.mimeType || 'audio/webm'
-            );
-
-            const contentLength = upstreamRes.headers.get('content-length');
-            if (contentLength) responseHeaders.set('Content-Length', contentLength);
-
-            const contentRange = upstreamRes.headers.get('content-range');
-            if (contentRange) responseHeaders.set('Content-Range', contentRange);
-
-            return new Response(upstreamRes.body, {
-              status: upstreamRes.status,
-              headers: responseHeaders,
-            });
+          const prepared = await prepareValidatedAudioProxyResponse(
+            upstreamRes,
+            resolved.mimeType || 'audio/mp4',
+            corsHeaders
+          );
+          if ('response' in prepared) {
+            return prepared.response;
           }
 
-          upstreamRes.body?.cancel().catch(() => {});
-          if (upstreamRes.status === 403 || upstreamRes.status === 410) {
-            invalidateYtStream(effectiveId);
-          }
+          console.warn(
+            `[YT STREAM] Rejected upstream payload for ${effectiveId}: ${prepared.invalidReason}`
+          );
+          invalidateYtStream(effectiveId);
         } catch (fetchErr: any) {
           if (req.signal.aborted) {
             throw fetchErr;

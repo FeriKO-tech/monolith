@@ -10,8 +10,10 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { formatTime } from '@/lib/utils';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { fetchAudiusMoodDirect } from '@/lib/directProviders';
+import { useTranslation } from '@/lib/i18n';
 
 export const MoodMatrix: React.FC = () => {
+  const { t } = useTranslation();
   const {
     library,
     currentTrack,
@@ -186,15 +188,14 @@ export const MoodMatrix: React.FC = () => {
               <Activity className="w-3.5 h-3.5" />
             </span>
             <h2 className="font-display font-black text-2xl tracking-tight text-white flex items-center gap-2.5">
-              <span>SONIC RADAR & MOOD MATRIX</span>
+              <span>{t('radar.title')}</span>
               {isMoodLoading && (
                 <Loader2 className="w-4 h-4 animate-spin text-white/50" />
               )}
             </h2>
           </div>
           <p className="text-xs text-white/50 max-w-xl">
-            Drag the cursor across the frequency-energy coordinate field to sculpt
-            your sonic journey in real-time. Proximity directly determines track recommendation ranking.
+            {t('radar.subtitle')}
           </p>
         </div>
 
@@ -211,7 +212,7 @@ export const MoodMatrix: React.FC = () => {
               }`}
             >
               <Globe className="w-3 h-3" />
-              <span>ONLINE RADAR</span>
+              <span>{t('radar.modeOnline')}</span>
             </button>
             <button
               onClick={() => setRadarMode('vault')}
@@ -222,21 +223,21 @@ export const MoodMatrix: React.FC = () => {
               }`}
             >
               <HardDrive className="w-3 h-3" />
-              <span>LOCAL VAULT</span>
+              <span>{t('radar.modeLocal')}</span>
             </button>
           </div>
 
           {/* Current Vector Readout */}
           <div className="flex items-center gap-4 bg-white/[0.04] px-4 py-2 rounded-xl border border-white/[0.08] font-mono text-xs">
             <div>
-              <span className="text-white/40 block text-[9px]">ENERGY (X)</span>
+              <span className="text-white/40 block text-[9px]">{t('radar.energyAxis')}</span>
               <span className="text-white font-bold">
                 {seeker.x > 0 ? `+${seeker.x.toFixed(2)}` : seeker.x.toFixed(2)}
               </span>
             </div>
             <div className="w-[1px] h-6 bg-white/[0.1]" />
             <div>
-              <span className="text-white/40 block text-[9px]">EUPHORIA (Y)</span>
+              <span className="text-white/40 block text-[9px]">{t('radar.euphoriaAxis')}</span>
               <span className="text-white font-bold">
                 {seeker.y > 0 ? `+${seeker.y.toFixed(2)}` : seeker.y.toFixed(2)}
               </span>
@@ -251,16 +252,16 @@ export const MoodMatrix: React.FC = () => {
         <div className="lg:col-span-7 flex flex-col items-center">
           {/* Top Horizontal Axis Label (Outside square) */}
           <div className="mb-2.5 text-[10px] font-mono tracking-widest text-white/60 uppercase flex items-center justify-center gap-2">
-            <span>AMBIENT</span>
+            <span>{t('radar.axisAmbient')}</span>
             <span className="text-white/30">← &nbsp; →</span>
-            <span>INTENSE</span>
+            <span>{t('radar.axisIntense')}</span>
           </div>
 
           <div className="flex items-center justify-center w-full max-w-[540px]">
             {/* Left Vertical Axis Label (Outside square) */}
             <div className="shrink-0 w-8 flex items-center justify-center">
               <span className="-rotate-90 whitespace-nowrap text-[9px] font-mono tracking-widest text-white/50 uppercase select-none">
-                DARK / MELANCHOLIC ↓ ↑ BRIGHT / EUPHORIC
+                {t('radar.axisVerticalHint')}
               </span>
             </div>
 
@@ -285,16 +286,16 @@ export const MoodMatrix: React.FC = () => {
 
               {/* Quadrant Labels */}
               <span className="absolute top-3 left-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                Bright Ambient / Dreamy
+                {t('radar.quadrantBrightAmbient')}
               </span>
               <span className="absolute top-3 right-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                Euphoric Hyper
+                {t('radar.quadrantEuphoricHyper')}
               </span>
               <span className="absolute bottom-3 left-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                Dark Melancholic Ambient
+                {t('radar.quadrantDarkAmbient')}
               </span>
               <span className="absolute bottom-3 right-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                Dark Aggressive / Industrial
+                {t('radar.quadrantDarkAggressive')}
               </span>
 
               {/* Active Track Dots */}
@@ -354,7 +355,7 @@ export const MoodMatrix: React.FC = () => {
 
           {/* Bottom Guidance Label (Outside square) */}
           <div className="mt-3 text-[9px] font-mono text-white/40 uppercase tracking-widest text-center">
-            DRAG VECTOR CURSOR TO SCULPT SEED PROXIMITY // {radarMode === 'online' ? moodLabel : 'Vault Mode'}
+            {t('radar.cursorTitle')} // {radarMode === 'online' ? moodLabel : t('radar.modeLocal')}
           </div>
         </div>
 
@@ -363,10 +364,10 @@ export const MoodMatrix: React.FC = () => {
           <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
             <div>
               <span className="font-mono text-xs uppercase tracking-wider text-white/70 font-semibold block">
-                Nearest Harmonized ({sortedTracks.length})
+                {t('radar.nearestTitle')} ({sortedTracks.length})
               </span>
               <span className="text-[10px] font-mono text-white/40">
-                {radarMode === 'online' ? 'Real-Time Online Streams' : 'Local Archive Vault'}
+                {radarMode === 'online' ? t('radar.subtitleOnline') : t('radar.subtitleLocal')}
               </span>
             </div>
 
@@ -374,14 +375,23 @@ export const MoodMatrix: React.FC = () => {
               onClick={handlePlayRadarMix}
               disabled={sortedTracks.length === 0}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-black font-bold text-xs hover:bg-white/90 shadow-sm transition-all disabled:opacity-40"
-              title="Play all proximity tracks as a mix"
+              title={t('radar.playMix')}
             >
               <Play className="w-3 h-3 fill-black ml-0.5" />
-              <span>Play Radar Mix</span>
+              <span>{t('radar.playMix')}</span>
             </button>
           </div>
 
           <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+            {sortedTracks.length === 0 && (
+              <div className="p-6 text-center text-xs font-mono text-white/40 rounded-xl border border-white/[0.06] bg-white/[0.02]">
+                {isMoodLoading && radarMode === 'online'
+                  ? t('radar.onlineScanning')
+                  : radarMode === 'online'
+                  ? t('radar.emptyOnline')
+                  : t('radar.emptyLocal')}
+              </div>
+            )}
             {sortedTracks.map(({ track, distance }, index) => {
               const isCurrent = currentTrack?.id === track.id;
 
@@ -439,7 +449,7 @@ export const MoodMatrix: React.FC = () => {
                       className={`p-1.5 rounded transition-colors ${
                         isCurrent ? 'text-black/60 hover:text-black' : 'text-white/40 hover:text-white'
                       }`}
-                      title="Start Radio from this track"
+                      title={t('radar.startRadioTooltip')}
                     >
                       <Radio className="w-3 h-3" />
                     </button>

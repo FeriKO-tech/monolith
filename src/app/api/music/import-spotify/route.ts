@@ -13,10 +13,13 @@ interface ParsedSpotifyEmbed {
   ownerOrArtist: string;
   coverUrl?: string;
   tracks: SpotifyTrackEntry[];
+  totalCount?: number;
+  accessToken?: string;
 }
 
-const MAX_SPOTIFY_TRACKS = 100;
+const MAX_SPOTIFY_TRACKS = 1000;
 const FETCH_TIMEOUT_MS = 12_000;
+const PAGINATION_TOTAL_BUDGET_MS = 35_000;
 const DESKTOP_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -144,6 +147,204 @@ function findEntityDeep(node: unknown, depth = 0): Record<string, unknown> | nul
   return null;
 }
 
+function findAccessTokenDeep(node: unknown, depth = 0): string | null {
+  if (!node || typeof node !== 'object' || depth > 8) return null;
+  const record = node as Record<string, unknown>;
+
+  for (const key of ['accessToken', 'anonymousAccessToken']) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim().length >= 20 && !val.startsWith('http')) {
+      return val.trim();
+    }
+  }
+
+  for (const val of Object.values(record)) {
+    if (val && typeof val === 'object') {
+      const hit = findAccessTokenDeep(val, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function extractTotalTrackCount(entity: Record<string, unknown>, parsedLength: number): number {
+  const tracksObj = entity.tracks as { total?: unknown; totalCount?: unknown } | undefined;
+  const candidates = [
+    entity.totalTracks,
+    entity.totalCount,
+    entity.total,
+    tracksObj?.total,
+    tracksObj?.totalCount,
+  ];
+  for (const raw of candidates) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > parsedLength) {
+      return Math.floor(n);
+    }
+  }
+  return parsedLength;
+}
+
+async function fetchAnonymousSpotifyToken(signal: AbortSignal): Promise<string | null> {
+  try {
+    const res = await fetch(
+      'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': DESKTOP_USER_AGENT,
+          Accept: 'application/json',
+        },
+        signal,
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as { accessToken?: unknown } | null;
+    if (typeof json?.accessToken === 'string' && json.accessToken.trim().length >= 20) {
+      return json.accessToken.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPaginatedSpotifyTracks(opts: {
+  kind: 'playlist' | 'album';
+  spotifyId: string;
+  initialTracks: SpotifyTrackEntry[];
+  declaredTotal: number;
+  initialAccessToken?: string;
+  fallbackArtist: string;
+}): Promise<{ tracks: SpotifyTrackEntry[]; reportedTotal: number }> {
+  const initialCount = opts.initialTracks.length;
+  const needsMore =
+    (opts.declaredTotal > initialCount || initialCount >= 100) &&
+    initialCount < MAX_SPOTIFY_TRACKS;
+
+  if (!needsMore) {
+    return {
+      tracks: opts.initialTracks,
+      reportedTotal: Math.max(opts.declaredTotal, initialCount),
+    };
+  }
+
+  const controller = new AbortController();
+  const budgetTimer = setTimeout(() => controller.abort(), PAGINATION_TOTAL_BUDGET_MS);
+
+  try {
+    let token = opts.initialAccessToken || (await fetchAnonymousSpotifyToken(controller.signal));
+    if (!token) {
+      return {
+        tracks: opts.initialTracks,
+        reportedTotal: Math.max(opts.declaredTotal, initialCount),
+      };
+    }
+
+    const collected = [...opts.initialTracks];
+    const limit = opts.kind === 'playlist' ? 100 : 50;
+    let offset = initialCount;
+    let knownTotal = opts.declaredTotal > initialCount ? opts.declaredTotal : initialCount + 1;
+    let refreshedAnonToken = !opts.initialAccessToken;
+
+    while (collected.length < MAX_SPOTIFY_TRACKS && offset < knownTotal) {
+      const apiUrl =
+        opts.kind === 'playlist'
+          ? `https://api.spotify.com/v1/playlists/${opts.spotifyId}/tracks?offset=${offset}&limit=${limit}`
+          : `https://api.spotify.com/v1/albums/${opts.spotifyId}/tracks?offset=${offset}&limit=${limit}`;
+
+      const pageRes = await fetch(apiUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'User-Agent': DESKTOP_USER_AGENT,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (pageRes.status === 401 && !refreshedAnonToken) {
+        refreshedAnonToken = true;
+        const fresh = await fetchAnonymousSpotifyToken(controller.signal);
+        if (fresh && fresh !== token) {
+          token = fresh;
+          continue;
+        }
+        break;
+      }
+
+      if (!pageRes.ok) {
+        break;
+      }
+
+      const pageData = (await pageRes.json().catch(() => null)) as {
+        items?: unknown[];
+        total?: number;
+        next?: string | null;
+      } | null;
+
+      if (!pageData || !Array.isArray(pageData.items) || pageData.items.length === 0) {
+        break;
+      }
+
+      if (typeof pageData.total === 'number' && Number.isFinite(pageData.total) && pageData.total > 0) {
+        knownTotal = pageData.total;
+      }
+
+      for (const entry of pageData.items) {
+        if (collected.length >= MAX_SPOTIFY_TRACKS) break;
+        if (!entry || typeof entry !== 'object') continue;
+        const row = entry as Record<string, unknown>;
+        if (row.is_local === true) continue;
+
+        const trackObj = (
+          opts.kind === 'playlist'
+            ? row.track && typeof row.track === 'object'
+              ? row.track
+              : null
+            : row
+        ) as Record<string, unknown> | null;
+        if (!trackObj || trackObj.is_local === true) continue;
+
+        const title = cleanText(trackObj.name || trackObj.title);
+        if (!title) continue;
+
+        const artistsArr = Array.isArray(trackObj.artists)
+          ? trackObj.artists
+              .map((a) => cleanText((a as { name?: unknown })?.name))
+              .filter(Boolean)
+          : [];
+        const artist =
+          artistsArr.join(', ') || opts.fallbackArtist || 'Unknown Artist';
+        const durationMs = Number(trackObj.duration_ms ?? trackObj.duration ?? 0);
+        const durationSec =
+          Number.isFinite(durationMs) && durationMs > 0
+            ? Math.max(1, Math.round(durationMs / 1000))
+            : 0;
+
+        collected.push({ title, artist, durationSec });
+      }
+
+      offset += pageData.items.length;
+      if (!pageData.next) {
+        break;
+      }
+    }
+
+    return {
+      tracks: collected,
+      reportedTotal: Math.max(knownTotal, collected.length),
+    };
+  } catch {
+    return {
+      tracks: opts.initialTracks,
+      reportedTotal: Math.max(opts.declaredTotal, initialCount),
+    };
+  } finally {
+    clearTimeout(budgetTimer);
+  }
+}
+
 function parseSpotifyEmbedHtml(html: string, kind: 'playlist' | 'album'): ParsedSpotifyEmbed | null {
   const candidates: unknown[] = [];
 
@@ -188,6 +389,13 @@ function parseSpotifyEmbedHtml(html: string, kind: 'playlist' | 'album'): Parsed
     }
   }
 
+  let extractedAccessToken: string | undefined;
+  for (const jsonCandidate of candidates) {
+    if (!extractedAccessToken) {
+      extractedAccessToken = findAccessTokenDeep(jsonCandidate) || undefined;
+    }
+  }
+
   for (const jsonCandidate of candidates) {
     const entity = findEntityDeep(jsonCandidate);
     if (!entity) continue;
@@ -199,6 +407,7 @@ function parseSpotifyEmbedHtml(html: string, kind: 'playlist' | 'album'): Parsed
     const ownerOrArtist = cleanText(entity.subtitle) || artistList || 'Spotify';
     const coverUrl = extractImageUrl(entity);
     const tracks = normalizeTracksFromEntity(entity, kind === 'album' ? ownerOrArtist : '');
+    const totalCount = extractTotalTrackCount(entity, tracks.length);
 
     if (tracks.length > 0) {
       return {
@@ -206,6 +415,8 @@ function parseSpotifyEmbedHtml(html: string, kind: 'playlist' | 'album'): Parsed
         ownerOrArtist,
         ...(coverUrl ? { coverUrl } : {}),
         tracks,
+        totalCount,
+        ...(extractedAccessToken ? { accessToken: extractedAccessToken } : {}),
       };
     }
   }
@@ -288,6 +499,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    clearTimeout(timer);
+
+    const paginated = await fetchPaginatedSpotifyTracks({
+      kind: target.kind,
+      spotifyId: target.id,
+      initialTracks: parsed.tracks,
+      declaredTotal: parsed.totalCount ?? parsed.tracks.length,
+      initialAccessToken: parsed.accessToken,
+      fallbackArtist: target.kind === 'album' ? parsed.ownerOrArtist : '',
+    });
+
     return corsJson(
       {
         ok: true,
@@ -296,8 +518,9 @@ export async function POST(req: NextRequest) {
         title: parsed.title,
         ownerOrArtist: parsed.ownerOrArtist,
         coverUrl: parsed.coverUrl,
-        totalTracks: parsed.tracks.length,
-        tracks: parsed.tracks,
+        totalTracks: paginated.reportedTotal,
+        fetchedTracks: paginated.tracks.length,
+        tracks: paginated.tracks,
       },
       {
         status: 200,

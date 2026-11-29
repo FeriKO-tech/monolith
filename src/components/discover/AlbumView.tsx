@@ -16,6 +16,7 @@ import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
+import { useTranslation } from '@/lib/i18n';
 
 interface AlbumDetailData {
   id: string;
@@ -28,6 +29,7 @@ interface AlbumDetailData {
 }
 
 export const AlbumView: React.FC = () => {
+  const { t, formatTracksCount } = useTranslation();
   const {
     albumTargetId,
     currentTrack,
@@ -83,7 +85,7 @@ export const AlbumView: React.FC = () => {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load album');
+          setError(err instanceof Error ? err.message : t('entity.albumLoadError'));
         }
       } finally {
         if (!cancelled) {
@@ -181,18 +183,18 @@ export const AlbumView: React.FC = () => {
           className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/80 hover:text-white transition-all"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back</span>
+          <span>{t('entity.backBtn')}</span>
         </button>
 
         <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
-          RELEASE // {album?.title || albumTargetId}
+          {t('entity.releasePrefix', { title: album?.title || albumTargetId || '' })}
         </span>
       </div>
 
       {isLoading && (
         <div className="p-8 rounded-[var(--radius-lg)] glass-panel flex items-center justify-center gap-3 text-xs font-mono text-white/70">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
-          <span>Loading album tracks &amp; metadata...</span>
+          <span>{t('entity.loadingAlbum')}</span>
         </div>
       )}
 
@@ -201,7 +203,7 @@ export const AlbumView: React.FC = () => {
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-sm font-display font-bold text-white">Album Unavailable</h3>
+              <h3 className="text-sm font-display font-bold text-white">{t('entity.albumUnavailableTitle')}</h3>
               <p className="text-xs font-mono text-white/60 mt-1">{error}</p>
             </div>
           </div>
@@ -211,7 +213,7 @@ export const AlbumView: React.FC = () => {
             className="flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry</span>
+            <span>{t('entity.retryBtn')}</span>
           </button>
         </div>
       )}
@@ -240,7 +242,7 @@ export const AlbumView: React.FC = () => {
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
                 <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
-                  ALBUM / RELEASE
+                  {t('entity.albumReleaseTag')}
                 </div>
                 <h2 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-white line-clamp-2">
                   {album.title}
@@ -260,7 +262,7 @@ export const AlbumView: React.FC = () => {
                     </>
                   )}
                   <span className="text-white/30">•</span>
-                  <span>{album.tracks.length} tracks</span>
+                  <span>{formatTracksCount(album.tracks.length)}</span>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
@@ -271,7 +273,7 @@ export const AlbumView: React.FC = () => {
                     className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Play Album</span>
+                    <span>{t('entity.playAlbumBtn')}</span>
                   </button>
 
                   <button
@@ -283,12 +285,12 @@ export const AlbumView: React.FC = () => {
                     {savedNotice ? (
                       <>
                         <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span className="text-[var(--accent)]">Saved to Playlists</span>
+                        <span className="text-[var(--accent)]">{t('entity.savedToPlaylists')}</span>
                       </>
                     ) : (
                       <>
                         <FolderPlus className="w-3.5 h-3.5" />
-                        <span>Save as Playlist</span>
+                        <span>{t('entity.saveAsPlaylist')}</span>
                       </>
                     )}
                   </button>
@@ -297,7 +299,10 @@ export const AlbumView: React.FC = () => {
             </div>
           </div>
 
-          <TrackTable tracks={syncedTracks} title={`${album.title} // Tracklist`} />
+          <TrackTable
+            tracks={syncedTracks}
+            title={t('entity.tracklistTitle', { title: album.title })}
+          />
         </>
       )}
     </div>

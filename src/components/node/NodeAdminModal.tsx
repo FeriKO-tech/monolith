@@ -37,6 +37,7 @@ import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { buildInviteShareUrl } from '@/lib/accessClient';
 import { AdminUsageTab } from './AdminUsageTab';
+import { useTranslation } from '@/lib/i18n';
 
 interface TelegramTelemetry {
   configured: boolean;
@@ -138,6 +139,7 @@ function formatUptime(sec: number): string {
 }
 
 export const NodeAdminModal: React.FC = () => {
+  const { t } = useTranslation();
   const { isAdminModalOpen, setAdminModalOpen } = useMonolithStore();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('telemetry');
@@ -211,12 +213,12 @@ export const NodeAdminModal: React.FC = () => {
     } catch (err) {
       setAccessMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to load access store.',
+        text: err instanceof Error ? err.message : t('nodeAdmin.failedLoadAccess'),
       });
     } finally {
       setIsLoadingAccess(false);
     }
-  }, []);
+  }, [t]);
 
   const fetchCookiePool = useCallback(async (authToken: string) => {
     const clean = authToken.trim();
@@ -241,7 +243,7 @@ export const NodeAdminModal: React.FC = () => {
     async (authToken: string) => {
       const clean = authToken.trim();
       if (!clean) {
-        setStatusError('Enter MONOLITH_ADMIN_TOKEN to inspect node telemetry.');
+        setStatusError(t('nodeAdmin.enterTokenToInspect'));
         setTelemetry(null);
         setAccessState(null);
         setPoolSlots([]);
@@ -276,12 +278,12 @@ export const NodeAdminModal: React.FC = () => {
         setAccessState(null);
         setPoolSlots([]);
         setPoolSummary(null);
-        setStatusError(err instanceof Error ? err.message : 'Failed to authenticate admin node');
+        setStatusError(err instanceof Error ? err.message : t('nodeAdmin.failedAuthNode'));
       } finally {
         setIsLoadingStatus(false);
       }
     },
-    [rememberSession, fetchAccessState, fetchCookiePool]
+    [rememberSession, fetchAccessState, fetchCookiePool, t]
   );
 
   useEffect(() => {
@@ -337,7 +339,7 @@ export const NodeAdminModal: React.FC = () => {
     } catch (err) {
       setAccessMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed updating access rules.',
+        text: err instanceof Error ? err.message : t('nodeAdmin.failedUpdateAccess'),
       });
       return null;
     } finally {
@@ -351,7 +353,7 @@ export const NodeAdminModal: React.FC = () => {
     if (!cleaned) return;
     const res = await postAccessAction(
       { action: 'addEmail', email: cleaned },
-      `Added ${cleaned} to dynamic whitelist.`
+      t('nodeAdmin.addedEmailToast', { email: cleaned })
     );
     if (res) {
       setNewEmailInput('');
@@ -362,7 +364,7 @@ export const NodeAdminModal: React.FC = () => {
     e.preventDefault();
     const res = await postAccessAction({
       action: 'createInvite',
-      label: inviteLabel.trim() || 'Friend Invite',
+      label: inviteLabel.trim() || t('nodeAdmin.friendInviteDefault'),
       maxUses: Number(inviteLimit),
     });
     if (res?.createdInvite?.code) {
@@ -372,7 +374,7 @@ export const NodeAdminModal: React.FC = () => {
       setCopiedInviteCode(res.createdInvite.code);
       setAccessMessage({
         type: 'success',
-        text: `Invite ${res.createdInvite.code} created & copied to clipboard.`,
+        text: t('nodeAdmin.inviteCreatedToast', { code: res.createdInvite.code }),
       });
       setTimeout(() => setCopiedInviteCode(null), 2400);
     }
@@ -393,7 +395,7 @@ export const NodeAdminModal: React.FC = () => {
       setCookiesText(text);
       setCookiesMessage(null);
     } catch {
-      setCookiesMessage({ type: 'error', text: 'Could not read selected file.' });
+      setCookiesMessage({ type: 'error', text: t('nodeAdmin.couldNotReadFile') });
     }
     e.target.value = '';
   };
@@ -402,11 +404,11 @@ export const NodeAdminModal: React.FC = () => {
     e.preventDefault();
     const cleanToken = token.trim();
     if (!cleanToken) {
-      setCookiesMessage({ type: 'error', text: 'Admin Bearer token is required.' });
+      setCookiesMessage({ type: 'error', text: t('nodeAdmin.tokenRequiredError') });
       return;
     }
     if (!cookiesText.trim()) {
-      setCookiesMessage({ type: 'error', text: 'Paste or select a valid Netscape cookies.txt file.' });
+      setCookiesMessage({ type: 'error', text: t('nodeAdmin.pasteCookiesError') });
       return;
     }
 
@@ -432,12 +434,14 @@ export const NodeAdminModal: React.FC = () => {
       setCookiesText('');
       setCookiesMessage({
         type: 'success',
-        text: `Updated ${data.youtubeCookieEntries || 'YouTube'} cookies & reset Innertube/Stream caches.`,
+        text: t('nodeAdmin.cookiesUpdatedMsg', {
+          count: String(data.youtubeCookieEntries || 'YouTube'),
+        }),
       });
     } catch (err) {
       setCookiesMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Cookies upload failed',
+        text: err instanceof Error ? err.message : t('nodeAdmin.cookiesUploadFailed'),
       });
     } finally {
       setIsUpdatingCookies(false);
@@ -462,12 +466,12 @@ export const NodeAdminModal: React.FC = () => {
       }
       setAlertMessage({
         type: 'success',
-        text: data?.message || 'Test alert delivered to Telegram.',
+        text: data?.message || t('nodeAdmin.testAlertSentDefault'),
       });
     } catch (err) {
       setAlertMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to send test alert.',
+        text: err instanceof Error ? err.message : t('nodeAdmin.testAlertFailedDefault'),
       });
     } finally {
       setIsSendingAlert(false);
@@ -486,7 +490,7 @@ export const NodeAdminModal: React.FC = () => {
       }
       setPoolMessage(null);
     } catch {
-      setPoolMessage({ type: 'error', text: 'Could not read selected file.' });
+      setPoolMessage({ type: 'error', text: t('nodeAdmin.couldNotReadFile') });
     }
     e.target.value = '';
   };
@@ -519,7 +523,7 @@ export const NodeAdminModal: React.FC = () => {
     } catch (err) {
       setPoolMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Cookie pool update failed.',
+        text: err instanceof Error ? err.message : t('nodeAdmin.poolUpdateFailed'),
       });
       return null;
     } finally {
@@ -533,10 +537,10 @@ export const NodeAdminModal: React.FC = () => {
     const res = await postCookiePoolAction(
       {
         action: 'addSlot',
-        label: newSlotLabel.trim() || `Burner #${poolSlots.length + 1}`,
+        label: newSlotLabel.trim() || t('nodeAdmin.defaultBurnerPrefix', { num: poolSlots.length + 1 }),
         cookiesText: newSlotCookiesText,
       },
-      'Added cookie account slot to Round-Robin rotation & refreshed caches.'
+      t('nodeAdmin.poolSlotAddedMsg')
     );
     if (res) {
       setNewSlotLabel('');
@@ -586,10 +590,10 @@ export const NodeAdminModal: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="font-display text-base font-bold text-white">
-                    Node Administration, Access &amp; Alerts
+                    {t('nodeAdmin.title')}
                   </h2>
                   <p className="text-[10px] font-mono text-white/45">
-                    Target Node: {resolveApiUrl('/api/admin/status')} • Shortcut: Ctrl+Shift+A
+                    {t('nodeAdmin.subtitle', { url: resolveApiUrl('/api/admin/status') })}
                   </p>
                 </div>
               </div>
@@ -598,7 +602,7 @@ export const NodeAdminModal: React.FC = () => {
                 type="button"
                 onClick={() => setAdminModalOpen(false)}
                 className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label="Close Node Admin"
+                aria-label={t('nodeAdmin.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -613,7 +617,7 @@ export const NodeAdminModal: React.FC = () => {
               className="space-y-2.5"
             >
               <label className="block text-[10px] font-mono uppercase tracking-widest text-white/55">
-                Admin Bearer Token (MONOLITH_ADMIN_TOKEN)
+                {t('nodeAdmin.tokenLabel')}
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
@@ -621,7 +625,7 @@ export const NodeAdminModal: React.FC = () => {
                     type={showToken ? 'text' : 'password'}
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
-                    placeholder="Paste your server MONOLITH_ADMIN_TOKEN..."
+                    placeholder={t('nodeAdmin.tokenPlaceholder')}
                     autoComplete="off"
                     className="w-full pl-3 pr-9 py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] focus:outline-none text-xs font-mono text-white placeholder-white/30"
                   />
@@ -629,7 +633,7 @@ export const NodeAdminModal: React.FC = () => {
                     type="button"
                     onClick={() => setShowToken((v) => !v)}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
-                    aria-label={showToken ? 'Hide token' : 'Show token'}
+                    aria-label={showToken ? t('nodeAdmin.hideTokenAria') : t('nodeAdmin.showTokenAria')}
                   >
                     {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -645,7 +649,7 @@ export const NodeAdminModal: React.FC = () => {
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5" />
                   )}
-                  <span>{telemetry ? 'Refresh' : 'Authenticate'}</span>
+                  <span>{telemetry ? t('nodeAdmin.refreshBtn') : t('nodeAdmin.authenticateBtn')}</span>
                 </button>
 
                 {token && (
@@ -653,7 +657,7 @@ export const NodeAdminModal: React.FC = () => {
                     type="button"
                     onClick={handleDisconnectToken}
                     className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/70 hover:text-white shrink-0"
-                    title="Clear token from session memory"
+                    title={t('nodeAdmin.clearTokenTooltip')}
                   >
                     <LogOut className="w-3.5 h-3.5" />
                   </button>
@@ -675,7 +679,7 @@ export const NodeAdminModal: React.FC = () => {
                   }}
                   className="accent-[var(--accent)]"
                 />
-                <span>Keep token in browser tab sessionStorage until tab closes</span>
+                <span>{t('nodeAdmin.rememberSessionLabel')}</span>
               </label>
             </form>
 
@@ -701,7 +705,7 @@ export const NodeAdminModal: React.FC = () => {
                     }`}
                   >
                     <Activity className="w-3.5 h-3.5" />
-                    <span>Telemetry &amp; Cookies</span>
+                    <span>{t('nodeAdmin.tabTelemetry')}</span>
                   </button>
                   <button
                     type="button"
@@ -718,7 +722,7 @@ export const NodeAdminModal: React.FC = () => {
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" />
-                    <span>Access &amp; Invites</span>
+                    <span>{t('nodeAdmin.tabAccess')}</span>
                   </button>
                   <button
                     type="button"
@@ -730,7 +734,7 @@ export const NodeAdminModal: React.FC = () => {
                     }`}
                   >
                     <Trophy className="w-3.5 h-3.5" />
-                    <span>Top Users</span>
+                    <span>{t('nodeAdmin.tabUsage')}</span>
                   </button>
                 </div>
 
@@ -740,7 +744,7 @@ export const NodeAdminModal: React.FC = () => {
                       <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
                           <Clock className="w-3 h-3 text-[var(--accent)]" />
-                          <span>Uptime</span>
+                          <span>{t('nodeAdmin.uptimeLabel')}</span>
                         </div>
                         <div className="mt-1 font-mono text-sm font-bold text-white">
                           {formatUptime(telemetry.uptimeSec)}
@@ -750,7 +754,7 @@ export const NodeAdminModal: React.FC = () => {
                       <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
                           <Cpu className="w-3 h-3 text-[var(--accent)]" />
-                          <span>RSS RAM</span>
+                          <span>{t('nodeAdmin.rssRamLabel')}</span>
                         </div>
                         <div className="mt-1 font-mono text-sm font-bold text-white">
                           {telemetry.memoryMb} MB
@@ -760,7 +764,7 @@ export const NodeAdminModal: React.FC = () => {
                       <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
                           <Activity className="w-3 h-3 text-[var(--accent)]" />
-                          <span>Innertube / yt-dlp</span>
+                          <span>{t('nodeAdmin.innertubeYtdlpLabel')}</span>
                         </div>
                         <div className="mt-1 font-mono text-sm font-bold text-white">
                           {telemetry.innertubeHits} / {telemetry.ytdlpFallbacks}
@@ -770,7 +774,7 @@ export const NodeAdminModal: React.FC = () => {
                       <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
                           <Database className="w-3 h-3 text-[var(--accent)]" />
-                          <span>Caches (St / Rec)</span>
+                          <span>{t('nodeAdmin.cachesLabel')}</span>
                         </div>
                         <div className="mt-1 font-mono text-sm font-bold text-white">
                           {telemetry.streamCacheSize} / {telemetry.recommendCacheSize}
@@ -784,16 +788,19 @@ export const NodeAdminModal: React.FC = () => {
                         <div>
                           <div className="flex items-center gap-1.5 text-[10px] text-white/45 uppercase">
                             <Layers className="w-3 h-3 text-[var(--accent)]" />
-                            <span>API LRU Cache</span>
+                            <span>{t('nodeAdmin.apiLruCacheLabel')}</span>
                           </div>
                           <div className="mt-1 text-white font-bold">
-                            {telemetry.cache?.entries ?? 0} entries
+                            {t('nodeAdmin.entriesCount', { count: telemetry.cache?.entries ?? 0 })}
                           </div>
                         </div>
                         <div className="text-right text-[10px] text-white/60">
-                          <div>Hits: {telemetry.cache?.hits ?? 0}</div>
+                          <div>{t('nodeAdmin.hitsLabel', { hits: telemetry.cache?.hits ?? 0 })}</div>
                           <div>
-                            Miss: {telemetry.cache?.misses ?? 0} • Coal: {telemetry.cache?.coalesced ?? 0}
+                            {t('nodeAdmin.missCoalLabel', {
+                              miss: telemetry.cache?.misses ?? 0,
+                              coal: telemetry.cache?.coalesced ?? 0,
+                            })}
                           </div>
                         </div>
                       </div>
@@ -802,19 +809,27 @@ export const NodeAdminModal: React.FC = () => {
                         <div>
                           <div className="flex items-center gap-1.5 text-[10px] text-white/45 uppercase">
                             <Gauge className="w-3 h-3 text-[var(--accent)]" />
-                            <span>yt-dlp Semaphore</span>
+                            <span>{t('nodeAdmin.semaphoreLabel')}</span>
                           </div>
                           <div className="mt-1 text-white font-bold">
-                            {telemetry.ytdlpPool?.active ?? 0}/{telemetry.ytdlpPool?.maxConcurrency ?? 2} active
+                            {t('nodeAdmin.activeSlotsCount', {
+                              active: telemetry.ytdlpPool?.active ?? 0,
+                              max: telemetry.ytdlpPool?.maxConcurrency ?? 2,
+                            })}
                           </div>
                         </div>
                         <div className="text-right text-[10px] text-white/60">
                           <div>
-                            Queue: {telemetry.ytdlpPool?.queued ?? 0}/{telemetry.ytdlpPool?.maxQueue ?? 8}
+                            {t('nodeAdmin.queueDepthLabel', {
+                              queued: telemetry.ytdlpPool?.queued ?? 0,
+                              max: telemetry.ytdlpPool?.maxQueue ?? 8,
+                            })}
                           </div>
                           <div>
-                            Busy503: {telemetry.ytdlpPool?.totalRejectedBusy ?? 0} • Kill:{' '}
-                            {telemetry.ytdlpPool?.totalTimeouts ?? 0}
+                            {t('nodeAdmin.busyKillLabel', {
+                              busy: telemetry.ytdlpPool?.totalRejectedBusy ?? 0,
+                              kill: telemetry.ytdlpPool?.totalTimeouts ?? 0,
+                            })}
                           </div>
                         </div>
                       </div>
@@ -833,7 +848,7 @@ export const NodeAdminModal: React.FC = () => {
                           />
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="text-white font-semibold">Telegram Alerts:</span>
+                              <span className="text-white font-semibold">{t('nodeAdmin.telegramAlertsLabel')}</span>
                               <span
                                 className={`text-[10px] px-2 py-0.5 rounded-full border ${
                                   telemetry.telegram?.configured
@@ -841,12 +856,16 @@ export const NodeAdminModal: React.FC = () => {
                                     : 'bg-white/[0.06] text-white/55 border-[var(--border-subtle)]'
                                 }`}
                               >
-                                {telemetry.telegram?.configured ? 'Configured' : 'Not configured'}
+                                {telemetry.telegram?.configured
+                                  ? t('nodeAdmin.configuredBadge')
+                                  : t('nodeAdmin.notConfiguredBadge')}
                               </span>
                             </div>
                             <div className="text-[10px] text-white/45 mt-0.5">
-                              10m Cookie Errors: {telemetry.telegram?.recentDegradationCount10m ?? 0}{' '}
-                              • RAM Alert Threshold: {telemetry.telegram?.highMemoryThresholdMb ?? 750} MB
+                              {t('nodeAdmin.cookieRamAlertsLine', {
+                                errors: telemetry.telegram?.recentDegradationCount10m ?? 0,
+                                mb: telemetry.telegram?.highMemoryThresholdMb ?? 750,
+                              })}
                             </div>
                           </div>
                         </div>
@@ -862,7 +881,7 @@ export const NodeAdminModal: React.FC = () => {
                           ) : (
                             <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
                           )}
-                          <span>Send Test Alert</span>
+                          <span>{t('nodeAdmin.sendTestAlertBtn')}</span>
                         </button>
                       </div>
 
@@ -894,17 +913,18 @@ export const NodeAdminModal: React.FC = () => {
                         />
                         <div>
                           <span className="text-white/80 font-semibold">
-                            cookies.txt:{' '}
-                            {telemetry.cookiesExists ? 'ACTIVE' : 'MISSING OR EMPTY'}
+                            {t('nodeAdmin.cookiesStatusPrefix')}{' '}
+                            {telemetry.cookiesExists ? t('nodeAdmin.cookiesActive') : t('nodeAdmin.cookiesMissing')}
                           </span>
                           <div className="text-[10px] text-white/45">
                             {telemetry.cookiesExists
-                              ? `${telemetry.cookiesSizeBytes} bytes • Updated ${
-                                  telemetry.cookiesUpdatedAt
+                              ? t('nodeAdmin.cookiesMeta', {
+                                  bytes: telemetry.cookiesSizeBytes,
+                                  date: telemetry.cookiesUpdatedAt
                                     ? new Date(telemetry.cookiesUpdatedAt).toLocaleString()
-                                    : 'unknown'
-                                }`
-                              : 'Upload fresh Netscape YouTube cookies below'}
+                                    : '—',
+                                })
+                              : t('nodeAdmin.cookiesUploadHint')}
                           </div>
                         </div>
                       </div>
@@ -917,14 +937,14 @@ export const NodeAdminModal: React.FC = () => {
                               : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                           }`}
                         >
-                          Stream Errors: {telemetry.streamErrors}
+                          {t('nodeAdmin.streamErrorsBadge', { count: telemetry.streamErrors })}
                         </span>
                       </div>
                     </div>
 
                     {telemetry.lastError && (
                       <div className="p-2.5 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-200 break-words">
-                        Last Error: {telemetry.lastError}
+                        {t('nodeAdmin.lastErrorPrefix')} {telemetry.lastError}
                       </div>
                     )}
 
@@ -934,10 +954,10 @@ export const NodeAdminModal: React.FC = () => {
                         <div>
                           <span className="text-xs font-display font-bold text-white flex items-center gap-1.5">
                             <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            <span>Cookie Pool (Multi-Account Rotation)</span>
+                            <span>{t('nodeAdmin.cookiePoolTitle')}</span>
                           </span>
                           <p className="text-[10px] font-mono text-white/45">
-                            Round-Robin across healthy burner accounts with auto-cooldown. Falls back to legacy cookies.txt when empty.
+                            {t('nodeAdmin.cookiePoolDesc')}
                           </p>
                         </div>
 
@@ -951,8 +971,11 @@ export const NodeAdminModal: React.FC = () => {
                           }`}
                         >
                           {poolSummary && poolSummary.totalSlots > 0
-                            ? `${poolSummary.activeSlots}/${poolSummary.totalSlots} Active`
-                            : 'Legacy Fallback Mode'}
+                            ? t('nodeAdmin.poolActiveRatio', {
+                                active: poolSummary.activeSlots,
+                                total: poolSummary.totalSlots,
+                              })
+                            : t('nodeAdmin.legacyFallbackMode')}
                         </span>
                       </div>
 
@@ -983,11 +1006,20 @@ export const NodeAdminModal: React.FC = () => {
                                           : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                                       }`}
                                     >
-                                      {slot.status}
-                                      {cooldownMins !== null ? ` (${cooldownMins}m)` : ''}
+                                      {slot.status === 'active'
+                                        ? t('nodeAdmin.statusActive')
+                                        : slot.status === 'cooldown'
+                                        ? t('nodeAdmin.statusCooldown')
+                                        : t('nodeAdmin.statusDead')}
+                                      {cooldownMins !== null
+                                        ? ` (${t('nodeAdmin.minutesShort', { m: cooldownMins })})`
+                                        : ''}
                                     </span>
                                     <span className="text-[10px] text-white/45">
-                                      {slot.youtubeCookieEntries} yt cookies • fails: {slot.failCount}
+                                      {t('nodeAdmin.ytCookiesFails', {
+                                        cookies: slot.youtubeCookieEntries,
+                                        fails: slot.failCount,
+                                      })}
                                     </span>
                                   </div>
                                   {slot.lastError && (
@@ -1005,14 +1037,14 @@ export const NodeAdminModal: React.FC = () => {
                                       onClick={() =>
                                         postCookiePoolAction(
                                           { action: 'resetSlot', id: slot.id },
-                                          `Reset slot "${slot.label}" to ACTIVE.`
+                                          t('nodeAdmin.slotResetMsg', { label: slot.label })
                                         )
                                       }
                                       className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] text-white"
-                                      title="Reset status & fail counter"
+                                      title={t('nodeAdmin.resetSlotTooltip')}
                                     >
                                       <RotateCcw className="w-3 h-3 text-[var(--accent)]" />
-                                      <span>Reset</span>
+                                      <span>{t('nodeAdmin.resetBtn')}</span>
                                     </button>
                                   )}
                                   <button
@@ -1021,11 +1053,11 @@ export const NodeAdminModal: React.FC = () => {
                                     onClick={() =>
                                       postCookiePoolAction(
                                         { action: 'deleteSlot', id: slot.id },
-                                        `Deleted slot "${slot.label}".`
+                                        t('nodeAdmin.slotDeletedMsg', { label: slot.label })
                                       )
                                     }
                                     className="p-1.5 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15"
-                                    title="Delete slot from pool"
+                                    title={t('nodeAdmin.deleteSlotTooltip')}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1042,12 +1074,12 @@ export const NodeAdminModal: React.FC = () => {
                             type="text"
                             value={newSlotLabel}
                             onChange={(e) => setNewSlotLabel(e.target.value)}
-                            placeholder={`Account label (e.g. Burner #${poolSlots.length + 1})`}
+                            placeholder={t('nodeAdmin.slotLabelPlaceholder', { num: poolSlots.length + 1 })}
                             className="flex-1 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
                           />
                           <label className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 cursor-pointer shrink-0">
                             <Upload className="w-3 h-3" />
-                            <span>Load .txt</span>
+                            <span>{t('nodeAdmin.loadTxtBtn')}</span>
                             <input
                               type="file"
                               accept=".txt,text/plain"
@@ -1061,7 +1093,7 @@ export const NodeAdminModal: React.FC = () => {
                           rows={3}
                           value={newSlotCookiesText}
                           onChange={(e) => setNewSlotCookiesText(e.target.value)}
-                          placeholder="Paste Netscape cookies.txt for this pool account slot..."
+                          placeholder={t('nodeAdmin.slotCookiesPlaceholder')}
                           className="w-full p-2.5 rounded-[var(--radius-sm)] bg-black/65 border border-[var(--border-subtle)] focus:border-[var(--border-active)] focus:outline-none text-[11px] font-mono text-white/85 placeholder-white/25 resize-y"
                         />
 
@@ -1093,7 +1125,7 @@ export const NodeAdminModal: React.FC = () => {
                             ) : (
                               <Plus className="w-3.5 h-3.5" />
                             )}
-                            <span>Add Pool Account Slot</span>
+                            <span>{t('nodeAdmin.addPoolSlotBtn')}</span>
                           </button>
                         </div>
                       </form>
@@ -1106,11 +1138,11 @@ export const NodeAdminModal: React.FC = () => {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-display font-bold text-white">
-                          Hot-Swap YouTube cookies.txt (No SSH Restart Needed)
+                          {t('nodeAdmin.hotSwapTitle')}
                         </span>
                         <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 cursor-pointer transition-colors">
                           <Upload className="w-3 h-3" />
-                          <span>Load .txt File</span>
+                          <span>{t('nodeAdmin.loadTxtFileBtn')}</span>
                           <input
                             type="file"
                             accept=".txt,text/plain"
@@ -1156,7 +1188,7 @@ export const NodeAdminModal: React.FC = () => {
                           ) : (
                             <Cookie className="w-3.5 h-3.5" />
                           )}
-                          <span>Update Cookies &amp; Reload Innertube</span>
+                          <span>{t('nodeAdmin.updateCookiesBtn')}</span>
                         </button>
                       </div>
                     </form>
@@ -1186,7 +1218,7 @@ export const NodeAdminModal: React.FC = () => {
                     {isLoadingAccess && !accessState ? (
                       <div className="py-10 flex items-center justify-center gap-2 text-xs font-mono text-white/50">
                         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
-                        <span>Loading dynamic access store...</span>
+                        <span>{t('nodeAdmin.loadingAccessStore')}</span>
                       </div>
                     ) : (
                       <>
@@ -1200,12 +1232,12 @@ export const NodeAdminModal: React.FC = () => {
                             )}
                             <div>
                               <div className="text-xs font-display font-bold text-white">
-                                Open Registration Mode
+                                {t('nodeAdmin.openRegTitle')}
                               </div>
                               <p className="text-[11px] font-mono text-white/50">
                                 {accessState?.openAccess
-                                  ? 'Anyone can sign in or register without an invite link.'
-                                  : 'Invite-Only: only whitelisted emails, invite redeemers, and super-admins.'}
+                                  ? t('nodeAdmin.openRegEnabledDesc')
+                                  : t('nodeAdmin.inviteOnlyDesc')}
                               </p>
                             </div>
                           </div>
@@ -1220,8 +1252,8 @@ export const NodeAdminModal: React.FC = () => {
                                   openAccess: !accessState?.openAccess,
                                 },
                                 !accessState?.openAccess
-                                  ? 'Open Registration enabled.'
-                                  : 'Switched back to Invite-Only mode.'
+                                  ? t('nodeAdmin.openRegEnabledToast')
+                                  : t('nodeAdmin.inviteOnlyToast')
                               )
                             }
                             className={`px-3.5 py-1.5 rounded-full text-[11px] font-mono font-bold border transition-colors shrink-0 ${
@@ -1230,7 +1262,7 @@ export const NodeAdminModal: React.FC = () => {
                                 : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/70 hover:text-white'
                             }`}
                           >
-                            {accessState?.openAccess ? 'OPEN' : 'RESTRICTED'}
+                            {accessState?.openAccess ? t('nodeAdmin.openBadge') : t('nodeAdmin.restrictedBadge')}
                           </button>
                         </div>
 
@@ -1238,12 +1270,16 @@ export const NodeAdminModal: React.FC = () => {
                         <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-display font-bold text-white">
-                              Allowed Emails ({accessState?.allowedEmails.length || 0})
+                              {t('nodeAdmin.allowedEmailsTitle', {
+                                count: accessState?.allowedEmails.length || 0,
+                              })}
                             </span>
                             {accessState?.superAdminEmails &&
                               accessState.superAdminEmails.length > 0 && (
                                 <span className="text-[10px] font-mono text-[var(--accent)]">
-                                  +{accessState.superAdminEmails.length} Env Super-Admin
+                                  {t('nodeAdmin.envSuperAdminBadge', {
+                                    count: accessState.superAdminEmails.length,
+                                  })}
                                 </span>
                               )}
                           </div>
@@ -1253,7 +1289,7 @@ export const NodeAdminModal: React.FC = () => {
                               type="email"
                               value={newEmailInput}
                               onChange={(e) => setNewEmailInput(e.target.value)}
-                              placeholder="friend@mail.ru"
+                              placeholder={t('nodeAdmin.emailPlaceholder')}
                               disabled={accessBusy}
                               className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
                             />
@@ -1263,7 +1299,7 @@ export const NodeAdminModal: React.FC = () => {
                               className="flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] disabled:opacity-40"
                             >
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Add Email</span>
+                              <span>{t('nodeAdmin.addEmailBtn')}</span>
                             </button>
                           </form>
 
@@ -1274,9 +1310,9 @@ export const NodeAdminModal: React.FC = () => {
                                   <span
                                     key={`sa-${em}`}
                                     className="px-2 py-0.5 rounded-full bg-[var(--accent)]/15 border border-[var(--border-active)] text-[10px] font-mono text-[var(--accent)]"
-                                    title="Configured via NEXT_PUBLIC_ALLOWED_EMAILS super-admin fallback"
+                                    title={t('nodeAdmin.superAdminTooltip')}
                                   >
-                                    {em} (SUPER-ADMIN)
+                                    {em} {t('nodeAdmin.superAdminTag')}
                                   </span>
                                 ))}
                               </div>
@@ -1296,11 +1332,11 @@ export const NodeAdminModal: React.FC = () => {
                                     onClick={() =>
                                       postAccessAction(
                                         { action: 'removeEmail', email: em },
-                                        `Removed ${em} from whitelist.`
+                                        t('nodeAdmin.removedEmailToast', { email: em })
                                       )
                                     }
                                     className="p-1 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
-                                    title="Remove email"
+                                    title={t('nodeAdmin.removeEmailTooltip')}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1309,7 +1345,7 @@ export const NodeAdminModal: React.FC = () => {
                             </div>
                           ) : (
                             <p className="text-[11px] font-mono text-white/40">
-                              No dynamic emails added yet. Add an email above or generate an invite link below.
+                              {t('nodeAdmin.noEmailsHint')}
                             </p>
                           )}
                         </div>
@@ -1318,7 +1354,7 @@ export const NodeAdminModal: React.FC = () => {
                         <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-3">
                           <div className="flex items-center gap-2 text-xs font-display font-bold text-white">
                             <Ticket className="w-4 h-4 text-[var(--accent)]" />
-                            <span>Invite Links Generator</span>
+                            <span>{t('nodeAdmin.invitesTitle')}</span>
                           </div>
 
                           <form
@@ -1329,7 +1365,7 @@ export const NodeAdminModal: React.FC = () => {
                               type="text"
                               value={inviteLabel}
                               onChange={(e) => setInviteLabel(e.target.value)}
-                              placeholder="Label (e.g. Alex Mail.ru)"
+                              placeholder={t('nodeAdmin.inviteLabelPlaceholder')}
                               disabled={accessBusy}
                               className="sm:col-span-5 px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
                             />
@@ -1339,9 +1375,9 @@ export const NodeAdminModal: React.FC = () => {
                               disabled={accessBusy}
                               className="sm:col-span-3 px-2.5 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-xs font-mono text-white focus:outline-none"
                             >
-                              <option value="1">1 use</option>
-                              <option value="5">5 uses</option>
-                              <option value="0">Unlimited</option>
+                              <option value="1">{t('nodeAdmin.use1')}</option>
+                              <option value="5">{t('nodeAdmin.uses5')}</option>
+                              <option value="0">{t('nodeAdmin.unlimitedUses')}</option>
                             </select>
                             <button
                               type="submit"
@@ -1349,7 +1385,7 @@ export const NodeAdminModal: React.FC = () => {
                               className="sm:col-span-4 flex items-center justify-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] disabled:opacity-40"
                             >
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Generate Link</span>
+                              <span>{t('nodeAdmin.generateLinkBtn')}</span>
                             </button>
                           </form>
 
@@ -1393,12 +1429,12 @@ export const NodeAdminModal: React.FC = () => {
                                         {copiedInviteCode === inv.code ? (
                                           <>
                                             <Check className="w-3 h-3 text-emerald-400" />
-                                            <span>Copied</span>
+                                            <span>{t('nodeAdmin.copiedBtn')}</span>
                                           </>
                                         ) : (
                                           <>
                                             <Copy className="w-3 h-3 text-[var(--accent)]" />
-                                            <span>Copy Link</span>
+                                            <span>{t('nodeAdmin.copyLinkBtn')}</span>
                                           </>
                                         )}
                                       </button>
@@ -1408,11 +1444,11 @@ export const NodeAdminModal: React.FC = () => {
                                         onClick={() =>
                                           postAccessAction(
                                             { action: 'deleteInvite', code: inv.code },
-                                            `Deleted invite ${inv.code}.`
+                                            t('nodeAdmin.deletedInviteToast', { code: inv.code })
                                           )
                                         }
                                         className="p-1.5 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15"
-                                        title="Delete invite"
+                                        title={t('nodeAdmin.deleteInviteTooltip')}
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
@@ -1423,7 +1459,7 @@ export const NodeAdminModal: React.FC = () => {
                             </div>
                           ) : (
                             <p className="text-[11px] font-mono text-white/40">
-                              No invite links created yet.
+                              {t('nodeAdmin.noInvitesHint')}
                             </p>
                           )}
                         </div>

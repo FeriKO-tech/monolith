@@ -18,8 +18,10 @@ import audioEngine from '@/lib/audioEngine';
 import { importAudioFile } from '@/lib/audioImporter';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { formatDuration } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 
 export const LocalDrop: React.FC = () => {
+  const { t } = useTranslation();
   const {
     library,
     addToLibrary,
@@ -57,7 +59,7 @@ export const LocalDrop: React.FC = () => {
 
   const processAudioFiles = async (files: FileList | File[]) => {
     setProcessing(true);
-    setStatusMessage('Parsing ID3 tags & decoding lossless waveforms...');
+    setStatusMessage(t('localDrop.parsingStatus'));
 
     try {
       if (!audioEngine.isInitialized) {
@@ -79,11 +81,11 @@ export const LocalDrop: React.FC = () => {
         }
       }
 
-      setStatusMessage('Audio streams and artwork mounted to IndexedDB Vault.');
+      setStatusMessage(t('localDrop.mountedStatus'));
       setTimeout(() => setStatusMessage(null), 3500);
     } catch (err) {
       console.error(err);
-      setStatusMessage('Error processing audio streams.');
+      setStatusMessage(t('localDrop.errorStatus'));
     } finally {
       setProcessing(false);
     }
@@ -150,13 +152,11 @@ export const LocalDrop: React.FC = () => {
             <HardDriveDownload className="w-3.5 h-3.5" />
           </span>
           <h2 className="font-display font-black text-2xl tracking-tight text-white">
-            LOCAL FILE MASTER & DRAG DROP
+            {t('localDrop.title')}
           </h2>
         </div>
         <p className="text-xs text-white/50 max-w-xl">
-          Drag high-resolution lossless audio files directly into the browser.
-          Tracks are decoded into float-32 memory buffers with instant waveform generation,
-          full DSP equalization, and zero compression artifacts.
+          {t('localDrop.subtitle')}
         </p>
       </div>
 
@@ -186,25 +186,25 @@ export const LocalDrop: React.FC = () => {
         </div>
 
         <h3 className="font-display font-bold text-lg text-white mb-1">
-          Drop audio files here or browse local storage
+          {t('localDrop.dropHeading')}
         </h3>
 
         <p className="text-xs text-white/40 font-mono mb-4 text-center">
-          SUPPORTS .MP3 • .WAV • .OGG • .FLAC (LOSSLESS DECODING)
+          {t('localDrop.formatsSupport')}
         </p>
 
         <button
           type="button"
           className="px-4 py-2 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 transition-all shadow-md"
         >
-          Browse Files
+          {t('localDrop.browseBtn')}
         </button>
 
         {processing && (
           <div className="absolute inset-0 bg-black/80 backdrop-blur-md rounded-3xl flex flex-col items-center justify-center gap-3">
             <div className="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin" />
             <span className="font-mono text-xs text-white">
-              {statusMessage || 'Processing audio buffers...'}
+              {statusMessage || t('localDrop.processingStatus')}
             </span>
           </div>
         )}
@@ -221,16 +221,16 @@ export const LocalDrop: React.FC = () => {
       <div className="space-y-3 pt-4 border-t border-white/[0.08]">
         <div className="flex items-center justify-between pb-2">
           <span className="font-mono text-xs uppercase tracking-wider text-white/60 font-semibold">
-            Imported Local Tracks ({localTracks.length})
+            {t('localDrop.listHeader', { count: localTracks.length })}
           </span>
           <span className="text-[10px] font-mono text-white/40">
-            Stored in Web Audio Runtime
+            {t('localDrop.runtimeHint')}
           </span>
         </div>
 
         {localTracks.length === 0 ? (
           <div className="py-12 text-center text-xs text-white/30 font-mono border border-white/[0.04] rounded-2xl">
-            No local audio files imported yet. Drop your first track above.
+            {t('localDrop.emptyList')}
           </div>
         ) : (
           <div className="space-y-2">
@@ -290,7 +290,7 @@ export const LocalDrop: React.FC = () => {
                           ? 'text-black/50 hover:text-black hover:bg-black/10'
                           : 'text-white/40 hover:text-white hover:bg-white/[0.08]'
                       }`}
-                      title="Delete from Vault & IndexedDB"
+                      title={t('localDrop.deleteTooltip')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

@@ -410,7 +410,8 @@ class AudioEngine {
           this._isPlaying = false;
           this._onBufferingChange?.(false);
           const err = audio.error;
-          this._onError?.(err?.message || `Deck ${id} stream source playback error`);
+          const normalizedCode = this.classifyMediaError(err, id);
+          this._onError?.(normalizedCode);
         } else {
           // Silently discard failed standby pre-buffer without disrupting active deck
           try {
@@ -606,6 +607,50 @@ class AudioEngine {
         void this.attemptDeckRecovery(deck);
       }
     }, 8000);
+  }
+
+  private classifyMediaError(err: MediaError | null | undefined, deckId: string): string {
+    const rawMsg = (err?.message || '').trim();
+    if (rawMsg) {
+      console.warn(`[AUDIO ENGINE] Deck ${deckId} media error (code=${err?.code ?? 'unknown'}):`, rawMsg);
+    }
+    const lower = rawMsg.toLowerCase();
+    if (
+      err?.code === 4 ||
+      lower.includes('demuxer_error') ||
+      lower.includes('pipelinestatus') ||
+      lower.includes('no_supported_streams') ||
+      lower.includes('no supported source')
+    ) {
+      return 'MEDIA_ERR_SRC_NOT_SUPPORTED';
+    }
+    if (err?.code === 3 || lower.includes('decode') || lower.includes('format error')) {
+      return 'MEDIA_ERR_DECODE';
+    }
+    if (err?.code === 2 || lower.includes('network')) {
+      return 'MEDIA_ERR_NETWORK';
+    }
+    return `Deck ${deckId} stream source playback error`;
+  }
+
+  private formatCaughtPlaybackError(err: unknown, deckId: string, fallback: string): string {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const lower = msg.toLowerCase();
+    if (
+      lower.includes('demuxer_error') ||
+      lower.includes('pipelinestatus') ||
+      lower.includes('no_supported_streams') ||
+      lower.includes('no supported source') ||
+      lower.includes('not supported')
+    ) {
+      console.warn(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
+      return 'MEDIA_ERR_SRC_NOT_SUPPORTED';
+    }
+    if (lower.includes('decode') || lower.includes('format error')) {
+      console.warn(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
+      return 'MEDIA_ERR_DECODE';
+    }
+    return msg || fallback;
   }
 
   private buildCacheBustedUrl(url: string): string | null {
@@ -1021,7 +1066,9 @@ class AudioEngine {
           this._onAutoplayBlocked?.();
           return;
         }
-        this._onError?.(err?.message || 'Crossfade deck audio stream error');
+        this._onError?.(
+          this.formatCaughtPlaybackError(err, incomingDeck.id, 'Crossfade deck audio stream error')
+        );
         return;
       }
 
@@ -1113,7 +1160,9 @@ class AudioEngine {
           this._onAutoplayBlocked?.();
           return;
         }
-        this._onError?.(err?.message || 'Gapless deck audio stream error');
+        this._onError?.(
+          this.formatCaughtPlaybackError(err, incomingDeck.id, 'Gapless deck audio stream error')
+        );
       }
       return;
     }
@@ -1152,7 +1201,9 @@ class AudioEngine {
         this._onAutoplayBlocked?.();
         return;
       }
-      this._onError?.(err?.message || 'Audio stream could not be loaded');
+      this._onError?.(
+        this.formatCaughtPlaybackError(err, activeDeck.id, 'Audio stream could not be loaded')
+      );
     }
   }
 

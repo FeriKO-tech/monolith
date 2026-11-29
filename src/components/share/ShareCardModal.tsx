@@ -18,6 +18,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { fetchTrackLyrics } from '@/lib/lyricsProvider';
+import { useTranslation } from '@/lib/i18n';
 
 type CardFormat = 'square' | 'story';
 
@@ -171,6 +172,7 @@ function loadCorsSafeImage(url?: string): Promise<HTMLImageElement | null> {
 }
 
 export const ShareCardModal: React.FC = () => {
+  const { t } = useTranslation();
   const {
     isShareCardModalOpen,
     setShareCardModalOpen,
@@ -719,7 +721,7 @@ export const ShareCardModal: React.FC = () => {
         await Share.share({
           title: shareTitle,
           url: fileUri,
-          dialogTitle: 'Share or Save Card',
+          dialogTitle: t('shareCard.shareDialogTitle'),
         });
         return 'shared';
       } catch (err) {
@@ -761,10 +763,10 @@ export const ShareCardModal: React.FC = () => {
         try {
           const outcome = await shareImageViaSystemSheet(blob);
           if (outcome === 'shared') {
-            showTransientFeedback('Share Sheet Opened');
+            showTransientFeedback(t('shareCard.feedbackShareOpened'));
           }
         } catch {
-          showTransientFeedback('Export failed', 2600);
+          showTransientFeedback(t('shareCard.feedbackExportFailed'), 2600);
         }
         return;
       }
@@ -773,19 +775,19 @@ export const ShareCardModal: React.FC = () => {
         try {
           const outcome = await shareImageViaSystemSheet(blob);
           if (outcome === 'shared') {
-            showTransientFeedback('Share Sheet Opened');
+            showTransientFeedback(t('shareCard.feedbackShareOpened'));
             return;
           }
           if (outcome === 'canceled') {
             return;
           }
         } catch {
-          showTransientFeedback('Share unavailable — downloading', 2600);
+          showTransientFeedback(t('shareCard.feedbackShareUnavailableDownload'), 2600);
         }
       }
 
       triggerDownload(blob);
-      showTransientFeedback('PNG Downloaded', 2200);
+      showTransientFeedback(t('shareCard.feedbackPngDownloaded'), 2200);
     } finally {
       setIsExporting(false);
     }
@@ -805,7 +807,7 @@ export const ShareCardModal: React.FC = () => {
       ) {
         try {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          showTransientFeedback('Image Copied!', 2400);
+          showTransientFeedback(t('shareCard.feedbackImageCopied'), 2400);
           return;
         } catch {
           // Clipboard API blocked on mobile/WebView: fall back to native/Web Share sheet
@@ -815,18 +817,18 @@ export const ShareCardModal: React.FC = () => {
       try {
         const outcome = await shareImageViaSystemSheet(blob);
         if (outcome === 'shared') {
-          showTransientFeedback('Opened Share Sheet', 2400);
+          showTransientFeedback(t('shareCard.feedbackShareOpened'), 2400);
           return;
         }
         if (outcome === 'canceled') {
           return;
         }
       } catch {
-        showTransientFeedback('Share failed — try Download', 2800);
+        showTransientFeedback(t('shareCard.feedbackShareFailedTryDownload'), 2800);
         return;
       }
 
-      showTransientFeedback('Clipboard blocked — use Download', 2800);
+      showTransientFeedback(t('shareCard.feedbackClipboardBlocked'), 2800);
     } finally {
       setIsExporting(false);
     }
@@ -862,7 +864,7 @@ export const ShareCardModal: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-white truncate">
-                    Share Card Studio
+                    {t('shareCard.title')}
                   </h2>
                   <p className="text-[10px] font-mono text-white/50 truncate">
                     {currentTrack.title} — {currentTrack.artist}
@@ -874,7 +876,7 @@ export const ShareCardModal: React.FC = () => {
                 type="button"
                 onClick={() => setShareCardModalOpen(false)}
                 className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
-                aria-label="Close Share Card Studio"
+                aria-label={t('shareCard.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -896,7 +898,7 @@ export const ShareCardModal: React.FC = () => {
                       }`}
                     >
                       <Square className="w-3 h-3" />
-                      <span>Square 1:1</span>
+                      <span>{t('shareCard.squareFormat')}</span>
                     </button>
                     <button
                       type="button"
@@ -908,7 +910,7 @@ export const ShareCardModal: React.FC = () => {
                       }`}
                     >
                       <Smartphone className="w-3 h-3" />
-                      <span>Story 9:16</span>
+                      <span>{t('shareCard.storyFormat')}</span>
                     </button>
                   </div>
 
@@ -921,7 +923,7 @@ export const ShareCardModal: React.FC = () => {
                         : 'bg-white/[0.03] text-white/50 border-[var(--border-subtle)]'
                     }`}
                   >
-                    {monochromeArt ? 'Noir Art' : 'Color Art'}
+                    {monochromeArt ? t('shareCard.noirArt') : t('shareCard.colorArt')}
                   </button>
                 </div>
 
@@ -944,7 +946,7 @@ export const ShareCardModal: React.FC = () => {
                     className="flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Download PNG</span>
+                    <span className="truncate">{t('shareCard.downloadPng')}</span>
                   </button>
                   <button
                     type="button"
@@ -960,7 +962,7 @@ export const ShareCardModal: React.FC = () => {
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Copy Image</span>
+                        <span className="truncate">{t('shareCard.copyImage')}</span>
                       </>
                     )}
                   </button>
@@ -972,7 +974,7 @@ export const ShareCardModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-mono text-white/80">
                     <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span>Select up to 4 lyric lines ({selectedIndices.length}/4)</span>
+                    <span>{t('shareCard.selectLines', { count: selectedIndices.length })}</span>
                   </div>
                   {selectedIndices.length > 0 && (
                     <button
@@ -980,7 +982,7 @@ export const ShareCardModal: React.FC = () => {
                       onClick={() => setSelectedIndices([])}
                       className="text-[10px] font-mono text-white/50 hover:text-white underline shrink-0"
                     >
-                      Cover Only
+                      {t('shareCard.coverOnly')}
                     </button>
                   )}
                 </div>
@@ -989,15 +991,15 @@ export const ShareCardModal: React.FC = () => {
                   {isLoadingLyrics ? (
                     <div className="flex flex-col items-center justify-center h-full gap-2 text-xs font-mono text-white/50">
                       <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
-                      <span>Loading track lyrics...</span>
+                      <span>{t('shareCard.loadingLyrics')}</span>
                     </div>
                   ) : availableLines.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full px-4 text-center space-y-2">
                       <p className="text-xs font-display font-bold text-white/75">
-                        No lyrics found for this track
+                        {t('shareCard.noLyricsTitle')}
                       </p>
                       <p className="text-[11px] font-mono text-white/45">
-                        Generating clean Cover + Metadata card automatically.
+                        {t('shareCard.noLyricsDesc')}
                       </p>
                     </div>
                   ) : (

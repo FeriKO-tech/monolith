@@ -28,6 +28,9 @@ import {
   Disc3,
   StopCircle,
   RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -40,8 +43,10 @@ import {
 } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import {
+  buildSpotifySearchQueries,
   pickBestYouTubeMatch,
   SpotifyImportPreviewData,
+  SpotifyTrackPreviewItem,
 } from '@/lib/spotifyMatch';
 import {
   CollabPlaylistDoc,
@@ -105,6 +110,7 @@ export const PlaylistsView: React.FC = () => {
     leaveCollabPlaylist,
     clearCollabError,
     showPlaylistToast,
+    addTrackToPlaylist,
   } = useMonolithStore(
     useShallow((s) => ({
       playlists: s.playlists,
@@ -112,6 +118,7 @@ export const PlaylistsView: React.FC = () => {
       playTrack: s.playTrack,
       createPlaylist: s.createPlaylist,
       addImportedPlaylist: s.addImportedPlaylist,
+      addTrackToPlaylist: s.addTrackToPlaylist,
       updatePlaylistMeta: s.updatePlaylistMeta,
       deletePlaylist: s.deletePlaylist,
       hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
@@ -192,6 +199,17 @@ export const PlaylistsView: React.FC = () => {
     total: 0,
     matched: 0,
   });
+  const [externalImportSummary, setExternalImportSummary] = useState<{
+    playlistId: string;
+    playlistName: string;
+    sourceLabel: string;
+    loaded: number;
+    totalTracks?: number;
+    matched: number;
+    unmatched: SpotifyTrackPreviewItem[];
+  } | null>(null);
+  const [showUnmatchedTracks, setShowUnmatchedTracks] = useState(false);
+  const [isRetryingUnmatched, setIsRetryingUnmatched] = useState(false);
   const externalAbortRef = React.useRef<AbortController | null>(null);
 
   // Share link copy feedback
@@ -484,12 +502,13 @@ export const PlaylistsView: React.FC = () => {
     if (!trimmed) return;
 
     if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
-      setSpotifyError('Home Stream Node offline — connect your node to load Spotify tracks.');
+      setSpotifyError(t('playlists.spotifyNodeOfflineError'));
       return;
     }
 
     setIsLoadingSpotify(true);
     setSpotifyError(null);
+    setExternalImportSummary(null);
     try {
       const res = await fetch(resolveApiUrl('/api/music/import-spotify'), {
         method: 'POST',
@@ -500,10 +519,10 @@ export const PlaylistsView: React.FC = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.error) {
-        throw new Error(data?.error || `Failed to load Spotify (${res.status})`);
+        throw new Error(data?.error || t('playlists.spotifyLoadFailed'));
       }
       if (!Array.isArray(data?.tracks) || data.tracks.length === 0) {
-        throw new Error('No tracks found in this Spotify playlist or album.');
+        throw new Error(t('playlists.spotifyNoTracksFound'));
       }
 
       const payload: SpotifyImportPreviewData = {
@@ -512,12 +531,15 @@ export const PlaylistsView: React.FC = () => {
         title: String(data.title || 'Spotify Import'),
         ownerOrArtist: String(data.ownerOrArtist || 'Spotify'),
         coverUrl: typeof data.coverUrl === 'string' ? data.coverUrl : undefined,
+        totalTracks: typeof data.totalTracks === 'number' ? data.totalTracks : data.tracks.length,
+        fetchedTracks:
+          typeof data.fetchedTracks === 'number' ? data.fetchedTracks : data.tracks.length,
         tracks: data.tracks,
       };
       setSpotifyPreview(payload);
       setSpotifyEditableName(payload.title);
     } catch (err) {
-      setSpotifyError(err instanceof Error ? err.message : 'Failed loading Spotify link.');
+      setSpotifyError(err instanceof Error ? err.message : t('playlists.spotifyLoadFailed'));
     } finally {
       setIsLoadingSpotify(false);
     }
@@ -529,18 +551,19 @@ export const PlaylistsView: React.FC = () => {
     if (!trimmed) return;
 
     if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
-      setSoundcloudError('Home Stream Node offline — connect your node to load SoundCloud tracks.');
+      setSoundcloudError(t('playlists.soundcloudNodeOfflineError'));
       return;
     }
 
     setIsLoadingSoundcloud(true);
     setSoundcloudError(null);
+    setExternalImportSummary(null);
     try {
       const payload = await fetchSoundCloudPlaylist(trimmed);
       setSoundcloudPreview(payload);
       setSoundcloudEditableName(payload.title);
     } catch (err) {
-      setSoundcloudError(err instanceof Error ? err.message : 'Failed loading SoundCloud link.');
+      setSoundcloudError(err instanceof Error ? err.message : t('playlists.soundcloudLoadFailed'));
     } finally {
       setIsLoadingSoundcloud(false);
     }
@@ -550,8 +573,45 @@ export const PlaylistsView: React.FC = () => {
     externalAbortRef.current?.abort();
   };
 
+  const searchYouTubeMatchTwoStage = async (
+    st: SpotifyTrackPreviewItem,
+    signal: AbortSignal
+  ): Promise<TrackItem | null> => {
+    const { primary, fallback } = buildSpotifySearchQueries(st);
+
+    const runQuery = async (query: string, relaxed: boolean): Promise<TrackItem | null> => {
+      if (signal.aborted || !query) return null;
+      try {
+        const res = await fetch(
+          resolveApiUrl(`/api/music/search?q=${encodeURIComponent(query)}&source=youtube`),
+          { signal }
+        );
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        const candidates: TrackItem[] = Array.isArray(data?.tracks) ? data.tracks : [];
+        return pickBestYouTubeMatch(st, candidates, { relaxed });
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          throw err;
+        }
+        return null;
+      }
+    };
+
+    const stage1Hit = await runQuery(primary, false);
+    if (stage1Hit) return stage1Hit;
+
+    if (fallback && !signal.aborted) {
+      const stage2Hit = await runQuery(fallback, true);
+      if (stage2Hit) return stage2Hit;
+    }
+
+    return null;
+  };
+
   const handleMatchAndImportExternal = async (opts: {
-    tracks: { title: string; artist: string; durationSec: number }[];
+    tracks: SpotifyTrackPreviewItem[];
+    totalTracks?: number;
     finalName: string;
     coverUrl?: string;
     descriptionPrefix: string;
@@ -563,7 +623,7 @@ export const PlaylistsView: React.FC = () => {
 
     if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
       opts.setError(
-        `Home Stream Node offline — connect your node to match ${opts.sourceLabel} tracks.`
+        t('playlists.externalNodeOfflineError', { source: opts.sourceLabel })
       );
       return;
     }
@@ -572,11 +632,14 @@ export const PlaylistsView: React.FC = () => {
     externalAbortRef.current = controller;
     setIsMatchingExternal(true);
     opts.setError(null);
+    setExternalImportSummary(null);
+    setShowUnmatchedTracks(false);
 
     const total = opts.tracks.length;
     setExternalMatchProgress({ done: 0, total, matched: 0 });
 
     const matched: TrackItem[] = [];
+    const unmatched: SpotifyTrackPreviewItem[] = [];
     const seenTrackIds = new Set<string>();
     const BATCH_SIZE = 3;
 
@@ -587,30 +650,20 @@ export const PlaylistsView: React.FC = () => {
 
         const batchHits = await Promise.all(
           batch.map(async (st) => {
-            if (controller.signal.aborted) return null;
-            const query = `${st.artist} - ${st.title}`.trim();
-            try {
-              const res = await fetch(
-                resolveApiUrl(`/api/music/search?q=${encodeURIComponent(query)}&source=youtube`),
-                { signal: controller.signal }
-              );
-              if (!res.ok) return null;
-              const data = await res.json().catch(() => ({}));
-              const candidates: TrackItem[] = Array.isArray(data?.tracks) ? data.tracks : [];
-              return pickBestYouTubeMatch(st, candidates);
-            } catch (err) {
-              if ((err as { name?: string })?.name === 'AbortError') {
-                throw err;
-              }
-              return null;
-            }
+            if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
+            const hit = await searchYouTubeMatchTwoStage(st, controller.signal);
+            return { st, hit };
           })
         );
 
-        for (const hit of batchHits) {
-          if (hit && !seenTrackIds.has(hit.id)) {
-            seenTrackIds.add(hit.id);
-            matched.push(hit);
+        for (const { st, hit } of batchHits) {
+          if (hit) {
+            if (!seenTrackIds.has(hit.id)) {
+              seenTrackIds.add(hit.id);
+              matched.push(hit);
+            }
+          } else {
+            unmatched.push(st);
           }
         }
 
@@ -623,14 +676,14 @@ export const PlaylistsView: React.FC = () => {
 
       if (controller.signal.aborted) {
         opts.setError(
-          `Import canceled at ${matched.length} matched track(s). You can retry or return back.`
+          t('playlists.importCanceledPartial', { count: matched.length })
         );
         return;
       }
 
       if (matched.length === 0) {
         opts.setError(
-          `Could not find YouTube Audio matches for any tracks in this ${opts.sourceLabel} link.`
+          t('playlists.noExternalMatchesFound', { source: opts.sourceLabel })
         );
         return;
       }
@@ -642,14 +695,26 @@ export const PlaylistsView: React.FC = () => {
 
       opts.onComplete();
       setExternalMatchProgress({ done: 0, total: 0, matched: 0 });
-      setShowImportModal(false);
       setPlaylistSearch('');
       setSelectedPlaylistId(newId);
+      setExternalImportSummary({
+        playlistId: newId,
+        playlistName: opts.finalName,
+        sourceLabel: opts.sourceLabel,
+        loaded: total,
+        totalTracks: opts.totalTracks,
+        matched: matched.length,
+        unmatched,
+      });
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        opts.setError(`${opts.sourceLabel} matching canceled.`);
+        opts.setError(t('playlists.matchingCanceled', { source: opts.sourceLabel }));
       } else {
-        opts.setError(err instanceof Error ? err.message : `${opts.sourceLabel} import failed.`);
+        opts.setError(
+          err instanceof Error
+            ? err.message
+            : t('playlists.externalImportFailed', { source: opts.sourceLabel })
+        );
       }
     } finally {
       if (externalAbortRef.current === controller) {
@@ -659,10 +724,77 @@ export const PlaylistsView: React.FC = () => {
     }
   };
 
+  const handleRetryUnmatchedExternal = async () => {
+    if (!externalImportSummary || externalImportSummary.unmatched.length === 0 || isRetryingUnmatched) {
+      return;
+    }
+
+    if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
+      setSpotifyError(
+        t('playlists.externalNodeOfflineError', { source: externalImportSummary.sourceLabel })
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    externalAbortRef.current = controller;
+    setIsRetryingUnmatched(true);
+
+    const targets = [...externalImportSummary.unmatched];
+    const stillUnmatched: SpotifyTrackPreviewItem[] = [];
+    let addedCount = 0;
+    const BATCH_SIZE = 3;
+
+    try {
+      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        if (controller.signal.aborted) break;
+        const batch = targets.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map(async (st) => {
+            if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
+            try {
+              const hit = await searchYouTubeMatchTwoStage(st, controller.signal);
+              return { st, hit };
+            } catch {
+              return { st, hit: null as TrackItem | null };
+            }
+          })
+        );
+
+        for (const { st, hit } of results) {
+          if (hit) {
+            const appended = addTrackToPlaylist(externalImportSummary.playlistId, hit);
+            if (appended) {
+              addedCount += 1;
+            }
+          } else {
+            stillUnmatched.push(st);
+          }
+        }
+      }
+
+      setExternalImportSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              matched: prev.matched + addedCount,
+              unmatched: stillUnmatched,
+            }
+          : null
+      );
+    } finally {
+      if (externalAbortRef.current === controller) {
+        externalAbortRef.current = null;
+      }
+      setIsRetryingUnmatched(false);
+    }
+  };
+
   const handleMatchAndImportSpotify = () => {
     if (!spotifyPreview) return;
     return handleMatchAndImportExternal({
       tracks: spotifyPreview.tracks,
+      totalTracks: spotifyPreview.totalTracks,
       finalName: spotifyEditableName.trim() || spotifyPreview.title,
       coverUrl: spotifyPreview.coverUrl,
       descriptionPrefix: `Imported from Spotify ${spotifyPreview.kind} • ${spotifyPreview.ownerOrArtist}`,
@@ -741,6 +873,8 @@ export const PlaylistsView: React.FC = () => {
               setSpotifyPreview(null);
               setSoundcloudError(null);
               setSoundcloudPreview(null);
+              setExternalImportSummary(null);
+              setShowUnmatchedTracks(false);
               setShowImportModal(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs active:scale-95 transition-all shadow-sm"
@@ -1893,7 +2027,11 @@ export const PlaylistsView: React.FC = () => {
             >
               {(() => {
                 const importBusy =
-                  isImporting || isLoadingSpotify || isLoadingSoundcloud || isMatchingExternal;
+                  isImporting ||
+                  isLoadingSpotify ||
+                  isLoadingSoundcloud ||
+                  isMatchingExternal ||
+                  isRetryingUnmatched;
                 const isSoundcloudTab = importTab === 'soundcloud';
                 const activeExternalPreview = isSoundcloudTab ? soundcloudPreview : spotifyPreview;
                 const activeExternalError = isSoundcloudTab ? soundcloudError : spotifyError;
@@ -1917,7 +2055,9 @@ export const PlaylistsView: React.FC = () => {
                           <Download className="w-4 h-4 text-[var(--accent)]" />
                         )}
                         <h3 className="font-display font-bold text-base text-white">
-                          {importTab === 'spotify'
+                          {externalImportSummary
+                            ? t('playlists.importSummaryTitle')
+                            : importTab === 'spotify'
                             ? spotifyPreview
                               ? t('playlists.importModalTitleSpotifyPreview')
                               : t('playlists.importModalTitleSpotify')
@@ -1937,6 +2077,8 @@ export const PlaylistsView: React.FC = () => {
                             setImportPreview(null);
                             setSpotifyPreview(null);
                             setSoundcloudPreview(null);
+                            setExternalImportSummary(null);
+                            setShowUnmatchedTracks(false);
                           }
                         }}
                         disabled={importBusy}
@@ -1947,36 +2089,161 @@ export const PlaylistsView: React.FC = () => {
                     </div>
 
                     {/* Source Tabs: YouTube vs Spotify vs SoundCloud */}
-                    <div className="flex p-1 gap-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
-                      {(
-                        [
-                          { id: 'youtube', label: t('playlists.tabYtPlaylist') },
-                          { id: 'spotify', label: t('playlists.tabSpotifyPlaylist') },
-                          { id: 'soundcloud', label: t('playlists.tabSoundcloudPlaylist') },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          disabled={importBusy}
-                          onClick={() => {
-                            setImportTab(tab.id);
-                            setImportError(null);
-                            setSpotifyError(null);
-                            setSoundcloudError(null);
-                          }}
-                          className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
-                            importTab === tab.id
-                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                              : 'text-white/55 hover:text-white'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
+                    {!externalImportSummary && (
+                      <div className="flex p-1 gap-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
+                        {(
+                          [
+                            { id: 'youtube', label: t('playlists.tabYtPlaylist') },
+                            { id: 'spotify', label: t('playlists.tabSpotifyPlaylist') },
+                            { id: 'soundcloud', label: t('playlists.tabSoundcloudPlaylist') },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            disabled={importBusy}
+                            onClick={() => {
+                              setImportTab(tab.id);
+                              setImportError(null);
+                              setSpotifyError(null);
+                              setSoundcloudError(null);
+                            }}
+                            className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
+                              importTab === tab.id
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                                : 'text-white/55 hover:text-white'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
-                    {importTab === 'youtube' ? (
+                    {externalImportSummary ? (
+                      <div className="flex flex-col flex-1 min-h-0 space-y-4">
+                        <div className="p-4 rounded-[var(--radius-md)] bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                          <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{externalImportSummary.playlistName}</span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 pt-1">
+                            <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
+                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                                {t('playlists.summaryLoaded')}
+                              </div>
+                              <div className="text-sm font-mono font-bold text-white">
+                                {externalImportSummary.totalTracks &&
+                                externalImportSummary.totalTracks > externalImportSummary.loaded
+                                  ? `${externalImportSummary.loaded}/${externalImportSummary.totalTracks}`
+                                  : externalImportSummary.loaded}
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
+                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                                {t('playlists.summaryMatched')}
+                              </div>
+                              <div className="text-sm font-mono font-bold text-emerald-300">
+                                {externalImportSummary.matched}
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
+                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                                {t('playlists.summaryUnmatched')}
+                              </div>
+                              <div
+                                className={`text-sm font-mono font-bold ${
+                                  externalImportSummary.unmatched.length > 0
+                                    ? 'text-amber-300'
+                                    : 'text-white/50'
+                                }`}
+                              >
+                                {externalImportSummary.unmatched.length}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {externalImportSummary.unmatched.length > 0 && (
+                          <div className="flex flex-col min-h-0 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowUnmatchedTracks((v) => !v)}
+                                className="flex items-center gap-1.5 text-xs font-mono text-amber-200 hover:text-white transition-colors"
+                              >
+                                {showUnmatchedTracks ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {t('playlists.unmatchedListToggle', {
+                                    count: externalImportSummary.unmatched.length,
+                                  })}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={handleRetryUnmatchedExternal}
+                                disabled={isRetryingUnmatched}
+                                className="flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[11px] font-mono font-bold text-amber-200 transition-colors disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`w-3 h-3 ${isRetryingUnmatched ? 'animate-spin' : ''}`}
+                                />
+                                <span>
+                                  {isRetryingUnmatched
+                                    ? t('playlists.retryingUnmatched')
+                                    : t('playlists.retryUnmatchedBtn')}
+                                </span>
+                              </button>
+                            </div>
+
+                            {showUnmatchedTracks && (
+                              <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                                {externalImportSummary.unmatched.map((ut, idx) => (
+                                  <div
+                                    key={`unmatched-${idx}-${ut.title}`}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="font-medium text-white truncate">{ut.title}</div>
+                                      <div className="text-[10px] text-white/45 truncate">
+                                        {ut.artist}
+                                      </div>
+                                    </div>
+                                    {ut.durationSec > 0 && (
+                                      <span className="font-mono text-[10px] text-white/40 shrink-0">
+                                        {formatTime(ut.durationSec)}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
+                          <button
+                            type="button"
+                            disabled={isRetryingUnmatched}
+                            onClick={() => {
+                              setSelectedPlaylistId(externalImportSummary.playlistId);
+                              setExternalImportSummary(null);
+                              setShowUnmatchedTracks(false);
+                              setShowImportModal(false);
+                            }}
+                            className="flex items-center gap-2 px-5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{t('playlists.openPlaylistBtn')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : importTab === 'youtube' ? (
                       !importPreview ? (
                         <form onSubmit={handleImportPreview} className="space-y-4">
                           <div>

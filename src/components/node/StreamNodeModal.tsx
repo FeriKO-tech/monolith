@@ -10,8 +10,10 @@ import {
   recheckStreamNodeHealth,
   isLocalOrigin,
 } from '@/lib/streamNode';
+import { useTranslation } from '@/lib/i18n';
 
 export const StreamNodeModal: React.FC = () => {
+  const { t } = useTranslation();
   const {
     isNodeModalOpen,
     setNodeModalOpen,
@@ -80,10 +82,10 @@ export const StreamNodeModal: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-display font-bold text-base text-white tracking-tight">
-                    HOME STREAM NODE
+                    {t('streamNode.title')}
                   </h3>
                   <p className="text-[10px] font-mono text-white/40 uppercase tracking-wider">
-                    Cloudflare Tunnel & 24/7 Fallback Router
+                    {t('streamNode.subtitle')}
                   </p>
                 </div>
               </div>
@@ -91,7 +93,7 @@ export const StreamNodeModal: React.FC = () => {
                 type="button"
                 onClick={() => setNodeModalOpen(false)}
                 className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
-                aria-label="Close modal"
+                aria-label={t('streamNode.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -101,7 +103,7 @@ export const StreamNodeModal: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-white/50">
-                  CURRENT STATUS
+                  {t('streamNode.currentStatus')}
                 </span>
                 <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
                   <span
@@ -113,19 +115,27 @@ export const StreamNodeModal: React.FC = () => {
                         : 'bg-white/25'
                     }`}
                   />
-                  <span className="uppercase text-white">{streamNodeStatus}</span>
+                  <span className="uppercase text-white">
+                    {streamNodeStatus === 'local'
+                      ? t('streamNode.statusLocal')
+                      : streamNodeStatus === 'online'
+                      ? t('streamNode.statusOnline')
+                      : streamNodeStatus === 'checking'
+                      ? t('streamNode.statusChecking')
+                      : t('streamNode.statusOffline')}
+                  </span>
                 </div>
               </div>
 
               {localMode ? (
                 <p className="text-[11px] font-mono text-white/50">
-                  Running directly on localhost Node server (/api/*). YouTube, Audius, Playlist Import & Fast Download active.
+                  {t('streamNode.localModeDesc')}
                 </p>
               ) : streamNodeStatus === 'online' ? (
                 <div className="text-[11px] font-mono text-white/70 space-y-1">
                   <div className="flex items-center gap-1.5 text-white">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Connected to Home Stream Node</span>
+                    <span>{t('streamNode.connectedDesc')}</span>
                   </div>
                   <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
                 </div>
@@ -133,10 +143,10 @@ export const StreamNodeModal: React.FC = () => {
                 <div className="text-[11px] font-mono text-white/60 space-y-1">
                   <div className="flex items-center gap-1.5 text-white/80">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Home Node Offline — 24/7 Direct Mode</span>
+                    <span>{t('streamNode.offlineModeTitle')}</span>
                   </div>
                   <p className="text-[10px] text-white/40">
-                    Audius streams, LRCLIB lyrics, and Offline Vault work natively without your PC.
+                    {t('streamNode.offlineModeDesc')}
                   </p>
                 </div>
               )}
@@ -146,17 +156,17 @@ export const StreamNodeModal: React.FC = () => {
               <>
                 <div className="text-[11px] font-mono space-y-1">
                   <span className="text-white/40 uppercase text-[10px]">
-                    Cloud Firestore Tunnel Address:
+                    {t('streamNode.cloudTunnelLabel')}
                   </span>
                   <div className="p-2 rounded-lg bg-black/60 border border-white/[0.08] text-white/70 truncate">
-                    {firestoreNodeUrl || 'No active tunnel published in system/streamNode'}
+                    {firestoreNodeUrl || t('streamNode.noTunnelPublished')}
                   </div>
                 </div>
 
                 <form onSubmit={handleSaveAndTest} className="space-y-3">
                   <div>
                     <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1.5">
-                      Manual Tunnel URL Override (LocalStorage)
+                      {t('streamNode.manualOverrideLabel')}
                     </label>
                     <input
                       type="url"
@@ -174,7 +184,7 @@ export const StreamNodeModal: React.FC = () => {
                       className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all disabled:opacity-50"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                      <span>Save & Check Health</span>
+                      <span>{t('streamNode.saveAndCheck')}</span>
                     </button>
 
                     {customNodeUrl && (
@@ -183,7 +193,7 @@ export const StreamNodeModal: React.FC = () => {
                         onClick={handleClearOverride}
                         disabled={isTesting}
                         className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/60 hover:text-white transition-colors"
-                        title="Reset to Auto Cloud URL"
+                        title={t('streamNode.resetAutoTooltip')}
                       >
                         <RotateCcw className="w-4 h-4" />
                       </button>
@@ -201,7 +211,7 @@ export const StreamNodeModal: React.FC = () => {
                 className="flex items-center gap-1.5 text-[11px] font-mono text-white/60 hover:text-white transition-colors"
               >
                 <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
-                <span>Ping /api/health</span>
+                <span>{t('streamNode.pingHealth')}</span>
               </button>
 
               <button
@@ -209,7 +219,7 @@ export const StreamNodeModal: React.FC = () => {
                 onClick={() => setNodeModalOpen(false)}
                 className="px-4 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-white transition-colors"
               >
-                Done
+                {t('streamNode.doneBtn')}
               </button>
             </div>
           </motion.div>

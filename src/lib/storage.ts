@@ -375,7 +375,7 @@ const ONLINE_SAVED_KEY = 'monolith_saved_online_tracks';
 const CUSTOM_DSP_PRESETS_KEY = 'monolith_custom_dsp_presets';
 const TASTE_PROFILE_KEY = 'monolith_taste_profile';
 const LAST_UID_KEY = 'monolith_last_auth_uid';
-const DEMO_CLEANUP_VERSION_KEY = 'monolith_demo_cleanup_v1';
+const DEMO_CLEANUP_VERSION_KEY = 'monolith_demo_cleanup_v2';
 
 export function getLastSignedInUid(): string | null {
   if (typeof window === 'undefined') return null;
@@ -425,6 +425,12 @@ export function clearAccountSessionStorage(): void {
   } catch {}
 }
 
+export function hasValidAudioStreamUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return /^(\/api\/music\/stream|https?:\/\/|blob:|data:audio\/)/i.test(trimmed);
+}
+
 export function isLegacyDemoTrackId(id?: string | null): boolean {
   if (!id) return false;
   return /^track-0\d+$/i.test(id) || id.startsWith('track-00');
@@ -437,6 +443,12 @@ export function isLegacyDemoTrack(
     artist?: string | null;
     source?: string | null;
     tags?: unknown[] | null;
+    streamUrl?: string | null;
+    hasStoredAudio?: boolean;
+    isLocal?: boolean;
+    localFile?: unknown;
+    buffer?: unknown;
+    fileBlob?: unknown;
   } | null
 ): boolean {
   if (!track) return false;
@@ -454,6 +466,23 @@ export function isLegacyDemoTrack(
       const tag = String(t).toLowerCase();
       return tag === 'demo' || tag === 'synth';
     })
+  ) {
+    return true;
+  }
+  const id = String(track.id || '');
+  const isLocalTrack =
+    source === 'local' ||
+    Boolean(track.isLocal) ||
+    Boolean(track.hasStoredAudio) ||
+    Boolean(track.localFile) ||
+    Boolean(track.buffer) ||
+    Boolean(track.fileBlob) ||
+    id.startsWith('local-');
+  if (
+    !isLocalTrack &&
+    !hasValidAudioStreamUrl(track.streamUrl) &&
+    !id.startsWith('yt-') &&
+    !id.startsWith('audius-')
   ) {
     return true;
   }
@@ -571,12 +600,66 @@ export async function cleanupLegacyDemoStorage(): Promise<string[]> {
       }
     } catch {}
 
-    // 5. Clean IndexedDB localTracks and offlineAudio caches
+    // 5. Clean playback session snapshots in localStorage
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith('monolith_playback_session_')) continue;
+        try {
+          const rawSession = localStorage.getItem(key);
+          if (!rawSession) continue;
+          const parsed = JSON.parse(rawSession) as PersistedPlaybackSession;
+          const nextQueue = Array.isArray(parsed.queue)
+            ? parsed.queue.filter((t) => {
+                if (isLegacyDemoTrack(t)) {
+                  if (t?.id) removedIds.add(t.id);
+                  return false;
+                }
+                return true;
+              })
+            : [];
+          const trackIsLegacy = !parsed.track || isLegacyDemoTrack(parsed.track);
+          if (trackIsLegacy) {
+            if (parsed.track?.id) removedIds.add(parsed.track.id);
+            if (nextQueue.length > 0) {
+              localStorage.setItem(
+                key,
+                JSON.stringify({
+                  ...parsed,
+                  track: nextQueue[0],
+                  queue: nextQueue,
+                  queueIds: nextQueue.map((t) => t.id),
+                  queueIndex: 0,
+                  currentTime: 0,
+                })
+              );
+            } else {
+              localStorage.removeItem(key);
+            }
+          } else if (nextQueue.length !== (parsed.queue?.length || 0)) {
+            const nextIdx = Math.max(
+              0,
+              nextQueue.findIndex((t) => t.id === parsed.track.id)
+            );
+            localStorage.setItem(
+              key,
+              JSON.stringify({
+                ...parsed,
+                queue: nextQueue,
+                queueIds: nextQueue.map((t) => t.id),
+                queueIndex: nextIdx,
+              })
+            );
+          }
+        } catch {}
+      }
+    } catch {}
+
+    // 6. Clean IndexedDB localTracks and offlineAudio caches
     if (isBrowser()) {
       try {
         const localTracks = await getAllLocalTracks();
         for (const lt of localTracks) {
-          if (isLegacyDemoTrack(lt as unknown as { id?: string })) {
+          if (isLegacyDemoTrack(lt) || !lt.fileBlob || lt.fileBlob.size === 0) {
             removedIds.add(lt.id);
             await deleteLocalTrack(lt.id);
           }

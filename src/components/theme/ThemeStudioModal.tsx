@@ -22,6 +22,7 @@ import {
   encodeThemeCode,
   normalizeHex,
 } from '@/lib/themeEngine';
+import { useTranslation } from '@/lib/i18n';
 
 type StudioTab = 'presets' | 'colors' | 'surfaces';
 
@@ -44,9 +45,18 @@ interface ColorFieldProps {
   value: string;
   swatches: string[];
   onChange: (hex: string) => void;
+  colorPickerAria: string;
+  hexValueAria: string;
 }
 
-const ColorField: React.FC<ColorFieldProps> = ({ label, value, swatches, onChange }) => {
+const ColorField: React.FC<ColorFieldProps> = ({
+  label,
+  value,
+  swatches,
+  onChange,
+  colorPickerAria,
+  hexValueAria,
+}) => {
   const [draft, setDraft] = useState(value);
 
   useEffect(() => {
@@ -80,7 +90,7 @@ const ColorField: React.FC<ColorFieldProps> = ({ label, value, swatches, onChang
             type="color"
             value={value}
             onChange={(e) => onChange(e.target.value.toLowerCase())}
-            aria-label={`${label} color picker`}
+            aria-label={colorPickerAria}
             className="w-7 h-7 rounded-[var(--radius-sm)] bg-transparent border border-white/20 cursor-pointer p-0 overflow-hidden"
           />
           <input
@@ -90,7 +100,7 @@ const ColorField: React.FC<ColorFieldProps> = ({ label, value, swatches, onChang
             onBlur={handleBlur}
             maxLength={7}
             spellCheck={false}
-            aria-label={`${label} hex value`}
+            aria-label={hexValueAria}
             className="w-20 px-2 py-1 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-[11px] font-mono text-white focus:outline-none focus:border-[var(--border-active)] uppercase"
           />
         </div>
@@ -118,6 +128,7 @@ const ColorField: React.FC<ColorFieldProps> = ({ label, value, swatches, onChang
 };
 
 export const ThemeStudioModal: React.FC = () => {
+  const { t } = useTranslation();
   const {
     isThemeStudioOpen,
     setThemeStudioOpen,
@@ -157,7 +168,7 @@ export const ThemeStudioModal: React.FC = () => {
     } catch {
       setShowImportBox(true);
       setImportInput(code);
-      setImportStatus({ ok: true, msg: 'Theme code ready to copy above.' });
+      setImportStatus({ ok: true, msg: t('theme.codeReadyMsg') });
     }
   };
 
@@ -166,13 +177,13 @@ export const ThemeStudioModal: React.FC = () => {
     const ok = importThemeFromCode(importInput);
     if (ok) {
       setImportInput('');
-      setImportStatus({ ok: true, msg: 'Theme applied cleanly.' });
+      setImportStatus({ ok: true, msg: t('theme.themeAppliedMsg') });
       setTimeout(() => {
         setImportStatus(null);
         setShowImportBox(false);
       }, 1400);
     } else {
-      setImportStatus({ ok: false, msg: 'Invalid MNLTH theme code or JSON.' });
+      setImportStatus({ ok: false, msg: t('theme.invalidThemeCodeMsg') });
     }
   };
 
@@ -202,10 +213,10 @@ export const ThemeStudioModal: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-display font-black text-sm tracking-tight text-white truncate">
-                    THEME STUDIO
+                    {t('theme.title')}
                   </h2>
                   <p className="text-[10px] font-mono uppercase tracking-wider text-white/45 truncate">
-                    LIVE CSS ENGINE // {themeConfig.presetId.replace('-', ' ')}
+                    {t('theme.subtitlePrefix')} // {themeConfig.presetId.replace('-', ' ')}
                   </p>
                 </div>
               </div>
@@ -214,7 +225,7 @@ export const ThemeStudioModal: React.FC = () => {
                 type="button"
                 onClick={() => setThemeStudioOpen(false)}
                 className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label="Close Theme Studio"
+                aria-label={t('theme.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -224,9 +235,9 @@ export const ThemeStudioModal: React.FC = () => {
             <div className="px-5 pt-3 pb-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5 shrink-0">
               {(
                 [
-                  { id: 'presets' as const, label: 'Presets', icon: Sparkles },
-                  { id: 'colors' as const, label: 'Colors', icon: Palette },
-                  { id: 'surfaces' as const, label: 'Surfaces & Layout', icon: Layers },
+                  { id: 'presets' as const, label: t('theme.tabPresets'), icon: Sparkles },
+                  { id: 'colors' as const, label: t('theme.tabColors'), icon: Palette },
+                  { id: 'surfaces' as const, label: t('theme.tabSurfaces'), icon: Layers },
                 ]
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -325,10 +336,10 @@ export const ThemeStudioModal: React.FC = () => {
                         <ImageIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-white">
-                            Adaptive Cover Sync
+                            {t('theme.adaptiveCoverTitle')}
                           </div>
                           <div className="text-[10px] font-mono text-white/45">
-                            Sync accent &amp; ambient glow to current artwork
+                            {t('theme.adaptiveCoverDesc')}
                           </div>
                         </div>
                       </div>
@@ -357,8 +368,8 @@ export const ThemeStudioModal: React.FC = () => {
                       <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] font-mono text-white/55">
                         <span>
                           {dynamicCoverColors
-                            ? 'Live artwork colors active'
-                            : 'Awaiting CORS cover palette (using manual fallback)'}
+                            ? t('theme.livePaletteActive')
+                            : t('theme.awaitingPalette')}
                         </span>
                         {dynamicCoverColors && (
                           <div className="flex items-center gap-1">
@@ -380,10 +391,10 @@ export const ThemeStudioModal: React.FC = () => {
                   <div className="px-3.5 py-2.5 rounded-[var(--radius-md)] bg-white/[0.025] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-medium text-white">
-                        Monochrome Cover Filter
+                        {t('theme.monochromeFilterTitle')}
                       </div>
                       <div className="text-[10px] font-mono text-white/40">
-                        {isMonochromeCover ? 'Noir B&W artwork filter' : 'Full RGB artwork'}
+                        {isMonochromeCover ? t('theme.monochromeNoirDesc') : t('theme.monochromeRgbDesc')}
                       </div>
                     </div>
                     <button
@@ -391,33 +402,41 @@ export const ThemeStudioModal: React.FC = () => {
                       onClick={() => setMonochromeCover(!isMonochromeCover)}
                       className="px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono uppercase bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-white"
                     >
-                      {isMonochromeCover ? 'B&W' : 'RGB'}
+                      {isMonochromeCover ? t('theme.bwBadge') : t('theme.rgbBadge')}
                     </button>
                   </div>
 
                   <ColorField
-                    label="Accent"
+                    label={t('theme.colorAccent')}
                     value={themeConfig.accent}
                     swatches={ACCENT_SWATCHES}
                     onChange={(hex) => setThemeConfig({ accent: hex })}
+                    colorPickerAria={t('theme.colorPickerAria', { label: t('theme.colorAccent') })}
+                    hexValueAria={t('theme.hexValueAria', { label: t('theme.colorAccent') })}
                   />
                   <ColorField
-                    label="Secondary Glow"
+                    label={t('theme.colorSecondaryGlow')}
                     value={themeConfig.accentSecondary}
                     swatches={ACCENT_SWATCHES}
                     onChange={(hex) => setThemeConfig({ accentSecondary: hex })}
+                    colorPickerAria={t('theme.colorPickerAria', { label: t('theme.colorSecondaryGlow') })}
+                    hexValueAria={t('theme.hexValueAria', { label: t('theme.colorSecondaryGlow') })}
                   />
                   <ColorField
-                    label="Base Background"
+                    label={t('theme.colorBaseBg')}
                     value={themeConfig.bgBase}
                     swatches={BG_SWATCHES}
                     onChange={(hex) => setThemeConfig({ bgBase: hex })}
+                    colorPickerAria={t('theme.colorPickerAria', { label: t('theme.colorBaseBg') })}
+                    hexValueAria={t('theme.hexValueAria', { label: t('theme.colorBaseBg') })}
                   />
                   <ColorField
-                    label="Surface"
+                    label={t('theme.colorSurface')}
                     value={themeConfig.bgSurface}
                     swatches={SURFACE_SWATCHES}
                     onChange={(hex) => setThemeConfig({ bgSurface: hex })}
+                    colorPickerAria={t('theme.colorPickerAria', { label: t('theme.colorSurface') })}
+                    hexValueAria={t('theme.hexValueAria', { label: t('theme.colorSurface') })}
                   />
                 </div>
               )}
@@ -428,27 +447,37 @@ export const ThemeStudioModal: React.FC = () => {
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-mono uppercase tracking-wider text-white/75">
-                        Corner Geometry
+                        {t('theme.cornerGeometry')}
                       </span>
                       <span className="text-[10px] font-mono text-white/45 uppercase">
-                        {themeConfig.radius}
+                        {themeConfig.radius === 'sharp'
+                          ? t('theme.radiusSharp')
+                          : themeConfig.radius === 'balanced'
+                          ? t('theme.radiusBalanced')
+                          : t('theme.radiusSoft')}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
-                      {(['sharp', 'balanced', 'soft'] as ThemeRadiusPreset[]).map((r) => {
-                        const active = themeConfig.radius === r;
+                      {(
+                        [
+                          { id: 'sharp' as ThemeRadiusPreset, label: t('theme.radiusSharp') },
+                          { id: 'balanced' as ThemeRadiusPreset, label: t('theme.radiusBalanced') },
+                          { id: 'soft' as ThemeRadiusPreset, label: t('theme.radiusSoft') },
+                        ]
+                      ).map((r) => {
+                        const active = themeConfig.radius === r.id;
                         return (
                           <button
-                            key={r}
+                            key={r.id}
                             type="button"
-                            onClick={() => setThemeConfig({ radius: r })}
+                            onClick={() => setThemeConfig({ radius: r.id })}
                             className={`py-2 px-2.5 rounded-[var(--radius-sm)] text-[11px] font-mono uppercase border transition-all ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                                 : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:text-white'
                             }`}
                           >
-                            {r}
+                            {r.label}
                           </button>
                         );
                       })}
@@ -459,7 +488,7 @@ export const ThemeStudioModal: React.FC = () => {
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-4">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-white/75 uppercase">Glass Blur</span>
+                        <span className="text-white/75 uppercase">{t('theme.glassBlur')}</span>
                         <span className="text-white">{themeConfig.glassBlur} px</span>
                       </div>
                       <input
@@ -477,7 +506,7 @@ export const ThemeStudioModal: React.FC = () => {
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-white/75 uppercase">Surface Opacity</span>
+                        <span className="text-white/75 uppercase">{t('theme.surfaceOpacity')}</span>
                         <span className="text-white">{themeConfig.glassOpacity}%</span>
                       </div>
                       <input
@@ -493,13 +522,13 @@ export const ThemeStudioModal: React.FC = () => {
                       />
                       {themeConfig.glassBlur > 0 && themeConfig.glassOpacity > 88 && (
                         <div className="flex items-center justify-between gap-2 pt-1 text-[10px] font-mono text-amber-300/90">
-                          <span>High opacity masks blur behind glass panels.</span>
+                          <span>{t('theme.highOpacityHint')}</span>
                           <button
                             type="button"
                             onClick={() => setThemeConfig({ glassOpacity: 76 })}
                             className="px-2 py-0.5 rounded bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 shrink-0 transition-colors"
                           >
-                            Set 76%
+                            {t('theme.set76Btn')}
                           </button>
                         </div>
                       )}
@@ -507,7 +536,7 @@ export const ThemeStudioModal: React.FC = () => {
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-white/75 uppercase">Border Glow</span>
+                        <span className="text-white/75 uppercase">{t('theme.borderGlow')}</span>
                         <span className="text-white">{themeConfig.borderGlow}%</span>
                       </div>
                       <input
@@ -528,18 +557,22 @@ export const ThemeStudioModal: React.FC = () => {
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-mono uppercase tracking-wider text-white/75">
-                        Ambient Background
+                        {t('theme.ambientBackground')}
                       </span>
                       <span className="text-[10px] font-mono text-white/45 uppercase">
-                        {themeConfig.ambientBg}
+                        {themeConfig.ambientBg === 'none'
+                          ? t('theme.ambientNone')
+                          : themeConfig.ambientBg === 'radial-glow'
+                          ? t('theme.ambientRadial')
+                          : t('theme.ambientMesh')}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          { id: 'none', label: 'None' },
-                          { id: 'radial-glow', label: 'Radial Glow' },
-                          { id: 'mesh', label: 'Mesh' },
+                          { id: 'none', label: t('theme.ambientNone') },
+                          { id: 'radial-glow', label: t('theme.ambientRadial') },
+                          { id: 'mesh', label: t('theme.ambientMesh') },
                         ] as { id: ThemeAmbientBg; label: string }[]
                       ).map((opt) => {
                         const active = themeConfig.ambientBg === opt.id;
@@ -566,9 +599,11 @@ export const ThemeStudioModal: React.FC = () => {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Sliders className="w-4 h-4 text-[var(--accent)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-white">Compact Table</div>
+                        <div className="text-xs font-semibold text-white">
+                          {t('theme.compactTableTitle')}
+                        </div>
                         <div className="text-[10px] font-mono text-white/45">
-                          Higher track row density in TrackTable
+                          {t('theme.compactTableDesc')}
                         </div>
                       </div>
                     </div>
@@ -608,14 +643,14 @@ export const ThemeStudioModal: React.FC = () => {
                         setImportInput(e.target.value);
                         setImportStatus(null);
                       }}
-                      placeholder="Paste MNLTH:... theme code"
+                      placeholder={t('theme.pastePlaceholder')}
                       className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-[11px] font-mono text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)]"
                     />
                     <button
                       type="submit"
                       className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold"
                     >
-                      Apply
+                      {t('theme.applyBtn')}
                     </button>
                   </div>
                   {importStatus && (
@@ -639,12 +674,12 @@ export const ThemeStudioModal: React.FC = () => {
                   {copiedCode ? (
                     <>
                       <Check className="w-3 h-3 text-emerald-400" />
-                      <span>Copied</span>
+                      <span>{t('theme.copiedBtn')}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3 h-3" />
-                      <span>Copy Code</span>
+                      <span>{t('theme.copyCodeBtn')}</span>
                     </>
                   )}
                 </button>
@@ -658,17 +693,17 @@ export const ThemeStudioModal: React.FC = () => {
                   className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/85 transition-colors"
                 >
                   <Upload className="w-3 h-3" />
-                  <span>Import Code</span>
+                  <span>{t('theme.importCodeBtn')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={resetThemeToDefault}
                   className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/65 hover:text-white transition-colors"
-                  title="Reset to Pure Noir"
+                  title={t('theme.resetTooltip')}
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Reset</span>
+                  <span>{t('theme.resetBtn')}</span>
                 </button>
               </div>
             </div>

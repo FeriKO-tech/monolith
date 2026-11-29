@@ -26,6 +26,7 @@ import { useMonolithStore, TrackItem } from '@/lib/store';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { formatTime } from '@/lib/utils';
+import { useTranslation } from '@/lib/i18n';
 
 interface TrackActionSheetProps {
   track: TrackItem | null;
@@ -57,6 +58,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
   onRequestAddToPlaylist,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const {
     likedIds,
     toggleLike,
@@ -171,7 +173,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 type="button"
                 onClick={onClose}
                 className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white bg-white/[0.04]"
-                aria-label="Close track menu"
+                aria-label={t('entity.closeTrackMenuAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -188,7 +190,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-sm text-white transition-colors"
               >
                 <CornerDownRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                <span>Play Next</span>
+                <span>{t('entity.playNext')}</span>
               </button>
 
               <button
@@ -200,7 +202,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-sm text-white transition-colors"
               >
                 <ListPlus className="w-4 h-4 text-white/75 shrink-0" />
-                <span>Add to Queue</span>
+                <span>{t('entity.addToQueue')}</span>
               </button>
 
               {canDownload && (
@@ -223,10 +225,10 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     )}
                     <span>
                       {isDownloading
-                        ? `Downloading Offline (${dlPct ?? 0}%)`
+                        ? t('entity.downloadingOffline', { pct: dlPct ?? 0 })
                         : isOffline
-                        ? 'Remove from Offline Vault'
-                        : 'Download Offline'}
+                        ? t('entity.removeFromOfflineVault')
+                        : t('entity.downloadOffline')}
                     </span>
                   </span>
                 </button>
@@ -245,7 +247,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     isLiked ? 'fill-current text-[var(--accent)]' : 'text-white/75'
                   }`}
                 />
-                <span>{isLiked ? 'Remove from Liked Vault' : 'Like Track'}</span>
+                <span>{isLiked ? t('entity.removeFromLikedVault') : t('entity.likeTrack')}</span>
               </button>
 
               <button
@@ -257,7 +259,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-sm text-white transition-colors"
               >
                 <Radio className="w-4 h-4 text-white/75 shrink-0" />
-                <span>Start Infinite Radio</span>
+                <span>{t('entity.startInfiniteRadio')}</span>
               </button>
 
               {(track.source === 'audius' || track.source === 'youtube') && (
@@ -274,7 +276,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   ) : (
                     <BookmarkPlus className="w-4 h-4 text-white/75 shrink-0" />
                   )}
-                  <span>{isSaved ? 'Saved in Vault' : 'Save to Vault Library'}</span>
+                  <span>{isSaved ? t('entity.savedInVault') : t('entity.saveToVaultLibrary')}</span>
                 </button>
               )}
 
@@ -287,10 +289,10 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 >
                   <span className="flex items-center gap-3">
                     <FolderPlus className="w-4 h-4 text-white/75 shrink-0" />
-                    <span>Add to Playlist</span>
+                    <span>{t('entity.addToPlaylist')}</span>
                   </span>
                   <span className="font-mono text-[10px] text-white/45">
-                    {playlists.length} lists
+                    {t('entity.listsCount', { count: playlists.length })}
                   </span>
                 </button>
 
@@ -298,7 +300,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   <div className="ml-4 pl-3 border-l border-[var(--border-subtle)] space-y-1 py-1">
                     {playlists.length === 0 ? (
                       <div className="px-2 py-2 text-xs text-white/40 italic">
-                        Create a playlist first in Playlists tab.
+                        {t('entity.createPlaylistFirstHint')}
                       </div>
                     ) : (
                       playlists.map((pl) => {
@@ -316,7 +318,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                             <span className="truncate">{pl.name}</span>
                             {alreadyIn && (
                               <span className="font-mono text-[9px] text-[var(--accent)] shrink-0 ml-2">
-                                IN LIST
+                                {t('entity.inListBadge')}
                               </span>
                             )}
                           </button>
@@ -338,7 +340,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   ) : (
                     <Share2 className="w-4 h-4 text-white/75 shrink-0" />
                   )}
-                  <span>{copiedShare ? 'Share Link Copied!' : 'Share Track Link'}</span>
+                  <span>{copiedShare ? t('entity.shareLinkCopied') : t('entity.shareTrackLink')}</span>
                 </button>
               )}
 
@@ -355,7 +357,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     className="flex items-center justify-center gap-1.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-white/85 disabled:opacity-35"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
-                    <span>Move Up</span>
+                    <span>{t('entity.moveUp')}</span>
                   </button>
                   <button
                     type="button"
@@ -367,7 +369,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     className="flex items-center justify-center gap-1.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-white/85 disabled:opacity-35"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
-                    <span>Move Down</span>
+                    <span>{t('entity.moveDown')}</span>
                   </button>
                 </div>
               )}
@@ -383,7 +385,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] bg-rose-500/10 hover:bg-rose-500/20 text-left text-sm text-rose-300 transition-colors"
                 >
                   <Trash2 className="w-4 h-4 shrink-0" />
-                  <span>Remove from Playlist</span>
+                  <span>{t('entity.removeFromPlaylist')}</span>
                 </button>
               )}
 
@@ -411,7 +413,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   className="w-full flex items-center gap-3 px-3 py-3 rounded-[var(--radius-md)] hover:bg-rose-500/15 text-left text-sm text-rose-300 transition-colors"
                 >
                   <ThumbsDown className="w-4 h-4 shrink-0" />
-                  <span>Dislike / Exclude</span>
+                  <span>{t('entity.dislikeExclude')}</span>
                 </button>
               )}
             </div>

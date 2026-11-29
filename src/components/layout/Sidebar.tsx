@@ -740,8 +740,35 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom Stream Telemetry Badge */}
-      <div className="p-3 border-t border-[var(--border-subtle)] bg-black/30">
+      {/* Bottom Stream Telemetry Badge & Persistent Language Selector */}
+      <div className="p-3 border-t border-[var(--border-subtle)] bg-black/30 space-y-2">
+        {!sidebarCollapsed && (
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/60 min-w-0 truncate">
+              <Globe className="w-3 h-3 text-[var(--accent)] shrink-0" />
+              <span className="truncate">{t('sidebar.language')}</span>
+            </span>
+            <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-[var(--radius-sm)] border border-white/[0.08] shrink-0">
+              {SUPPORTED_LOCALES.map((loc) => {
+                const isSelected = locale === loc;
+                return (
+                  <button
+                    key={`sidebar-footer-lang-${loc}`}
+                    type="button"
+                    onClick={() => setLocale(loc)}
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-sm'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    {LOCALE_BUTTON_LABELS[loc]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {!sidebarCollapsed ? (
           <div className="flex flex-col gap-1.5 p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between gap-2">

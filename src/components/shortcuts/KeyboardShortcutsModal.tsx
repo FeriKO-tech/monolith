@@ -4,36 +4,38 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Keyboard, X } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
-
-const SHORTCUT_GROUPS: {
-  title: string;
-  items: { keys: string[]; desc: string }[];
-}[] = [
-  {
-    title: 'Playback & Transport',
-    items: [
-      { keys: ['Space'], desc: 'Play / Pause active track' },
-      { keys: ['←', '→'], desc: 'Seek backward / forward 5s' },
-      { keys: ['Shift', '← / →'], desc: 'Previous / Next track in queue' },
-      { keys: ['↑', '↓'], desc: 'Adjust master volume ±5%' },
-      { keys: ['M'], desc: 'Mute / Unmute audio output' },
-    ],
-  },
-  {
-    title: 'Actions & Interface',
-    items: [
-      { keys: ['L'], desc: 'Like / Unlike current track' },
-      { keys: ['Q'], desc: 'Open / Close Play Queue drawer' },
-      { keys: ['T'], desc: 'Toggle Theater / Zen Stage' },
-      { keys: ['⌘ / Ctrl', 'K'], desc: 'Open Quick Command Palette' },
-      { keys: ['?'], desc: 'Toggle this Keyboard Shortcuts help' },
-      { keys: ['Esc'], desc: 'Close active overlay or modal' },
-    ],
-  },
-];
+import { useTranslation } from '@/lib/i18n';
 
 export const KeyboardShortcutsModal: React.FC = () => {
   const { isShortcutsModalOpen, setShortcutsModalOpen } = useMonolithStore();
+  const { t } = useTranslation();
+
+  const shortcutGroups: {
+    title: string;
+    items: { keys: string[]; desc: string }[];
+  }[] = [
+    {
+      title: t('shortcuts.groupPlayback'),
+      items: [
+        { keys: ['Space'], desc: t('shortcuts.spaceDesc') },
+        { keys: ['←', '→'], desc: t('shortcuts.seekDesc') },
+        { keys: ['Shift', '← / →'], desc: t('shortcuts.prevNextDesc') },
+        { keys: ['↑', '↓'], desc: t('shortcuts.volumeDesc') },
+        { keys: ['M'], desc: t('shortcuts.muteDesc') },
+      ],
+    },
+    {
+      title: t('shortcuts.groupInterface'),
+      items: [
+        { keys: ['L'], desc: t('shortcuts.likeDesc') },
+        { keys: ['Q'], desc: t('shortcuts.queueDesc') },
+        { keys: ['T'], desc: t('shortcuts.theaterDesc') },
+        { keys: ['⌘ / Ctrl', 'K'], desc: t('shortcuts.commandDesc') },
+        { keys: ['?'], desc: t('shortcuts.helpDesc') },
+        { keys: ['Esc'], desc: t('shortcuts.escDesc') },
+      ],
+    },
+  ];
 
   return (
     <AnimatePresence>
@@ -54,21 +56,21 @@ export const KeyboardShortcutsModal: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Keyboard className="w-4 h-4 text-[var(--accent)]" />
                 <h2 className="font-display font-bold text-base text-white">
-                  Keyboard Shortcuts
+                  {t('shortcuts.title')}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
                 className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06]"
-                aria-label="Close shortcuts help"
+                aria-label={t('shortcuts.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-5">
-              {SHORTCUT_GROUPS.map((group) => (
+              {shortcutGroups.map((group) => (
                 <div key={group.title} className="space-y-2.5">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
                     {group.title}

@@ -341,6 +341,31 @@ export const Header: React.FC = () => {
             </button>
           )}
 
+          {/* Persistent 1-click Language Switcher (Always visible without opening submenus) */}
+          <div
+            role="group"
+            aria-label={t('sidebar.language')}
+            className="flex items-center p-0.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] gap-0.5 shrink-0"
+          >
+            {SUPPORTED_LOCALES.map((loc) => {
+              const active = locale === loc;
+              return (
+                <button
+                  key={`header-lang-${loc}`}
+                  type="button"
+                  onClick={() => setLocale(loc)}
+                  className={`px-1.5 md:px-2 py-1 rounded-[4px] font-mono text-[9px] md:text-[10px] font-bold transition-all ${
+                    active
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  {LOCALE_BUTTON_LABELS[loc]}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Quick DSP Studio Toggle (icon-only h-9 on < md, label on md+) */}
           <button
             type="button"
