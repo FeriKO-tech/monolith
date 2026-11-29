@@ -38,7 +38,7 @@ import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { SyncedYouTubeVideo } from './SyncedYouTubeVideo';
 import { LiveLyrics } from '@/components/lyrics/LiveLyrics';
-import { formatTime } from '@/lib/utils';
+import { formatTime, formatDuration } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
 const YT_ID_FALLBACK_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -388,7 +388,7 @@ export const TheaterMode: React.FC = () => {
     }
   };
 
-  const duration = currentTrack?.duration || 1;
+  const duration = currentTrack?.duration || 0;
   const isLiked = currentTrack ? !!likedIds[currentTrack.id] : false;
   const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
   const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
@@ -850,7 +850,7 @@ export const TheaterMode: React.FC = () => {
                 <WaveformScrubber height={30} />
               </div>
               <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10">
-                {formatTime(duration)}
+                {formatDuration(duration)}
               </span>
             </div>
 

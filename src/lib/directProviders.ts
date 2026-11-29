@@ -70,7 +70,7 @@ function normalizeAudiusTrack(t: any, recommendReason?: string): TrackItem {
   ].filter((u): u is string => Boolean(u) && u !== coverUrl);
 
   const artist = t.user?.name || t.user?.handle || 'Audius Creator';
-  const duration = t.duration || 180;
+  const duration = typeof t.duration === 'number' && t.duration > 0 ? Math.round(t.duration) : 0;
   const genre = t.genre || 'Electronic';
   const rawTags = t.tags
     ? String(t.tags)

@@ -31,7 +31,13 @@ import {
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { THEME_PRESETS } from '@/lib/themeEngine';
 import audioEngine, { DSPPreset } from '@/lib/audioEngine';
-import { formatTime } from '@/lib/utils';
+import { formatDuration } from '@/lib/utils';
+import { searchAudiusDirect } from '@/lib/directProviders';
+import {
+  awaitStreamNodeResolution,
+  isLocalOrigin,
+  resolveApiUrl,
+} from '@/lib/streamNode';
 
 interface CommandItem {
   id: string;
@@ -114,7 +120,7 @@ export const CommandPalette: React.FC = () => {
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Debounce online search in Command Palette
+  // Debounce online search in Command Palette (with Stream Node resolution + AbortController)
   useEffect(() => {
     if (!commandPaletteOpen || query.trim().length < 2) {
       setOnlineTracks([]);
@@ -122,28 +128,55 @@ export const CommandPalette: React.FC = () => {
       return;
     }
 
+    const cleanQuery = query.trim();
+    const controller = new AbortController();
     let isCancelled = false;
     setIsSearchingOnline(true);
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/music/search?q=${encodeURIComponent(query.trim())}&provider=all`);
+        if (!isLocalOrigin()) {
+          const node = await awaitStreamNodeResolution(4500);
+          if (isCancelled || controller.signal.aborted) return;
+          if (node.status === 'offline' || !node.activeUrl) {
+            const direct = await searchAudiusDirect(cleanQuery, 8);
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineTracks(direct);
+            }
+            return;
+          }
+        }
+
+        const res = await fetch(
+          resolveApiUrl(`/api/music/search?q=${encodeURIComponent(cleanQuery)}&provider=all`),
+          { signal: controller.signal }
+        );
         if (res.ok) {
           const data = await res.json();
-          if (!isCancelled && data.tracks) {
+          if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
             setOnlineTracks(data.tracks.slice(0, 8));
           }
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         console.warn('CommandPalette online search error:', err);
+        try {
+          const direct = await searchAudiusDirect(cleanQuery, 8);
+          if (!isCancelled && !controller.signal.aborted) {
+            setOnlineTracks(direct);
+          }
+        } catch {}
       } finally {
-        if (!isCancelled) setIsSearchingOnline(false);
+        if (!isCancelled && !controller.signal.aborted) {
+          setIsSearchingOnline(false);
+        }
       }
-    }, 350);
+    }, 320);
 
     return () => {
       isCancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [query, commandPaletteOpen]);
 
@@ -470,7 +503,7 @@ export const CommandPalette: React.FC = () => {
         id: `stream-${track.id}`,
         category: 'Online Streams',
         title: track.title,
-        subtitle: `${track.artist} • ${track.source?.toUpperCase() || 'STREAM'} • ${formatTime(track.duration)}`,
+        subtitle: `${track.artist} • ${track.source?.toUpperCase() || 'STREAM'} • ${formatDuration(track.duration)}`,
         icon: Radio,
         action: () => {
           playTrack(track);
@@ -567,6 +600,7 @@ export const CommandPalette: React.FC = () => {
               <input
                 ref={inputRef}
                 type="text"
+                enterKeyHint="search"
                 placeholder="Search tracks, artists, actions, DSP presets..."
                 value={query}
                 onChange={(e) => {

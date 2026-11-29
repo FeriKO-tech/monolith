@@ -32,7 +32,7 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
-import { formatTime } from '@/lib/utils';
+import { formatDuration } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
@@ -627,7 +627,7 @@ const TrackRow = React.memo<TrackRowProps>(
               isCurrent ? 'opacity-80 font-bold' : 'text-white/50'
             }`}
           >
-            {formatTime(track.duration)}
+            {formatDuration(track.duration)}
           </span>
         </div>
 

@@ -167,7 +167,7 @@ function normalizeAudiusTracks(audiusData: any): any[] {
       t.artwork?.['480x480'],
     ].filter((u): u is string => Boolean(u) && u !== coverUrl);
     const artist = t.user?.name || t.user?.handle || 'Audius Creator';
-    const duration = t.duration || 180;
+    const duration = typeof t.duration === 'number' && t.duration > 0 ? Math.round(t.duration) : 0;
     const genre = t.genre || 'Electronic';
     const tags = t.tags
       ? t.tags
@@ -238,7 +238,7 @@ async function fetchYoutubeSearchEmergencyFallback(
       return true;
     })
     .map((v) => {
-      const duration = v.seconds || 210;
+      const duration = v.seconds && v.seconds > 0 ? Math.round(v.seconds) : 0;
       const mainCover = v.thumbnail || v.image;
       const fallbacks = [
         `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,

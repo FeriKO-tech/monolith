@@ -89,9 +89,10 @@ async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
         const item = JSON.parse(line);
         if (!item.id || item.id === rawVideoId) continue;
 
-        const duration = typeof item.duration === 'number' ? item.duration : 210;
-        // Filter out extreme shorts and compilation videos
-        if (duration < 45 || duration > 600) continue;
+        const duration =
+          typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0;
+        // Filter out extreme shorts and compilation videos when duration is known
+        if (duration > 0 && (duration < 45 || duration > 600)) continue;
         if (/\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream)\b/i.test(item.title || '')) {
           continue;
         }
@@ -153,8 +154,9 @@ async function fetchYouTubeSearch(query: string, limit = 12) {
         const item = JSON.parse(line);
         if (!item.id) continue;
 
-        const duration = typeof item.duration === 'number' ? item.duration : 210;
-        if (duration < 45 || duration > 600) continue;
+        const duration =
+          typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0;
+        if (duration > 0 && (duration < 45 || duration > 600)) continue;
         if (/\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream)\b/i.test(item.title || '')) {
           continue;
         }
@@ -209,7 +211,7 @@ function normalizeAudiusTrack(t: any, reason?: string) {
   ].filter((u): u is string => Boolean(u) && u !== coverUrl);
 
   const artist = t.user?.name || t.user?.handle || 'Audius Creator';
-  const duration = t.duration || 180;
+  const duration = typeof t.duration === 'number' && t.duration > 0 ? Math.round(t.duration) : 0;
   const genre = t.genre || 'Electronic';
   const tags = t.tags
     ? t.tags.split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean).slice(0, 3)

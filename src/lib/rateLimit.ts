@@ -17,6 +17,7 @@ export const RATE_LIMITS = {
   admin: 20,
   accessCheck: 30,
   accessRedeem: 10,
+  usageHeartbeat: 20,
   importSpotify: 10,
   importSoundcloud: 15,
 } as const;

@@ -221,18 +221,96 @@ function extractBrowseId(node: any): string | undefined {
   return ep || direct || undefined;
 }
 
-function parseDurationSeconds(item: any): number {
-  const sec = Number(item?.duration?.seconds);
-  if (Number.isFinite(sec) && sec > 0) return Math.round(sec);
+const DURATION_TOKEN_RE = /\b(\d{1,2}:[0-5]\d(?::[0-5]\d)?)\b/;
 
-  const text = extractText(item?.duration?.text ?? item?.duration);
+function parseDurationTextToSeconds(raw: unknown): number {
+  if (!raw) return 0;
+  if (typeof raw === 'object' && raw !== null && Array.isArray((raw as { runs?: unknown[] }).runs)) {
+    const runs = (raw as { runs: unknown[] }).runs;
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const parsed = parseDurationTextToSeconds(runs[i]);
+      if (parsed > 0) return parsed;
+    }
+  }
+  const text = extractText(raw);
   if (!text) return 0;
-  const parts = text
+  const match = text.match(DURATION_TOKEN_RE);
+  if (!match?.[1]) return 0;
+  const parts = match[1]
     .split(':')
-    .map((p) => Number.parseInt(p.trim(), 10))
-    .filter((n) => Number.isFinite(n));
+    .map((p) => Number.parseInt(p, 10))
+    .filter((n) => Number.isFinite(n) && n >= 0);
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+function parseDurationSeconds(item: any): number {
+  if (!item || typeof item !== 'object') return 0;
+
+  // 1. Explicit numeric seconds fields
+  const secCandidates = [
+    item?.duration?.seconds,
+    item?.durationSeconds,
+    item?.duration_sec,
+    item?.lengthSeconds,
+    item?.length_seconds,
+    item?.seconds,
+  ];
+  for (const rawSec of secCandidates) {
+    const sec = Number(rawSec);
+    if (Number.isFinite(sec) && sec > 0) return Math.round(sec);
+  }
+
+  // 2. Explicit numeric millisecond fields
+  const msCandidates = [
+    item?.duration_ms,
+    item?.durationMs,
+    item?.trackTimeMillis,
+    item?.lengthMs,
+  ];
+  for (const rawMs of msCandidates) {
+    const ms = Number(rawMs);
+    if (Number.isFinite(ms) && ms > 0) return Math.round(ms / 1000);
+  }
+
+  // 3. Direct duration/subtitle text fields
+  const textCandidates = [
+    item?.duration?.text,
+    item?.duration,
+    item?.lengthText,
+    item?.length_text,
+    item?.subtitle,
+    item?.second_subtitle,
+  ];
+  for (const cand of textCandidates) {
+    const parsed = parseDurationTextToSeconds(cand);
+    if (parsed > 0) return parsed;
+  }
+
+  // 4. YouTube Music album/playlist rows often place track length in fixed_columns[0].title
+  if (Array.isArray(item?.fixed_columns)) {
+    for (const col of item.fixed_columns) {
+      const parsed =
+        parseDurationTextToSeconds(col?.title) ||
+        parseDurationTextToSeconds(col?.text) ||
+        parseDurationTextToSeconds(col);
+      if (parsed > 0) return parsed;
+    }
+  }
+
+  // 5. Fallback scan across flex_columns from right to left (where YTMusic puts duration metadata)
+  if (Array.isArray(item?.flex_columns)) {
+    for (let i = item.flex_columns.length - 1; i >= 0; i--) {
+      const col = item.flex_columns[i];
+      const parsed =
+        parseDurationTextToSeconds(col?.title) ||
+        parseDurationTextToSeconds(col?.text) ||
+        parseDurationTextToSeconds(col);
+      if (parsed > 0) return parsed;
+    }
+  }
+
   return 0;
 }
 
@@ -265,11 +343,16 @@ function buildTrackFromYtItem(
     item?.id ||
     item?.video_id ||
     item?.endpoint?.payload?.videoId ||
-    item?.overlay?.content?.endpoint?.payload?.videoId;
+    item?.overlay?.content?.endpoint?.payload?.videoId ||
+    item?.flex_columns?.[0]?.title?.runs?.[0]?.endpoint?.payload?.videoId;
   const videoId = extractCleanVideoId(typeof rawId === 'string' ? rawId : null);
   if (!videoId) return null;
 
-  const title = extractText(item?.title) || extractText(item?.name) || 'Unknown Track';
+  const title =
+    extractText(item?.title) ||
+    extractText(item?.name) ||
+    extractText(item?.flex_columns?.[0]?.title) ||
+    'Unknown Track';
 
   const artistFromArray = Array.isArray(item?.artists)
     ? item.artists
@@ -295,7 +378,7 @@ function buildTrackFromYtItem(
     fallbackAlbum ||
     'YouTube Music';
 
-  const duration = parseDurationSeconds(item) || 200;
+  const duration = parseDurationSeconds(item);
   const thumbs = extractThumbnails(item);
   const primaryCover =
     thumbs[0] ||
@@ -695,7 +778,7 @@ function parseVideoSearchPayload(
       album: 'YouTube Stream',
       genre: 'Stream Audio',
       bpm: 120,
-      duration: parsedDuration || 200,
+      duration: parsedDuration,
       mood: { x: 0.1, y: 0 },
       tags: ['youtube', 'stream'],
       coverSeed: computeSeed(videoId),
@@ -1219,7 +1302,7 @@ export async function fetchArtistProfile(params: {
           album: `${queryName} Essentials`,
           genre: 'Stream Audio',
           bpm: 120,
-          duration: v.seconds || 200,
+          duration: v.seconds && v.seconds > 0 ? Math.round(v.seconds) : 0,
           mood: { x: 0.1, y: 0 },
           tags: ['youtube', 'stream'],
           coverSeed: computeSeed(v.videoId),

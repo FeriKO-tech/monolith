@@ -39,6 +39,7 @@ import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
 import { isNativeApp } from '@/lib/platform';
+import { useUsageTracker } from '@/lib/usageClient';
 
 export default function Home() {
   const {
@@ -67,9 +68,10 @@ export default function Home() {
     }))
   );
 
-  // System OS integration: Media Session API, hardware keys & Global Hotkeys
+  // System OS integration: Media Session API, hardware keys, Global Hotkeys & Usage Telemetry
   useMediaSession();
   useKeyboardShortcuts();
+  useUsageTracker();
 
   // Adaptive Cover Sync: dynamically extract cover colors when enabled
   useEffect(() => {

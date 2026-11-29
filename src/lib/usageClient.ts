@@ -1,0 +1,322 @@
+// MONOLITH — Client Activity & Listening Usage Tracker (Foreground + Background Playback)
+'use client';
+
+import { useEffect } from 'react';
+import { useMonolithStore } from './store';
+import { isCapacitor, isTauri } from './platform';
+import {
+  awaitStreamNodeResolution,
+  getStreamNodeSnapshot,
+  isLocalOrigin,
+  resolveApiUrl,
+} from './streamNode';
+
+export type ClientUsagePlatform = 'web' | 'mobile' | 'desktop';
+
+const FLUSH_INTERVAL_MS = 35_000;
+const INITIAL_PING_DELAY_MS = 4_000;
+const TRACK_COMPLETION_THRESHOLD_SEC = 20;
+const MAX_PENDING_SEC_BUFFER = 120;
+const MAX_PENDING_TRACKS_BUFFER = 5;
+
+export function detectClientUsagePlatform(): ClientUsagePlatform {
+  if (isTauri()) return 'desktop';
+  if (isCapacitor()) return 'mobile';
+  return 'web';
+}
+
+function canReachNodeSynchronously(): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  if (isLocalOrigin()) return true;
+  const snap = getStreamNodeSnapshot();
+  return snap.status === 'online' && Boolean(snap.activeUrl);
+}
+
+/**
+ * Mounts once at the root app shell to send lightweight anonymized activity and
+ * playback listening heartbeats to the user's active Stream Node when signed in.
+ */
+export function useUsageTracker(): void {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let disposed = false;
+    let flushing = false;
+    let currentEmail: string | null = null;
+    let currentDisplayName: string | undefined;
+    let currentPhotoUrl: string | undefined;
+
+    let pendingActiveSec = 0;
+    let pendingListeningSec = 0;
+    let pendingTracks = 0;
+    let pendingNewSession = false;
+
+    let isAppForeground =
+      typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+    let lastTickMs = Date.now();
+
+    let trackedTrackId: string | null = null;
+    let trackedTrackPlaySec = 0;
+    let trackedTrackCounted = false;
+
+    let initialPingTimer: ReturnType<typeof setTimeout> | null = null;
+    let removeCapacitorListener: (() => void) | null = null;
+
+    const resetBuffers = () => {
+      pendingActiveSec = 0;
+      pendingListeningSec = 0;
+      pendingTracks = 0;
+      pendingNewSession = false;
+      trackedTrackPlaySec = 0;
+      trackedTrackCounted = false;
+    };
+
+    const scheduleInitialPing = () => {
+      if (initialPingTimer) clearTimeout(initialPingTimer);
+      initialPingTimer = setTimeout(() => {
+        initialPingTimer = null;
+        if (!disposed) {
+          void flush(false, true);
+        }
+      }, INITIAL_PING_DELAY_MS);
+    };
+
+    const flush = async (useKeepalive = false, allowZeroDelta = false) => {
+      if (disposed || !currentEmail) return;
+      if (flushing && !useKeepalive) return;
+
+      const hasDelta =
+        pendingActiveSec > 0 ||
+        pendingListeningSec > 0 ||
+        pendingTracks > 0 ||
+        pendingNewSession;
+
+      if (!hasDelta && !allowZeroDelta) return;
+
+      if (useKeepalive) {
+        if (!canReachNodeSynchronously()) return;
+      } else {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        let reachable = canReachNodeSynchronously();
+        if (!reachable && !isLocalOrigin() && getStreamNodeSnapshot().status === 'checking') {
+          const resolved = await awaitStreamNodeResolution(2500);
+          if (disposed || !currentEmail) return;
+          reachable = resolved.status === 'online' && Boolean(resolved.activeUrl);
+        }
+        if (!reachable) return;
+      }
+
+      const targetEmail = currentEmail;
+      const snapshotActive = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingActiveSec));
+      const snapshotListening = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingListeningSec));
+      const snapshotTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, Math.round(pendingTracks));
+      const snapshotNewSession = pendingNewSession;
+
+      if (!snapshotActive && !snapshotListening && !snapshotTracks && !snapshotNewSession && !allowZeroDelta) {
+        return;
+      }
+
+      pendingActiveSec = Math.max(0, pendingActiveSec - snapshotActive);
+      pendingListeningSec = Math.max(0, pendingListeningSec - snapshotListening);
+      pendingTracks = Math.max(0, pendingTracks - snapshotTracks);
+      pendingNewSession = false;
+
+      const body = JSON.stringify({
+        email: targetEmail,
+        ...(currentDisplayName ? { displayName: currentDisplayName } : {}),
+        ...(currentPhotoUrl ? { photoUrl: currentPhotoUrl } : {}),
+        deltaActiveSec: snapshotActive,
+        deltaListeningSec: snapshotListening,
+        tracksDelta: snapshotTracks,
+        platform: detectClientUsagePlatform(),
+        newSession: snapshotNewSession,
+      });
+
+      const restoreOnTransientFailure = () => {
+        if (disposed || currentEmail !== targetEmail) return;
+        pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + snapshotActive);
+        pendingListeningSec = Math.min(
+          MAX_PENDING_SEC_BUFFER,
+          pendingListeningSec + snapshotListening
+        );
+        pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + snapshotTracks);
+        if (snapshotNewSession) {
+          pendingNewSession = true;
+        }
+      };
+
+      const url = resolveApiUrl('/api/usage/heartbeat');
+
+      if (!useKeepalive) flushing = true;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          keepalive: useKeepalive,
+        });
+        if (!res.ok && res.status !== 400 && res.status !== 403) {
+          restoreOnTransientFailure();
+        }
+      } catch {
+        restoreOnTransientFailure();
+      } finally {
+        if (!useKeepalive) flushing = false;
+      }
+    };
+
+    const syncAuthIdentity = () => {
+      const { authUser, currentTrack } = useMonolithStore.getState();
+      const nextEmail = authUser?.email?.trim().toLowerCase() || null;
+
+      if (nextEmail !== currentEmail) {
+        if (currentEmail) {
+          void flush(true, false);
+        }
+        resetBuffers();
+        currentEmail = nextEmail;
+        currentDisplayName = authUser?.displayName || undefined;
+        currentPhotoUrl = authUser?.photoURL || undefined;
+        trackedTrackId = currentTrack?.id || null;
+        lastTickMs = Date.now();
+
+        if (currentEmail) {
+          pendingNewSession = true;
+          scheduleInitialPing();
+        }
+      } else if (authUser) {
+        currentDisplayName = authUser.displayName || currentDisplayName;
+        currentPhotoUrl = authUser.photoURL || currentPhotoUrl;
+      }
+    };
+
+    syncAuthIdentity();
+
+    const unsubscribeStore = useMonolithStore.subscribe((state, prevState) => {
+      if (
+        state.authUser?.email !== prevState.authUser?.email ||
+        state.authUser?.displayName !== prevState.authUser?.displayName ||
+        state.authUser?.photoURL !== prevState.authUser?.photoURL
+      ) {
+        syncAuthIdentity();
+      }
+
+      const nextTrackId = state.currentTrack?.id || null;
+      if (nextTrackId !== trackedTrackId) {
+        trackedTrackId = nextTrackId;
+        trackedTrackPlaySec = 0;
+        trackedTrackCounted = false;
+      } else if (
+        trackedTrackCounted &&
+        trackedTrackPlaySec >= TRACK_COMPLETION_THRESHOLD_SEC + 5 &&
+        state.currentTime < 2 &&
+        prevState.currentTime >= TRACK_COMPLETION_THRESHOLD_SEC
+      ) {
+        // Count replayed track when Repeat One restarts from the beginning
+        trackedTrackPlaySec = 0;
+        trackedTrackCounted = false;
+      }
+    });
+
+    const tickInterval = setInterval(() => {
+      const now = Date.now();
+      const rawElapsedSec = Math.round((now - lastTickMs) / 1000);
+      lastTickMs = now;
+      const elapsedSec = Math.min(10, Math.max(0, rawElapsedSec));
+
+      if (!currentEmail || elapsedSec <= 0) return;
+
+      const state = useMonolithStore.getState();
+      const foregroundVisible = isCapacitor()
+        ? isAppForeground
+        : typeof document === 'undefined'
+        ? true
+        : document.visibilityState === 'visible';
+
+      if (foregroundVisible) {
+        pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + elapsedSec);
+      }
+
+      if (state.isPlaying) {
+        pendingListeningSec = Math.min(
+          MAX_PENDING_SEC_BUFFER,
+          pendingListeningSec + elapsedSec
+        );
+        if (trackedTrackId && trackedTrackId === state.currentTrack?.id) {
+          trackedTrackPlaySec += elapsedSec;
+          if (!trackedTrackCounted && trackedTrackPlaySec >= TRACK_COMPLETION_THRESHOLD_SEC) {
+            trackedTrackCounted = true;
+            pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + 1);
+          }
+        }
+      }
+    }, 1000);
+
+    const flushInterval = setInterval(() => {
+      void flush(false, Boolean(currentEmail));
+    }, FLUSH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      const visible = document.visibilityState === 'visible';
+      isAppForeground = visible;
+      lastTickMs = Date.now();
+      if (!visible) {
+        void flush(true, false);
+      }
+    };
+
+    const handlePageHide = () => {
+      void flush(true, false);
+    };
+
+    const handleOnline = () => {
+      lastTickMs = Date.now();
+      if (currentEmail) {
+        void flush(false, pendingNewSession);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('online', handleOnline);
+
+    if (isCapacitor()) {
+      import('@capacitor/app')
+        .then(async ({ App }) => {
+          if (disposed) return;
+          const handle = await App.addListener('appStateChange', ({ isActive }) => {
+            isAppForeground = Boolean(isActive);
+            lastTickMs = Date.now();
+            if (!isActive) {
+              void flush(true, false);
+            } else if (currentEmail) {
+              void flush(false, pendingNewSession);
+            }
+          });
+          if (disposed) {
+            void handle.remove();
+          } else {
+            removeCapacitorListener = () => {
+              void handle.remove();
+            };
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      if (currentEmail) {
+        void flush(true, false);
+      }
+      disposed = true;
+      if (initialPingTimer) clearTimeout(initialPingTimer);
+      clearInterval(tickInterval);
+      clearInterval(flushInterval);
+      unsubscribeStore();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('online', handleOnline);
+      removeCapacitorListener?.();
+    };
+  }, []);
+}

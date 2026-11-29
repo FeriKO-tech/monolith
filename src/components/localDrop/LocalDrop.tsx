@@ -17,7 +17,7 @@ import { useMonolithStore, TrackItem } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { importAudioFile } from '@/lib/audioImporter';
 import { CoverArt } from '@/components/ui/CoverArt';
-import { formatTime } from '@/lib/utils';
+import { formatDuration } from '@/lib/utils';
 
 export const LocalDrop: React.FC = () => {
   const {
@@ -276,7 +276,7 @@ export const LocalDrop: React.FC = () => {
                         isCurrent ? 'text-black font-semibold' : 'text-white/60'
                       }`}
                     >
-                      {formatTime(track.duration)}
+                      {formatDuration(track.duration)}
                     </span>
 
                     <button

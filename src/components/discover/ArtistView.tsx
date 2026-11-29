@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
@@ -48,6 +48,7 @@ interface ArtistProfileData {
 export const ArtistView: React.FC = () => {
   const {
     artistTarget,
+    currentTrack,
     goBackFromEntityPage,
     openAlbumPage,
     openArtistPage,
@@ -56,6 +57,7 @@ export const ArtistView: React.FC = () => {
   } = useMonolithStore(
     useShallow((s) => ({
       artistTarget: s.artistTarget,
+      currentTrack: s.currentTrack,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openAlbumPage: s.openAlbumPage,
       openArtistPage: s.openArtistPage,
@@ -110,14 +112,27 @@ export const ArtistView: React.FC = () => {
     };
   }, [artistTarget?.id, artistTarget?.name, retryCount]);
 
+  const syncedTopTracks = useMemo(() => {
+    const rawTracks = profile?.topTracks || [];
+    if (!currentTrack || !Number.isFinite(currentTrack.duration) || currentTrack.duration <= 0) {
+      return rawTracks;
+    }
+    const resolvedDuration = Math.round(currentTrack.duration);
+    return rawTracks.map((track) =>
+      track.id === currentTrack.id && track.duration !== resolvedDuration
+        ? { ...track, duration: resolvedDuration }
+        : track
+    );
+  }, [profile?.topTracks, currentTrack?.id, currentTrack?.duration]);
+
   const handlePlayTopTracks = () => {
-    if (!profile?.topTracks?.length) return;
-    playTrack(profile.topTracks[0], 0, profile.topTracks);
+    if (!syncedTopTracks.length) return;
+    playTrack(syncedTopTracks[0], 0, syncedTopTracks);
   };
 
   const handleShuffleArtistRadio = () => {
-    if (!profile?.topTracks?.length) return;
-    const shuffled = [...profile.topTracks];
+    if (!syncedTopTracks.length) return;
+    const shuffled = [...syncedTopTracks];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -258,9 +273,9 @@ export const ArtistView: React.FC = () => {
           </div>
 
           {/* Top Tracks */}
-          {profile.topTracks.length > 0 && (
+          {syncedTopTracks.length > 0 && (
             <TrackTable
-              tracks={profile.topTracks}
+              tracks={syncedTopTracks}
               title={`Top Tracks // ${profile.name}`}
             />
           )}

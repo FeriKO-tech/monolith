@@ -114,7 +114,10 @@ export async function GET(req: NextRequest) {
               detectedTitle = item.playlist;
             }
 
-            const duration = typeof item.duration === 'number' ? Math.round(item.duration) : 180;
+            const duration =
+              typeof item.duration === 'number' && item.duration > 0
+                ? Math.round(item.duration)
+                : 0;
             const uploader = item.uploader || item.channel || item.artist || 'YouTube Creator';
             const coverUrl =
               item.thumbnails?.[item.thumbnails.length - 1]?.url ||

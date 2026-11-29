@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ interface AlbumDetailData {
 export const AlbumView: React.FC = () => {
   const {
     albumTargetId,
+    currentTrack,
     goBackFromEntityPage,
     openArtistPage,
     playTrack,
@@ -36,6 +37,7 @@ export const AlbumView: React.FC = () => {
   } = useMonolithStore(
     useShallow((s) => ({
       albumTargetId: s.albumTargetId,
+      currentTrack: s.currentTrack,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
@@ -87,14 +89,26 @@ export const AlbumView: React.FC = () => {
     };
   }, [albumTargetId, retryCount]);
 
+  const syncedTracks = useMemo(() => {
+    if (!album?.tracks) return [];
+    if (!currentTrack || !currentTrack.duration || currentTrack.duration <= 0) {
+      return album.tracks;
+    }
+    return album.tracks.map((tr) =>
+      tr.id === currentTrack.id && (!tr.duration || Math.abs(tr.duration - currentTrack.duration) >= 2)
+        ? { ...tr, duration: currentTrack.duration }
+        : tr
+    );
+  }, [album?.tracks, currentTrack?.id, currentTrack?.duration]);
+
   const handlePlayAlbum = () => {
-    if (!album?.tracks?.length) return;
-    playTrack(album.tracks[0], 0, album.tracks);
+    if (!syncedTracks.length) return;
+    playTrack(syncedTracks[0], 0, syncedTracks);
   };
 
   const handleSaveAsPlaylist = () => {
-    if (!album?.tracks?.length) return;
-    addImportedPlaylist(`${album.title} — ${album.artist}`, album.tracks);
+    if (!syncedTracks.length) return;
+    addImportedPlaylist(`${album!.title} — ${album!.artist}`, syncedTracks);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   };
@@ -225,7 +239,7 @@ export const AlbumView: React.FC = () => {
             </div>
           </div>
 
-          <TrackTable tracks={album.tracks} title={`${album.title} // Tracklist`} />
+          <TrackTable tracks={syncedTracks} title={`${album.title} // Tracklist`} />
         </>
       )}
     </div>

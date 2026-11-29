@@ -211,23 +211,25 @@ async function evaluateAndUpdateNode() {
   const customUrl = getCustomNodeUrl();
   const candidateUrl = customUrl || nodeState.firestoreUrl;
 
-  nodeState = {
-    ...nodeState,
-    customUrl,
-    activeUrl: candidateUrl,
-    status: candidateUrl ? 'checking' : 'offline',
-  };
-  notify();
-
   if (!candidateUrl) {
     nodeState = {
       ...nodeState,
-      status: 'offline',
-      lastCheckedAt: Date.now(),
+      customUrl,
+      activeUrl: '',
+      status: firestoreInitialResolved ? 'offline' : 'checking',
+      ...(firestoreInitialResolved ? { lastCheckedAt: Date.now() } : {}),
     };
     notify();
     return;
   }
+
+  nodeState = {
+    ...nodeState,
+    customUrl,
+    activeUrl: candidateUrl,
+    status: 'checking',
+  };
+  notify();
 
   const healthy = await checkNodeHealth(candidateUrl);
   nodeState = {
@@ -296,6 +298,14 @@ export function initStreamNodeRouter(): void {
         evaluateAndUpdateNode();
       }
     );
+
+    // Safety net: if Firestore never responds within 4.5s (offline / blocked), settle status
+    setTimeout(() => {
+      if (!firestoreInitialResolved) {
+        firestoreInitialResolved = true;
+        evaluateAndUpdateNode();
+      }
+    }, 4500);
   } else {
     firestoreInitialResolved = true;
   }
@@ -544,6 +554,10 @@ export async function searchMusicWithCache({
 }: SearchMusicWithCacheParams): Promise<CachedSearchPayload> {
   const normalizedQuery = query.trim();
 
+  if (!isLocalOrigin() && nodeState.status === 'checking') {
+    await awaitStreamNodeResolution(4500);
+  }
+
   if (!bypassCache) {
     const cached = getCachedClientSearch(normalizedQuery, provider);
     if (cached) return cached;
@@ -572,7 +586,9 @@ export async function searchMusicWithCache({
     cacheHit: res.headers.get('X-Search-Cache') === 'HIT',
   };
 
-  if (!normalizedQuery || !filter || filter === 'all') {
+  const hasResults =
+    payload.tracks.length > 0 || payload.artists.length > 0 || payload.playlists.length > 0;
+  if (hasResults && (!normalizedQuery || !filter || filter === 'all')) {
     setCachedClientSearch(normalizedQuery, provider, payload);
   }
 
@@ -586,6 +602,10 @@ export async function fetchSearchSuggestionsWithCache(
 ): Promise<string[]> {
   const key = query.trim().toLowerCase();
   if (!key) return [];
+
+  if (!isLocalOrigin() && nodeState.status === 'checking') {
+    await awaitStreamNodeResolution(3000);
+  }
 
   const cached = readLruEntry(clientSuggestCache, key, CLIENT_SEARCH_TTL_MS);
   if (cached) return cached;

@@ -135,6 +135,7 @@ class AudioEngine {
 
   // Event Callbacks
   private _onTimeUpdate: ((time: number, duration: number) => void) | null = null;
+  private _onDurationChange: ((duration: number) => void) | null = null;
   private _onEnded: (() => void) | null = null;
   private _onError: ((message: string) => void) | null = null;
   private _onAutoplayBlocked: (() => void) | null = null;
@@ -315,6 +316,18 @@ class AudioEngine {
         streamUrl: null,
         isPlaying: false,
       };
+
+      const emitDurationIfActive = () => {
+        if (this._isUsingElement && this.activeDeckId === id) {
+          const dur = audio.duration;
+          if (Number.isFinite(dur) && dur > 0) {
+            this._onDurationChange?.(Math.round(dur));
+          }
+        }
+      };
+
+      audio.onloadedmetadata = emitDurationIfActive;
+      audio.ondurationchange = emitDurationIfActive;
 
       audio.ontimeupdate = () => {
         if (this._isUsingElement && this.activeDeckId === id && deck.isPlaying) {
@@ -501,6 +514,13 @@ class AudioEngine {
       this._animFrameId = requestAnimationFrame(tick);
     };
     this._animFrameId = requestAnimationFrame(tick);
+  }
+
+  private emitDeckDurationIfKnown(audio: HTMLAudioElement | null | undefined) {
+    if (!audio) return;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      this._onDurationChange?.(Math.round(audio.duration));
+    }
   }
 
   private revokeBlobUrl(url: string | null) {
@@ -972,6 +992,7 @@ class AudioEngine {
         if (reqId === this._playRequestId) {
           incomingDeck.isPlaying = true;
           this._isPlaying = true;
+          this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
         }
       } catch (err: any) {
@@ -1064,6 +1085,7 @@ class AudioEngine {
         if (reqId === this._playRequestId) {
           incomingDeck.isPlaying = true;
           this._isPlaying = true;
+          this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
         }
       } catch (err: any) {
@@ -1101,6 +1123,7 @@ class AudioEngine {
         activeDeck.isPlaying = true;
         this._isPlaying = true;
         this.rampAntiClickGain(1, 0.025, 0);
+        this.emitDeckDurationIfKnown(activeDeck.audio);
         this._onTelemetryChange?.();
       }
     } catch (err: any) {
@@ -1182,6 +1205,10 @@ class AudioEngine {
     }
 
     this.bufferSourceNode = source;
+
+    if (Number.isFinite(buffer.duration) && buffer.duration > 0) {
+      this._onDurationChange?.(Math.round(buffer.duration));
+    }
 
     const safeStart = Math.max(0, Math.min(startFrom, buffer.duration));
     try {
@@ -1760,6 +1787,10 @@ class AudioEngine {
 
   setOnTimeUpdate(cb: (time: number, duration: number) => void) {
     this._onTimeUpdate = cb;
+  }
+
+  setOnDurationChange(cb: (duration: number) => void) {
+    this._onDurationChange = cb;
   }
 
   setOnEnded(cb: () => void) {

@@ -20,6 +20,7 @@ import {
   FolderPlus,
   Check,
   Music,
+  ArrowRight,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import {
@@ -31,6 +32,8 @@ import {
 import {
   prefetchYoutubeTrack,
   resolveApiUrl,
+  awaitStreamNodeResolution,
+  isLocalOrigin,
   getCachedClientSearch,
   searchMusicWithCache,
   fetchSearchSuggestionsWithCache,
@@ -71,6 +74,7 @@ export const DiscoverSearch: React.FC = () => {
     library,
     likedIds,
     streamNodeStatus,
+    streamNodeUrl,
     authUser,
     forYouTracks,
     forYouBasedOn,
@@ -85,6 +89,7 @@ export const DiscoverSearch: React.FC = () => {
       library: s.library,
       likedIds: s.likedIds,
       streamNodeStatus: s.streamNodeStatus,
+      streamNodeUrl: s.streamNodeUrl,
       authUser: s.authUser,
       forYouTracks: s.forYouTracks,
       forYouBasedOn: s.forYouBasedOn,
@@ -100,6 +105,7 @@ export const DiscoverSearch: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ProviderTab>('youtube');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
   const [resultFilter, setResultFilter] = useState<SearchResultFilter>('all');
 
   const [onlineResults, setOnlineResults] = useState<TrackItem[]>([]);
@@ -121,11 +127,14 @@ export const DiscoverSearch: React.FC = () => {
   const [savedPlaylistIds, setSavedPlaylistIds] = useState<Record<string, boolean>>({});
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const suggestTimerRef = useRef<NodeJS.Timeout | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
   const lastManualRefreshRef = useRef<number>(0);
+  const isComposingRef = useRef(false);
+  const activeRequestKeyRef = useRef<string | null>(null);
 
   // Sync active frequency chips & recent search history on mount / account change
   useEffect(() => {
@@ -145,25 +154,27 @@ export const DiscoverSearch: React.FC = () => {
     return () => window.removeEventListener('monolith-search-artist', handleArtistSearch);
   }, [openArtistPage]);
 
-  // Close autocomplete dropdown on outside click
+  // Close autocomplete dropdown on outside pointer interaction (touch + mouse friendly)
   useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent) => {
+    const handleOutsidePointerDown = (e: PointerEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setIsDropdownOpen(false);
         setActiveDropdownIdx(-1);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
   }, []);
 
-  // Debounce main search query by 320ms (min 2 chars; instant reset when cleared)
+  // Debounce main search query by 320ms (min 2 chars; waits for IME composition on mobile)
   useEffect(() => {
+    if (isComposingRef.current) return;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       searchAbortRef.current?.abort();
+      activeRequestKeyRef.current = null;
       setDebouncedQuery('');
       setHasSearched(false);
       return;
@@ -219,18 +230,54 @@ export const DiscoverSearch: React.FC = () => {
     };
   }, [searchQuery, isDropdownOpen, activeTab, streamNodeStatus]);
 
-  const executeImmediateSearch = (rawQuery: string) => {
+  const executeImmediateSearch = (rawQuery: string, forceRefresh = false) => {
     const clean = rawQuery.trim();
     if (!clean) return;
+
+    isComposingRef.current = false;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
-    searchAbortRef.current?.abort();
     suggestAbortRef.current?.abort();
+
     setSearchQuery(clean);
-    setDebouncedQuery(clean);
     setIsDropdownOpen(false);
     setActiveDropdownIdx(-1);
     setRecentSearches(addRecentSearchToStorage(clean));
+    inputRef.current?.blur();
+
+    if (activeTab === 'vault') {
+      if (debouncedQuery !== clean) {
+        setDebouncedQuery(clean);
+      }
+      return;
+    }
+
+    const providerParam =
+      activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+    const nextKey = `${clean.toLowerCase()}::${providerParam}::${streamNodeUrl}`;
+
+    // Never abort an identical in-flight search (mobile keyboard submit often races right after debounce)
+    if (!forceRefresh && activeRequestKeyRef.current === nextKey) {
+      return;
+    }
+
+    if (debouncedQuery === clean) {
+      if (!forceRefresh && streamNodeStatus !== 'offline') {
+        const cached = getCachedClientSearch(clean, providerParam);
+        if (cached) {
+          setOnlineResults(cached.tracks);
+          setSearchArtists(cached.artists);
+          setSearchPlaylists(cached.playlists);
+          setHasSearched(true);
+          setIsLoading(false);
+          return;
+        }
+      }
+      setSearchSubmitNonce((prev) => prev + 1);
+      return;
+    }
+
+    setDebouncedQuery(clean);
   };
 
   const handleToggleGenreChip = (genre: string) => {
@@ -278,12 +325,20 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
-  // Main track + entity loader (with AbortController cancellation and 0ms LRU client cache)
+  // Main track + entity loader (with AbortController cancellation, stream-node resolution, and 0ms LRU client cache)
   useEffect(() => {
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
     let isCancelled = false;
+
+    const providerParam =
+      activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+    const reqKey =
+      activeTab !== 'vault' && debouncedQuery.length > 0
+        ? `${debouncedQuery.toLowerCase()}::${providerParam}::${streamNodeUrl}`
+        : null;
+    activeRequestKeyRef.current = reqKey;
 
     const isAbort = (err: unknown) =>
       controller.signal.aborted ||
@@ -302,12 +357,20 @@ export const DiscoverSearch: React.FC = () => {
         return;
       }
 
+      let effectiveStatus = streamNodeStatus;
+      if (!isLocalOrigin() && effectiveStatus === 'checking') {
+        if (debouncedQuery.length > 0) {
+          setIsLoading(true);
+          setHasSearched(true);
+        }
+        const resolved = await awaitStreamNodeResolution(4500);
+        if (isCancelled || controller.signal.aborted) return;
+        effectiveStatus = resolved.status;
+      }
+
       // Active search query takes priority across providers
       if (debouncedQuery.length > 0) {
-        const providerParam =
-          activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
-
-        if (streamNodeStatus !== 'offline') {
+        if (effectiveStatus !== 'offline') {
           const cached = getCachedClientSearch(debouncedQuery, providerParam);
           if (cached) {
             setOnlineResults(cached.tracks);
@@ -322,7 +385,7 @@ export const DiscoverSearch: React.FC = () => {
         setIsLoading(true);
         setHasSearched(true);
         try {
-          if (streamNodeStatus === 'offline') {
+          if (effectiveStatus === 'offline') {
             const direct =
               activeTab === 'youtube' ? [] : await searchAudiusDirect(debouncedQuery, 20);
             if (!isCancelled) {
@@ -357,6 +420,9 @@ export const DiscoverSearch: React.FC = () => {
             } catch {}
           }
         } finally {
+          if (activeRequestKeyRef.current === reqKey) {
+            activeRequestKeyRef.current = null;
+          }
           if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
         }
         return;
@@ -387,7 +453,7 @@ export const DiscoverSearch: React.FC = () => {
         setIsLoading(true);
         setHasSearched(false);
         try {
-          if (streamNodeStatus === 'offline') {
+          if (effectiveStatus === 'offline') {
             const { seeds, excludeIds } = getTopSeeds();
             const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
             if (!isCancelled) {
@@ -452,7 +518,7 @@ export const DiscoverSearch: React.FC = () => {
       ) {
         const allowAudiusFallback = activeTab !== 'youtube';
 
-        if (streamNodeStatus !== 'offline') {
+        if (effectiveStatus !== 'offline') {
           const cached = getCachedClientSearch('', activeTab);
           if (cached) {
             setOnlineResults(cached.tracks);
@@ -464,7 +530,7 @@ export const DiscoverSearch: React.FC = () => {
 
         setIsLoading(true);
         try {
-          if (streamNodeStatus === 'offline') {
+          if (effectiveStatus === 'offline') {
             const direct = allowAudiusFallback ? await searchAudiusDirect(undefined, 20) : [];
             if (!isCancelled) {
               setOnlineResults(direct);
@@ -501,8 +567,11 @@ export const DiscoverSearch: React.FC = () => {
     return () => {
       isCancelled = true;
       controller.abort();
+      if (activeRequestKeyRef.current === reqKey) {
+        activeRequestKeyRef.current = null;
+      }
     };
-  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, authUser?.uid]);
+  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid]);
 
   const forYouStatusLabel =
     !forYouColdStart && forYouBasedOn.length > 0
@@ -585,6 +654,13 @@ export const DiscoverSearch: React.FC = () => {
     isDropdownOpen && activeTab !== 'vault' && dropdownItems.length > 0;
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || isComposingRef.current || e.keyCode === 229) {
+      if (e.key === 'Escape') {
+        setIsDropdownOpen(false);
+        setActiveDropdownIdx(-1);
+      }
+      return;
+    }
     if (e.key === 'ArrowDown' && showDropdown) {
       e.preventDefault();
       setActiveDropdownIdx((prev) => (prev + 1) % dropdownItems.length);
@@ -602,12 +678,13 @@ export const DiscoverSearch: React.FC = () => {
       setActiveDropdownIdx(-1);
       return;
     }
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.keyCode === 13) {
       e.preventDefault();
+      const liveValue = inputRef.current?.value ?? searchQuery;
       if (showDropdown && activeDropdownIdx >= 0 && dropdownItems[activeDropdownIdx]) {
         executeImmediateSearch(dropdownItems[activeDropdownIdx]);
-      } else if (searchQuery.trim()) {
-        executeImmediateSearch(searchQuery);
+      } else if (liveValue.trim()) {
+        executeImmediateSearch(liveValue);
       }
     }
   };
@@ -633,39 +710,79 @@ export const DiscoverSearch: React.FC = () => {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           {/* Search Input + Dropdown */}
           <div ref={searchBoxRef} className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 z-10" />
-            <input
-              type="text"
-              value={searchQuery}
-              onFocus={() => setIsDropdownOpen(true)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setIsDropdownOpen(true);
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const liveValue = inputRef.current?.value ?? searchQuery;
+                if (showDropdown && activeDropdownIdx >= 0 && dropdownItems[activeDropdownIdx]) {
+                  executeImmediateSearch(dropdownItems[activeDropdownIdx]);
+                } else if (liveValue.trim()) {
+                  executeImmediateSearch(liveValue);
+                }
               }}
-              onKeyDown={handleInputKeyDown}
-              placeholder={t('discover.searchPlaceholder')}
-              className="w-full pl-10 pr-10 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-                  if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
-                  searchAbortRef.current?.abort();
-                  suggestAbortRef.current?.abort();
-                  setSearchQuery('');
-                  setDebouncedQuery('');
-                  setHasSearched(false);
-                  setSuggestions([]);
-                  setActiveDropdownIdx(-1);
+              className="relative"
+            >
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 z-10" />
+              <input
+                ref={inputRef}
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={searchQuery}
+                onFocus={() => setIsDropdownOpen(true)}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white transition-colors"
-                aria-label={t('discover.clearSearch')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+                onCompositionEnd={(e) => {
+                  isComposingRef.current = false;
+                  setSearchQuery(e.currentTarget.value);
+                  setIsDropdownOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsDropdownOpen(true);
+                }}
+                onKeyDown={handleInputKeyDown}
+                placeholder={t('discover.searchPlaceholder')}
+                className="w-full pl-10 pr-20 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery && (
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      isComposingRef.current = false;
+                      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                      if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+                      searchAbortRef.current?.abort();
+                      suggestAbortRef.current?.abort();
+                      activeRequestKeyRef.current = null;
+                      setSearchQuery('');
+                      setDebouncedQuery('');
+                      setHasSearched(false);
+                      setIsLoading(false);
+                      setSuggestions([]);
+                      setActiveDropdownIdx(-1);
+                    }}
+                    className="p-1.5 text-white/40 hover:text-white transition-colors"
+                    aria-label={t('discover.clearSearch')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="submit"
+                    className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors"
+                    aria-label={t('common.find')}
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </form>
 
             {/* Live Suggest / Recent Searches Dropdown */}
             {showDropdown && (
@@ -688,6 +805,7 @@ export const DiscoverSearch: React.FC = () => {
                   {!isTyping && recentSearches.length > 0 && (
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         clearRecentSearchesInStorage();
                         setRecentSearches([]);
@@ -706,35 +824,36 @@ export const DiscoverSearch: React.FC = () => {
                     return (
                       <div
                         key={`${item}-${idx}`}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono cursor-pointer transition-colors ${
+                        onMouseEnter={() => setActiveDropdownIdx(idx)}
+                        className={`flex items-center justify-between gap-2 px-2 text-xs font-mono transition-colors ${
                           isHighlighted
                             ? 'bg-[var(--accent)]/20 text-white'
                             : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
                         }`}
-                        onMouseEnter={() => setActiveDropdownIdx(idx)}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          executeImmediateSearch(item);
-                        }}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => executeImmediateSearch(item)}
+                          className="flex-1 flex items-center gap-2.5 min-w-0 px-1 py-2.5 text-left"
+                        >
                           {isTyping ? (
                             <Search className="w-3.5 h-3.5 text-white/35 shrink-0" />
                           ) : (
                             <Clock className="w-3.5 h-3.5 text-white/35 shrink-0" />
                           )}
                           <span className="truncate">{item}</span>
-                        </div>
+                        </button>
 
                         {!isTyping && (
                           <button
                             type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
                               e.stopPropagation();
                               setRecentSearches(removeRecentSearchFromStorage(item));
                             }}
-                            className="p-1 text-white/35 hover:text-white transition-colors shrink-0"
+                            className="p-1.5 text-white/35 hover:text-white transition-colors shrink-0"
                             aria-label={`Remove ${item} from history`}
                           >
                             <X className="w-3 h-3" />

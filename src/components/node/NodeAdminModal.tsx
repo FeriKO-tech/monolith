@@ -31,10 +31,12 @@ import {
   Layers,
   RotateCcw,
   Gauge,
+  Trophy,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { buildInviteShareUrl } from '@/lib/accessClient';
+import { AdminUsageTab } from './AdminUsageTab';
 
 interface TelegramTelemetry {
   configured: boolean;
@@ -121,7 +123,7 @@ interface AdminAccessState {
   storePath?: string;
 }
 
-type AdminTab = 'telemetry' | 'access';
+type AdminTab = 'telemetry' | 'access' | 'usage';
 type InviteLimitPreset = '1' | '5' | '0';
 
 const SESSION_TOKEN_KEY = 'monolith_admin_session_token';
@@ -718,6 +720,18 @@ export const NodeAdminModal: React.FC = () => {
                     <Users className="w-3.5 h-3.5" />
                     <span>Access &amp; Invites</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('usage')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      activeTab === 'usage'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Top Users</span>
+                  </button>
                 </div>
 
                 {activeTab === 'telemetry' ? (
@@ -1147,6 +1161,8 @@ export const NodeAdminModal: React.FC = () => {
                       </div>
                     </form>
                   </div>
+                ) : activeTab === 'usage' ? (
+                  <AdminUsageTab token={token} />
                 ) : (
                   /* Access & Invites Tab */
                   <div className="space-y-4">

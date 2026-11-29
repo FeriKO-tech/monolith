@@ -411,6 +411,7 @@ interface MonolithState {
   setIsBuffering: (buffering: boolean) => void;
   setPlaybackError: (error: string | null) => void;
   setCurrentTime: (time: number) => void;
+  updateCurrentTrackDuration: (durationSec: number) => void;
   setVolume: (volume: number) => void;
   toggleMute: () => void;
   toggleShuffle: () => void;
@@ -2253,6 +2254,56 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({ currentTime: time });
   },
 
+  updateCurrentTrackDuration: (durationSec) => {
+    if (!Number.isFinite(durationSec) || durationSec <= 0) return;
+    const rounded = Math.round(durationSec);
+    if (rounded <= 0) return;
+
+    const s = get();
+    const cur = s.currentTrack;
+    if (!cur) return;
+
+    const needsUpdate = !cur.duration || cur.duration <= 0 || Math.abs(cur.duration - rounded) >= 2;
+    if (!needsUpdate) return;
+
+    const patchList = (list: TrackItem[]) => {
+      let touched = false;
+      const mapped = list.map((tr) => {
+        if (tr.id !== cur.id) return tr;
+        if (tr.duration > 0 && Math.abs(tr.duration - rounded) < 2) return tr;
+        touched = true;
+        return { ...tr, duration: rounded };
+      });
+      return touched ? mapped : list;
+    };
+
+    const nextQueue = patchList(s.queue);
+    const nextLibrary = patchList(s.library);
+    const nextForYou = patchList(s.forYouTracks);
+    const nextDiscoverFeed = patchList(s.discoverFeedTracks);
+
+    let playlistsChanged = false;
+    const nextPlaylists = s.playlists.map((pl) => {
+      const patchedTracks = patchList(pl.tracks);
+      if (patchedTracks === pl.tracks) return pl;
+      playlistsChanged = true;
+      return { ...pl, tracks: patchedTracks };
+    });
+
+    set({
+      currentTrack: { ...cur, duration: rounded },
+      ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
+      ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
+      ...(nextForYou !== s.forYouTracks ? { forYouTracks: nextForYou } : {}),
+      ...(nextDiscoverFeed !== s.discoverFeedTracks ? { discoverFeedTracks: nextDiscoverFeed } : {}),
+      ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
+    });
+
+    if (playlistsChanged) {
+      savePlaylistsToStorage(nextPlaylists);
+    }
+  },
+
   setVolume: (volume) => {
     set({ volume });
     saveSettingsToStorage({ volume });
@@ -3168,7 +3219,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               album: 'Audius Decentralized',
               genre: t.genre || 'Electronic',
               bpm: t.bpm || 120,
-              duration: Number(t.duration) || 180,
+              duration: Number(t.duration) > 0 ? Math.round(Number(t.duration)) : 0,
               mood: { x: 0.5, y: 0.5 },
               tags: ['energetic'],
               coverSeed: 42,
@@ -3581,6 +3632,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     audioEngine.setOnBufferingChange((buffering) => {
       set({ isBuffering: buffering });
+    });
+
+    audioEngine.setOnDurationChange((durationSec) => {
+      get().updateCurrentTrackDuration(durationSec);
     });
 
     audioEngine.setOnError((msg) => {

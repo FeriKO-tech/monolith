@@ -34,7 +34,7 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
-import { formatTime } from '@/lib/utils';
+import { formatTime, formatDuration } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
 export const DockPlayer: React.FC = () => {
@@ -234,8 +234,9 @@ export const DockPlayer: React.FC = () => {
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const duration = currentTrack?.duration || 1;
-  const progressPercent = Math.max(0, Math.min(100, (currentTime / duration) * 100));
+  const totalDuration = currentTrack?.duration || 0;
+  const progressPercent =
+    totalDuration > 0 ? Math.max(0, Math.min(100, (currentTime / totalDuration) * 100)) : 0;
   const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
   const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
   const dlPct = currentTrack ? downloadProgress[currentTrack.id] : undefined;
@@ -487,7 +488,7 @@ export const DockPlayer: React.FC = () => {
               <WaveformScrubber height={22} />
             </div>
             <span className="font-mono text-[10px] text-white/40 w-8">
-              {formatTime(duration)}
+              {formatDuration(totalDuration)}
             </span>
           </div>
         </div>
