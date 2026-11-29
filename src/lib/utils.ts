@@ -1,14 +1,24 @@
 // MONOLITH — Utility functions
 
+export const MAX_DISPLAY_DURATION_SEC = 36000;
+
 export function formatTime(seconds: number): string {
-  if (!isFinite(seconds) || isNaN(seconds) || seconds < 0) return '0:00';
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_DISPLAY_DURATION_SEC) {
+    return '--:--';
+  }
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 export function formatDuration(seconds?: number | null): string {
-  if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
+  if (
+    seconds === undefined ||
+    seconds === null ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0 ||
+    seconds > MAX_DISPLAY_DURATION_SEC
+  ) {
     return '--:--';
   }
   return formatTime(seconds);

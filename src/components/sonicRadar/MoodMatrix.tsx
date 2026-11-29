@@ -12,6 +12,17 @@ import { resolveApiUrl } from '@/lib/streamNode';
 import { fetchAudiusMoodDirect } from '@/lib/directProviders';
 import { useTranslation } from '@/lib/i18n';
 
+const MAX_RADAR_TRACK_DURATION_SEC = 5400;
+
+function isValidRadarTrack(track: TrackItem): boolean {
+  return (
+    typeof track.duration === 'number' &&
+    Number.isFinite(track.duration) &&
+    track.duration > 0 &&
+    track.duration <= MAX_RADAR_TRACK_DURATION_SEC
+  );
+}
+
 export const MoodMatrix: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -64,14 +75,18 @@ export const MoodMatrix: React.FC = () => {
       try {
         if (streamNodeStatus === 'offline') {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
-          setOnlineMoodTracks(direct.tracks);
+          setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
           setMoodLabel(direct.moodLabel);
         } else {
-          const res = await fetch(resolveApiUrl(`/api/music/recommend?mode=mood&x=${seeker.x}&y=${seeker.y}`));
+          const res = await fetch(
+            resolveApiUrl(
+              `/api/music/recommend?mode=mood&x=${seeker.x}&y=${seeker.y}&qHint=${encodeURIComponent('official audio')}`
+            )
+          );
           if (res.ok) {
             const data = await res.json();
             if (data?.tracks && Array.isArray(data.tracks)) {
-              setOnlineMoodTracks(data.tracks);
+              setOnlineMoodTracks(data.tracks.filter(isValidRadarTrack));
               if (data.moodLabel) setMoodLabel(data.moodLabel);
             }
           }
@@ -80,7 +95,7 @@ export const MoodMatrix: React.FC = () => {
         console.warn('[RADAR] Failed to load online mood tracks, trying Audius direct:', err);
         try {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
-          setOnlineMoodTracks(direct.tracks);
+          setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
           setMoodLabel(direct.moodLabel);
         } catch {}
       } finally {
@@ -133,7 +148,10 @@ export const MoodMatrix: React.FC = () => {
   };
 
   // Active pool of tracks (Online radar streams vs Local Vault)
-  const activePool = radarMode === 'online' ? onlineMoodTracks : library;
+  const activePool = useMemo(
+    () => (radarMode === 'online' ? onlineMoodTracks.filter(isValidRadarTrack) : library),
+    [radarMode, onlineMoodTracks, library]
+  );
 
   // Sort active pool by Euclidean distance to seeker point
   const sortedTracks = useMemo(() => {

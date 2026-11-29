@@ -14,11 +14,13 @@ import {
   selectNextCookieSlot,
 } from '@/lib/cookiePool';
 import {
+  checkYtVideoIsLive,
   getMirrorVideoId,
   invalidateInnertubeSlot,
   invalidateYtStream,
   isFatalVideoUnavailableError,
   isValidYtVideoId,
+  isYtVideoLive,
   isYtVideoUnavailable,
   markYtVideoUnavailable,
   recordStreamError,
@@ -383,6 +385,13 @@ export async function GET(req: NextRequest) {
       req
     );
 
+  const liveStreamResponse = () =>
+    corsJson(
+      { error: 'Live streams are not supported', code: 'LIVE_STREAM_UNSUPPORTED' },
+      { status: 422 },
+      req
+    );
+
   try {
     // 1. AUDIUS STREAM
     if (provider === 'audius') {
@@ -460,6 +469,10 @@ export async function GET(req: NextRequest) {
       const knownMirrorId = getMirrorVideoId(id);
       let effectiveId = knownMirrorId || id;
 
+      if (isYtVideoLive(id) || isYtVideoLive(effectiveId)) {
+        return liveStreamResponse();
+      }
+
       // Step A: Serve immediately if cached on disk (original or resolved mirror)
       const cachedDiskFile =
         findCachedFile(effectiveId) || (effectiveId !== id ? findCachedFile(id) : null);
@@ -469,8 +482,14 @@ export async function GET(req: NextRequest) {
 
       // Fast Offline Download Mode: skip throttled GoogleVideo fetch when download=1 or no Range header
       if (isDownload || !clientRange) {
+        if (await checkYtVideoIsLive(effectiveId)) {
+          return liveStreamResponse();
+        }
         if (effectiveId === id && isYtVideoUnavailable(id)) {
           const mirrorRes = await resolveYtStream(id, { title, artist });
+          if (mirrorRes?.isLive) {
+            return liveStreamResponse();
+          }
           if (mirrorRes?.unavailable || !mirrorRes?.mirrorId) {
             return unavailableResponse();
           }
@@ -482,6 +501,9 @@ export async function GET(req: NextRequest) {
 
       // Step B: Direct Range-proxy via Innertube / cached resolver + Smart Mirror Fallback
       const resolved = await resolveYtStream(id, { title, artist });
+      if (resolved?.isLive) {
+        return liveStreamResponse();
+      }
       if (resolved?.unavailable) {
         return unavailableResponse();
       }

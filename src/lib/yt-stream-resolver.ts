@@ -40,16 +40,26 @@ export interface ResolvedYtStream {
   source: 'innertube' | 'yt-dlp';
   mirrorId?: string;
   unavailable?: false;
+  isLive?: false;
 }
 
 export interface UnavailableYtStream {
   unavailable: true;
+  isLive?: false;
   url?: undefined;
   source?: undefined;
   mirrorId?: string;
 }
 
-export type ResolveYtStreamResult = ResolvedYtStream | UnavailableYtStream;
+export interface LiveYtStream {
+  isLive: true;
+  unavailable?: false;
+  url?: undefined;
+  source?: undefined;
+  mirrorId?: undefined;
+}
+
+export type ResolveYtStreamResult = ResolvedYtStream | UnavailableYtStream | LiveYtStream;
 
 interface MirrorCacheEntry {
   targetId: string;
@@ -59,11 +69,14 @@ interface MirrorCacheEntry {
 interface DirectResolveOutcome {
   stream: ResolvedYtStream | null;
   unavailable: boolean;
+  isLive?: boolean;
 }
 
 interface MonolithYtState {
   cache: Map<string, ResolvedYtStream>;
   unavailableCache: Map<string, number>;
+  liveCache: Map<string, number>;
+  nonLiveCache: Map<string, number>;
   mirrorMap: Map<string, MirrorCacheEntry>;
   inflight: Map<string, Promise<DirectResolveOutcome>>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
@@ -170,6 +183,8 @@ function getYtState(): MonolithYtState {
     globalStore.__monolithYt = {
       cache: new Map<string, ResolvedYtStream>(),
       unavailableCache: new Map<string, number>(),
+      liveCache: new Map<string, number>(),
+      nonLiveCache: new Map<string, number>(),
       mirrorMap: new Map<string, MirrorCacheEntry>(),
       inflight: new Map<string, Promise<DirectResolveOutcome>>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
@@ -178,6 +193,12 @@ function getYtState(): MonolithYtState {
   } else {
     if (!globalStore.__monolithYt.unavailableCache) {
       globalStore.__monolithYt.unavailableCache = new Map<string, number>();
+    }
+    if (!globalStore.__monolithYt.liveCache) {
+      globalStore.__monolithYt.liveCache = new Map<string, number>();
+    }
+    if (!globalStore.__monolithYt.nonLiveCache) {
+      globalStore.__monolithYt.nonLiveCache = new Map<string, number>();
     }
     if (!globalStore.__monolithYt.mirrorMap) {
       globalStore.__monolithYt.mirrorMap = new Map<string, MirrorCacheEntry>();
@@ -190,6 +211,94 @@ function getYtState(): MonolithYtState {
     }
   }
   return globalStore.__monolithYt;
+}
+
+function isLiveInnertubeInfo(info: unknown): boolean {
+  if (!info || typeof info !== 'object') return false;
+  const obj = info as Record<string, any>;
+  const basic = obj.basic_info as Record<string, any> | undefined;
+  const playability = obj.playability_status as Record<string, any> | undefined;
+  return Boolean(
+    basic?.is_live === true ||
+      basic?.is_live_content === true ||
+      basic?.isLive === true ||
+      basic?.isLiveContent === true ||
+      basic?.is_upcoming === true ||
+      obj.isLive === true ||
+      obj.isLiveContent === true ||
+      obj.is_live === true ||
+      obj.is_live_content === true ||
+      playability?.live_streamability != null
+  );
+}
+
+export function isYtVideoLive(videoId: string): boolean {
+  if (!videoId) return false;
+  const { liveCache } = getYtState();
+  const expiresAt = liveCache.get(videoId);
+  if (!expiresAt) return false;
+  if (Date.now() > expiresAt) {
+    liveCache.delete(videoId);
+    return false;
+  }
+  return true;
+}
+
+export function markYtVideoLive(videoId: string): void {
+  if (!videoId) return;
+  const state = getYtState();
+  if (state.liveCache.size >= MAX_UNAVAILABLE_ENTRIES) {
+    const firstKey = state.liveCache.keys().next().value;
+    if (firstKey) state.liveCache.delete(firstKey);
+  }
+  state.liveCache.set(videoId, Date.now() + UNAVAILABLE_TTL_MS);
+  state.nonLiveCache.delete(videoId);
+  state.cache.delete(videoId);
+}
+
+function markYtVideoNonLive(videoId: string): void {
+  if (!videoId) return;
+  const state = getYtState();
+  if (state.nonLiveCache.size >= MAX_UNAVAILABLE_ENTRIES) {
+    const firstKey = state.nonLiveCache.keys().next().value;
+    if (firstKey) state.nonLiveCache.delete(firstKey);
+  }
+  state.nonLiveCache.set(videoId, Date.now() + UNAVAILABLE_TTL_MS);
+}
+
+/**
+ * Lightweight Innertube check used before launching yt-dlp on non-ranged/download requests.
+ */
+export async function checkYtVideoIsLive(videoId: string): Promise<boolean> {
+  if (!isValidYtVideoId(videoId)) return false;
+  if (isYtVideoLive(videoId)) return true;
+
+  const { nonLiveCache } = getYtState();
+  const nonLiveExpiry = nonLiveCache.get(videoId);
+  if (nonLiveExpiry && nonLiveExpiry > Date.now()) {
+    return false;
+  }
+
+  const slot = selectNextCookieSlot();
+  try {
+    const yt = await getInnertube(slot);
+    for (const client of ['WEB', 'IOS'] as Types.InnerTubeClient[]) {
+      try {
+        const info = await yt.getBasicInfo(videoId, { client });
+        if (isLiveInnertubeInfo(info)) {
+          markYtVideoLive(videoId);
+          return true;
+        }
+        markYtVideoNonLive(videoId);
+        return false;
+      } catch {
+        // Try next lightweight client
+      }
+    }
+  } catch {
+    // Do not block playback if probe failed due to transient network error
+  }
+  return false;
 }
 
 function getStatsState(): MonolithResolverStats {
@@ -431,6 +540,12 @@ async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcom
             client,
             ...(poToken ? { po_token: poToken } : {}),
           });
+
+          if (isLiveInnertubeInfo(info)) {
+            markYtVideoLive(videoId);
+            return { stream: null, unavailable: false, isLive: true };
+          }
+          markYtVideoNonLive(videoId);
 
           const statusReason =
             (info.playability_status as { status?: string; reason?: string } | undefined)?.reason ||
@@ -677,7 +792,17 @@ async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutc
 
   const job = (async (): Promise<DirectResolveOutcome> => {
     const stats = getStatsState();
+    if (isYtVideoLive(videoId)) {
+      return { stream: null, unavailable: false, isLive: true };
+    }
     const primary = await resolveViaInnertube(videoId);
+    if (primary.isLive) {
+      markYtVideoLive(videoId);
+      stats.streamErrors += 1;
+      stats.lastError = `Live stream rejected for ${videoId}`;
+      stats.lastErrorAt = Date.now();
+      return { stream: null, unavailable: false, isLive: true };
+    }
     if (primary.stream) {
       stats.innertubeHits += 1;
       setCachedStream(videoId, primary.stream);
@@ -832,8 +957,14 @@ export async function resolveYtStream(
   meta?: ResolveYtOptions
 ): Promise<ResolveYtStreamResult | null> {
   if (!isValidYtVideoId(videoId)) return null;
+  if (isYtVideoLive(videoId)) {
+    return { isLive: true };
+  }
 
   const directOutcome = await resolveDirectYtStream(videoId);
+  if (directOutcome.isLive) {
+    return { isLive: true };
+  }
   if (directOutcome.stream) {
     return {
       ...directOutcome.stream,

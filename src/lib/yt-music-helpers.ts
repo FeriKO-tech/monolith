@@ -502,7 +502,122 @@ export async function fetchSearchSuggestions(query: string): Promise<string[]> {
 }
 
 const FAST_NON_MUSIC_RE =
-  /\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream|10\s*hours)\b/i;
+  /\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|10\s*hours)\b/i;
+
+const LONG_LIVE_MARKER_RE =
+  /(?:\b24\s*\/\s*7\b|\blive\s*stream\b|\blofi\s+hip\s+hop\s+radio\b)/i;
+
+export const MAX_YT_TRACK_DURATION_SEC = 5400;
+export const LONG_MARKER_MAX_DURATION_SEC = 3600;
+
+function extractBadgeLabel(badge: unknown): string {
+  if (!badge || typeof badge !== 'object') return '';
+  const b = badge as Record<string, any>;
+  const parts = [
+    b.label,
+    b.text,
+    b.tooltip,
+    b.style,
+    b.icon_type,
+    b.metadataBadgeRenderer?.label,
+    b.metadataBadgeRenderer?.style,
+    b.metadataBadgeRenderer?.tooltip,
+    b.metadataBadgeRenderer?.icon?.iconType,
+  ];
+  return parts
+    .map((p) => (typeof p === 'string' ? p : extractText(p)))
+    .filter(Boolean)
+    .join(' ');
+}
+
+function isLiveBadgeText(text: string): boolean {
+  if (!text) return false;
+  return /\bBADGE_STYLE_TYPE_LIVE_NOW\b/i.test(text) || /(?:^|[\s|/•-])LIVE(?:\s+NOW)?(?:$|[\s|/•-])/i.test(text);
+}
+
+/**
+ * Returns true if a yt-search or Innertube item represents a live broadcast / upcoming stream.
+ */
+export function isLiveYtItem(item: unknown): boolean {
+  if (!item || typeof item !== 'object') return false;
+  const obj = item as Record<string, any>;
+
+  if (
+    obj.live === true ||
+    obj.isLive === true ||
+    obj.is_live === true ||
+    obj.is_live_content === true ||
+    obj.isLiveContent === true ||
+    obj.is_upcoming === true ||
+    obj.isUpcoming === true ||
+    obj.type === 'live' ||
+    obj.live_status === 'is_live' ||
+    obj.live_status === 'is_upcoming' ||
+    obj.status === 'LIVE' ||
+    obj.status === 'UPCOMING' ||
+    (typeof obj.watching === 'number' && obj.watching > 0) ||
+    obj.basic_info?.is_live === true ||
+    obj.basic_info?.is_live_content === true ||
+    obj.basic_info?.is_upcoming === true ||
+    obj.playability_status?.live_streamability != null
+  ) {
+    return true;
+  }
+
+  const timeLabels = [
+    typeof obj.timestamp === 'string' ? obj.timestamp : '',
+    typeof obj.duration?.timestamp === 'string' ? obj.duration.timestamp : '',
+    extractText(obj.length_text),
+  ];
+  if (timeLabels.some((lbl) => /^\s*LIVE(?:\s+NOW)?\s*$/i.test(lbl))) {
+    return true;
+  }
+
+  const badgeLists = [obj.badges, obj.metadata?.badges, obj.owner?.badges];
+  for (const list of badgeLists) {
+    if (!Array.isArray(list)) continue;
+    for (const badge of list) {
+      if (isLiveBadgeText(extractBadgeLabel(badge))) return true;
+    }
+  }
+
+  const overlays = obj.thumbnail_overlays || obj.thumbnailOverlays;
+  if (Array.isArray(overlays)) {
+    for (const overlay of overlays) {
+      const style = String(
+        overlay?.style || overlay?.thumbnailOverlayTimeStatusRenderer?.style || ''
+      );
+      const text =
+        extractText(overlay?.text) ||
+        extractText(overlay?.thumbnailOverlayTimeStatusRenderer?.text) ||
+        String(overlay?.time_status || '');
+      if (/^LIVE$/i.test(style) || /^\s*LIVE(?:\s+NOW)?\s*$/i.test(text)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Validates that a parsed YouTube result is a finite music track (not a live broadcast or 24/7 radio).
+ */
+export function isAcceptableYtAudioTrack(
+  durationSec: number,
+  title: string,
+  item?: unknown
+): boolean {
+  if (item && isLiveYtItem(item)) return false;
+  if (!title || FAST_NON_MUSIC_RE.test(title)) return false;
+  if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > MAX_YT_TRACK_DURATION_SEC) {
+    return false;
+  }
+  if (durationSec > LONG_MARKER_MAX_DURATION_SEC && LONG_LIVE_MARKER_RE.test(title)) {
+    return false;
+  }
+  return true;
+}
 
 export interface FastJsonSearchOptions {
   filter?: string;
@@ -526,12 +641,12 @@ export interface FastJsonSearchResult {
   debug: FastJsonSearchDebug;
 }
 
-function isAcceptableSearchTrack(parsedDurationSec: number, title: string): boolean {
-  if (!title || FAST_NON_MUSIC_RE.test(title)) return false;
-  if (parsedDurationSec > 0 && (parsedDurationSec < 35 || parsedDurationSec > 650)) {
-    return false;
-  }
-  return true;
+function isAcceptableSearchTrack(
+  parsedDurationSec: number,
+  title: string,
+  item?: unknown
+): boolean {
+  return isAcceptableYtAudioTrack(parsedDurationSec, title, item);
 }
 
 function collectArtistsAndPlaylistsFromItem(
@@ -606,10 +721,12 @@ function parseMusicSearchPayload(
 
   const pushMusicTrack = (item: any) => {
     if (!needTracks || tracks.length >= 24) return;
+    if (isLiveYtItem(item)) return;
     const parsedSec = parseDurationSeconds(item);
     const normalized = buildTrackFromYtItem(item);
     if (!normalized) return;
-    if (!isAcceptableSearchTrack(parsedSec, normalized.title)) return;
+    const effectiveSec = parsedSec > 0 ? parsedSec : normalized.duration;
+    if (!isAcceptableSearchTrack(effectiveSec, normalized.title, item)) return;
     const videoId = normalized.id.replace(/^yt-/, '');
     if (seenVideoIds.has(videoId)) return;
     seenVideoIds.add(videoId);
@@ -672,11 +789,17 @@ function parseMusicSearchPayload(
         ? section.on_tap.payload.videoId
         : null
     );
-    if (needTracks && topVideoId) {
+    if (needTracks && topVideoId && !isLiveYtItem(section)) {
+      const subtitleText = extractText(section?.subtitle);
+      const clockMatch = subtitleText.match(/\b(\d{1,3}:\d{2}(?::\d{2})?)\b/);
       pushMusicTrack({
         id: topVideoId,
         title: section?.title,
-        artists: section?.subtitle ? [{ name: extractText(section.subtitle).split('•')[1] || extractText(section.subtitle) }] : undefined,
+        is_live: section?.is_live,
+        is_upcoming: section?.is_upcoming,
+        badges: section?.badges,
+        duration: clockMatch ? clockMatch[1] : undefined,
+        artists: section?.subtitle ? [{ name: subtitleText.split('•')[1] || subtitleText }] : undefined,
         thumbnail: section?.thumbnail,
       });
     }
@@ -744,7 +867,7 @@ function parseVideoSearchPayload(
   for (const node of flattened) {
     if (tracks.length >= limit) break;
     if (!node || typeof node !== 'object') continue;
-    if (node?.is_live || node?.is_upcoming) continue;
+    if (isLiveYtItem(node)) continue;
 
     const nodeType = String(
       node?.type || (node?.constructor as { type?: string } | undefined)?.type || ''
@@ -770,7 +893,7 @@ function parseVideoSearchPayload(
     const title = extractText(node?.title) || extractText(node?.metadata?.title);
     const parsedDuration =
       parseDurationSeconds(node) || parseDurationSeconds({ duration: node?.length_text });
-    if (!isAcceptableSearchTrack(parsedDuration, title)) continue;
+    if (!isAcceptableSearchTrack(parsedDuration, title, node)) continue;
 
     const authorText =
       extractText(node?.author?.name) ||
@@ -962,9 +1085,10 @@ export async function searchYouTubeSongsFast(
   const tracks: NormalizedTrackItem[] = [];
   const seen = new Set<string>();
   for (const item of items) {
+    if (isLiveYtItem(item)) continue;
     const normalized = buildTrackFromYtItem(item);
     if (!normalized || seen.has(normalized.id)) continue;
-    if (normalized.duration > 0 && (normalized.duration < 45 || normalized.duration > 600)) {
+    if (!isAcceptableYtAudioTrack(normalized.duration, normalized.title, item)) {
       continue;
     }
     seen.add(normalized.id);
@@ -1339,7 +1463,10 @@ export async function fetchArtistProfile(params: {
       const ytRes = await ytSearch(queryName);
       for (const v of ytRes?.videos?.slice(0, 15) || []) {
         if (!v?.videoId) continue;
-        if ((v.seconds || 0) < 35 || (v.seconds || 0) > 650) continue;
+        const rawSec =
+          v.seconds || (v as { duration?: { seconds?: number } }).duration?.seconds || 0;
+        const sec = typeof rawSec === 'number' && Number.isFinite(rawSec) ? Math.round(rawSec) : 0;
+        if (!isAcceptableYtAudioTrack(sec, v.title || '', v)) continue;
         pushTrack({
           id: `yt-${v.videoId}`,
           title: v.title || 'YouTube Audio',

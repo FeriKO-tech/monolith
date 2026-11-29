@@ -6,6 +6,7 @@ import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdl
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
 import { extractCleanVideoId, getRelatedTracks } from '@/lib/yt-recommend';
+import { isAcceptableYtAudioTrack } from '@/lib/yt-music-helpers';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 function parseIdFilterParam(raw: string | null): Set<string> {
@@ -91,10 +92,10 @@ async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
         if (!item.id || item.id === rawVideoId) continue;
 
         const duration =
-          typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0;
-        // Filter out extreme shorts and compilation videos when duration is known
-        if (duration > 0 && (duration < 45 || duration > 600)) continue;
-        if (/\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream)\b/i.test(item.title || '')) {
+          typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
+            ? Math.round(item.duration)
+            : 0;
+        if (!isAcceptableYtAudioTrack(duration, item.title || '', item)) {
           continue;
         }
 
@@ -156,9 +157,10 @@ async function fetchYouTubeSearch(query: string, limit = 12) {
         if (!item.id) continue;
 
         const duration =
-          typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0;
-        if (duration > 0 && (duration < 45 || duration > 600)) continue;
-        if (/\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream)\b/i.test(item.title || '')) {
+          typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
+            ? Math.round(item.duration)
+            : 0;
+        if (!isAcceptableYtAudioTrack(duration, item.title || '', item)) {
           continue;
         }
 
@@ -528,17 +530,23 @@ export async function GET(req: NextRequest) {
         moodLabel = 'Sub-Zero Darkwave';
       }
 
+      const rawHint = (searchParams.get('qHint') || '').trim();
+      const moodSuffix = /\btrack\b/i.test(rawHint) ? 'track' : 'official audio';
+      const searchKeywords = /\b(?:official\s+audio|track)\b/i.test(moodKeywords)
+        ? moodKeywords
+        : `${moodKeywords} ${moodSuffix}`;
+
       const cacheKey = `rec:mood:${hashCacheKey({
         x: Number(x.toFixed(1)),
         y: Number(y.toFixed(1)),
-        moodKeywords,
+        moodKeywords: searchKeywords,
       })}`;
 
       const { data: payload, cacheStatus } = await getCachedOrCoalesce(
         'recommend',
         cacheKey,
         async () => {
-          const ytTracks = await fetchYouTubeSearch(moodKeywords, 14);
+          const ytTracks = await fetchYouTubeSearch(searchKeywords, 14);
           const mappedTracks = ytTracks.map((t, idx) => {
             const scatterX = Math.sin(idx * 1.7) * 0.18;
             const scatterY = Math.cos(idx * 2.3) * 0.18;

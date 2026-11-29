@@ -6,6 +6,7 @@ import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   ArtistSummary,
   PlaylistSummary,
+  isAcceptableYtAudioTrack,
   searchYoutubeFastJSON,
 } from '@/lib/yt-music-helpers';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
@@ -58,9 +59,6 @@ const AUDIUS_HOSTS = [
   'https://discoveryprovider2.audius.co',
   'https://discoveryprovider3.audius.co',
 ];
-
-const NON_MUSIC_RE =
-  /\b(?:[1-9]\d*\s*hours?|full\s*album|playlist\s*mix|live\s*stream|10\s*hours)\b/i;
 
 const globalSearchRouteStore = globalThis as typeof globalThis & {
   __monolithSearchRouteCache?: SearchRouteCacheState;
@@ -238,9 +236,7 @@ async function fetchYoutubeSearchEmergencyFallback(
         (v as { duration?: { seconds?: number } }).duration?.seconds ||
         0;
       const sec = typeof rawSec === 'number' && Number.isFinite(rawSec) ? rawSec : 0;
-      if (sec > 0 && (sec < 35 || sec > 650)) return false;
-      if (!v.title || NON_MUSIC_RE.test(v.title)) return false;
-      return true;
+      return isAcceptableYtAudioTrack(sec, v.title || '', v);
     })
     .map((v) => {
       const rawSec =

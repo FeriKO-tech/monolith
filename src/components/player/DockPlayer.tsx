@@ -34,7 +34,7 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
-import { formatTime, formatDuration } from '@/lib/utils';
+import { formatTime, formatDuration, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
 export const DockPlayer: React.FC = () => {
@@ -234,7 +234,11 @@ export const DockPlayer: React.FC = () => {
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const totalDuration = currentTrack?.duration || 0;
+  const rawDuration = currentTrack?.duration || 0;
+  const totalDuration =
+    Number.isFinite(rawDuration) && rawDuration > 0 && rawDuration <= MAX_DISPLAY_DURATION_SEC
+      ? rawDuration
+      : 0;
   const progressPercent =
     totalDuration > 0 ? Math.max(0, Math.min(100, (currentTime / totalDuration) * 100)) : 0;
   const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;

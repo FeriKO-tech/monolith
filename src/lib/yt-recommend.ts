@@ -569,10 +569,30 @@ async function fetchNeutralColdStartTracks(
       for (const v of videos) {
         if (!v?.videoId || seenColdIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
         const vExt = v as unknown as {
+          live?: boolean;
+          isLive?: boolean;
+          is_live?: boolean;
+          is_upcoming?: boolean;
+          type?: string;
+          status?: string;
+          watching?: number;
           seconds?: number;
           timestamp?: string;
           duration?: { seconds?: number; timestamp?: string };
         };
+        if (
+          vExt.live === true ||
+          vExt.isLive === true ||
+          vExt.is_live === true ||
+          vExt.is_upcoming === true ||
+          vExt.type === 'live' ||
+          vExt.status === 'LIVE' ||
+          vExt.status === 'UPCOMING' ||
+          (typeof vExt.watching === 'number' && vExt.watching > 0) ||
+          /^\s*LIVE(?:\s+NOW)?\s*$/i.test(vExt.timestamp || vExt.duration?.timestamp || '')
+        ) {
+          continue;
+        }
         const duration =
           (typeof vExt.seconds === 'number' && vExt.seconds > 0 ? Math.round(vExt.seconds) : 0) ||
           (typeof vExt.duration?.seconds === 'number' && vExt.duration.seconds > 0

@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
-import { formatTime } from '@/lib/utils';
+import { formatTime, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 
 interface WaveformScrubberProps {
   className?: string;
@@ -34,7 +34,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       currentTrackId: s.currentTrack?.id || '',
       coverSeed: s.currentTrack?.coverSeed || 1,
       waveform: s.currentTrack?.waveform,
-      duration: s.currentTrack?.duration || 1,
+      duration: (() => {
+        const raw = s.currentTrack?.duration || 0;
+        return Number.isFinite(raw) && raw > 0 && raw <= MAX_DISPLAY_DURATION_SEC ? raw : 0;
+      })(),
       isPlaying: s.isPlaying,
       setCurrentTime: s.setCurrentTime,
     }))
@@ -101,7 +104,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     (clientX: number) => {
       const container = containerRef.current;
       const dur = durationRef.current;
-      if (!container || !dur) return;
+      if (!container || !Number.isFinite(dur) || dur <= 0 || dur > MAX_DISPLAY_DURATION_SEC) return;
 
       const rect = container.getBoundingClientRect();
       const clickRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
@@ -130,7 +133,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     hoverXRef.current = x;
     setHoverX(x);
-    setHoverTime((x / Math.max(1, rect.width)) * durationRef.current);
+    const dur = durationRef.current;
+    const isValidDuration =
+      Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC;
+    setHoverTime(isValidDuration ? (x / Math.max(1, rect.width)) * dur : -1);
 
     if (isDraggingRef.current) {
       seekAtPosition(e.clientX);
@@ -187,12 +193,15 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       const physW = Math.round(width * dpr);
       const physH = Math.round(h * dpr);
 
-      const dur = Math.max(0.001, durationRef.current);
+      const dur = durationRef.current;
       const currentPos =
         audioEngine.isPlaying
           ? audioEngine.getCurrentTime()
           : useMonolithStore.getState().currentTime;
-      const progressRatio = Math.min(1, Math.max(0, currentPos / dur));
+      const progressRatio =
+        Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC
+          ? Math.min(1, Math.max(0, currentPos / dur))
+          : 0;
 
       const currentHoverX = hoverXRef.current;
       const { accent, accentRgb } = themeAccentRef.current;
