@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { coverToDataURL } from '@/lib/utils';
+import { coverToDataURL, isValidImageSrc } from '@/lib/utils';
 import { useMonolithStore } from '@/lib/store';
 
 interface CoverArtProps {
@@ -30,25 +30,33 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     return coverToDataURL(seed, Math.min(size * 2, 400));
   }, [seed, size]);
 
-  // List of candidate image URLs to try in order
+  // List of validated candidate image URLs to try in order
   const candidateUrls = useMemo(() => {
-    const list = [coverUrl, ...(coverFallbacks || [])].filter(Boolean) as string[];
+    const list = [coverUrl, ...(coverFallbacks || [])]
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u): u is string => isValidImageSrc(u));
     return Array.from(new Set(list));
   }, [coverUrl, coverFallbacks]);
+  const candidateUrlsKey = candidateUrls.join('|');
 
   const [urlIndex, setUrlIndex] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
+  const [svgFailed, setSvgFailed] = useState(false);
 
-  // Reset state whenever primary coverUrl changes
+  useEffect(() => {
+    setSvgFailed(false);
+  }, [proceduralSvgUrl]);
+
+  // Reset state whenever candidate image URLs change
   useEffect(() => {
     setUrlIndex(0);
     setIsLoaded(false);
     setHasFailed(false);
-  }, [coverUrl]);
+  }, [candidateUrlsKey]);
 
   const currentImgSrc = candidateUrls[urlIndex];
-  const shouldRenderImg = Boolean(currentImgSrc) && !hasFailed;
+  const shouldRenderImg = isValidImageSrc(currentImgSrc) && !hasFailed;
 
   const handleImgError = () => {
     if (urlIndex + 1 < candidateUrls.length) {
@@ -66,20 +74,23 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
       className={`relative overflow-hidden rounded-md bg-[#0a0a0a] border border-white/[0.08] select-none ${className}`}
       style={{ width: size, height: size }}
     >
-      {/* 1. Permanent procedural SVG base layer */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={proceduralSvgUrl}
-        alt=""
-        aria-hidden="true"
-        width={size}
-        height={size}
-        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-[filter] duration-300 ${
-          isMonochrome || forceMonochrome
-            ? 'monochrome-cover'
-            : 'grayscale-0 brightness-100'
-        }`}
-      />
+      {/* 1. Procedural SVG base layer */}
+      {proceduralSvgUrl && !svgFailed && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={proceduralSvgUrl}
+          alt=""
+          aria-hidden="true"
+          width={size}
+          height={size}
+          onError={() => setSvgFailed(true)}
+          className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-[filter] duration-300 ${
+            isMonochrome || forceMonochrome
+              ? 'monochrome-cover'
+              : 'grayscale-0 brightness-100'
+          }`}
+        />
+      )}
 
       {/* 2. External cover image layer with graceful fallback */}
       {shouldRenderImg && (

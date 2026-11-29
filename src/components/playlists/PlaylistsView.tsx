@@ -1756,6 +1756,9 @@ export const PlaylistsView: React.FC = () => {
                                 src={c.url}
                                 alt={c.title}
                                 className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                }}
                               />
                             </button>
                           );

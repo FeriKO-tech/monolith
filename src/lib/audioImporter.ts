@@ -3,6 +3,7 @@
 
 import { parseBlob } from 'music-metadata';
 import audioEngine from './audioEngine';
+import { detectBpmFromAudioBuffer, setCachedBpm } from './bpmDetector';
 import { generateWaveformPeaks } from './demoTrackGenerator';
 import { saveLocalTrack, StoredLocalTrack } from './storage';
 import type { TrackItem } from './store';
@@ -29,7 +30,7 @@ export async function importAudioFile(file: File): Promise<TrackItem> {
   let artist = 'LOCAL IMPORT';
   let album = 'Vault Master';
   let genre = 'Master';
-  let bpm = 124;
+  let bpm = 0;
   let coverUrl: string | undefined = undefined;
 
   // 1. Try parsing real ID3 tags and embedded album artwork
@@ -65,12 +66,19 @@ export async function importAudioFile(file: File): Promise<TrackItem> {
     if (!title) title = 'UNTITLED AUDIO';
   }
 
-  // 3. Decode audio buffer using Web Audio Engine
+  // 3. Decode audio buffer using Web Audio Engine & compute waveform / real BPM
   const arrayBuffer = await file.arrayBuffer();
   const audioBuffer = await audioEngine.decodeAudioData(arrayBuffer.slice(0));
   const waveform = generateWaveformPeaks(audioBuffer, 120);
   const id = `local-vault-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const seed = Math.floor(Math.random() * 99999);
+
+  if (!bpm || bpm <= 0) {
+    bpm = (await detectBpmFromAudioBuffer(audioBuffer)) || 0;
+  }
+  if (bpm > 0) {
+    bpm = setCachedBpm(id, bpm) || bpm;
+  }
 
   const extMatch = file.name.match(/\.([a-z0-9]+)$/i);
   const extLabel = extMatch ? extMatch[1].toUpperCase() : 'AUDIO';

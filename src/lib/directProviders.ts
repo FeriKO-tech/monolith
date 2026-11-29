@@ -86,7 +86,7 @@ function normalizeAudiusTrack(t: any, recommendReason?: string): TrackItem {
     artist,
     album: `${genre} Single`,
     genre,
-    bpm: t.bpm || 124,
+    bpm: typeof t.bpm === 'number' && Number.isFinite(t.bpm) && t.bpm > 0 ? Math.round(t.bpm) : 0,
     duration,
     mood: { x: 0, y: 0.1 },
     tags: rawTags as any,

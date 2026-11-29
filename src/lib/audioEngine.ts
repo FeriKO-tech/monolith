@@ -2,6 +2,8 @@
 // Handles all audio processing: dual-deck playback, crossfade, FFT analysis, DSP effects
 'use client';
 
+import { LiveBpmTracker } from './bpmDetector';
+
 export interface AudioEngineState {
   isPlaying: boolean;
   currentTime: number;
@@ -136,6 +138,7 @@ class AudioEngine {
   // Event Callbacks
   private _onTimeUpdate: ((time: number, duration: number) => void) | null = null;
   private _onDurationChange: ((duration: number) => void) | null = null;
+  private _onBpmDetected: ((bpm: number) => void) | null = null;
   private _onEnded: (() => void) | null = null;
   private _onError: ((message: string) => void) | null = null;
   private _onAutoplayBlocked: (() => void) | null = null;
@@ -146,6 +149,8 @@ class AudioEngine {
   private _onBufferingChange: ((buffering: boolean) => void) | null = null;
   private _onTelemetryChange: (() => void) | null = null;
   private _seekListeners = new Set<(time: number) => void>();
+  private _bpmTracker = new LiveBpmTracker();
+  private _bpmDetectionEnabled = false;
 
   get isInitialized() {
     return this.ctx !== null;
@@ -509,6 +514,19 @@ class AudioEngine {
           const dur = this.duration;
           this._onTimeUpdate?.(cur, dur);
           this.evaluateDeckTransitions(cur, dur);
+        }
+
+        if (this._bpmDetectionEnabled && this.analyser && !this._isCrossfading) {
+          this.analyser.getByteFrequencyData(this.frequencyData as any);
+          const detected = this._bpmTracker.pushFrame(
+            this.frequencyData,
+            this.ctx.sampleRate,
+            this._playbackRate
+          );
+          if (detected !== null) {
+            this._bpmDetectionEnabled = false;
+            this._onBpmDetected?.(detected);
+          }
         }
       }
       this._animFrameId = requestAnimationFrame(tick);
@@ -1401,6 +1419,9 @@ class AudioEngine {
     this._stallRecoverAttempts = 0;
     this._lastProgressAnchor = time;
     this._lastKnownElementTime = time;
+    if (this._bpmDetectionEnabled) {
+      this._bpmTracker.reset();
+    }
 
     if (this._seekFadeTimer) {
       clearTimeout(this._seekFadeTimer);
@@ -1791,6 +1812,17 @@ class AudioEngine {
 
   setOnDurationChange(cb: (duration: number) => void) {
     this._onDurationChange = cb;
+  }
+
+  setOnBpmDetected(cb: (bpm: number) => void) {
+    this._onBpmDetected = cb;
+  }
+
+  setBpmDetectionActive(enabled: boolean, reset = true) {
+    this._bpmDetectionEnabled = enabled;
+    if (reset || !enabled) {
+      this._bpmTracker.reset();
+    }
   }
 
   setOnEnded(cb: () => void) {

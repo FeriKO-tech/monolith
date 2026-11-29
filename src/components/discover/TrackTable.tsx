@@ -32,7 +32,8 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
-import { formatDuration } from '@/lib/utils';
+import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
+import { getCachedBpm } from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
@@ -61,6 +62,47 @@ interface TrackTableProps {
 const EMPTY_PLAYLISTS: Playlist[] = [];
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 
+const PROVIDER_ONLY_LABELS = new Set([
+  'youtube music',
+  'youtube',
+  'youtube stream',
+  'audius',
+  'soundcloud',
+]);
+
+function formatTrackAlbumGenre(
+  rawAlbum?: string,
+  rawGenre?: string
+): { primary: string; secondary: string | null; primaryIsGenreOnly: boolean } {
+  const albumClean = (rawAlbum || '').trim();
+  const genreClean = (rawGenre || '').trim();
+  const effectiveAlbum = PROVIDER_ONLY_LABELS.has(albumClean.toLowerCase()) ? '' : albumClean;
+
+  if (effectiveAlbum) {
+    const isDuplicateGenre =
+      !genreClean || genreClean.toLowerCase() === effectiveAlbum.toLowerCase();
+    return {
+      primary: effectiveAlbum,
+      secondary: isDuplicateGenre ? null : genreClean,
+      primaryIsGenreOnly: false,
+    };
+  }
+
+  if (genreClean) {
+    return {
+      primary: genreClean,
+      secondary: null,
+      primaryIsGenreOnly: true,
+    };
+  }
+
+  return {
+    primary: '—',
+    secondary: null,
+    primaryIsGenreOnly: true,
+  };
+}
+
 interface TrackRowProps {
   track: TrackItem;
   index: number;
@@ -68,6 +110,8 @@ interface TrackRowProps {
   compactMode: boolean;
   isCurrent: boolean;
   isPlaying: boolean;
+  liveDuration?: number;
+  liveBpm?: number;
   isLiked: boolean;
   isOffline: boolean;
   isDownloading: boolean;
@@ -114,6 +158,8 @@ const TrackRow = React.memo<TrackRowProps>(
     compactMode,
     isCurrent,
     isPlaying,
+    liveDuration,
+    liveBpm,
     isLiked,
     isOffline,
     isDownloading,
@@ -152,6 +198,17 @@ const TrackRow = React.memo<TrackRowProps>(
     onDragEndRow,
   }) => {
     const canDownload = Boolean(track.streamUrl);
+    const displayTitle = formatDisplayTrackTitle(track.title, track.artist) || track.title;
+    const resolvedDuration =
+      liveDuration && liveDuration > 0 && (!track.duration || Math.abs(liveDuration - track.duration) >= 2)
+        ? Math.round(liveDuration)
+        : track.duration;
+    const rawBpm =
+      (liveBpm && liveBpm > 0 ? liveBpm : 0) ||
+      (typeof track.bpm === 'number' && track.bpm > 0 ? track.bpm : 0) ||
+      (getCachedBpm(track.id) ?? 0);
+    const resolvedBpm = Number.isFinite(rawBpm) && rawBpm > 0 ? Math.round(rawBpm) : 0;
+    const albumGenreMeta = formatTrackAlbumGenre(track.album, track.genre);
 
     return (
       <div
@@ -228,8 +285,9 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`font-display font-semibold truncate ${
                 compactMode ? 'text-xs' : 'text-xs sm:text-sm'
               }`}
+              title={displayTitle}
             >
-              {track.title}
+              {displayTitle}
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
               <button
@@ -288,20 +346,37 @@ const TrackRow = React.memo<TrackRowProps>(
 
         {/* Column 3: Album & Genre (lg+) */}
         <div className="hidden lg:block w-36 shrink-0 min-w-0">
-          <span
-            className={`text-xs block truncate ${
-              isCurrent ? 'opacity-80' : 'text-white/60'
-            }`}
-          >
-            {track.album}
-          </span>
-          <span
-            className={`text-[10px] font-mono uppercase block truncate ${
-              isCurrent ? 'opacity-55' : 'text-white/30'
-            }`}
-          >
-            {track.genre}
-          </span>
+          {albumGenreMeta.primaryIsGenreOnly ? (
+            <span
+              className={`text-[10px] font-mono uppercase block truncate ${
+                isCurrent ? 'opacity-70' : 'text-white/45'
+              }`}
+              title={albumGenreMeta.primary}
+            >
+              {albumGenreMeta.primary}
+            </span>
+          ) : (
+            <>
+              <span
+                className={`text-xs block truncate ${
+                  isCurrent ? 'opacity-80' : 'text-white/60'
+                }`}
+                title={albumGenreMeta.primary}
+              >
+                {albumGenreMeta.primary}
+              </span>
+              {albumGenreMeta.secondary && (
+                <span
+                  className={`text-[10px] font-mono uppercase block truncate ${
+                    isCurrent ? 'opacity-55' : 'text-white/30'
+                  }`}
+                  title={albumGenreMeta.secondary}
+                >
+                  {albumGenreMeta.secondary}
+                </span>
+              )}
+            </>
+          )}
         </div>
 
         {/* Column 4: BPM & Tags (lg+) */}
@@ -310,10 +385,23 @@ const TrackRow = React.memo<TrackRowProps>(
             className={`font-mono text-[10px] px-2 py-0.5 rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 ${
               isCurrent
                 ? 'bg-black/15 font-semibold'
-                : 'bg-white/[0.06] text-white/60'
-            }`}
+                : resolvedBpm > 0
+                ? 'bg-white/[0.06] text-white/60'
+                : 'bg-white/[0.04] text-white/30'
+            } ${resolvedBpm === 0 && isCurrent && isPlaying ? 'animate-pulse' : ''}`}
+            title={
+              resolvedBpm > 0
+                ? `${resolvedBpm} BPM`
+                : isCurrent && isPlaying
+                ? 'Analyzing BPM...'
+                : 'BPM not yet analyzed'
+            }
           >
-            {track.bpm} BPM
+            {resolvedBpm > 0
+              ? `${resolvedBpm} BPM`
+              : isCurrent && isPlaying
+              ? '... BPM'
+              : '— BPM'}
           </span>
         </div>
 
@@ -627,7 +715,7 @@ const TrackRow = React.memo<TrackRowProps>(
               isCurrent ? 'opacity-80 font-bold' : 'text-white/50'
             }`}
           >
-            {formatDuration(track.duration)}
+            {formatDuration(resolvedDuration)}
           </span>
         </div>
 
@@ -696,6 +784,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   const resolvedTitle = title ?? t('table.tracksDefaultTitle');
   const {
     currentTrackId,
+    currentTrackDuration,
+    currentTrackBpm,
     isPlaying,
     setIsPlaying,
     playTrack,
@@ -719,6 +809,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   } = useMonolithStore(
     useShallow((s) => ({
       currentTrackId: s.currentTrack?.id || null,
+      currentTrackDuration: s.currentTrack?.duration || 0,
+      currentTrackBpm: s.currentTrack?.bpm || 0,
       isPlaying: s.isPlaying,
       setIsPlaying: s.setIsPlaying,
       playTrack: s.playTrack,
@@ -1071,6 +1163,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   compactMode={compactMode}
                   isCurrent={isCurrent}
                   isPlaying={isCurrent && isPlaying}
+                  liveDuration={isCurrent ? currentTrackDuration : undefined}
+                  liveBpm={isCurrent ? currentTrackBpm : undefined}
                   isLiked={Boolean(likedIds[track.id])}
                   isOffline={offlineSet.has(track.id)}
                   isDownloading={isDownloading}

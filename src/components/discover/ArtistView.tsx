@@ -13,6 +13,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
+import { getCachedBpm } from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
@@ -49,6 +50,7 @@ export const ArtistView: React.FC = () => {
   const {
     artistTarget,
     currentTrack,
+    library,
     goBackFromEntityPage,
     openAlbumPage,
     openArtistPage,
@@ -58,6 +60,7 @@ export const ArtistView: React.FC = () => {
     useShallow((s) => ({
       artistTarget: s.artistTarget,
       currentTrack: s.currentTrack,
+      library: s.library,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openAlbumPage: s.openAlbumPage,
       openArtistPage: s.openArtistPage,
@@ -114,16 +117,42 @@ export const ArtistView: React.FC = () => {
 
   const syncedTopTracks = useMemo(() => {
     const rawTracks = profile?.topTracks || [];
-    if (!currentTrack || !Number.isFinite(currentTrack.duration) || currentTrack.duration <= 0) {
-      return rawTracks;
-    }
-    const resolvedDuration = Math.round(currentTrack.duration);
-    return rawTracks.map((track) =>
-      track.id === currentTrack.id && track.duration !== resolvedDuration
-        ? { ...track, duration: resolvedDuration }
-        : track
-    );
-  }, [profile?.topTracks, currentTrack?.id, currentTrack?.duration]);
+    if (rawTracks.length === 0) return rawTracks;
+    const libraryMap = new Map(library.map((tr) => [tr.id, tr]));
+    return rawTracks.map((track) => {
+      const isCurr = currentTrack?.id === track.id;
+      const libTrack = libraryMap.get(track.id);
+      const currDuration =
+        isCurr && currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
+          ? Math.round(currentTrack.duration)
+          : 0;
+      const libDuration =
+        libTrack && Number.isFinite(libTrack.duration) && libTrack.duration > 0
+          ? Math.round(libTrack.duration)
+          : 0;
+      const nextDuration =
+        currDuration > 0 && (!track.duration || Math.abs(track.duration - currDuration) >= 2)
+          ? currDuration
+          : !track.duration && libDuration > 0
+          ? libDuration
+          : track.duration;
+      const nextBpm =
+        isCurr && currentTrack && typeof currentTrack.bpm === 'number' && currentTrack.bpm > 0
+          ? Math.round(currentTrack.bpm)
+          : libTrack && typeof libTrack.bpm === 'number' && libTrack.bpm > 0
+          ? Math.round(libTrack.bpm)
+          : getCachedBpm(track.id) ?? (typeof track.bpm === 'number' && track.bpm > 0 ? Math.round(track.bpm) : 0);
+
+      if (nextDuration === track.duration && nextBpm === track.bpm) {
+        return track;
+      }
+      return {
+        ...track,
+        duration: nextDuration,
+        bpm: nextBpm,
+      };
+    });
+  }, [profile?.topTracks, currentTrack?.id, currentTrack?.duration, currentTrack?.bpm, library]);
 
   const handlePlayTopTracks = () => {
     if (!syncedTopTracks.length) return;

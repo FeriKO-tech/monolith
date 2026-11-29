@@ -11,6 +11,8 @@ import {
   loadSettingsFromStorage,
   deleteLocalTrack,
   getLocalTrackBlob,
+  getOfflineAudio,
+  patchLocalTrackMetadata,
   saveOnlineTracksToStorage,
   loadOnlineTracksFromStorage,
   StoredOnlineTrack,
@@ -40,7 +42,16 @@ import {
   touchOfflineTrackPlayback,
   clearAutoOfflineCache,
   clearOfflineCache as wipeOfflineCacheVault,
+  patchOfflineTrackMeta,
 } from './offlineCache';
+import {
+  detectBpmFromAudioBuffer,
+  detectBpmFromBlob,
+  getCachedBpm,
+  normalizeMusicalBpm,
+  setCachedBpm,
+  shouldDetectTrackBpm,
+} from './bpmDetector';
 import {
   SharedPlaylistSnapshot,
   hydrateSnapshotTracks,
@@ -412,6 +423,7 @@ interface MonolithState {
   setPlaybackError: (error: string | null) => void;
   setCurrentTime: (time: number) => void;
   updateCurrentTrackDuration: (durationSec: number) => void;
+  updateCurrentTrackBpm: (bpm: number, targetTrackId?: string) => void;
   setVolume: (volume: number) => void;
   toggleMute: () => void;
   toggleShuffle: () => void;
@@ -589,14 +601,44 @@ function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSour
   return 'YT STREAM';
 }
 
+function hydrateTrackWithCachedBpm<T extends { id: string; bpm: number }>(track: T): T {
+  const cachedBpm = getCachedBpm(track.id);
+  return cachedBpm !== null && track.bpm !== cachedBpm ? { ...track, bpm: cachedBpm } : track;
+}
+
+function scheduleOfflineBpmAnalysis(
+  track: TrackItem,
+  reqId: number,
+  get: () => MonolithState
+): void {
+  if (!shouldDetectTrackBpm(track)) {
+    audioEngine.setBpmDetectionActive(false, false);
+    return;
+  }
+  audioEngine.setBpmDetectionActive(true, true);
+  void getOfflineAudio(track.id)
+    .then((rec) => (rec?.blob ? detectBpmFromBlob(rec.blob) : null))
+    .then((bpm) => {
+      if (
+        bpm &&
+        reqId === playbackRequestToken &&
+        get().currentTrack?.id === track.id
+      ) {
+        audioEngine.setBpmDetectionActive(false, false);
+        get().updateCurrentTrackBpm(bpm, track.id);
+      }
+    })
+    .catch(() => {});
+}
+
 function stripTrackForSession(track: TrackItem): PersistedPlaybackSession['track'] {
   return {
     id: track.id,
     title: track.title,
     artist: track.artist,
-    album: track.album || 'Stream',
+    album: track.album || '',
     genre: track.genre || 'Electronic',
-    bpm: track.bpm || 120,
+    bpm: track.bpm > 0 ? Math.round(track.bpm) : 0,
     duration: track.duration || 0,
     mood: track.mood || { x: 0.5, y: 0.5 },
     tags: (track.tags || []) as string[],
@@ -666,9 +708,9 @@ function toHandoffSnapshot(track: TrackItem): HandoffTrackSnapshot {
     id: track.id,
     title: track.title,
     artist: track.artist,
-    album: track.album || 'Stream',
+    album: track.album || '',
     genre: track.genre || 'Electronic',
-    bpm: track.bpm || 120,
+    bpm: track.bpm > 0 ? Math.round(track.bpm) : 0,
     duration: track.duration || 0,
     mood: track.mood || { x: 0, y: 0 },
     tags: (track.tags || []) as string[],
@@ -1589,13 +1631,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         s.library.find((t) => t.id === item.id) ||
         s.playlists.flatMap((p) => p.tracks).find((t) => t.id === item.id);
       if (existing && !isLegacyDemoTrack(existing)) {
-        return existing;
+        return hydrateTrackWithCachedBpm(existing);
       }
-      return {
+      return hydrateTrackWithCachedBpm({
         ...item,
         tags: (item.tags || ['stream']) as MoodTag[],
         waveform: generateSyntheticWaveform(item.id, 100),
-      };
+      });
     };
 
     const restoredQueue = (Array.isArray(snap.queue) ? snap.queue : [])
@@ -1630,6 +1672,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   playTrack: async (track, index, contextQueue, options) => {
     const reqId = ++playbackRequestToken;
+    const activeTrack = hydrateTrackWithCachedBpm(track);
     const startAtSec = Math.max(0, options?.startAtSec || 0);
     const autoAdvancing = isAutoAdvancingOnError;
     isAutoAdvancingOnError = false;
@@ -1644,7 +1687,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { queue, currentTrack, jamRoom, authUser } = get();
     const { queue: resolvedQueue, targetIndex } = resolvePlaybackQueueUpdate(
       queue,
-      track,
+      activeTrack,
       index,
       contextQueue
     );
@@ -1655,11 +1698,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       authUser &&
       (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
     ) {
-      pendingJamBroadcastTrackId = track.id;
+      pendingJamBroadcastTrackId = activeTrack.id;
       pendingJamBroadcastAt = Date.now();
     }
 
-    if (currentTrack && currentTrack.id !== track.id) {
+    if (currentTrack && currentTrack.id !== activeTrack.id) {
       flushPulseListenBuffer(currentTrack);
       if (
         !hasRecordedCompletionForSession &&
@@ -1679,7 +1722,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({
       queue: resolvedQueue,
       queueIndex: targetIndex,
-      currentTrack: track,
+      currentTrack: activeTrack,
       currentTime: startAtSec,
       ...(autoAdvancing ? {} : { playbackError: null }),
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
@@ -1709,7 +1752,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     // Proactively fill Up Next radio queue if playing an isolated track (only when online)
     if (get().autoRadio && resolvedQueue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
-      get().autoFillRadioQueue(track);
+      get().autoFillRadioQueue(activeTrack);
     }
 
     // Warm next YouTube track in queue asynchronously
@@ -1717,12 +1760,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
     try {
-      const offlineDetails = await getOfflineAudioDetails(track.id);
+      const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
       if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
         audioEngine.setSourceType('OFFLINE VAULT');
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           currentTime: startAtSec,
           isPlaying: true,
@@ -1736,13 +1779,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
 
         try {
+          scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
           await audioEngine.playURL(offlineDetails.url, false);
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
           applyStreamStartSeek();
           lastSessionSaveAt = Date.now();
           persistCurrentPlaybackSessionNow();
           flushHandoffPlaybackNow();
-          broadcastJamTrackChange(track, get().queue);
+          broadcastJamTrackChange(activeTrack, get().queue);
           return;
         } catch (err) {
           if (reqId !== playbackRequestToken) return;
@@ -1758,11 +1802,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (reqId !== playbackRequestToken) return;
 
     // 1. ONLINE STREAMING PLAYBACK
-    if (track.streamUrl) {
+    if (activeTrack.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           isPlaying: false,
           isBuffering: false,
@@ -1771,13 +1815,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
-      const resolvedUrl = resolveStreamUrl(track.streamUrl, {
-        title: track.title,
-        artist: track.artist,
+      const resolvedUrl = resolveStreamUrl(activeTrack.streamUrl, {
+        title: activeTrack.title,
+        artist: activeTrack.artist,
       });
-      const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
+      const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         set({
           currentTrack: track,
           queueIndex: targetIndex,
@@ -1803,6 +1847,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
 
       try {
+        audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
         await audioEngine.playURL(resolvedUrl, false);
         if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
         applyStreamStartSeek();
@@ -1816,10 +1861,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         lastSessionSaveAt = Date.now();
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
-        broadcastJamTrackChange(track, get().queue);
+        broadcastJamTrackChange(activeTrack, get().queue);
       } catch (err: any) {
         if (reqId !== playbackRequestToken) return;
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         console.error('Streaming playback error:', err);
         handleAudioPlaybackFailure(err?.message || '', reqId);
       }
@@ -1827,18 +1872,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     // 2. BUFFER / LOCAL FILE PLAYBACK
-    let activeBuffer = track.buffer;
+    let activeBuffer = activeTrack.buffer;
     let localMeta: ActiveAudioMeta = {
-      mimeType: track.localFile?.type || 'AUDIO',
-      sizeBytes: track.localFile?.size,
-      fileExt: track.localFile?.name?.split('.').pop()?.toUpperCase(),
+      mimeType: activeTrack.localFile?.type || 'AUDIO',
+      sizeBytes: activeTrack.localFile?.size,
+      fileExt: activeTrack.localFile?.name?.split('.').pop()?.toUpperCase(),
       sampleRateHz: activeBuffer?.sampleRate || audioEngine.getStreamTelemetry().sampleRateHz,
     };
 
-    if (!activeBuffer && track.hasStoredAudio) {
+    if (!activeBuffer && activeTrack.hasStoredAudio) {
       set({ isBuffering: true });
       try {
-        const fileBlob = await getLocalTrackBlob(track.id);
+        const fileBlob = await getLocalTrackBlob(activeTrack.id);
         if (reqId !== playbackRequestToken) return;
         if (fileBlob) {
           localMeta.mimeType = fileBlob.type || localMeta.mimeType;
@@ -1846,7 +1891,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           activeBuffer = await audioEngine.decodeFile(fileBlob);
           if (reqId !== playbackRequestToken) return;
           localMeta.sampleRateHz = activeBuffer.sampleRate;
-          track.buffer = activeBuffer;
+          activeTrack.buffer = activeBuffer;
         }
       } catch (err) {
         if (reqId !== playbackRequestToken) return;
@@ -1856,10 +1901,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           set({ isBuffering: false });
         }
       }
-    } else if (track.hasStoredAudio && (!localMeta.sizeBytes || !localMeta.mimeType)) {
-      getLocalTrackBlob(track.id)
+    } else if (activeTrack.hasStoredAudio && (!localMeta.sizeBytes || !localMeta.mimeType)) {
+      getLocalTrackBlob(activeTrack.id)
         .then((b) => {
-          if (b && reqId === playbackRequestToken && get().currentTrack?.id === track.id) {
+          if (b && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
             set({
               activeAudioMeta: {
                 ...localMeta,
@@ -1880,7 +1925,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         : 0;
 
     set({
-      currentTrack: { ...track, buffer: activeBuffer },
+      currentTrack: { ...activeTrack, buffer: activeBuffer },
       queueIndex: targetIndex,
       currentTime: safeStart,
       isPlaying: true,
@@ -1891,16 +1936,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (activeBuffer) {
       cancelErrorAutoSkip(true);
       audioEngine.setSourceType('LOCAL FILE');
+      audioEngine.setBpmDetectionActive(false, false);
+      if (shouldDetectTrackBpm(activeTrack)) {
+        void detectBpmFromAudioBuffer(activeBuffer)
+          .then((bpm) => {
+            if (bpm && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
+              get().updateCurrentTrackBpm(bpm, activeTrack.id);
+            }
+          })
+          .catch(() => {});
+      }
       await audioEngine.playBuffer(activeBuffer, safeStart);
       lastSessionSaveAt = Date.now();
       persistCurrentPlaybackSessionNow();
-      broadcastJamTrackChange(track, get().queue);
+      broadcastJamTrackChange(activeTrack, get().queue);
     }
   },
 
   // Seamless Dual-Deck Transition Action (Equal-Power Crossfade or 0ms Gapless; IndexedDB first)
   crossfadeToTrack: async (track, index, transitionMode = 'crossfade', contextQueue) => {
     const reqId = ++playbackRequestToken;
+    const activeTrack = hydrateTrackWithCachedBpm(track);
     const autoAdvancing = isAutoAdvancingOnError;
     isAutoAdvancingOnError = false;
     if (!autoAdvancing) {
@@ -1915,7 +1971,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       queue: resolvedQueue,
       targetIndex,
       didReplaceQueue,
-    } = resolvePlaybackQueueUpdate(queue, track, index, contextQueue);
+    } = resolvePlaybackQueueUpdate(queue, activeTrack, index, contextQueue);
 
     if (didReplaceQueue) {
       autoRadioRequestToken++;
@@ -1928,11 +1984,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       authUser &&
       (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
     ) {
-      pendingJamBroadcastTrackId = track.id;
+      pendingJamBroadcastTrackId = activeTrack.id;
       pendingJamBroadcastAt = Date.now();
     }
 
-    if (currentTrack && currentTrack.id !== track.id) {
+    if (currentTrack && currentTrack.id !== activeTrack.id) {
       flushPulseListenBuffer(currentTrack);
       if (
         !hasRecordedCompletionForSession &&
@@ -1952,7 +2008,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({
       queue: resolvedQueue,
       queueIndex: targetIndex,
-      currentTrack: track,
+      currentTrack: activeTrack,
       currentTime: 0,
       playbackError: null,
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
@@ -1961,12 +2017,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     // 0. Check Offline Cache first
     try {
-      const offlineDetails = await getOfflineAudioDetails(track.id);
+      const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
       if (reqId !== playbackRequestToken) return;
       if (offlineDetails?.url) {
         audioEngine.setSourceType('OFFLINE VAULT');
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           currentTime: 0,
           isPlaying: true,
@@ -1978,12 +2034,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
           },
         });
+        scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
         await audioEngine.playURL(offlineDetails.url, transitionMode);
         if (reqId !== playbackRequestToken) return;
         lastSessionSaveAt = Date.now();
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
-        broadcastJamTrackChange(track, get().queue);
+        broadcastJamTrackChange(activeTrack, get().queue);
         return;
       }
     } catch {
@@ -1992,11 +2049,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     if (reqId !== playbackRequestToken) return;
 
-    if (track.streamUrl) {
+    if (activeTrack.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           isPlaying: false,
           isBuffering: false,
@@ -2005,15 +2062,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
-      const resolvedUrl = resolveStreamUrl(track.streamUrl, {
-        title: track.title,
-        artist: track.artist,
+      const resolvedUrl = resolveStreamUrl(activeTrack.streamUrl, {
+        title: activeTrack.title,
+        artist: activeTrack.artist,
       });
-      const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
+      const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         set({
-          currentTrack: track,
+          currentTrack: activeTrack,
           queueIndex: targetIndex,
           isPlaying: false,
           isBuffering: false,
@@ -2022,9 +2079,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
 
-      audioEngine.setSourceType(inferStreamSourceType(track, false));
+      audioEngine.setSourceType(inferStreamSourceType(activeTrack, false));
       set({
-        currentTrack: track,
+        currentTrack: activeTrack,
         queueIndex: targetIndex,
         currentTime: 0,
         isPlaying: true,
@@ -2037,6 +2094,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
 
       try {
+        audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
         await audioEngine.playURL(resolvedUrl, transitionMode);
         if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
         set({
@@ -2049,26 +2107,36 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         lastSessionSaveAt = Date.now();
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
-        broadcastJamTrackChange(track, get().queue);
+        broadcastJamTrackChange(activeTrack, get().queue);
       } catch (err: any) {
         if (reqId !== playbackRequestToken) return;
-        if (pendingJamBroadcastTrackId === track.id) pendingJamBroadcastTrackId = null;
+        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
         console.error('Dual-Deck transition playback error:', err);
         handleAudioPlaybackFailure(err?.message || '', reqId);
       }
-    } else if (track.buffer) {
+    } else if (activeTrack.buffer) {
       audioEngine.setSourceType('LOCAL FILE');
       set({
-        currentTrack: track,
+        currentTrack: activeTrack,
         queueIndex: targetIndex,
         currentTime: 0,
         isPlaying: true,
         isBuffering: false,
       });
-      await audioEngine.playBuffer(track.buffer, 0);
+      audioEngine.setBpmDetectionActive(false, false);
+      if (shouldDetectTrackBpm(activeTrack)) {
+        void detectBpmFromAudioBuffer(activeTrack.buffer)
+          .then((bpm) => {
+            if (bpm && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
+              get().updateCurrentTrackBpm(bpm, activeTrack.id);
+            }
+          })
+          .catch(() => {});
+      }
+      await audioEngine.playBuffer(activeTrack.buffer, 0);
       lastSessionSaveAt = Date.now();
       persistCurrentPlaybackSessionNow();
-      broadcastJamTrackChange(track, get().queue);
+      broadcastJamTrackChange(activeTrack, get().queue);
     }
 
     if (reqId !== playbackRequestToken) return;
@@ -2085,7 +2153,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       isAutoRadioFetching = true;
       const expandPromise =
         streamNodeStatus === 'offline'
-          ? fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 8).then((list) => ({ tracks: list }))
+          ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 8).then((list) => ({ tracks: list }))
           : fetch(buildRelatedRecommendUrl(track, get().likedIds)).then((r) => r.json());
 
       expandPromise
@@ -2266,19 +2334,25 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const needsUpdate = !cur.duration || cur.duration <= 0 || Math.abs(cur.duration - rounded) >= 2;
     if (!needsUpdate) return;
 
+    const patchDuration = (tr: TrackItem): TrackItem => {
+      if (tr.id !== cur.id) return tr;
+      if (tr.duration > 0 && Math.abs(tr.duration - rounded) < 2) return tr;
+      return { ...tr, duration: rounded };
+    };
+
     const patchList = (list: TrackItem[]) => {
       let touched = false;
       const mapped = list.map((tr) => {
-        if (tr.id !== cur.id) return tr;
-        if (tr.duration > 0 && Math.abs(tr.duration - rounded) < 2) return tr;
-        touched = true;
-        return { ...tr, duration: rounded };
+        const next = patchDuration(tr);
+        if (next !== tr) touched = true;
+        return next;
       });
       return touched ? mapped : list;
     };
 
     const nextQueue = patchList(s.queue);
     const nextLibrary = patchList(s.library);
+    const nextHistory = patchList(s.history);
     const nextForYou = patchList(s.forYouTracks);
     const nextDiscoverFeed = patchList(s.discoverFeedTracks);
 
@@ -2294,13 +2368,116 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       currentTrack: { ...cur, duration: rounded },
       ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
       ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
+      ...(nextHistory !== s.history ? { history: nextHistory } : {}),
       ...(nextForYou !== s.forYouTracks ? { forYouTracks: nextForYou } : {}),
       ...(nextDiscoverFeed !== s.discoverFeedTracks ? { discoverFeedTracks: nextDiscoverFeed } : {}),
       ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
     });
 
+    if (nextLibrary !== s.library) {
+      const savedOnline = loadOnlineTracksFromStorage();
+      let onlineChanged = false;
+      const nextSavedOnline = savedOnline.map((item) => {
+        if (item.id !== cur.id) return item;
+        if (item.duration > 0 && Math.abs(item.duration - rounded) < 2) return item;
+        onlineChanged = true;
+        return { ...item, duration: rounded };
+      });
+      if (onlineChanged) saveOnlineTracksToStorage(nextSavedOnline);
+      if (cur.isLocal) void patchLocalTrackMetadata(cur.id, { duration: rounded });
+    }
+
+    patchOfflineTrackMeta(cur.id, { duration: rounded });
     if (playlistsChanged) {
       savePlaylistsToStorage(nextPlaylists);
+    }
+    if (nextLibrary !== s.library || playlistsChanged) {
+      scheduleCloudSync();
+    }
+    persistCurrentPlaybackSessionNow();
+  },
+
+  updateCurrentTrackBpm: (rawBpm, targetTrackId) => {
+    const normalizedBpm = normalizeMusicalBpm(rawBpm);
+    if (normalizedBpm === null) return;
+
+    const s = get();
+    const targetId = targetTrackId || s.currentTrack?.id;
+    if (!targetId) return;
+
+    setCachedBpm(targetId, normalizedBpm);
+
+    const patchBpm = (tr: TrackItem): TrackItem =>
+      tr.id === targetId && tr.bpm !== normalizedBpm ? { ...tr, bpm: normalizedBpm } : tr;
+
+    const patchList = (list: TrackItem[]) => {
+      let touched = false;
+      const mapped = list.map((tr) => {
+        const next = patchBpm(tr);
+        if (next !== tr) touched = true;
+        return next;
+      });
+      return touched ? mapped : list;
+    };
+
+    const nextCurrent = s.currentTrack ? patchBpm(s.currentTrack) : null;
+    const nextQueue = patchList(s.queue);
+    const nextLibrary = patchList(s.library);
+    const nextHistory = patchList(s.history);
+    const nextForYou = patchList(s.forYouTracks);
+    const nextDiscoverFeed = patchList(s.discoverFeedTracks);
+
+    let playlistsChanged = false;
+    const nextPlaylists = s.playlists.map((pl) => {
+      const patchedTracks = patchList(pl.tracks);
+      if (patchedTracks === pl.tracks) return pl;
+      playlistsChanged = true;
+      return { ...pl, tracks: patchedTracks };
+    });
+
+    if (
+      nextCurrent !== s.currentTrack ||
+      nextQueue !== s.queue ||
+      nextLibrary !== s.library ||
+      nextHistory !== s.history ||
+      nextForYou !== s.forYouTracks ||
+      nextDiscoverFeed !== s.discoverFeedTracks ||
+      playlistsChanged
+    ) {
+      set({
+        ...(nextCurrent !== s.currentTrack ? { currentTrack: nextCurrent } : {}),
+        ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
+        ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
+        ...(nextHistory !== s.history ? { history: nextHistory } : {}),
+        ...(nextForYou !== s.forYouTracks ? { forYouTracks: nextForYou } : {}),
+        ...(nextDiscoverFeed !== s.discoverFeedTracks ? { discoverFeedTracks: nextDiscoverFeed } : {}),
+        ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
+      });
+    }
+
+    const savedOnline = loadOnlineTracksFromStorage();
+    let onlineChanged = false;
+    const nextSavedOnline = savedOnline.map((item) => {
+      if (item.id !== targetId || item.bpm === normalizedBpm) return item;
+      onlineChanged = true;
+      return { ...item, bpm: normalizedBpm };
+    });
+    if (onlineChanged) {
+      saveOnlineTracksToStorage(nextSavedOnline);
+    }
+
+    patchOfflineTrackMeta(targetId, { bpm: normalizedBpm });
+    if (s.library.some((t) => t.id === targetId && t.isLocal)) {
+      void patchLocalTrackMetadata(targetId, { bpm: normalizedBpm });
+    }
+    if (playlistsChanged) {
+      savePlaylistsToStorage(nextPlaylists);
+    }
+    if (onlineChanged || playlistsChanged) {
+      scheduleCloudSync();
+    }
+    if (s.currentTrack?.id === targetId) {
+      persistCurrentPlaybackSessionNow();
     }
   },
 
@@ -3169,9 +3346,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           id: trackId,
           title: sharedTitle || `YouTube Stream (${ytVid})`,
           artist: sharedArtist || 'Shared Track',
-          album: 'Shared Stream',
+          album: '',
           genre: 'YouTube',
-          bpm: 120,
+          bpm: 0,
           duration: 0,
           mood: { x: 0.5, y: 0.5 },
           tags: ['energetic'],
@@ -3218,7 +3395,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               artist: t.user?.name || sharedArtist || 'Audius Artist',
               album: 'Audius Decentralized',
               genre: t.genre || 'Electronic',
-              bpm: t.bpm || 120,
+              bpm: Number(t.bpm) > 0 ? Math.round(Number(t.bpm)) : 0,
               duration: Number(t.duration) > 0 ? Math.round(Number(t.duration)) : 0,
               mood: { x: 0.5, y: 0.5 },
               tags: ['energetic'],
@@ -3434,11 +3611,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           if (inLib) return inLib;
           const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
           if (cached) {
-            return {
+            return hydrateTrackWithCachedBpm({
               ...cached,
               tags: cached.tags as any,
               waveform: generateSyntheticWaveform(cached.id, 100),
-            };
+            });
           }
           return null;
         })
@@ -3638,6 +3815,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       get().updateCurrentTrackDuration(durationSec);
     });
 
+    audioEngine.setOnBpmDetected((bpm) => {
+      get().updateCurrentTrackBpm(bpm);
+    });
+
     audioEngine.setOnError((msg) => {
       handleAudioPlaybackFailure(msg);
     });
@@ -3740,11 +3921,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const existingIds = new Set(library.map((t) => t.id));
       const newItems: TrackItem[] = savedOnline
         .filter((so) => !existingIds.has(so.id))
-        .map((so) => ({
-          ...so,
-          tags: so.tags as any,
-          waveform: so.waveform || generateSyntheticWaveform(so.id, 100),
-        }));
+        .map((so) =>
+          hydrateTrackWithCachedBpm({
+            ...so,
+            tags: so.tags as any,
+            waveform: so.waveform || generateSyntheticWaveform(so.id, 100),
+          })
+        );
       if (newItems.length > 0) {
         set({ library: [...newItems, ...library] });
       }
@@ -3933,11 +4116,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
           for (const so of cloudData.savedOnlineTracks || []) {
             if (so?.id && !isLegacyDemoTrack(so) && !libMap.has(so.id)) {
-              libMap.set(so.id, {
-                ...so,
-                tags: (so.tags || ['online']) as MoodTag[],
-                waveform: generateSyntheticWaveform(so.id, 100),
-              });
+              libMap.set(
+                so.id,
+                hydrateTrackWithCachedBpm({
+                  ...so,
+                  tags: (so.tags || ['online']) as MoodTag[],
+                  waveform: generateSyntheticWaveform(so.id, 100),
+                })
+              );
             }
           }
 

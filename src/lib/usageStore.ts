@@ -294,8 +294,14 @@ export async function recordUsageHeartbeat(
       tracks: prevToday.tracks + tracksDelta,
     };
 
+    const hasActivity =
+      deltaActiveSec > 0 || deltaListeningSec > 0 || tracksDelta > 0 || Boolean(input.newSession);
     const nextSessions = existing
-      ? existing.sessionsCount + (input.newSession ? 1 : 0)
+      ? existing.sessionsCount === 0
+        ? hasActivity
+          ? 1
+          : 0
+        : existing.sessionsCount + (input.newSession ? 1 : 0)
       : 1;
 
     const updatedRecord: UserUsageRecord = {
@@ -318,6 +324,55 @@ export async function recordUsageHeartbeat(
     store.updatedAt = now;
     await writeUsageStoreUnlocked(store);
     return updatedRecord;
+  });
+}
+
+/**
+ * Idempotently ensures an allowed user exists in usage.json (with zero counters)
+ * so openAccess / invited users immediately appear in Top Users without faking activity.
+ */
+export async function ensureUserInUsageStore(
+  rawEmail: string,
+  rawDisplayName?: string
+): Promise<void> {
+  const email = normalizeEmail(rawEmail);
+  if (!email || !isValidEmailFormat(email)) return;
+
+  const cleanDisplayName =
+    typeof rawDisplayName === 'string' && rawDisplayName.trim()
+      ? rawDisplayName.trim().slice(0, 80)
+      : undefined;
+
+  return runSerialized(async () => {
+    const store = await readUsageStoreUnlocked();
+    const existing = store.users[email];
+
+    if (!existing) {
+      const now = Date.now();
+      store.users[email] = {
+        email,
+        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
+        totalActiveSec: 0,
+        totalListeningSec: 0,
+        tracksPlayed: 0,
+        sessionsCount: 0,
+        firstSeenAt: now,
+        lastSeenAt: 0,
+        daily: {},
+      };
+      store.updatedAt = now;
+      await writeUsageStoreUnlocked(store);
+      return;
+    }
+
+    if (cleanDisplayName && !existing.displayName) {
+      store.users[email] = {
+        ...existing,
+        displayName: cleanDisplayName,
+      };
+      store.updatedAt = Date.now();
+      await writeUsageStoreUnlocked(store);
+    }
   });
 }
 

@@ -155,7 +155,32 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+export function isValidImageSrc(src?: string | null): src is string {
+  if (!src || typeof src !== 'string') return false;
+  const trimmed = src.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return false;
+  return /^(\/(?!\/)|https?:\/\/|data:image\/|blob:)/i.test(trimmed);
+}
+
+export function formatDisplayTrackTitle(title: string, artist?: string): string {
+  const cleanTitle = (title || '').trim();
+  if (!cleanTitle) return '';
+  const cleanArtist = (artist || '').trim();
+  if (!cleanArtist || /^(unknown|various artists)$/i.test(cleanArtist)) {
+    return cleanTitle;
+  }
+  const escaped = cleanArtist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = cleanTitle.match(new RegExp(`^${escaped}\\s*[-–—]\\s+(.+)$`, 'i'));
+  return match && match[1]?.trim() ? match[1].trim() : cleanTitle;
+}
+
 export function coverToDataURL(seed: number, size = 300): string {
-  const svg = generateCoverSVG(seed, size);
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
+  const safeSeed = Number.isFinite(seed) ? Math.abs(Math.floor(seed)) || 1 : 1;
+  const safeSize = Number.isFinite(size) && size > 0 ? Math.min(Math.round(size), 1024) : 300;
+  try {
+    const svg = generateCoverSVG(safeSeed, safeSize);
+    return `data:image/svg+xml;base64,${btoa(svg)}`;
+  } catch {
+    return '';
+  }
 }

@@ -489,7 +489,7 @@ export const CommandPalette: React.FC = () => {
         id: `track-${track.id}`,
         category: 'Tracks',
         title: track.title,
-        subtitle: `${track.artist} • ${track.genre} • ${track.bpm} BPM`,
+        subtitle: `${track.artist} • ${track.genre}${typeof track.bpm === 'number' && track.bpm > 0 ? ` • ${Math.round(track.bpm)} BPM` : ''}`,
         icon: Disc3,
         action: () => {
           playTrack(track);

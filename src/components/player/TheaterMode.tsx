@@ -729,9 +729,11 @@ export const TheaterMode: React.FC = () => {
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/75 border border-white/[0.08]">
                     {currentTrack.genre}
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/75 border border-white/[0.08]">
-                    {currentTrack.bpm} BPM
-                  </span>
+                  {typeof currentTrack.bpm === 'number' && currentTrack.bpm > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-white/[0.08] text-white/75 border border-white/[0.08]">
+                      {Math.round(currentTrack.bpm)} BPM
+                    </span>
+                  )}
                   {isOffline && (
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]">
                       {t('common.offline')}

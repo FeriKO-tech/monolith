@@ -135,7 +135,7 @@ export async function GET(req: NextRequest) {
               artist: cleanArtist(uploader),
               album: detectedTitle,
               genre: 'YouTube Import',
-              bpm: 124,
+              bpm: 0,
               duration,
               mood: { x: 0, y: 0.1 },
               tags: ['youtube', 'playlist', 'online'],

@@ -185,7 +185,7 @@ function buildRecommendedTrack(params: {
     artist,
     album: params.album || 'YouTube Radio Mix',
     genre: 'Stream Audio',
-    bpm: 120 + (seed % 28) - 10,
+    bpm: 0,
     duration: Math.round(duration),
     mood: { x: 0.1, y: 0.05 },
     tags: params.tags || ['youtube', 'mix'],
@@ -214,6 +214,55 @@ function getTextString(val: unknown): string {
   return '';
 }
 
+function parseDurationClockText(raw: string): number {
+  const match = String(raw || '').match(/(?:^|[^:\d])(\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?!\d)/);
+  if (!match) return 0;
+  const parts = match[1].split(':').map((n) => parseInt(n, 10));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+function extractNodeDurationSeconds(node: Record<string, unknown> | undefined | null): number {
+  if (!node) return 0;
+  const durationObj = node.duration as { seconds?: number; text?: string } | number | undefined;
+  if (typeof durationObj === 'number' && Number.isFinite(durationObj) && durationObj > 0) {
+    return Math.round(durationObj);
+  }
+  if (durationObj && typeof durationObj === 'object') {
+    if (typeof durationObj.seconds === 'number' && Number.isFinite(durationObj.seconds) && durationObj.seconds > 0) {
+      return Math.round(durationObj.seconds);
+    }
+    const parsed = parseDurationClockText(getTextString(durationObj));
+    if (parsed > 0) return parsed;
+  }
+  const lengthObj = node.length as { seconds?: number; text?: string } | number | undefined;
+  if (typeof lengthObj === 'number' && Number.isFinite(lengthObj) && lengthObj > 0) {
+    return Math.round(lengthObj);
+  }
+  if (lengthObj && typeof lengthObj === 'object') {
+    if (typeof lengthObj.seconds === 'number' && Number.isFinite(lengthObj.seconds) && lengthObj.seconds > 0) {
+      return Math.round(lengthObj.seconds);
+    }
+    const parsed = parseDurationClockText(getTextString(lengthObj));
+    if (parsed > 0) return parsed;
+  }
+  for (const key of ['duration_text', 'length_text', 'timestamp_text'] as const) {
+    const parsed = parseDurationClockText(getTextString(node[key]));
+    if (parsed > 0) return parsed;
+  }
+  const overlays = Array.isArray(node.thumbnail_overlays)
+    ? (node.thumbnail_overlays as Record<string, unknown>[])
+    : [];
+  for (const ov of overlays) {
+    const renderer = (ov?.time_status_renderer as Record<string, unknown> | undefined) || ov;
+    const parsed = parseDurationClockText(getTextString(renderer?.text ?? ov?.text));
+    if (parsed > 0) return parsed;
+  }
+  return 0;
+}
+
 function extractUpNextFromPanel(panel: unknown, seedVideoId: string): RecommendedTrack[] {
   const contents = (panel as { contents?: unknown[] })?.contents;
   if (!Array.isArray(contents)) return [];
@@ -232,8 +281,7 @@ function extractUpNextFromPanel(panel: unknown, seedVideoId: string): Recommende
     const videoId = typeof item.video_id === 'string' ? item.video_id : null;
     if (!videoId || seen.has(videoId) || !isValidYtVideoId(videoId)) continue;
 
-    const durationObj = item.duration as { seconds?: number } | undefined;
-    const duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+    const duration = extractNodeDurationSeconds(item) || extractNodeDurationSeconds(node);
 
     const artistsArr = Array.isArray(item.artists)
       ? (item.artists as { name?: string }[])
@@ -296,8 +344,7 @@ function extractFromWatchNextFeed(feed: unknown, seedVideoId: string): Recommend
         | null
         | undefined;
       artist = getTextString(contentMetadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text);
-      const durationObj = node.duration as { seconds?: number } | undefined;
-      duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+      duration = extractNodeDurationSeconds(node);
       const contentImage = node.content_image as
         | { image?: { url?: string }[]; primary_thumbnail?: { image?: { url?: string }[] } }
         | null
@@ -312,8 +359,7 @@ function extractFromWatchNextFeed(feed: unknown, seedVideoId: string): Recommend
         typeof authorObj === 'string'
           ? authorObj
           : authorObj?.name || getTextString(node.short_byline_text);
-      const durationObj = node.duration as { seconds?: number } | undefined;
-      duration = typeof durationObj?.seconds === 'number' ? durationObj.seconds : 0;
+      duration = extractNodeDurationSeconds(node);
       const thumbs = Array.isArray(node.thumbnails)
         ? (node.thumbnails as { url?: string }[])
         : [];
@@ -496,7 +542,7 @@ async function fetchNeutralColdStartTracks(
         videoId,
         title: item.title,
         artist: artistName,
-        duration: typeof item.duration?.seconds === 'number' ? item.duration.seconds : 0,
+        duration: extractNodeDurationSeconds(item as unknown as Record<string, unknown>),
         thumbnailUrl: item.thumbnails?.[0]?.url || null,
         album: item.album?.name || 'Discovery Mix',
         tags: ['youtube', 'discovery'],
@@ -522,7 +568,17 @@ async function fetchNeutralColdStartTracks(
       const videos = searchRes?.videos || [];
       for (const v of videos) {
         if (!v?.videoId || seenColdIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
-        const duration = typeof v.seconds === 'number' ? v.seconds : 0;
+        const vExt = v as unknown as {
+          seconds?: number;
+          timestamp?: string;
+          duration?: { seconds?: number; timestamp?: string };
+        };
+        const duration =
+          (typeof vExt.seconds === 'number' && vExt.seconds > 0 ? Math.round(vExt.seconds) : 0) ||
+          (typeof vExt.duration?.seconds === 'number' && vExt.duration.seconds > 0
+            ? Math.round(vExt.duration.seconds)
+            : 0) ||
+          parseDurationClockText(vExt.timestamp || vExt.duration?.timestamp || '');
         const built = buildRecommendedTrack({
           videoId: v.videoId,
           title: v.title,

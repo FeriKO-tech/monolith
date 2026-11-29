@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
+import { getCachedBpm } from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
@@ -30,6 +31,7 @@ export const AlbumView: React.FC = () => {
   const {
     albumTargetId,
     currentTrack,
+    library,
     goBackFromEntityPage,
     openArtistPage,
     playTrack,
@@ -38,6 +40,7 @@ export const AlbumView: React.FC = () => {
     useShallow((s) => ({
       albumTargetId: s.albumTargetId,
       currentTrack: s.currentTrack,
+      library: s.library,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
@@ -91,15 +94,41 @@ export const AlbumView: React.FC = () => {
 
   const syncedTracks = useMemo(() => {
     if (!album?.tracks) return [];
-    if (!currentTrack || !currentTrack.duration || currentTrack.duration <= 0) {
-      return album.tracks;
-    }
-    return album.tracks.map((tr) =>
-      tr.id === currentTrack.id && (!tr.duration || Math.abs(tr.duration - currentTrack.duration) >= 2)
-        ? { ...tr, duration: currentTrack.duration }
-        : tr
-    );
-  }, [album?.tracks, currentTrack?.id, currentTrack?.duration]);
+    const libraryMap = new Map(library.map((item) => [item.id, item]));
+    return album.tracks.map((tr) => {
+      const isCurr = currentTrack?.id === tr.id;
+      const libTrack = libraryMap.get(tr.id);
+      const currDuration =
+        isCurr && currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
+          ? Math.round(currentTrack.duration)
+          : 0;
+      const libDuration =
+        libTrack && Number.isFinite(libTrack.duration) && libTrack.duration > 0
+          ? Math.round(libTrack.duration)
+          : 0;
+      const nextDuration =
+        currDuration > 0 && (!tr.duration || Math.abs(tr.duration - currDuration) >= 2)
+          ? currDuration
+          : !tr.duration && libDuration > 0
+          ? libDuration
+          : tr.duration;
+      const nextBpm =
+        isCurr && currentTrack && typeof currentTrack.bpm === 'number' && currentTrack.bpm > 0
+          ? Math.round(currentTrack.bpm)
+          : libTrack && typeof libTrack.bpm === 'number' && libTrack.bpm > 0
+          ? Math.round(libTrack.bpm)
+          : getCachedBpm(tr.id) ?? (typeof tr.bpm === 'number' && tr.bpm > 0 ? Math.round(tr.bpm) : 0);
+
+      if (nextDuration === tr.duration && nextBpm === tr.bpm) {
+        return tr;
+      }
+      return {
+        ...tr,
+        duration: nextDuration,
+        bpm: nextBpm,
+      };
+    });
+  }, [album?.tracks, currentTrack?.id, currentTrack?.duration, currentTrack?.bpm, library]);
 
   const handlePlayAlbum = () => {
     if (!syncedTracks.length) return;

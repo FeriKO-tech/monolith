@@ -183,7 +183,7 @@ function normalizeAudiusTracks(audiusData: any): any[] {
       artist,
       album: `${genre} Single`,
       genre,
-      bpm: t.bpm || 124,
+      bpm: typeof t.bpm === 'number' && Number.isFinite(t.bpm) && t.bpm > 0 ? Math.round(t.bpm) : 0,
       duration,
       mood: { x: 0, y: 0.1 },
       tags,
@@ -232,13 +232,24 @@ async function fetchYoutubeSearchEmergencyFallback(
 
   return videos
     .filter((v) => {
-      const sec = v.seconds || 0;
+      const rawSec =
+        v.seconds ||
+        (v as { duration?: { seconds?: number } }).duration?.seconds ||
+        0;
+      const sec = typeof rawSec === 'number' && Number.isFinite(rawSec) ? rawSec : 0;
       if (sec > 0 && (sec < 35 || sec > 650)) return false;
       if (!v.title || NON_MUSIC_RE.test(v.title)) return false;
       return true;
     })
     .map((v) => {
-      const duration = v.seconds && v.seconds > 0 ? Math.round(v.seconds) : 0;
+      const rawSec =
+        v.seconds ||
+        (v as { duration?: { seconds?: number } }).duration?.seconds ||
+        0;
+      const duration =
+        typeof rawSec === 'number' && Number.isFinite(rawSec) && rawSec > 0
+          ? Math.round(rawSec)
+          : 0;
       const mainCover = v.thumbnail || v.image;
       const fallbacks = [
         `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
@@ -250,9 +261,9 @@ async function fetchYoutubeSearchEmergencyFallback(
         id: `yt-${v.videoId}`,
         title: v.title,
         artist: v.author?.name || 'YouTube Audio',
-        album: 'YouTube Stream',
+        album: '',
         genre: 'Stream Audio',
-        bpm: 120,
+        bpm: 0,
         duration,
         mood: { x: 0.1, y: 0 },
         tags: ['youtube', 'stream'],

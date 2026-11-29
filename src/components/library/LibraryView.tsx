@@ -126,7 +126,7 @@ export const LibraryView: React.FC = () => {
         artist: label,
         album: 'IndexedDB Storage',
         genre: 'Cached',
-        bpm: 120,
+        bpm: 0,
         duration: 0,
         mood: { x: 0.5, y: 0.5 },
         tags: ['atmospheric'],

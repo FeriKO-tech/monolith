@@ -221,7 +221,7 @@ function extractBrowseId(node: any): string | undefined {
   return ep || direct || undefined;
 }
 
-const DURATION_TOKEN_RE = /\b(\d{1,2}:[0-5]\d(?::[0-5]\d)?)\b/;
+const DURATION_TOKEN_RE = /(?:^|[^:\d])(\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?!\d)/;
 
 function parseDurationTextToSeconds(raw: unknown): number {
   if (!raw) return 0;
@@ -253,8 +253,10 @@ function parseDurationSeconds(item: any): number {
     item?.duration?.seconds,
     item?.durationSeconds,
     item?.duration_sec,
+    item?.duration_seconds,
     item?.lengthSeconds,
     item?.length_seconds,
+    item?.length?.seconds,
     item?.seconds,
   ];
   for (const rawSec of secCandidates) {
@@ -268,18 +270,25 @@ function parseDurationSeconds(item: any): number {
     item?.durationMs,
     item?.trackTimeMillis,
     item?.lengthMs,
+    item?.approxDurationMs,
   ];
   for (const rawMs of msCandidates) {
     const ms = Number(rawMs);
     if (Number.isFinite(ms) && ms > 0) return Math.round(ms / 1000);
   }
 
-  // 3. Direct duration/subtitle text fields
+  // 3. Direct duration/subtitle/overlay text fields
   const textCandidates = [
     item?.duration?.text,
     item?.duration,
     item?.lengthText,
     item?.length_text,
+    item?.length?.text,
+    item?.length,
+    item?.timestamp,
+    item?.overlay?.content?.text,
+    item?.overlay?.text,
+    item?.overlay,
     item?.subtitle,
     item?.second_subtitle,
   ];
@@ -288,7 +297,18 @@ function parseDurationSeconds(item: any): number {
     if (parsed > 0) return parsed;
   }
 
-  // 4. YouTube Music album/playlist rows often place track length in fixed_columns[0].title
+  // 4. Thumbnail overlays (e.g. ThumbnailOverlayTimeStatus)
+  if (Array.isArray(item?.thumbnail_overlays)) {
+    for (const ov of item.thumbnail_overlays) {
+      const parsed =
+        parseDurationTextToSeconds(ov?.text) ||
+        parseDurationTextToSeconds(ov?.content?.text) ||
+        parseDurationTextToSeconds(ov);
+      if (parsed > 0) return parsed;
+    }
+  }
+
+  // 5. YouTube Music album/playlist rows often place track length in fixed_columns[0].title
   if (Array.isArray(item?.fixed_columns)) {
     for (const col of item.fixed_columns) {
       const parsed =
@@ -299,7 +319,7 @@ function parseDurationSeconds(item: any): number {
     }
   }
 
-  // 5. Fallback scan across flex_columns from right to left (where YTMusic puts duration metadata)
+  // 6. Fallback scan across flex_columns from right to left (where YTMusic puts duration metadata)
   if (Array.isArray(item?.flex_columns)) {
     for (let i = item.flex_columns.length - 1; i >= 0; i--) {
       const col = item.flex_columns[i];
@@ -376,7 +396,7 @@ function buildTrackFromYtItem(
   const albumName =
     extractText(item?.album?.name) ||
     fallbackAlbum ||
-    'YouTube Music';
+    '';
 
   const duration = parseDurationSeconds(item);
   const thumbs = extractThumbnails(item);
@@ -396,7 +416,7 @@ function buildTrackFromYtItem(
     artist,
     album: albumName,
     genre: 'YouTube Music',
-    bpm: 120,
+    bpm: 0,
     duration,
     mood: { x: 0.1, y: 0 },
     tags: ['youtube', 'stream'],
@@ -775,9 +795,9 @@ function parseVideoSearchPayload(
       id: `yt-${videoId}`,
       title,
       artist,
-      album: 'YouTube Stream',
+      album: '',
       genre: 'Stream Audio',
-      bpm: 120,
+      bpm: 0,
       duration: parsedDuration,
       mood: { x: 0.1, y: 0 },
       tags: ['youtube', 'stream'],
@@ -1112,7 +1132,20 @@ export async function fetchArtistProfile(params: {
   const seenRelatedIds = new Set<string>();
 
   const pushTrack = (t: NormalizedTrackItem | null) => {
-    if (!t || seenTrackIds.has(t.id)) return;
+    if (!t) return;
+    if (seenTrackIds.has(t.id)) {
+      // Enrich missing duration or album if an earlier shelf item omitted metadata
+      const existing = topTracks.find((x) => x.id === t.id);
+      if (existing) {
+        if ((!existing.duration || existing.duration <= 0) && t.duration > 0) {
+          existing.duration = t.duration;
+        }
+        if (!existing.album && t.album) {
+          existing.album = t.album;
+        }
+      }
+      return;
+    }
     seenTrackIds.add(t.id);
     topTracks.push(t);
   };
@@ -1248,14 +1281,20 @@ export async function fetchArtistProfile(params: {
           }
         }
 
-        // Expand top tracks when artist has a dedicated Songs playlist shelf
-        if (topTracks.length < 8 && typeof artistPage?.getAllSongs === 'function') {
+        // Expand top tracks & enrich missing durations when artist has a dedicated Songs playlist shelf
+        if (
+          (topTracks.length < 8 || topTracks.some((t) => !t.duration || t.duration <= 0)) &&
+          typeof artistPage?.getAllSongs === 'function'
+        ) {
           try {
             const allSongs = await withTimeout(artistPage.getAllSongs(), 3000, 'Artist all songs');
             const songItems = (allSongs as any)?.contents || [];
             for (const item of songItems) {
-              if (topTracks.length >= 20) break;
-              pushTrack(buildTrackFromYtItem(item, artistName));
+              const built = buildTrackFromYtItem(item, artistName);
+              if (!built) continue;
+              if (topTracks.length < 20 || seenTrackIds.has(built.id)) {
+                pushTrack(built);
+              }
             }
           } catch {
             // Optional expansion failed cleanly
@@ -1266,8 +1305,11 @@ export async function fetchArtistProfile(params: {
       }
     }
 
-    // Step 3: Track search fallback if topTracks remained sparse
-    if (topTracks.length < 4 && (artistName || rawName)) {
+    // Step 3: Track search fallback if topTracks remained sparse or still missing durations
+    if (
+      (topTracks.length < 4 || topTracks.some((t) => !t.duration || t.duration <= 0)) &&
+      (artistName || rawName)
+    ) {
       const searchName = artistName !== 'Artist' ? artistName : rawName;
       try {
         const songRes = await withTimeout(
@@ -1276,8 +1318,11 @@ export async function fetchArtistProfile(params: {
           'Artist songs fallback'
         );
         for (const item of songRes?.songs?.contents || []) {
-          if (topTracks.length >= 16) break;
-          pushTrack(buildTrackFromYtItem(item, searchName));
+          const built = buildTrackFromYtItem(item, searchName);
+          if (!built) continue;
+          if (topTracks.length < 16 || seenTrackIds.has(built.id)) {
+            pushTrack(built);
+          }
         }
       } catch {
         // Ignore Innertube song search failure and try yt-search below
@@ -1301,7 +1346,7 @@ export async function fetchArtistProfile(params: {
           artist: cleanArtistName(v.author?.name) || queryName,
           album: `${queryName} Essentials`,
           genre: 'Stream Audio',
-          bpm: 120,
+          bpm: 0,
           duration: v.seconds && v.seconds > 0 ? Math.round(v.seconds) : 0,
           mood: { x: 0.1, y: 0 },
           tags: ['youtube', 'stream'],
@@ -1385,7 +1430,13 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
 
     const tracks: NormalizedTrackItem[] = [];
     const seen = new Set<string>();
-    for (const item of album?.contents || []) {
+    const rawAlbumItems = [
+      ...(Array.isArray(album?.contents) ? album.contents : []),
+      ...(Array.isArray((album as any)?.sections)
+        ? (album as any).sections.flatMap((s: any) => (Array.isArray(s?.contents) ? s.contents : []))
+        : []),
+    ];
+    for (const item of rawAlbumItems) {
       const normalized = buildTrackFromYtItem(item, artist, title, coverUrl);
       if (normalized && !seen.has(normalized.id)) {
         seen.add(normalized.id);

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { checkEmailAccess } from '@/lib/accessStore';
+import { ensureUserInUsageStore } from '@/lib/usageStore';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -16,6 +17,14 @@ export async function GET(req: NextRequest) {
   const code = searchParams.get('code')?.trim() || '';
 
   const result = await checkEmailAccess(email, code || undefined);
+
+  if (result.allowed && email) {
+    try {
+      await ensureUserInUsageStore(email);
+    } catch (err) {
+      console.warn('[ACCESS CHECK] Failed to ensure user in usage store:', err);
+    }
+  }
 
   return corsJson(
     {

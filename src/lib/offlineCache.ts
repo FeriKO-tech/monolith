@@ -480,3 +480,26 @@ export function getOfflineTrackSnapshotMeta(trackId: string): TrackItem | null {
     sampleRate: entry.sampleRate,
   };
 }
+
+export function patchOfflineTrackMeta(
+  trackId: string,
+  patch: { duration?: number; bpm?: number }
+): void {
+  if (!trackId) return;
+  const map = readMetaMap();
+  const existing = map[trackId];
+  if (!existing) return;
+
+  let changed = false;
+  if (typeof patch.duration === 'number' && patch.duration > 0 && existing.duration !== patch.duration) {
+    existing.duration = patch.duration;
+    changed = true;
+  }
+  if (typeof patch.bpm === 'number' && patch.bpm > 0 && existing.bpm !== patch.bpm) {
+    existing.bpm = patch.bpm;
+    changed = true;
+  }
+  if (changed) {
+    writeMetaMap(map);
+  }
+}

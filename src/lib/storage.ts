@@ -217,6 +217,46 @@ export async function deleteLocalTrack(id: string): Promise<void> {
   });
 }
 
+// Update duration or detected BPM on a local track inside IndexedDB
+export async function patchLocalTrackMetadata(
+  id: string,
+  patch: { duration?: number; bpm?: number }
+): Promise<void> {
+  if (!isBrowser() || !id) return;
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_TRACKS, 'readwrite');
+      const store = tx.objectStore(STORE_TRACKS);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const record = getReq.result as StoredLocalTrack | undefined;
+        if (!record) {
+          resolve();
+          return;
+        }
+        let changed = false;
+        if (typeof patch.duration === 'number' && patch.duration > 0 && record.duration !== patch.duration) {
+          record.duration = patch.duration;
+          changed = true;
+        }
+        if (typeof patch.bpm === 'number' && patch.bpm > 0 && record.bpm !== patch.bpm) {
+          record.bpm = patch.bpm;
+          changed = true;
+        }
+        if (!changed) {
+          resolve();
+          return;
+        }
+        const putReq = store.put(record);
+        putReq.onsuccess = () => resolve();
+        putReq.onerror = () => resolve();
+      };
+      getReq.onerror = () => resolve();
+    });
+  } catch {}
+}
+
 /* ========================================================================= */
 /*                          Offline Audio Cache (IndexedDB)                  */
 /* ========================================================================= */
