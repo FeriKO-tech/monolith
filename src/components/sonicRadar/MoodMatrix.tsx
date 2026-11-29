@@ -23,6 +23,31 @@ function isValidRadarTrack(track: TrackItem): boolean {
   );
 }
 
+const MOOD_ZONE_KEY_MAP: Record<string, string> = {
+  'melodic cybernetic': 'radar.zoneMelodicCybernetic',
+  'high intensity / dark': 'radar.zoneHighIntensityDark',
+  'calm / melancholic noir': 'radar.zoneCalmMelancholicNoir',
+  'ambient / euphoric dream': 'radar.zoneAmbientEuphoricDream',
+  'high intensity / bright outrun': 'radar.zoneHighIntensityBrightOutrun',
+  'intense electronic': 'radar.zoneIntenseElectronic',
+  'deep ambient space': 'radar.zoneDeepAmbientSpace',
+  'bright retro wave': 'radar.zoneBrightRetroWave',
+  'sub-zero darkwave': 'radar.zoneSubZeroDarkwave',
+  'dark industrial': 'radar.zoneDarkIndustrial',
+};
+
+function getMoodZoneKeyFromCoords(x: number, y: number): string {
+  if (x > 0.25 && y < -0.2) return 'radar.zoneHighIntensityDark';
+  if (x < -0.25 && y < -0.2) return 'radar.zoneCalmMelancholicNoir';
+  if (x < -0.25 && y > 0.2) return 'radar.zoneAmbientEuphoricDream';
+  if (x > 0.25 && y > 0.2) return 'radar.zoneHighIntensityBrightOutrun';
+  if (x > 0.3) return 'radar.zoneIntenseElectronic';
+  if (x < -0.3) return 'radar.zoneDeepAmbientSpace';
+  if (y > 0.3) return 'radar.zoneBrightRetroWave';
+  if (y < -0.3) return 'radar.zoneSubZeroDarkwave';
+  return 'radar.zoneMelodicCybernetic';
+}
+
 export const MoodMatrix: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -196,8 +221,14 @@ export const MoodMatrix: React.FC = () => {
     playTrack(playlist[0], 0, playlist);
   };
 
+  const localizedMoodLabel = useMemo(() => {
+    const normalized = moodLabel.trim().toLowerCase();
+    const mappedKey = MOOD_ZONE_KEY_MAP[normalized] || getMoodZoneKeyFromCoords(seeker.x, seeker.y);
+    return t(mappedKey as Parameters<typeof t>[0]);
+  }, [moodLabel, seeker.x, seeker.y, t]);
+
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-8 select-none">
+    <div className="p-6 pb-28 max-w-6xl mx-auto space-y-8 select-none">
       {/* Header Info & Radar Mode Toggle */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -373,7 +404,7 @@ export const MoodMatrix: React.FC = () => {
 
           {/* Bottom Guidance Label (Outside square) */}
           <div className="mt-3 text-[9px] font-mono text-white/40 uppercase tracking-widest text-center">
-            {t('radar.cursorTitle')} // {radarMode === 'online' ? moodLabel : t('radar.modeLocal')}
+            {t('radar.cursorTitle')} // {radarMode === 'online' ? localizedMoodLabel : t('radar.modeLocal')}
           </div>
         </div>
 

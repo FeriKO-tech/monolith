@@ -13,7 +13,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, startTracksMetadataSync } from '@/lib/store';
-import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
+import {
+  getCachedBpm,
+  getCachedDuration,
+  getTrackMetaFromMap,
+  resolveVerifiedTrackBpm,
+} from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
@@ -53,6 +58,7 @@ export const ArtistView: React.FC = () => {
     artistTarget,
     currentTrack,
     library,
+    trackMetaById,
     trackMetaRevision,
     streamNodeStatus,
     streamNodeUrl,
@@ -66,6 +72,7 @@ export const ArtistView: React.FC = () => {
       artistTarget: s.artistTarget,
       currentTrack: s.currentTrack,
       library: s.library,
+      trackMetaById: s.trackMetaById,
       trackMetaRevision: s.trackMetaRevision,
       streamNodeStatus: s.streamNodeStatus,
       streamNodeUrl: s.streamNodeUrl,
@@ -143,11 +150,14 @@ export const ArtistView: React.FC = () => {
     return rawTracks.map((track) => {
       const isCurr = currentTrack?.id === track.id;
       const libTrack = libraryMap.get(track.id);
+      const reactiveMeta = getTrackMetaFromMap(trackMetaById, track.id);
       const currDuration =
         isCurr && currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
           ? Math.round(currentTrack.duration)
           : 0;
-      const cachedDuration = getCachedDuration(track.id) ?? 0;
+      const cachedDuration =
+        (reactiveMeta?.duration && reactiveMeta.duration > 0 ? reactiveMeta.duration : 0) ||
+        (getCachedDuration(track.id) ?? 0);
       const libDuration =
         libTrack && Number.isFinite(libTrack.duration) && libTrack.duration > 0
           ? Math.round(libTrack.duration)
@@ -155,16 +165,19 @@ export const ArtistView: React.FC = () => {
       const nextDuration =
         currDuration > 0 && (!track.duration || Math.abs(track.duration - currDuration) >= 2)
           ? currDuration
-          : !track.duration && cachedDuration > 0
+          : cachedDuration > 0
           ? cachedDuration
           : !track.duration && libDuration > 0
           ? libDuration
           : track.duration;
       const currBpm = isCurr && currentTrack ? resolveVerifiedTrackBpm(currentTrack) : 0;
       const libBpm = libTrack ? resolveVerifiedTrackBpm(libTrack) : 0;
+      const reactiveBpm = reactiveMeta?.bpm && reactiveMeta.bpm > 0 ? reactiveMeta.bpm : 0;
       const nextBpm =
         currBpm > 0
           ? currBpm
+          : reactiveBpm > 0
+          ? reactiveBpm
           : getCachedBpm(track.id) ?? (libBpm > 0 ? libBpm : resolveVerifiedTrackBpm(track));
 
       if (nextDuration === track.duration && nextBpm === track.bpm) {
@@ -182,6 +195,7 @@ export const ArtistView: React.FC = () => {
     currentTrack?.duration,
     currentTrack?.bpm,
     library,
+    trackMetaById,
     trackMetaRevision,
   ]);
 

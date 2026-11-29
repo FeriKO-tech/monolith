@@ -129,10 +129,10 @@ export const Header: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'wave', label: 'Oscilloscope', icon: Waves },
-    { id: 'bars', label: 'Spectrum', icon: BarChart2 },
-    { id: 'particles', label: 'Kinetic Mesh', icon: Orbit },
-    { id: 'monolith3d', label: 'Monolith 3D (WebGL)', icon: Box },
+    { id: 'wave', label: t('theater.waveMode'), icon: Waves },
+    { id: 'bars', label: t('theater.barsMode'), icon: BarChart2 },
+    { id: 'particles', label: t('theater.meshMode'), icon: Orbit },
+    { id: 'monolith3d', label: t('theater.mode3d'), icon: Box },
   ];
 
   const userInitial =
@@ -286,7 +286,7 @@ export const Header: React.FC = () => {
                 <button
                   key={mode.id}
                   onClick={() => setVisualizerMode(mode.id)}
-                  title={`Visualizer: ${mode.label}`}
+                  title={mode.label}
                   className={`p-1.5 rounded-[var(--radius-sm)] transition-all ${
                     isSelected
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'

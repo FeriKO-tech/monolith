@@ -66,13 +66,74 @@ function flushBpmCacheMap(map: Map<string, number>): void {
   } catch {}
 }
 
-export function getCachedBpm(trackId?: string | null): number | null {
-  if (!trackId) return null;
+const YT_BARE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+export function getTrackMetaKeyCandidates(trackId?: string | null): string[] {
+  if (!trackId || typeof trackId !== 'string') return [];
   const cleanId = trackId.trim();
-  if (!cleanId) return null;
+  if (!cleanId) return [];
+  if (cleanId.startsWith('yt-') && YT_BARE_ID_RE.test(cleanId.slice(3))) {
+    return [cleanId, cleanId.slice(3)];
+  }
+  if (YT_BARE_ID_RE.test(cleanId)) {
+    return [cleanId, `yt-${cleanId}`];
+  }
+  return [cleanId];
+}
+
+export function getTrackMetaFromMap(
+  metaById: Record<string, { bpm?: number; duration?: number }>,
+  trackId?: string | null
+): { bpm?: number; duration?: number } | null {
+  if (!metaById || !trackId) return null;
+  const keys = getTrackMetaKeyCandidates(trackId);
+  let bpm = 0;
+  let duration = 0;
+  for (const k of keys) {
+    const entry = metaById[k];
+    if (!entry) continue;
+    if (bpm <= 0 && typeof entry.bpm === 'number' && entry.bpm > 0) {
+      bpm = entry.bpm;
+    }
+    if (duration <= 0 && typeof entry.duration === 'number' && entry.duration > 0) {
+      duration = entry.duration;
+    }
+  }
+  if (bpm <= 0 && duration <= 0) return null;
+  return {
+    ...(bpm > 0 ? { bpm } : {}),
+    ...(duration > 0 ? { duration } : {}),
+  };
+}
+
+export function loadInitialTrackMetaMap(): Record<string, { bpm?: number; duration?: number }> {
+  if (typeof window === 'undefined') return {};
+  const result: Record<string, { bpm?: number; duration?: number }> = {};
+  const bpmMap = loadBpmCacheMap();
+  const durMap = loadDurationCacheMap();
+
+  for (const [id, bpm] of bpmMap.entries()) {
+    if (bpm >= MIN_MUSICAL_BPM) {
+      result[id] = { ...(result[id] || {}), bpm };
+    }
+  }
+  for (const [id, duration] of durMap.entries()) {
+    if (duration > 0) {
+      result[id] = { ...(result[id] || {}), duration };
+    }
+  }
+  return result;
+}
+
+export function getCachedBpm(trackId?: string | null): number | null {
+  const keys = getTrackMetaKeyCandidates(trackId);
+  if (keys.length === 0) return null;
   const map = loadBpmCacheMap();
-  const val = map.get(cleanId);
-  return val !== undefined && val >= MIN_MUSICAL_BPM ? val : null;
+  for (const k of keys) {
+    const val = map.get(k);
+    if (val !== undefined && val >= MIN_MUSICAL_BPM) return val;
+  }
+  return null;
 }
 
 export function setCachedBpm(trackId: string, rawBpm: number): number | null {
@@ -128,12 +189,14 @@ function flushDurationCacheMap(map: Map<string, number>): void {
 }
 
 export function getCachedDuration(trackId?: string | null): number | null {
-  if (!trackId) return null;
-  const cleanId = trackId.trim();
-  if (!cleanId) return null;
+  const keys = getTrackMetaKeyCandidates(trackId);
+  if (keys.length === 0) return null;
   const map = loadDurationCacheMap();
-  const val = map.get(cleanId);
-  return val !== undefined && val > 0 ? val : null;
+  for (const k of keys) {
+    const val = map.get(k);
+    if (val !== undefined && val > 0) return val;
+  }
+  return null;
 }
 
 export function setCachedDuration(trackId: string, rawDurationSec: number): number | null {
@@ -159,21 +222,22 @@ export function cacheTrackMetaEntriesBatch(
   let durDirty = false;
 
   for (const [rawId, meta] of Object.entries(entries)) {
-    const cleanId = rawId?.trim();
-    if (!cleanId || !meta) continue;
+    const keys = getTrackMetaKeyCandidates(rawId);
+    if (keys.length === 0 || !meta) continue;
+    const primaryKey = keys[0];
     if (typeof meta.bpm === 'number' && meta.bpm > 0) {
       const norm = normalizeMusicalBpm(meta.bpm);
       if (norm !== null) {
-        if (bpmMap.has(cleanId)) bpmMap.delete(cleanId);
-        bpmMap.set(cleanId, norm);
+        if (bpmMap.has(primaryKey)) bpmMap.delete(primaryKey);
+        bpmMap.set(primaryKey, norm);
         bpmDirty = true;
       }
     }
     if (typeof meta.duration === 'number' && Number.isFinite(meta.duration) && meta.duration > 0) {
       const dur = Math.round(meta.duration);
       if (dur > 0 && dur <= 36000) {
-        if (durMap.has(cleanId)) durMap.delete(cleanId);
-        durMap.set(cleanId, dur);
+        if (durMap.has(primaryKey)) durMap.delete(primaryKey);
+        durMap.set(primaryKey, dur);
         durDirty = true;
       }
     }

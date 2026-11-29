@@ -70,6 +70,7 @@ export interface Dictionary {
     customTheme: string;
     dspActiveOn: string;
     dspActiveOff: string;
+    autoGainFlag: string;
     standbyReady: string;
     standbyBuffer: string;
   };
@@ -611,6 +612,16 @@ export interface Dictionary {
     subtitleLocal: string;
     playMix: string;
     startRadioTooltip: string;
+    zoneMelodicCybernetic: string;
+    zoneHighIntensityDark: string;
+    zoneCalmMelancholicNoir: string;
+    zoneAmbientEuphoricDream: string;
+    zoneHighIntensityBrightOutrun: string;
+    zoneIntenseElectronic: string;
+    zoneDeepAmbientSpace: string;
+    zoneBrightRetroWave: string;
+    zoneSubZeroDarkwave: string;
+    zoneDarkIndustrial: string;
   };
   theme: {
     title: string;

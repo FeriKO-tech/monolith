@@ -28,7 +28,13 @@ export async function POST(req: NextRequest) {
 
   if (Array.isArray(payload.updates) && payload.updates.length > 0) {
     upsertTrackMetaUpdates(
-      payload.updates as Array<{ id?: unknown; bpm?: unknown; duration?: unknown }>
+      payload.updates as Array<{
+        id?: unknown;
+        bpm?: unknown;
+        duration?: unknown;
+        verified?: unknown;
+        analyzed?: unknown;
+      }>
     );
   }
 

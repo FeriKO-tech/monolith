@@ -20,10 +20,14 @@ export interface TrackMetaEntry {
 interface TrackMetaCacheState {
   loaded: boolean;
   db: Record<string, TrackMetaEntry>;
-  queue: string[];
-  queuedSet: Set<string>;
-  activeSet: Set<string>;
-  cooldownUntil: Map<string, number>;
+  durationQueue: string[];
+  durationQueuedSet: Set<string>;
+  durationActiveSet: Set<string>;
+  durationCooldownUntil: Map<string, number>;
+  bpmQueue: string[];
+  bpmQueuedSet: Set<string>;
+  bpmActiveSet: Set<string>;
+  bpmCooldownUntil: Map<string, number>;
   flushTimer: ReturnType<typeof setTimeout> | null;
   writePromise: Promise<void>;
   dirty: boolean;
@@ -31,12 +35,13 @@ interface TrackMetaCacheState {
 
 const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json');
 const FLUSH_DEBOUNCE_MS = 1500;
-const MAX_CONCURRENT_ANALYSIS = 2;
-const MAX_ENRICH_QUEUE_PER_RESPONSE = 10;
+const MAX_CONCURRENT_DURATION = 4;
+const MAX_CONCURRENT_BPM = 2;
+const MAX_ENRICH_QUEUE_PER_RESPONSE = 12;
 const MAX_QUEUE_SIZE = 250;
-const ANALYSIS_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+const ANALYSIS_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const FFMPEG_SAMPLE_RATE = 11025;
-const FFMPEG_TIMEOUT_MS = 12000;
+const FFMPEG_TIMEOUT_MS = 14000;
 const FFMPEG_MAX_BUFFER = 2 * 1024 * 1024;
 const MIN_LEGACY_STUB_CHECK = new Set([120, 124]);
 
@@ -49,16 +54,30 @@ function getMetaState(): TrackMetaCacheState {
     globalMetaStore.__monolithTrackMetaCache = {
       loaded: false,
       db: {},
-      queue: [],
-      queuedSet: new Set<string>(),
-      activeSet: new Set<string>(),
-      cooldownUntil: new Map<string, number>(),
+      durationQueue: [],
+      durationQueuedSet: new Set<string>(),
+      durationActiveSet: new Set<string>(),
+      durationCooldownUntil: new Map<string, number>(),
+      bpmQueue: [],
+      bpmQueuedSet: new Set<string>(),
+      bpmActiveSet: new Set<string>(),
+      bpmCooldownUntil: new Map<string, number>(),
       flushTimer: null,
       writePromise: Promise.resolve(),
       dirty: false,
     };
   }
   const state = globalMetaStore.__monolithTrackMetaCache;
+  // Backfill fields safely across hot reloads
+  if (!state.durationQueue) state.durationQueue = [];
+  if (!state.durationQueuedSet) state.durationQueuedSet = new Set<string>();
+  if (!state.durationActiveSet) state.durationActiveSet = new Set<string>();
+  if (!state.durationCooldownUntil) state.durationCooldownUntil = new Map<string, number>();
+  if (!state.bpmQueue) state.bpmQueue = [];
+  if (!state.bpmQueuedSet) state.bpmQueuedSet = new Set<string>();
+  if (!state.bpmActiveSet) state.bpmActiveSet = new Set<string>();
+  if (!state.bpmCooldownUntil) state.bpmCooldownUntil = new Map<string, number>();
+
   if (!state.loaded) {
     loadCacheFromDiskSync(state);
   }
@@ -89,14 +108,26 @@ function loadCacheFromDiskSync(state: TrackMetaCacheState): void {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
 
     const cleanDb: Record<string, TrackMetaEntry> = {};
+    let purgedPoisoned = false;
     for (const [rawKey, rawVal] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!rawVal || typeof rawVal !== 'object') continue;
+      if (!rawVal || typeof rawVal !== 'object') {
+        purgedPoisoned = true;
+        continue;
+      }
       const obj = rawVal as Record<string, unknown>;
       const resolved = normalizeMetaTrackKey(rawKey);
-      if (!resolved) continue;
+      if (!resolved) {
+        purgedPoisoned = true;
+        continue;
+      }
 
       const bpm = sanitizeBpmValue(obj.bpm);
       const duration = sanitizeDurationValue(obj.duration);
+      // Drop poisoned fallback entries (bpm: 120 with duration: 0)
+      if (bpm === 120 && duration === 0) {
+        purgedPoisoned = true;
+        continue;
+      }
       const updatedAt =
         typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
           ? Math.round(obj.updatedAt)
@@ -109,9 +140,14 @@ function loadCacheFromDiskSync(state: TrackMetaCacheState): void {
           duration: duration || existing?.duration || 0,
           updatedAt: Math.max(updatedAt, existing?.updatedAt || 0),
         };
+      } else {
+        purgedPoisoned = true;
       }
     }
     state.db = cleanDb;
+    if (purgedPoisoned) {
+      scheduleCacheFlush();
+    }
   } catch (err) {
     console.warn(
       '[TRACK META CACHE] Failed to load track-meta-cache.json:',
@@ -160,18 +196,30 @@ function scheduleCacheFlush(): void {
   }
 }
 
-export function normalizeMetaTrackKey(
-  rawId?: string | null
-): { key: string; videoId: string | null } | null {
+export function normalizeMetaTrackId(rawId?: string | null): string | null {
   if (!rawId || typeof rawId !== 'string') return null;
   const trimmed = rawId.trim().slice(0, 140);
   if (!trimmed) return null;
 
   const cleanVid = extractCleanVideoId(trimmed);
   if (cleanVid && (trimmed === cleanVid || trimmed === `yt-${cleanVid}`)) {
-    return { key: `yt-${cleanVid}`, videoId: cleanVid };
+    return `yt-${cleanVid}`;
   }
-  return { key: trimmed, videoId: null };
+  return trimmed;
+}
+
+export function normalizeMetaTrackKey(
+  rawId?: string | null
+): { key: string; videoId: string | null } | null {
+  const key = normalizeMetaTrackId(rawId);
+  if (!key) return null;
+  if (key.startsWith('yt-')) {
+    const candidate = key.slice(3);
+    if (isValidYtVideoId(candidate)) {
+      return { key, videoId: candidate };
+    }
+  }
+  return { key, videoId: null };
 }
 
 function getEntryByRawId(rawId: string): TrackMetaEntry | null {
@@ -213,11 +261,11 @@ function saveEntryPatch(
   return updated;
 }
 
-function isInCooldown(state: TrackMetaCacheState, videoId: string): boolean {
-  const until = state.cooldownUntil.get(videoId);
+function isInCooldownMap(map: Map<string, number>, videoId: string): boolean {
+  const until = map.get(videoId);
   if (!until) return false;
   if (Date.now() >= until) {
-    state.cooldownUntil.delete(videoId);
+    map.delete(videoId);
     return false;
   }
   return true;
@@ -241,8 +289,8 @@ function withPromiseTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   try {
-    const yt = await withPromiseTimeout(getAnonymousInnertube(), 3500);
-    const info = await withPromiseTimeout(yt.getBasicInfo(videoId), 4500);
+    const yt = await withPromiseTimeout(getAnonymousInnertube(), 3000);
+    const info = await withPromiseTimeout(yt.getBasicInfo(videoId), 3500);
     const dur = sanitizeDurationValue((info as { basic_info?: { duration?: number } })?.basic_info?.duration);
     if (dur > 0) return dur;
   } catch {
@@ -250,7 +298,7 @@ async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   }
 
   try {
-    const res = await withPromiseTimeout(ytSearch({ videoId }), 4500);
+    const res = await withPromiseTimeout(ytSearch({ videoId }), 3500);
     const dur = sanitizeDurationValue((res as { seconds?: number })?.seconds);
     if (dur > 0) return dur;
   } catch {
@@ -260,11 +308,39 @@ async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   return 0;
 }
 
-async function detectBpmFromStreamUrl(streamUrl: string, headers?: Record<string, string>, durationSec = 0): Promise<number> {
+function buildFfmpegHeaderArg(headers?: Record<string, string>): string {
+  if (!headers || typeof headers !== 'object') return '';
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(headers)) {
+    const key = k.trim();
+    const val = typeof v === 'string' ? v.replace(/[\r\n]+/g, ' ').trim() : '';
+    if (!key || !val) continue;
+    const lower = key.toLowerCase();
+    if (lower === 'host' || lower === 'content-length' || lower === 'range') continue;
+    lines.push(`${key}: ${val}`);
+  }
+  return lines.length > 0 ? `${lines.join('\r\n')}\r\n` : '';
+}
+
+async function detectBpmFromStreamUrl(
+  streamUrl: string,
+  headers?: Record<string, string>,
+  durationSec = 0
+): Promise<number> {
   if (!streamUrl || !streamUrl.startsWith('http')) return 0;
 
-  const seekSec = durationSec > 0 && durationSec < 22 ? Math.max(0, Math.floor(durationSec * 0.2)) : 15;
-  const args: string[] = [];
+  let seekSec = 5;
+  if (durationSec >= 30) {
+    seekSec = Math.min(Math.floor(durationSec * 0.42), Math.max(5, durationSec - 17));
+  } else if (durationSec > 0 && durationSec < 30) {
+    seekSec = durationSec > 10 ? 5 : 0;
+  }
+
+  const args: string[] = ['-hide_banner', '-loglevel', 'error'];
+  const headerStr = buildFfmpegHeaderArg(headers);
+  if (headerStr) {
+    args.push('-headers', headerStr);
+  }
   if (headers?.['User-Agent']) {
     args.push('-user_agent', headers['User-Agent']);
   }
@@ -308,68 +384,117 @@ async function detectBpmFromStreamUrl(streamUrl: string, headers?: Record<string
   }
 }
 
-async function analyzeSingleYtTrack(videoId: string): Promise<void> {
+// Step A: Fast duration lookup (up to 4 concurrent) so --:-- disappears immediately
+async function resolveDurationForYtTrack(videoId: string): Promise<void> {
   const key = `yt-${videoId}`;
   const state = getMetaState();
   const existing = state.db[key];
+  if (existing && existing.duration > 0) return;
 
-  let resolvedDuration = existing?.duration || 0;
-  let resolvedBpm = existing?.bpm || 0;
-
-  if (resolvedDuration <= 0) {
-    const fetchedDuration = await fetchExactYtDurationSeconds(videoId);
-    if (fetchedDuration > 0) {
-      resolvedDuration = fetchedDuration;
-      saveEntryPatch(key, { duration: resolvedDuration });
-    }
-  }
-
-  if (resolvedBpm <= 0) {
-    try {
-      const stream = await withPromiseTimeout(resolveYtStream(videoId), 9000);
-      if (stream && !stream.unavailable && stream.url) {
-        const measuredBpm = await detectBpmFromStreamUrl(
-          stream.url,
-          stream.headers,
-          resolvedDuration
-        );
-        if (measuredBpm > 0) {
-          resolvedBpm = measuredBpm;
-          saveEntryPatch(key, { bpm: resolvedBpm });
-        }
-      }
-    } catch {
-      // Non-fatal: partial duration is preserved if fetched
-    }
-  }
-
-  if (resolvedBpm <= 0 || resolvedDuration <= 0) {
-    state.cooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+  const fetchedDuration = await fetchExactYtDurationSeconds(videoId);
+  if (fetchedDuration > 0) {
+    saveEntryPatch(key, { duration: fetchedDuration });
+  } else {
+    state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
   }
 }
 
-function pumpServerAnalysisQueue(): void {
+// Step B: Real BPM analysis via ffmpeg (strictly 2 concurrent)
+async function resolveBpmForYtTrack(videoId: string): Promise<void> {
+  const key = `yt-${videoId}`;
   const state = getMetaState();
-  while (state.activeSet.size < MAX_CONCURRENT_ANALYSIS && state.queue.length > 0) {
-    const videoId = state.queue.shift()!;
-    state.queuedSet.delete(videoId);
+  const existing = state.db[key];
+  if (existing && existing.bpm > 0) return;
+
+  let resolvedDuration = existing?.duration || 0;
+  let resolvedBpm = 0;
+
+  try {
+    const stream = await withPromiseTimeout(resolveYtStream(videoId), 9000);
+    if (stream && !stream.unavailable && !stream.isLive && stream.url) {
+      const streamDuration = sanitizeDurationValue(
+        (stream as { duration?: unknown }).duration
+      );
+      if (streamDuration > 0 && resolvedDuration <= 0) {
+        resolvedDuration = streamDuration;
+        saveEntryPatch(key, { duration: resolvedDuration });
+      }
+
+      const measuredBpm = await detectBpmFromStreamUrl(
+        stream.url,
+        stream.headers,
+        resolvedDuration
+      );
+      if (measuredBpm > 0) {
+        resolvedBpm = measuredBpm;
+        saveEntryPatch(key, {
+          bpm: resolvedBpm,
+          ...(resolvedDuration > 0 ? { duration: resolvedDuration } : {}),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal: never store fallback 120 BPM; retry after 5m cooldown
+  }
+
+  if (resolvedBpm <= 0) {
+    state.bpmCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+  }
+}
+
+function pumpDurationQueue(): void {
+  const state = getMetaState();
+  while (
+    state.durationActiveSet.size < MAX_CONCURRENT_DURATION &&
+    state.durationQueue.length > 0
+  ) {
+    const videoId = state.durationQueue.shift()!;
+    state.durationQueuedSet.delete(videoId);
 
     const existing = state.db[`yt-${videoId}`];
-    if (existing && existing.bpm > 0 && existing.duration > 0) {
-      continue;
-    }
-    if (isInCooldown(state, videoId) || state.activeSet.has(videoId)) {
+    if (existing && existing.duration > 0) continue;
+    if (
+      isInCooldownMap(state.durationCooldownUntil, videoId) ||
+      state.durationActiveSet.has(videoId)
+    ) {
       continue;
     }
 
-    state.activeSet.add(videoId);
-    void analyzeSingleYtTrack(videoId)
+    state.durationActiveSet.add(videoId);
+    void resolveDurationForYtTrack(videoId)
       .catch(() => {
-        state.cooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+        state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
       })
       .finally(() => {
-        state.activeSet.delete(videoId);
-        pumpServerAnalysisQueue();
+        state.durationActiveSet.delete(videoId);
+        pumpDurationQueue();
+      });
+  }
+}
+
+function pumpBpmQueue(): void {
+  const state = getMetaState();
+  while (state.bpmActiveSet.size < MAX_CONCURRENT_BPM && state.bpmQueue.length > 0) {
+    const videoId = state.bpmQueue.shift()!;
+    state.bpmQueuedSet.delete(videoId);
+
+    const existing = state.db[`yt-${videoId}`];
+    if (existing && existing.bpm > 0) continue;
+    if (
+      isInCooldownMap(state.bpmCooldownUntil, videoId) ||
+      state.bpmActiveSet.has(videoId)
+    ) {
+      continue;
+    }
+
+    state.bpmActiveSet.add(videoId);
+    void resolveBpmForYtTrack(videoId)
+      .catch(() => {
+        state.bpmCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+      })
+      .finally(() => {
+        state.bpmActiveSet.delete(videoId);
+        pumpBpmQueue();
       });
   }
 }
@@ -384,20 +509,44 @@ export function queueServerTrackAnalysis(ids: string[]): void {
 
     const { key, videoId } = norm;
     const existing = state.db[key];
-    if (existing && existing.bpm > 0 && existing.duration > 0) continue;
-    if (state.activeSet.has(videoId) || state.queuedSet.has(videoId)) continue;
-    if (isInCooldown(state, videoId)) continue;
-    if (state.queue.length >= MAX_QUEUE_SIZE) break;
+    const needsDuration = !existing || existing.duration <= 0;
+    const needsBpm = !existing || existing.bpm <= 0;
 
-    state.queuedSet.add(videoId);
-    state.queue.push(videoId);
+    if (
+      needsDuration &&
+      !state.durationActiveSet.has(videoId) &&
+      !state.durationQueuedSet.has(videoId) &&
+      !isInCooldownMap(state.durationCooldownUntil, videoId) &&
+      state.durationQueue.length < MAX_QUEUE_SIZE
+    ) {
+      state.durationQueuedSet.add(videoId);
+      state.durationQueue.push(videoId);
+    }
+
+    if (
+      needsBpm &&
+      !state.bpmActiveSet.has(videoId) &&
+      !state.bpmQueuedSet.has(videoId) &&
+      !isInCooldownMap(state.bpmCooldownUntil, videoId) &&
+      state.bpmQueue.length < MAX_QUEUE_SIZE
+    ) {
+      state.bpmQueuedSet.add(videoId);
+      state.bpmQueue.push(videoId);
+    }
   }
 
-  pumpServerAnalysisQueue();
+  pumpDurationQueue();
+  pumpBpmQueue();
 }
 
 export function upsertTrackMetaUpdates(
-  updates: Array<{ id?: unknown; bpm?: unknown; duration?: unknown }>
+  updates: Array<{
+    id?: unknown;
+    bpm?: unknown;
+    duration?: unknown;
+    verified?: unknown;
+    analyzed?: unknown;
+  }>
 ): Record<string, { bpm: number; duration: number }> {
   const saved: Record<string, { bpm: number; duration: number }> = {};
   if (!Array.isArray(updates)) return saved;
@@ -407,7 +556,13 @@ export function upsertTrackMetaUpdates(
     const rawId = typeof item.id === 'string' ? item.id.trim() : '';
     if (!rawId) continue;
 
-    const bpm = item.bpm !== undefined ? sanitizeBpmValue(item.bpm) : 0;
+    const isVerified = item.verified === true || item.analyzed === true;
+    const rawSanitizedBpm = item.bpm !== undefined ? sanitizeBpmValue(item.bpm) : 0;
+    // Reject unverified 120/124 placeholder BPMs from clients
+    const bpm =
+      rawSanitizedBpm > 0 && (!MIN_LEGACY_STUB_CHECK.has(rawSanitizedBpm) || isVerified)
+        ? rawSanitizedBpm
+        : 0;
     const duration = item.duration !== undefined ? sanitizeDurationValue(item.duration) : 0;
     if (bpm <= 0 && duration <= 0) continue;
 
@@ -447,13 +602,23 @@ export function getTrackMetaBatchSnapshot(ids: string[]): {
       items[trimmed] = { bpm: entry.bpm, duration: entry.duration };
     }
 
-    if (norm.videoId && (!entry || entry.bpm <= 0 || entry.duration <= 0)) {
-      const inFlight = state.queuedSet.has(norm.videoId) || state.activeSet.has(norm.videoId);
-      if (inFlight || !isInCooldown(state, norm.videoId)) {
+    const needsDuration = !entry || entry.duration <= 0;
+    const needsBpm = !entry || entry.bpm <= 0;
+    if (norm.videoId && (needsDuration || needsBpm)) {
+      const durPending =
+        needsDuration &&
+        (state.durationQueuedSet.has(norm.videoId) ||
+          state.durationActiveSet.has(norm.videoId) ||
+          !isInCooldownMap(state.durationCooldownUntil, norm.videoId));
+      const bpmPending =
+        needsBpm &&
+        (state.bpmQueuedSet.has(norm.videoId) ||
+          state.bpmActiveSet.has(norm.videoId) ||
+          !isInCooldownMap(state.bpmCooldownUntil, norm.videoId));
+
+      if (durPending || bpmPending) {
         pending.push(trimmed);
-        if (!inFlight) {
-          toQueue.push(norm.videoId);
-        }
+        toQueue.push(norm.videoId);
       }
     }
   }
@@ -503,12 +668,13 @@ export function enrichTracksFromMetaCache<
 
     if (toAnalyze.length < MAX_ENRICH_QUEUE_PER_RESPONSE) {
       const norm = normalizeMetaTrackKey(track.id);
+      const needsDur = !(typeof nextDuration === 'number' && nextDuration > 0);
+      const needsBpm = !(typeof nextBpm === 'number' && nextBpm > 0);
       if (
         norm?.videoId &&
         !queuedInCall.has(norm.videoId) &&
-        !isInCooldown(state, norm.videoId) &&
-        (!(typeof nextBpm === 'number' && nextBpm > 0) ||
-          !(typeof nextDuration === 'number' && nextDuration > 0))
+        ((needsDur && !isInCooldownMap(state.durationCooldownUntil, norm.videoId)) ||
+          (needsBpm && !isInCooldownMap(state.bpmCooldownUntil, norm.videoId)))
       ) {
         queuedInCall.add(norm.videoId);
         toAnalyze.push(norm.videoId);

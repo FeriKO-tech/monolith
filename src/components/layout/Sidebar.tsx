@@ -220,7 +220,7 @@ export const Sidebar: React.FC = () => {
     if (eqGains.some((g) => Math.abs(g) > 0.1)) dspFlags.push('EQ');
     if (reverbWet > 0.01) dspFlags.push(`REV ${Math.round(reverbWet * 100)}%`);
     if (is8D) dspFlags.push('8D');
-    if (autoGain) dspFlags.push('AUTO-GAIN');
+    if (autoGain) dspFlags.push(t('sidebar.autoGainFlag'));
     if (Math.abs(playbackRate - 1) > 0.005) dspFlags.push(`${playbackRate.toFixed(2)}x`);
 
     return {
@@ -298,7 +298,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={handleBrandSecretClick}
             className="flex items-center gap-2 min-w-0 text-left focus:outline-none"
-            title="MONOLITH Audio Lab"
+            title={`MONOLITH ${t('header.audioLab')}`}
           >
             <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
               M
@@ -312,7 +312,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={handleBrandSecretClick}
             className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)] focus:outline-none"
-            title="MONOLITH Audio Lab"
+            title={`MONOLITH ${t('header.audioLab')}`}
           >
             M
           </button>
@@ -442,7 +442,7 @@ export const Sidebar: React.FC = () => {
                       }`}
                     />
                     <span className="truncate font-medium">
-                      {jamRoom ? `Jam · ${jamRoom.roomId}` : 'MONOLITH Jam'}
+                      {jamRoom ? `${t('header.jamLabel')} · ${jamRoom.roomId}` : t('header.monolithJam')}
                     </span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
@@ -465,7 +465,7 @@ export const Sidebar: React.FC = () => {
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">MONOLITH Pulse</span>
+                    <span className="truncate font-medium">{t('header.monolithPulse')}</span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {t('sidebar.pulseStatsBadge')}
@@ -480,7 +480,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setThemeStudioOpen(true);
                   }}
-                  title={`Theme Studio: ${currentThemeName}`}
+                  title={`${t('header.themeStudio')}: ${currentThemeName}`}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">

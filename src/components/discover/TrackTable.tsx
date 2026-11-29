@@ -33,7 +33,12 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
 import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
-import { getCachedBpm, getCachedDuration, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
+import {
+  getCachedBpm,
+  getCachedDuration,
+  getTrackMetaFromMap,
+  resolveVerifiedTrackBpm,
+} from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
@@ -202,9 +207,7 @@ const TrackRow = React.memo<TrackRowProps>(
     const canDownload = Boolean(track.streamUrl);
     const displayTitle = formatDisplayTrackTitle(track.title, track.artist) || track.title;
     const resolvedDuration =
-      liveDuration && liveDuration > 0 && (!track.duration || Math.abs(liveDuration - track.duration) >= 2)
-        ? Math.round(liveDuration)
-        : track.duration;
+      liveDuration && liveDuration > 0 ? Math.round(liveDuration) : track.duration;
     const verifiedTrackBpm = resolveVerifiedTrackBpm(track);
     const rawBpm = (liveBpm && liveBpm > 0 ? liveBpm : 0) || verifiedTrackBpm;
     const resolvedBpm = Number.isFinite(rawBpm) && rawBpm > 0 ? Math.round(rawBpm) : 0;
@@ -790,6 +793,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     currentTrackId,
     currentTrackDuration,
     currentTrackBpm,
+    trackMetaById,
     trackMetaRevision,
     streamNodeStatus,
     streamNodeUrl,
@@ -818,6 +822,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
       currentTrackId: s.currentTrack?.id || null,
       currentTrackDuration: s.currentTrack?.duration || 0,
       currentTrackBpm: s.currentTrack ? resolveVerifiedTrackBpm(s.currentTrack) : 0,
+      trackMetaById: s.trackMetaById,
       trackMetaRevision: s.trackMetaRevision,
       streamNodeStatus: s.streamNodeStatus,
       streamNodeUrl: s.streamNodeUrl,
@@ -1168,8 +1173,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               const isCurrent = currentTrackId === track.id;
               const isMenuOpen = playlistMenuTrackId === track.id;
               const isDownloading = downloadingSet.has(track.id);
-              const cachedBpm = trackMetaRevision >= 0 ? getCachedBpm(track.id) : null;
-              const cachedDuration = trackMetaRevision >= 0 ? getCachedDuration(track.id) : null;
+              const reactiveMeta = getTrackMetaFromMap(trackMetaById, track.id);
+              const cachedBpm =
+                (reactiveMeta?.bpm && reactiveMeta.bpm > 0 ? reactiveMeta.bpm : null) ??
+                (trackMetaRevision >= 0 ? getCachedBpm(track.id) : null);
+              const cachedDuration =
+                (reactiveMeta?.duration && reactiveMeta.duration > 0
+                  ? reactiveMeta.duration
+                  : null) ??
+                (trackMetaRevision >= 0 ? getCachedDuration(track.id) : null);
               const hasPlaylistRemove = Boolean(
                 playlistReorder && (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt)
               );

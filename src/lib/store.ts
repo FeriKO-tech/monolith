@@ -50,6 +50,9 @@ import {
   detectBpmFromBlob,
   getCachedBpm,
   getCachedDuration,
+  getTrackMetaFromMap,
+  getTrackMetaKeyCandidates,
+  loadInitialTrackMetaMap,
   normalizeMusicalBpm,
   resolveVerifiedTrackBpm,
   setCachedBpm,
@@ -396,6 +399,7 @@ interface MonolithState {
   forYouStale: boolean;
   forYouSignalsSinceFetch: number;
   discoverFeedTracks: TrackItem[];
+  trackMetaById: Record<string, { bpm?: number; duration?: number }>;
   trackMetaRevision: number;
   setDiscoverFeedTracks: (tracks: TrackItem[]) => void;
   setForYouFeed: (payload: {
@@ -405,6 +409,9 @@ interface MonolithState {
   }) => void;
   markForYouStale: () => void;
   removeFromForYou: (trackId: string) => void;
+  mergeTrackMetaBatch: (
+    items: Record<string, { bpm?: number; duration?: number }>
+  ) => void;
   applyServerTrackMetadataBatch: (
     items: Record<string, { bpm?: number; duration?: number }>
   ) => void;
@@ -612,7 +619,8 @@ function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSour
 
 const inflightMetadataIds = new Set<string>();
 const recentMetadataSyncAt = new Map<string, number>();
-const BATCH_POLL_DELAYS_MS = [1500, 3500, 6000];
+const BATCH_POLL_DELAYS_MS = [1500, 3000, 5000, 8000, 12000, 18000];
+const MAX_BATCH_IDS_PER_REQUEST = 25;
 
 function resolveMetadataBatchUrl(): string | null {
   if (typeof window === 'undefined') return null;
@@ -628,7 +636,7 @@ function resolveMetadataBatchUrl(): string | null {
 }
 
 function postTrackMetaUpdatesToNode(
-  updates: Array<{ id: string; bpm?: number; duration?: number }>
+  updates: Array<{ id: string; bpm?: number; duration?: number; verified?: boolean }>
 ): void {
   if (!updates.length) return;
   const batchUrl = resolveMetadataBatchUrl();
@@ -648,6 +656,7 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
   }
 
   const now = Date.now();
+  const metaById = useMonolithStore.getState().trackMetaById;
   const missingIds: string[] = [];
   const seen = new Set<string>();
 
@@ -656,20 +665,26 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
     if (seen.has(tr.id)) continue;
     seen.add(tr.id);
 
-    const verifiedBpm = resolveVerifiedTrackBpm(tr);
-    const cachedDuration = getCachedDuration(tr.id);
+    const reactiveMeta = getTrackMetaFromMap(metaById, tr.id);
+    const verifiedBpm =
+      (reactiveMeta?.bpm && reactiveMeta.bpm > 0 ? reactiveMeta.bpm : 0) ||
+      resolveVerifiedTrackBpm(tr);
+    const cachedDuration =
+      (reactiveMeta?.duration && reactiveMeta.duration > 0 ? reactiveMeta.duration : 0) ||
+      getCachedDuration(tr.id) ||
+      0;
     const verifiedDuration =
       typeof tr.duration === 'number' && Number.isFinite(tr.duration) && tr.duration > 0
         ? Math.round(tr.duration)
-        : cachedDuration ?? 0;
+        : cachedDuration;
 
     if (verifiedBpm > 0 && verifiedDuration > 0) continue;
     if (inflightMetadataIds.has(tr.id)) continue;
     const lastChecked = recentMetadataSyncAt.get(tr.id) || 0;
-    if (now - lastChecked < 45_000) continue;
+    if (now - lastChecked < 15_000) continue;
 
     missingIds.push(tr.id);
-    if (missingIds.length >= 50) break;
+    if (missingIds.length >= MAX_BATCH_IDS_PER_REQUEST) break;
   }
 
   if (missingIds.length === 0) {
@@ -683,6 +698,7 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
 
   let cancelled = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
 
   const releaseIds = (ids: Iterable<string>, stampCooldown: boolean) => {
     const doneAt = Date.now();
@@ -707,11 +723,15 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
       return;
     }
 
+    const controller = new AbortController();
+    activeController = controller;
+
     try {
       const res = await fetch(activeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: idsToQuery }),
+        body: JSON.stringify({ ids: idsToQuery.slice(0, MAX_BATCH_IDS_PER_REQUEST) }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -730,7 +750,7 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
       }
 
       if (data?.items && typeof data.items === 'object' && Object.keys(data.items).length > 0) {
-        useMonolithStore.getState().applyServerTrackMetadataBatch(data.items);
+        useMonolithStore.getState().mergeTrackMetaBatch(data.items);
       }
 
       const pendingSet = new Set<string>(
@@ -764,7 +784,11 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
         void runBatchAttempt(remainingPending, pollIdx + 1);
       }, delayMs);
     } catch {
-      releaseIds(claimedIds, true);
+      releaseIds(claimedIds, !cancelled);
+    } finally {
+      if (activeController === controller) {
+        activeController = null;
+      }
     }
   };
 
@@ -775,6 +799,12 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
+    }
+    if (activeController) {
+      try {
+        activeController.abort();
+      } catch {}
+      activeController = null;
     }
     releaseIds(claimedIds, false);
   };
@@ -1884,6 +1914,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   forYouStale: true,
   forYouSignalsSinceFetch: 0,
   discoverFeedTracks: [],
+  trackMetaById: loadInitialTrackMetaMap(),
   trackMetaRevision: 0,
   setDiscoverFeedTracks: (tracks) =>
     set({ discoverFeedTracks: tracks.map((t) => hydrateTrackWithCachedBpm(t)) }),
@@ -2678,8 +2709,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       return { ...pl, tracks: patchedTracks };
     });
 
+    const prevMeta = s.trackMetaById[cur.id];
+    const nextTrackMetaById =
+      prevMeta?.duration === rounded
+        ? s.trackMetaById
+        : {
+            ...s.trackMetaById,
+            [cur.id]: { ...(prevMeta || {}), duration: rounded },
+          };
+
     set({
       currentTrack: { ...cur, duration: rounded },
+      trackMetaById: nextTrackMetaById,
       trackMetaRevision: s.trackMetaRevision + 1,
       ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
       ...(nextLibrary !== s.library ? { library: nextLibrary } : {}),
@@ -2753,6 +2794,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       return { ...pl, tracks: patchedTracks };
     });
 
+    const prevMeta = s.trackMetaById[targetId];
+    const nextTrackMetaById =
+      prevMeta?.bpm === normalizedBpm
+        ? s.trackMetaById
+        : {
+            ...s.trackMetaById,
+            [targetId]: { ...(prevMeta || {}), bpm: normalizedBpm },
+          };
+
     if (
       nextCurrent !== s.currentTrack ||
       nextQueue !== s.queue ||
@@ -2760,9 +2810,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       nextHistory !== s.history ||
       nextForYou !== s.forYouTracks ||
       nextDiscoverFeed !== s.discoverFeedTracks ||
-      playlistsChanged
+      playlistsChanged ||
+      nextTrackMetaById !== s.trackMetaById
     ) {
       set({
+        trackMetaById: nextTrackMetaById,
         trackMetaRevision: s.trackMetaRevision + 1,
         ...(nextCurrent !== s.currentTrack ? { currentTrack: nextCurrent } : {}),
         ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
@@ -2798,7 +2850,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (s.library.some((t) => t.id === targetId && t.isLocal)) {
       void patchLocalTrackMetadata(targetId, { bpm: normalizedBpm });
     } else if (!isTargetLocal) {
-      postTrackMetaUpdatesToNode([{ id: targetId, bpm: normalizedBpm }]);
+      postTrackMetaUpdatesToNode([{ id: targetId, bpm: normalizedBpm, verified: true }]);
     }
     if (playlistsChanged) {
       savePlaylistsToStorage(nextPlaylists);
@@ -2811,14 +2863,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
   },
 
-  applyServerTrackMetadataBatch: (items) => {
+  mergeTrackMetaBatch: (items) => {
     if (!items || typeof items !== 'object') return;
     cacheTrackMetaEntriesBatch(items);
 
     const metaMap = new Map<string, { bpm: number; duration: number }>();
     for (const [rawId, rawMeta] of Object.entries(items)) {
-      const cleanId = rawId?.trim();
-      if (!cleanId || !rawMeta || typeof rawMeta !== 'object') continue;
+      const keys = getTrackMetaKeyCandidates(rawId);
+      if (keys.length === 0 || !rawMeta || typeof rawMeta !== 'object') continue;
       const bpm =
         typeof rawMeta.bpm === 'number' && rawMeta.bpm > 0
           ? normalizeMusicalBpm(rawMeta.bpm) ?? 0
@@ -2831,13 +2883,36 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           ? Math.round(rawMeta.duration)
           : 0;
       if (bpm > 0 || dur > 0) {
-        metaMap.set(cleanId, { bpm, duration: dur });
+        for (const k of keys) {
+          const prev = metaMap.get(k);
+          metaMap.set(k, {
+            bpm: bpm > 0 ? bpm : prev?.bpm || 0,
+            duration: dur > 0 ? dur : prev?.duration || 0,
+          });
+        }
       }
     }
 
     if (metaMap.size === 0) return;
 
     const s = get();
+    let metaByIdChanged = false;
+    const nextTrackMetaById: Record<string, { bpm?: number; duration?: number }> = {
+      ...s.trackMetaById,
+    };
+    for (const [k, patch] of metaMap.entries()) {
+      const prev = nextTrackMetaById[k];
+      const nextBpm = patch.bpm > 0 ? patch.bpm : prev?.bpm;
+      const nextDur = patch.duration > 0 ? patch.duration : prev?.duration;
+      if (prev?.bpm !== nextBpm || prev?.duration !== nextDur) {
+        nextTrackMetaById[k] = {
+          ...(nextBpm && nextBpm > 0 ? { bpm: nextBpm } : {}),
+          ...(nextDur && nextDur > 0 ? { duration: nextDur } : {}),
+        };
+        metaByIdChanged = true;
+      }
+    }
+
     const patchTrack = (tr: TrackItem): TrackItem => {
       const patch = metaMap.get(tr.id);
       if (!patch) return tr;
@@ -2877,6 +2952,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
 
     set({
+      ...(metaByIdChanged ? { trackMetaById: nextTrackMetaById } : {}),
       trackMetaRevision: s.trackMetaRevision + 1,
       ...(nextCurrent !== s.currentTrack ? { currentTrack: nextCurrent } : {}),
       ...(nextQueue !== s.queue ? { queue: nextQueue } : {}),
@@ -2922,6 +2998,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (nextCurrent !== s.currentTrack) {
       persistCurrentPlaybackSessionNow();
     }
+  },
+
+  applyServerTrackMetadataBatch: (items) => {
+    get().mergeTrackMetaBatch(items);
   },
 
   setVolume: (volume) => {
