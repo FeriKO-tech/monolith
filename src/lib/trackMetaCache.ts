@@ -36,12 +36,12 @@ interface TrackMetaCacheState {
 const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json');
 const FLUSH_DEBOUNCE_MS = 1500;
 const MAX_CONCURRENT_DURATION = 4;
-const MAX_CONCURRENT_BPM = 2;
-const MAX_ENRICH_QUEUE_PER_RESPONSE = 12;
+const MAX_CONCURRENT_BPM = 3;
+const MAX_ENRICH_QUEUE_PER_RESPONSE = 30;
 const MAX_QUEUE_SIZE = 250;
 const ANALYSIS_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const FFMPEG_SAMPLE_RATE = 11025;
-const FFMPEG_TIMEOUT_MS = 14000;
+const FFMPEG_TIMEOUT_MS = 10000;
 const FFMPEG_MAX_BUFFER = 2 * 1024 * 1024;
 const MIN_LEGACY_STUB_CHECK = new Set([120, 124]);
 
@@ -322,20 +322,11 @@ function buildFfmpegHeaderArg(headers?: Record<string, string>): string {
   return lines.length > 0 ? `${lines.join('\r\n')}\r\n` : '';
 }
 
-async function detectBpmFromStreamUrl(
+async function runFfmpegBpmSlice(
   streamUrl: string,
-  headers?: Record<string, string>,
-  durationSec = 0
+  headers: Record<string, string> | undefined,
+  seekSec: number
 ): Promise<number> {
-  if (!streamUrl || !streamUrl.startsWith('http')) return 0;
-
-  let seekSec = 5;
-  if (durationSec >= 30) {
-    seekSec = Math.min(Math.floor(durationSec * 0.42), Math.max(5, durationSec - 17));
-  } else if (durationSec > 0 && durationSec < 30) {
-    seekSec = durationSec > 10 ? 5 : 0;
-  }
-
   const args: string[] = ['-hide_banner', '-loglevel', 'error'];
   const headerStr = buildFfmpegHeaderArg(headers);
   if (headerStr) {
@@ -346,9 +337,9 @@ async function detectBpmFromStreamUrl(
   }
   args.push(
     '-ss',
-    String(seekSec),
+    String(Math.max(0, Math.floor(seekSec))),
     '-t',
-    '15',
+    '10',
     '-i',
     streamUrl,
     '-ac',
@@ -382,6 +373,30 @@ async function detectBpmFromStreamUrl(
   } catch {
     return 0;
   }
+}
+
+async function detectBpmFromStreamUrl(
+  streamUrl: string,
+  headers?: Record<string, string>,
+  durationSec = 0
+): Promise<number> {
+  if (!streamUrl || !streamUrl.startsWith('http')) return 0;
+
+  let seekSec = 5;
+  if (durationSec >= 30) {
+    seekSec = Math.min(Math.floor(durationSec * 0.42), Math.max(5, durationSec - 12));
+  } else if (durationSec > 0 && durationSec < 30) {
+    seekSec = durationSec > 10 ? 5 : 0;
+  }
+
+  const primary = await runFfmpegBpmSlice(streamUrl, headers, seekSec);
+  if (primary > 0) return primary;
+
+  // Quick fallback from start (-ss 0 -t 10) for short or unusual streams
+  if (seekSec > 0) {
+    return await runFfmpegBpmSlice(streamUrl, headers, 0);
+  }
+  return 0;
 }
 
 // Step A: Fast duration lookup (up to 4 concurrent) so --:-- disappears immediately

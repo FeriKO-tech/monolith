@@ -110,6 +110,82 @@ function formatTrackAlbumGenre(
   };
 }
 
+function localizeRecommendReasonSegment(
+  segment: string,
+  t: ReturnType<typeof useTranslation>['t']
+): string {
+  const s = segment.trim();
+  if (!s) return '';
+
+  if (/^Mix$/i.test(s)) {
+    return t('table.reasonMixPrefix');
+  }
+
+  if (/^(?:YouTube\s+)?Radio\s+Mix$/i.test(s)) {
+    return t('table.reasonRadioMix');
+  }
+
+  const matchedSeeds = s.match(/^Matched across (\d+) seeds?$/i);
+  if (matchedSeeds) {
+    return t('table.reasonMatchedSeeds', { count: matchedSeeds[1] });
+  }
+
+  const similarTo = s.match(/^Similar to\s+(.+)$/i);
+  if (similarTo) {
+    return t('table.reasonSimilarTo', { subject: similarTo[1].trim() });
+  }
+
+  const becauseListened = s.match(/^Because you listen(?:ed)? to\s+(.+)$/i);
+  if (becauseListened) {
+    return t('table.reasonBecauseYouListened', { subject: becauseListened[1].trim() });
+  }
+
+  const basedOn = s.match(/^(?:Based on|Because you like)\s+(.+)$/i);
+  if (basedOn) {
+    return t('table.reasonBasedOn', { subject: basedOn[1].trim() });
+  }
+
+  if (/^Discovery Mix$/i.test(s) || /^Popular Audio$/i.test(s)) {
+    return t('table.reasonDiscoveryMix');
+  }
+
+  if (/^Decentralized Trending Wave$/i.test(s)) {
+    return t('table.reasonTrendingWave');
+  }
+
+  const radarIntensity = s.match(/^Direct Audius Radar(?:\s*[•-]\s*(\d+)%\s*Intensity)?$/i);
+  if (radarIntensity) {
+    return t('table.reasonRadarIntensity', { pct: radarIntensity[1] || '50' });
+  }
+
+  if (/^Up Next(?:\s+Radio)?$/i.test(s)) {
+    return t('table.reasonUpNext');
+  }
+
+  return s;
+}
+
+function localizeRecommendReason(
+  rawReason: string | undefined,
+  t: ReturnType<typeof useTranslation>['t']
+): string {
+  if (!rawReason) return '';
+  const trimmed = rawReason.trim();
+  if (!trimmed) return '';
+  if (/^Discovery Mix\s*•\s*Popular Audio$/i.test(trimmed)) {
+    return t('table.reasonDiscoveryMix');
+  }
+  const radarFull = trimmed.match(/^Direct Audius Radar\s*•\s*(\d+)%\s*Intensity$/i);
+  if (radarFull) {
+    return t('table.reasonRadarIntensity', { pct: radarFull[1] });
+  }
+  return trimmed
+    .split(/\s*•\s*/)
+    .map((seg) => localizeRecommendReasonSegment(seg, t))
+    .filter(Boolean)
+    .join(' • ');
+}
+
 interface TrackRowProps {
   track: TrackItem;
   index: number;
@@ -333,17 +409,20 @@ const TrackRow = React.memo<TrackRowProps>(
                 </span>
               )}
             </div>
-            {track.recommendReason && (
-              <div
-                className={`hidden sm:flex text-[9px] font-mono mt-0.5 truncate items-center gap-1 ${
-                  isCurrent ? 'opacity-65' : 'text-white/40'
-                }`}
-                title={track.recommendReason}
-              >
-                <Sparkles className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                <span className="truncate">{track.recommendReason}</span>
-              </div>
-            )}
+            {track.recommendReason && (() => {
+              const localizedReason = localizeRecommendReason(track.recommendReason, t);
+              return (
+                <div
+                  className={`hidden sm:flex text-[9px] font-mono mt-0.5 truncate items-center gap-1 ${
+                    isCurrent ? 'opacity-65' : 'text-white/40'
+                  }`}
+                  title={localizedReason}
+                >
+                  <Sparkles className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                  <span className="truncate">{localizedReason}</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

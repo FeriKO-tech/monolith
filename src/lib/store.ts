@@ -619,8 +619,10 @@ function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSour
 
 const inflightMetadataIds = new Set<string>();
 const recentMetadataSyncAt = new Map<string, number>();
-const BATCH_POLL_DELAYS_MS = [1500, 3000, 5000, 8000, 12000, 18000];
-const MAX_BATCH_IDS_PER_REQUEST = 25;
+const BATCH_POLL_DELAYS_MS = [
+  1500, 2500, 2500, 2500, 2500, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000,
+];
+const MAX_BATCH_IDS_PER_REQUEST = 30;
 
 function resolveMetadataBatchUrl(): string | null {
   if (typeof window === 'undefined') return null;
@@ -1111,6 +1113,16 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
     clearTimeout(timeoutId);
     backgroundAutoCacheInflight.delete(track.id);
   }
+}
+
+export function buildForYouPayloadFromStore() {
+  const s = useMonolithStore.getState();
+  return getRecommendationPayload(s.likedIds, {
+    playlists: s.playlists,
+    history: s.history,
+    currentTrack: s.currentTrack,
+    library: s.library,
+  });
 }
 
 function buildRelatedRecommendUrl(track: TrackItem, likedIds: Record<string, boolean>): string {
@@ -2643,14 +2655,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       const dur = currentTrack.duration || 0;
       const reachedCompletion =
-        activeListenSeconds >= 30 || (dur > 0 && activeListenSeconds >= dur * 0.5);
+        activeListenSeconds >= 20 || (dur > 0 && activeListenSeconds >= dur * 0.5);
       if (!hasRecordedCompletionForSession && reachedCompletion) {
         hasRecordedCompletionForSession = true;
         recordCompletedListen(currentTrack);
         const nextSignals = forYouSignalsSinceFetch + 1;
         set({
           forYouSignalsSinceFetch: nextSignals,
-          ...(nextSignals >= 3 ? { forYouStale: true } : {}),
+          ...(nextSignals >= 1 ? { forYouStale: true } : {}),
         });
         scheduleCloudSync();
       }
@@ -3971,7 +3983,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const newToLibrary = tracks.filter((t) => !existingIds.has(t.id));
     const updatedLibrary = [...newToLibrary, ...library];
 
-    set({ playlists: updatedPlaylists, library: updatedLibrary });
+    set({
+      playlists: updatedPlaylists,
+      library: updatedLibrary,
+      forYouStale: true,
+      forYouSignalsSinceFetch: get().forYouSignalsSinceFetch + 1,
+    });
     savePlaylistsToStorage(updatedPlaylists);
 
     const currentSaved = loadOnlineTracksFromStorage();
@@ -4055,7 +4072,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       if (pl.id !== playlistId) return pl;
       return { ...pl, tracks: [...pl.tracks, track] };
     });
-    set({ playlists: updated });
+    set({
+      playlists: updated,
+      forYouStale: true,
+      forYouSignalsSinceFetch: get().forYouSignalsSinceFetch + 1,
+    });
     savePlaylistsToStorage(updated);
     scheduleCloudSync();
     return true;
@@ -4303,7 +4324,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({
         likedIds: next,
         forYouSignalsSinceFetch: nextSignals,
-        ...(nextSignals >= 3 ? { forYouStale: true } : {}),
+        ...(nextSignals >= 1 ? { forYouStale: true } : {}),
       });
     } else {
       set({ likedIds: next });

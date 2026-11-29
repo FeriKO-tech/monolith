@@ -22,13 +22,8 @@ import {
   Music,
   ArrowRight,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem } from '@/lib/store';
-import {
-  getRecommendationPayload,
-  getTopSeeds,
-  setSelectedGenres,
-  loadTasteProfile,
-} from '@/lib/tasteEngine';
+import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
+import { getTopSeeds } from '@/lib/tasteEngine';
 import {
   prefetchYoutubeTrack,
   resolveApiUrl,
@@ -57,47 +52,38 @@ import { useTranslation } from '@/lib/i18n';
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
 
-const FREQUENCY_CHIPS = [
-  'Phonk',
-  'Dark Synthwave',
-  'Cyberpunk Trap',
-  'Drum & Bass',
-  'Industrial Techno',
-  'Lo-Fi',
-  'Dark Ambient',
-  'Alt Rock',
-];
-
 export const DiscoverSearch: React.FC = () => {
   const { t, formatTracksCount } = useTranslation();
   const {
     library,
-    likedIds,
     streamNodeStatus,
     streamNodeUrl,
     authUser,
     forYouTracks,
     forYouBasedOn,
     forYouColdStart,
+    forYouStale,
     setForYouFeed,
     setDiscoverFeedTracks,
     openArtistPage,
     playTrack,
+    setAutoRadio,
     addImportedPlaylist,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
-      likedIds: s.likedIds,
       streamNodeStatus: s.streamNodeStatus,
       streamNodeUrl: s.streamNodeUrl,
       authUser: s.authUser,
       forYouTracks: s.forYouTracks,
       forYouBasedOn: s.forYouBasedOn,
       forYouColdStart: s.forYouColdStart,
+      forYouStale: s.forYouStale,
       setForYouFeed: s.setForYouFeed,
       setDiscoverFeedTracks: s.setDiscoverFeedTracks,
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
+      setAutoRadio: s.setAutoRadio,
       addImportedPlaylist: s.addImportedPlaylist,
     }))
   );
@@ -112,8 +98,8 @@ export const DiscoverSearch: React.FC = () => {
   const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<SearchPlaylistItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLaunchingWave, setIsLaunchingWave] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
-  const [activeGenres, setActiveGenres] = useState<string[]>([]);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   // Suggestions & Recent Searches dropdown state
@@ -133,14 +119,19 @@ export const DiscoverSearch: React.FC = () => {
   const searchAbortRef = useRef<AbortController | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
   const lastManualRefreshRef = useRef<number>(0);
+  const forYouInFlightRef = useRef(false);
+  const forYouHasLoadedRef = useRef(false);
+  const lastForYouUidRef = useRef<string | null | undefined>(authUser?.uid);
   const isComposingRef = useRef(false);
   const activeRequestKeyRef = useRef<string | null>(null);
 
-  // Sync active frequency chips & recent search history on mount / account change
+  // Sync recent search history & reset session guard on account change
   useEffect(() => {
-    const profile = loadTasteProfile();
-    setActiveGenres(profile.selectedGenres || ['Phonk', 'Dark Synthwave']);
     setRecentSearches(loadRecentSearchesFromStorage());
+    if (lastForYouUidRef.current !== authUser?.uid) {
+      lastForYouUidRef.current = authUser?.uid;
+      forYouHasLoadedRef.current = false;
+    }
   }, [authUser?.uid]);
 
   useEffect(() => {
@@ -280,21 +271,76 @@ export const DiscoverSearch: React.FC = () => {
     setDebouncedQuery(clean);
   };
 
-  const handleToggleGenreChip = (genre: string) => {
-    let next: string[];
-    if (activeGenres.includes(genre)) {
-      next = activeGenres.filter((g) => g !== genre);
-      if (next.length === 0) next = [genre];
-    } else {
-      next = [...activeGenres, genre];
-    }
-    setActiveGenres(next);
-    setSelectedGenres(next);
+  const handleRefreshWave = () => {
     setRefreshTrigger((prev) => prev + 1);
   };
 
-  const handleRefreshWave = () => {
-    setRefreshTrigger((prev) => prev + 1);
+  const handleLaunchMyWave = async () => {
+    if (isLaunchingWave) return;
+    setAutoRadio(true);
+
+    const currentStore = useMonolithStore.getState();
+    // If FOR YOU tracks are already loaded, play immediately without refetching
+    if (currentStore.forYouTracks.length > 0) {
+      await playTrack(currentStore.forYouTracks[0], 0, currentStore.forYouTracks);
+      return;
+    }
+
+    if (forYouInFlightRef.current) return;
+    forYouInFlightRef.current = true;
+    setIsLaunchingWave(true);
+    try {
+      const payload = buildForYouPayloadFromStore();
+      let effectiveStatus = streamNodeStatus;
+      if (!isLocalOrigin() && effectiveStatus === 'checking') {
+        const resolved = await awaitStreamNodeResolution(4500);
+        effectiveStatus = resolved.status;
+      }
+
+      if (effectiveStatus === 'offline') {
+        const { seeds, excludeIds } = getTopSeeds();
+        const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+        if (directWave.length > 0) {
+          forYouHasLoadedRef.current = true;
+          setForYouFeed({ tracks: directWave, basedOn: [], coldStart: true });
+          await playTrack(directWave[0], 0, directWave);
+        }
+        return;
+      }
+
+      const res = await fetch(resolveApiUrl('/api/music/for-you'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          limit: 20,
+          refresh: false,
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+          const tracks = data.tracks as TrackItem[];
+          forYouHasLoadedRef.current = true;
+          setForYouFeed({
+            tracks,
+            basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
+            coldStart: Boolean(data.coldStart),
+          });
+          await playTrack(tracks[0], 0, tracks);
+        }
+      }
+    } catch (err) {
+      console.warn('[MY WAVE LAUNCH ERROR]', err);
+      const fallbackTracks = useMonolithStore.getState().forYouTracks;
+      if (fallbackTracks.length > 0) {
+        await playTrack(fallbackTracks[0], 0, fallbackTracks);
+      }
+    } finally {
+      forYouInFlightRef.current = false;
+      setIsLaunchingWave(false);
+    }
   };
 
   const handlePlaylistAction = async (pl: SearchPlaylistItem, saveOnly = false) => {
@@ -432,7 +478,7 @@ export const DiscoverSearch: React.FC = () => {
       setSearchArtists([]);
       setSearchPlaylists([]);
 
-      // FOR YOU: Stateless Multi-User Personalized Mix
+      // FOR YOU: Strictly single-load per session; refetch ONLY on explicit Refresh Mix or when empty
       if (activeTab === 'foryou') {
         const isManualRefresh = refreshTrigger !== lastManualRefreshRef.current;
         if (isManualRefresh) {
@@ -440,16 +486,21 @@ export const DiscoverSearch: React.FC = () => {
         }
 
         const currentStore = useMonolithStore.getState();
-        if (
-          !isManualRefresh &&
-          currentStore.forYouTracks.length > 0 &&
-          !currentStore.forYouStale
-        ) {
+        if (!isManualRefresh && (currentStore.forYouTracks.length > 0 || forYouHasLoadedRef.current)) {
+          if (currentStore.forYouTracks.length > 0) {
+            forYouHasLoadedRef.current = true;
+          }
           setIsLoading(false);
           setHasSearched(false);
           return;
         }
 
+        if (forYouInFlightRef.current && !isManualRefresh) {
+          return;
+        }
+
+        const payload = buildForYouPayloadFromStore();
+        forYouInFlightRef.current = true;
         setIsLoading(true);
         setHasSearched(false);
         try {
@@ -457,6 +508,7 @@ export const DiscoverSearch: React.FC = () => {
             const { seeds, excludeIds } = getTopSeeds();
             const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
             if (!isCancelled) {
+              forYouHasLoadedRef.current = true;
               setForYouFeed({
                 tracks: directWave,
                 basedOn: [],
@@ -464,7 +516,6 @@ export const DiscoverSearch: React.FC = () => {
               });
             }
           } else {
-            const payload = getRecommendationPayload(likedIds);
             const res = await fetch(resolveApiUrl('/api/music/for-you'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -478,6 +529,7 @@ export const DiscoverSearch: React.FC = () => {
             if (res.ok) {
               const data = await res.json();
               if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
+                forYouHasLoadedRef.current = true;
                 setForYouFeed({
                   tracks: data.tracks,
                   basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
@@ -496,6 +548,7 @@ export const DiscoverSearch: React.FC = () => {
             const { seeds, excludeIds } = getTopSeeds();
             const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
             if (!isCancelled) {
+              forYouHasLoadedRef.current = true;
               setForYouFeed({
                 tracks: directWave,
                 basedOn: [],
@@ -504,6 +557,7 @@ export const DiscoverSearch: React.FC = () => {
             }
           } catch {}
         } finally {
+          forYouInFlightRef.current = false;
           if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
         }
         return;
@@ -573,6 +627,22 @@ export const DiscoverSearch: React.FC = () => {
     };
   }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid]);
 
+  const tabs: {
+    id: ProviderTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'youtube', label: t('discover.tabYoutube'), icon: TrendingUp },
+    { id: 'foryou', label: t('discover.tabForYou'), icon: Sparkles },
+    { id: 'trending', label: t('discover.tabTrending'), icon: Flame },
+    { id: 'all', label: t('discover.tabAll'), icon: Radio },
+    { id: 'audius', label: t('discover.tabAudius'), icon: Disc3 },
+    { id: 'vault', label: t('discover.tabVault'), icon: HardDrive },
+  ];
+
+  const activeTabLabel =
+    tabs.find((tab) => tab.id === activeTab)?.label || activeTab.toUpperCase();
+
   const forYouStatusLabel =
     !forYouColdStart && forYouBasedOn.length > 0
       ? t('discover.personalMixBasedOn', { artists: forYouBasedOn.slice(0, 3).join(', ') })
@@ -603,7 +673,7 @@ export const DiscoverSearch: React.FC = () => {
     if (debouncedQuery) {
       tableTitle = t('discover.titleSearchResults', {
         query: debouncedQuery,
-        tab: activeTab.toUpperCase(),
+        tab: activeTabLabel,
       });
     } else if (activeTab === 'foryou') {
       tableTitle = t('discover.titlePersonalizedWave');
@@ -623,19 +693,6 @@ export const DiscoverSearch: React.FC = () => {
       setDiscoverFeedTracks(displayedTracks);
     }
   }, [activeTab, displayedTracks, setDiscoverFeedTracks]);
-
-  const tabs: {
-    id: ProviderTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }[] = [
-    { id: 'youtube', label: t('discover.tabYoutube'), icon: TrendingUp },
-    { id: 'foryou', label: t('discover.tabForYou'), icon: Sparkles },
-    { id: 'trending', label: t('discover.tabTrending'), icon: Flame },
-    { id: 'all', label: t('discover.tabAll'), icon: Radio },
-    { id: 'audius', label: t('discover.tabAudius'), icon: Disc3 },
-    { id: 'vault', label: t('discover.tabVault'), icon: HardDrive },
-  ];
 
   const filterChips: {
     id: SearchResultFilter;
@@ -854,7 +911,7 @@ export const DiscoverSearch: React.FC = () => {
                               setRecentSearches(removeRecentSearchFromStorage(item));
                             }}
                             className="p-1.5 text-white/35 hover:text-white transition-colors shrink-0"
-                            aria-label={`Remove ${item} from history`}
+                            aria-label={t('common.delete')}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -919,47 +976,47 @@ export const DiscoverSearch: React.FC = () => {
           </div>
         )}
 
-        {/* Personalized Mix Header & Cold-Start Chips (visible on FOR YOU tab) */}
+        {/* Personal Wave Panel (visible on FOR YOU tab without manual genre chips) */}
         {activeTab === 'foryou' && !searchQuery && (
-          <div className="pt-2 border-t border-white/[0.06] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono tracking-widest text-white/60 uppercase flex items-center gap-1.5 min-w-0 truncate">
-                <Sparkles className="w-3 h-3 text-white/75 shrink-0" />
-                <span className="truncate">{forYouStatusLabel}</span>
-              </span>
+          <div className="pt-2.5 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="text-[10px] font-mono tracking-widest text-white/70 uppercase flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="truncate">{forYouStatusLabel}</span>
+            </span>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleLaunchMyWave}
+                disabled={isLaunchingWave}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all shrink-0 disabled:opacity-60"
+                title={t('discover.playMyWaveTooltip')}
+              >
+                {isLaunchingWave ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3 h-3 fill-current" />
+                )}
+                <span>{t('discover.playMyWave')}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleRefreshWave}
-                disabled={isLoading}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
+                disabled={isLoading || isLaunchingWave}
+                className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
                 title={t('discover.refreshMixTooltip')}
               >
                 <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
                 <span>{t('discover.refreshMix')}</span>
+                {forYouStale && !isLoading && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             </div>
-
-            {forYouColdStart && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {FREQUENCY_CHIPS.map((genre) => {
-                  const isSelected = activeGenres.includes(genre);
-                  return (
-                    <button
-                      key={genre}
-                      type="button"
-                      onClick={() => handleToggleGenreChip(genre)}
-                      className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono transition-colors duration-150 border ${
-                        isSelected
-                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                          : 'bg-white/[0.03] text-white/50 border-[var(--border-subtle)] hover:bg-white/[0.07] hover:text-white'
-                      }`}
-                    >
-                      {genre}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
 
@@ -978,19 +1035,19 @@ export const DiscoverSearch: React.FC = () => {
               </span>
             ) : activeTab === 'foryou' && !debouncedQuery ? (
               <span className="truncate">
-                <strong className="text-white/75">{forYouStatusLabel}</strong> //{' '}
+                <strong className="text-white/75">{t('discover.tabForYou')}</strong> //{' '}
                 {formatTracksCount(displayedTracks.length)}
               </span>
             ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
               <span>
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
                 {formatTracksCount(displayedTracks.length)}
                 {searchArtists.length > 0 ? ` • ${searchArtists.length} ${t('common.artists').toLowerCase()}` : ''}
                 {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} ${t('common.playlists').toLowerCase()}` : ''}
               </span>
             ) : (
               <span className="text-white/50">
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTab.toUpperCase()}</strong> //{' '}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
                 {hasSearched && debouncedQuery
                   ? t('discover.noResultsFor', { query: debouncedQuery })
                   : activeTab === 'youtube' && streamNodeStatus === 'offline'
@@ -1147,7 +1204,7 @@ export const DiscoverSearch: React.FC = () => {
 
       {/* Fast Monochrome Skeleton Loader while fetching uncached results */}
       {isOnlineLoading && (
-        <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading search results">
+        <div className="space-y-4 animate-pulse" aria-busy="true" aria-label={t('discover.computingStreams')}>
           {showEntityFilters && resultFilter !== 'tracks' && (
             <div className="flex items-stretch gap-3 overflow-hidden">
               {[0, 1, 2].map((idx) => (

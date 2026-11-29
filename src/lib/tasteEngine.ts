@@ -76,6 +76,20 @@ export interface TasteProfile {
   pulseStats: PulseStats;
 }
 
+export interface TasteTrackSource {
+  id: string;
+  title?: string;
+  artist?: string;
+  source?: string;
+}
+
+export interface RecommendationSourceContext {
+  playlists?: Array<{ tracks?: TasteTrackSource[] }>;
+  history?: TasteTrackSource[];
+  currentTrack?: TasteTrackSource | null;
+  library?: TasteTrackSource[];
+}
+
 export interface RecommendationPayload {
   seeds: { id: string; weight: number; title?: string; artist?: string }[];
   excludeIds: string[];
@@ -546,7 +560,7 @@ export function recordListen(
 ): void {
   if (!track?.id) return;
   const isCompleted =
-    listenedSeconds >= 30 || (totalDuration > 0 && listenedSeconds >= totalDuration * 0.5);
+    listenedSeconds >= 20 || (totalDuration > 0 && listenedSeconds >= totalDuration * 0.5);
   if (isCompleted) {
     recordCompletedListen(track);
   } else if (listenedSeconds >= 1 && listenedSeconds < 15) {
@@ -661,30 +675,42 @@ export function setSelectedGenres(genres: string[]): void {
 }
 
 /**
- * Build POST /api/music/for-you payload with time-decayed diverse YouTube seeds.
- * Picks up to 4 fresh favorite/completed seeds + 1 earlier-history seed across distinct artists.
+ * Build POST /api/music/for-you payload automatically from ALL user taste sources:
+ * 1) Liked tracks / favorites (weight 5)
+ * 2) User playlists including Spotify/YouTube imports (weight 4)
+ * 3) Recent plays, history & currently playing track (weight 3-4)
+ * 4) Saved YouTube tracks in library (weight 2)
+ * Picks up to 8 diverse YouTube seeds (max 2 per artist), excluding disliked tracks & artists.
  */
-export function getRecommendationPayload(likedIds: Record<string, boolean> = {}): RecommendationPayload {
+export function getRecommendationPayload(
+  likedIds: Record<string, boolean> = {},
+  context: RecommendationSourceContext = {}
+): RecommendationPayload {
   const profile = loadTasteProfile();
   const now = Date.now();
+  const MAX_SEEDS = 8;
+  const MAX_PER_ARTIST = 2;
 
   const dislikedSet = new Set(profile.dislikedIds);
   const dislikedArtistSet = new Set(profile.dislikedArtists);
+
+  const isGenericArtist = (norm: string) =>
+    !norm ||
+    norm === 'youtube artist' ||
+    norm === 'youtube audio' ||
+    norm === 'unknown artist' ||
+    norm === 'shared track';
 
   // Compute time-decayed artist affinity
   const decayedArtistScores = new Map<string, number>();
   for (const [artist, rawWeight] of Object.entries(profile.artistWeights)) {
     const norm = normalizeArtistName(artist);
-    if (!norm || dislikedArtistSet.has(norm)) continue;
+    if (isGenericArtist(norm) || dislikedArtistSet.has(norm)) continue;
     const decayed = decayWeight(rawWeight, profile.artistUpdatedAt[norm], now);
-    decayedArtistScores.set(norm, decayed);
+    if (decayed > 0) {
+      decayedArtistScores.set(norm, decayed);
+    }
   }
-
-  const favoriteArtists = Array.from(decayedArtistScores.entries())
-    .filter(([, score]) => score > 1.5)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
-    .map(([artist]) => artist);
 
   interface SeedCandidate {
     id: string;
@@ -699,9 +725,167 @@ export function getRecommendationPayload(likedIds: Record<string, boolean> = {})
 
   const candidateMap = new Map<string, SeedCandidate>();
 
-  const isLikedYt = (vid: string) =>
-    Boolean(likedIds[`yt-${vid}`] || likedIds[vid]);
+  const isLikedYt = (vid: string) => Boolean(likedIds[`yt-${vid}`] || likedIds[vid]);
 
+  const upsertCandidate = (params: {
+    videoId: string;
+    title?: string;
+    artist?: string;
+    weight: number;
+    score: number;
+    lastAt?: number;
+    isPositive?: boolean;
+    artistAffinityBoost?: number;
+  }) => {
+    const vid = params.videoId;
+    if (!vid || dislikedSet.has(vid)) return;
+
+    const cleanArtist = (params.artist || '').trim();
+    const artistNorm = normalizeArtistName(cleanArtist);
+    if (artistNorm && dislikedArtistSet.has(artistNorm)) return;
+
+    if (!isGenericArtist(artistNorm) && params.artistAffinityBoost && params.artistAffinityBoost > 0) {
+      const prevAff = decayedArtistScores.get(artistNorm) || 0;
+      decayedArtistScores.set(artistNorm, prevAff + params.artistAffinityBoost);
+    }
+
+    const cleanTitle = (params.title || '').trim();
+    const existing = candidateMap.get(vid);
+    if (existing) {
+      existing.weight = Number(Math.max(existing.weight, params.weight).toFixed(3));
+      existing.score = Math.max(existing.score, params.score) + Math.min(2, params.weight * 0.25);
+      if (cleanTitle && (!existing.title || existing.title === 'YouTube Track')) {
+        existing.title = cleanTitle;
+      }
+      if (cleanArtist && isGenericArtist(existing.artistNorm)) {
+        existing.artist = cleanArtist;
+        existing.artistNorm = artistNorm;
+      }
+      if (params.lastAt && params.lastAt > existing.lastAt) {
+        existing.lastAt = params.lastAt;
+      }
+      if (params.isPositive) existing.isPositive = true;
+    } else {
+      candidateMap.set(vid, {
+        id: vid,
+        title: cleanTitle || 'YouTube Track',
+        artist: cleanArtist || 'YouTube Artist',
+        artistNorm,
+        weight: Number(params.weight.toFixed(3)),
+        score: params.score,
+        lastAt: params.lastAt || now,
+        isPositive: Boolean(params.isPositive),
+      });
+    }
+  };
+
+  // Build quick lookup of known metadata across all available store collections
+  const trackMetaLookup = new Map<string, { title: string; artist: string }>();
+  const registerMeta = (tr?: TasteTrackSource | null) => {
+    if (!tr?.id) return;
+    const vid = extractYtVideoId(tr.id, tr.source);
+    if (!vid || trackMetaLookup.has(vid)) return;
+    trackMetaLookup.set(vid, {
+      title: (tr.title || '').trim(),
+      artist: (tr.artist || '').trim(),
+    });
+  };
+  registerMeta(context.currentTrack);
+  (context.history || []).forEach(registerMeta);
+  (context.playlists || []).forEach((pl) => (pl.tracks || []).forEach(registerMeta));
+  (context.library || []).forEach(registerMeta);
+  profile.recentPlays.forEach((p) => {
+    if (!trackMetaLookup.has(p.videoId)) {
+      trackMetaLookup.set(p.videoId, { title: p.title, artist: p.artist });
+    }
+  });
+  profile.recentSeeds.forEach((s) => {
+    const vid = extractYtVideoId(s.id);
+    if (vid && !trackMetaLookup.has(vid)) {
+      trackMetaLookup.set(vid, { title: s.title, artist: s.artist });
+    }
+  });
+
+  // 1) Liked / Favorite tracks (highest priority: weight 5)
+  for (const [rawId, isLiked] of Object.entries(likedIds)) {
+    if (!isLiked) continue;
+    const vid = extractYtVideoId(rawId);
+    if (!vid) continue;
+    const meta = trackMetaLookup.get(vid);
+    upsertCandidate({
+      videoId: vid,
+      title: meta?.title,
+      artist: meta?.artist,
+      weight: 5,
+      score: 50,
+      lastAt: now,
+      isPositive: true,
+      artistAffinityBoost: 3.5,
+    });
+  }
+
+  // 2) User playlists including Spotify / YouTube imports (weight 4)
+  if (Array.isArray(context.playlists)) {
+    for (const pl of context.playlists) {
+      const tracks = Array.isArray(pl?.tracks) ? pl.tracks : [];
+      for (let i = 0; i < tracks.length; i++) {
+        const tr = tracks[i];
+        const vid = extractYtVideoId(tr?.id, tr?.source);
+        if (!vid) continue;
+        const liked = isLikedYt(vid);
+        upsertCandidate({
+          videoId: vid,
+          title: tr.title,
+          artist: tr.artist,
+          weight: liked ? 5 : 4,
+          score: (liked ? 50 : 38) - Math.min(6, i * 0.05),
+          lastAt: now - i * 1000,
+          isPositive: true,
+          artistAffinityBoost: 2,
+        });
+      }
+    }
+  }
+
+  // 3a) Currently playing track (weight 4)
+  if (context.currentTrack?.id) {
+    const vid = extractYtVideoId(context.currentTrack.id, context.currentTrack.source);
+    if (vid) {
+      const liked = isLikedYt(vid);
+      upsertCandidate({
+        videoId: vid,
+        title: context.currentTrack.title,
+        artist: context.currentTrack.artist,
+        weight: liked ? 5 : 4,
+        score: liked ? 52 : 40,
+        lastAt: now,
+        isPositive: true,
+        artistAffinityBoost: 2,
+      });
+    }
+  }
+
+  // 3b) Session history (weight 3.5)
+  if (Array.isArray(context.history)) {
+    for (let i = 0; i < context.history.length; i++) {
+      const tr = context.history[i];
+      const vid = extractYtVideoId(tr?.id, tr?.source);
+      if (!vid) continue;
+      const liked = isLikedYt(vid);
+      upsertCandidate({
+        videoId: vid,
+        title: tr.title,
+        artist: tr.artist,
+        weight: liked ? 5 : 3.5,
+        score: (liked ? 48 : 34) - Math.min(8, i * 0.4),
+        lastAt: now - (i + 1) * 60_000,
+        isPositive: true,
+        artistAffinityBoost: 1.5,
+      });
+    }
+  }
+
+  // 3c) Persistent recentPlays & recentSeeds (weight 3-4, boosted to 5 if liked)
   for (const play of profile.recentPlays) {
     if (dislikedSet.has(play.videoId)) continue;
     const artistNorm = normalizeArtistName(play.artist);
@@ -712,93 +896,104 @@ export function getRecommendationPayload(likedIds: Record<string, boolean> = {})
     if (skipOnly) continue;
 
     const ageHours = Math.max(0, (now - play.lastPlayedAt) / (60 * 60 * 1000));
-    const recency = Math.exp(-ageHours / (24 * 7));
-    const engagement =
-      play.completedCount * 3 +
-      Math.max(0, play.playCount - 1) * 1.5 +
-      (liked ? 5 : 0) -
-      play.skipCount * 2;
-    const artistBonus = Math.max(0, (decayedArtistScores.get(artistNorm) || 0) * 0.15);
-    const weight = Math.max(0.4, Number(((1 + Math.max(0, engagement) * 0.35 + artistBonus) * recency).toFixed(3)));
+    const recency = Math.exp(-ageHours / (24 * 10));
+    const baseWeight = liked ? 5 : play.completedCount > 0 ? 4 : 3;
+    const engagementBonus = Math.min(1, play.completedCount * 0.25 + Math.max(0, play.playCount - 1) * 0.15);
+    const weight = Math.max(3, Math.min(5, baseWeight * (0.85 + 0.15 * recency) + (liked ? 0 : engagementBonus * 0.3)));
 
-    candidateMap.set(play.videoId, {
-      id: play.videoId,
+    upsertCandidate({
+      videoId: play.videoId,
       title: play.title,
       artist: play.artist,
-      artistNorm,
       weight,
-      score: (liked || play.completedCount > 0 ? 10 : 1) * recency + engagement * 0.5,
+      score: (liked ? 50 : play.completedCount > 0 ? 36 : 28) * (0.65 + 0.35 * recency),
       lastAt: play.lastPlayedAt,
       isPositive: liked || play.completedCount > 0,
+      artistAffinityBoost: liked ? 3 : 1.5,
     });
   }
 
   for (const seed of profile.recentSeeds) {
     const vid = extractYtVideoId(seed.id);
-    if (!vid || dislikedSet.has(vid)) continue;
-    const artistNorm = normalizeArtistName(seed.artist);
-    if (artistNorm && dislikedArtistSet.has(artistNorm)) continue;
-
-    const existing = candidateMap.get(vid);
+    if (!vid) continue;
+    const liked = isLikedYt(vid);
     const ageHours = Math.max(0, (now - (seed.timestamp || now)) / (60 * 60 * 1000));
-    const recency = Math.exp(-ageHours / (24 * 7));
-    if (existing) {
-      existing.weight = Number(Math.max(existing.weight, 1.5 * recency).toFixed(3));
-      existing.score += 4 * recency;
-      existing.isPositive = true;
-    } else {
-      candidateMap.set(vid, {
-        id: vid,
-        title: seed.title,
-        artist: seed.artist,
-        artistNorm,
-        weight: Number((1.6 * recency + 0.5).toFixed(3)),
-        score: 8 * recency + 2,
-        lastAt: seed.timestamp || now,
-        isPositive: true,
+    const recency = Math.exp(-ageHours / (24 * 10));
+    upsertCandidate({
+      videoId: vid,
+      title: seed.title,
+      artist: seed.artist,
+      weight: liked ? 5 : 3.5,
+      score: (liked ? 48 : 32) * (0.65 + 0.35 * recency),
+      lastAt: seed.timestamp || now,
+      isPositive: true,
+      artistAffinityBoost: 1.5,
+    });
+  }
+
+  // 4) Saved YouTube tracks in library (weight 2)
+  if (Array.isArray(context.library)) {
+    for (let i = 0; i < context.library.length; i++) {
+      const tr = context.library[i];
+      const vid = extractYtVideoId(tr?.id, tr?.source);
+      if (!vid) continue;
+      const liked = isLikedYt(vid);
+      upsertCandidate({
+        videoId: vid,
+        title: tr.title,
+        artist: tr.artist,
+        weight: liked ? 5 : 2,
+        score: (liked ? 48 : 20) - Math.min(6, i * 0.05),
+        lastAt: now - (i + 1) * 5000,
+        isPositive: liked,
+        artistAffinityBoost: 1,
       });
     }
   }
 
-  const allCandidates = Array.from(candidateMap.values()).sort((a, b) => b.score - a.score);
+  const allCandidates = Array.from(candidateMap.values()).sort((a, b) => {
+    if (b.weight !== a.weight) return b.weight - a.weight;
+    return b.score - a.score;
+  });
+
   const picked: SeedCandidate[] = [];
   const usedIds = new Set<string>();
-  const usedArtists = new Set<string>();
+  const artistCounts = new Map<string, number>();
 
-  // 1. Pick up to 4 top fresh/favorite seeds from distinct artists
-  for (const cand of allCandidates) {
-    if (picked.length >= 4) break;
-    if (cand.artistNorm && usedArtists.has(cand.artistNorm)) continue;
+  const canPickArtist = (artistNorm: string, maxPerArtist: number) => {
+    if (!artistNorm || isGenericArtist(artistNorm)) return true;
+    return (artistCounts.get(artistNorm) || 0) < maxPerArtist;
+  };
+
+  const addPicked = (cand: SeedCandidate) => {
     picked.push(cand);
     usedIds.add(cand.id);
-    if (cand.artistNorm) usedArtists.add(cand.artistNorm);
-  }
-
-  // 2. Pick 1 earlier-history seed for variety (different artist if available)
-  const remainingByAge = allCandidates
-    .filter((c) => !usedIds.has(c.id))
-    .sort((a, b) => a.lastAt - b.lastAt);
-  const olderDiverse =
-    remainingByAge.find((c) => c.isPositive && (!c.artistNorm || !usedArtists.has(c.artistNorm))) ||
-    remainingByAge.find((c) => !c.artistNorm || !usedArtists.has(c.artistNorm)) ||
-    allCandidates.find((c) => !usedIds.has(c.id));
-
-  if (olderDiverse && picked.length < 5) {
-    picked.push({
-      ...olderDiverse,
-      weight: Number(Math.max(0.6, olderDiverse.weight * 0.9).toFixed(3)),
-    });
-    usedIds.add(olderDiverse.id);
-  }
-
-  // If fewer than 4 distinct artists existed, fill remaining slots up to 5 with next unused candidates
-  for (const cand of allCandidates) {
-    if (picked.length >= 5) break;
-    if (!usedIds.has(cand.id)) {
-      picked.push(cand);
-      usedIds.add(cand.id);
+    if (cand.artistNorm && !isGenericArtist(cand.artistNorm)) {
+      artistCounts.set(cand.artistNorm, (artistCounts.get(cand.artistNorm) || 0) + 1);
     }
+  };
+
+  // Pass 1: maximize artist diversity (1 seed per artist first)
+  for (const cand of allCandidates) {
+    if (picked.length >= MAX_SEEDS) break;
+    if (usedIds.has(cand.id)) continue;
+    if (!canPickArtist(cand.artistNorm, 1)) continue;
+    addPicked(cand);
   }
+
+  // Pass 2: fill remaining slots up to 8 while never repeating an artist more than 2 times
+  for (const cand of allCandidates) {
+    if (picked.length >= MAX_SEEDS) break;
+    if (usedIds.has(cand.id)) continue;
+    if (!canPickArtist(cand.artistNorm, MAX_PER_ARTIST)) continue;
+    addPicked(cand);
+  }
+
+  const favoriteArtists = Array.from(decayedArtistScores.entries())
+    .filter(([artist, score]) => !isGenericArtist(artist) && !dislikedArtistSet.has(artist) && score > 0.5)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([artist]) => artist);
 
   const excludeIds = profile.recentPlays
     .slice(0, 15)

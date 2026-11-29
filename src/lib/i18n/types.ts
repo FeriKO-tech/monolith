@@ -121,6 +121,8 @@ export interface Dictionary {
     filterPlaylists: string;
     personalMixBasedOn: string;
     discoveryMixHint: string;
+    playMyWave: string;
+    playMyWaveTooltip: string;
     refreshMix: string;
     refreshMixTooltip: string;
     computingStreams: string;
@@ -180,6 +182,16 @@ export interface Dictionary {
     duplicateDesc: string;
     duplicateSkip: string;
     duplicateAddAnyway: string;
+    reasonMatchedSeeds: string;
+    reasonSimilarTo: string;
+    reasonBasedOn: string;
+    reasonBecauseYouListened: string;
+    reasonMixPrefix: string;
+    reasonRadioMix: string;
+    reasonDiscoveryMix: string;
+    reasonTrendingWave: string;
+    reasonRadarIntensity: string;
+    reasonUpNext: string;
   };
   queue: {
     playQueue: string;
