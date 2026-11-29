@@ -42,6 +42,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.image }}
+          build-args: NEXT_PUBLIC_ALLOWED_EMAILS=${{ secrets.NEXT_PUBLIC_ALLOWED_EMAILS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -53,6 +54,7 @@ jobs:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ steps.meta.outputs.image }}
+          NEXT_PUBLIC_ALLOWED_EMAILS: ${{ secrets.NEXT_PUBLIC_ALLOWED_EMAILS }}
         run: |
           set -e
           mkdir -p ~/.ssh
@@ -62,12 +64,27 @@ jobs:
           ssh-keygen -y -f ~/.ssh/id_deploy > /dev/null
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
 
+          ALLOWED_EMAILS_B64=""
+          ALLOWED_EMAILS_CLEAN=$(printf '%s' "${NEXT_PUBLIC_ALLOWED_EMAILS:-}" | tr -d '\r\n')
+          if [ -n "$ALLOWED_EMAILS_CLEAN" ]; then
+            ALLOWED_EMAILS_B64=$(printf '%s' "$ALLOWED_EMAILS_CLEAN" | base64 | tr -d '\r\n')
+          fi
+
           scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes docker-compose.yml "$VPS_USER@$VPS_HOST:~/monolith/docker-compose.yml"
 
           printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "
             set -e
             sudo docker login ghcr.io -u '$GHCR_USER' --password-stdin
             cd ~/monolith
+            if [ -n '$ALLOWED_EMAILS_B64' ]; then
+              {
+                grep -v '^NEXT_PUBLIC_ALLOWED_EMAILS=' .env 2>/dev/null || true
+                printf 'NEXT_PUBLIC_ALLOWED_EMAILS='
+                printf '%s' '$ALLOWED_EMAILS_B64' | base64 -d
+                printf '\n'
+              } > .env.tmp
+              mv .env.tmp .env
+            fi
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose pull monolith
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose up -d --remove-orphans
             sudo docker image prune -f

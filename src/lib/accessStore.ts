@@ -33,7 +33,13 @@ export function isValidEmailFormat(raw: string): boolean {
 }
 
 export function getSuperAdminEmails(): string[] {
-  const raw = (process.env.NEXT_PUBLIC_ALLOWED_EMAILS || '').trim();
+  const envKey = ['NEXT_PUBLIC', 'ALLOWED_EMAILS'].join('_');
+  const raw = (
+    process.env[envKey] ||
+    process.env['NEXT_PUBLIC_ALLOWED_EMAILS'] ||
+    process.env.NEXT_PUBLIC_ALLOWED_EMAILS ||
+    ''
+  ).trim();
   if (!raw) return [];
   return Array.from(
     new Set(
