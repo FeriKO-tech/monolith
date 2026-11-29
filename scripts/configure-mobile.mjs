@@ -725,7 +725,66 @@ function patchAndroidManifest(manifestPath, packageName) {
     }
   }
 
+  const hasFileProvider = /<provider\b[^>]*android:name=["']androidx\.core\.content\.FileProvider["'][^>]*>/i.test(
+    xml
+  );
+  if (!hasFileProvider && xml.includes('</application>')) {
+    const providerTag =
+      `        <provider\n` +
+      `            android:name="androidx.core.content.FileProvider"\n` +
+      `            android:authorities="\${applicationId}.fileprovider"\n` +
+      `            android:exported="false"\n` +
+      `            android:grantUriPermissions="true">\n` +
+      `            <meta-data\n` +
+      `                android:name="android.support.FILE_PROVIDER_PATHS"\n` +
+      `                android:resource="@xml/file_paths" />\n` +
+      `        </provider>`;
+    xml = xml.replace('</application>', `\n${providerTag}\n    </application>`);
+  }
+
   fs.writeFileSync(manifestPath, xml, 'utf8');
+}
+
+function ensureAndroidFilePathsXml(resDir) {
+  const xmlDir = path.join(resDir, 'xml');
+  fs.mkdirSync(xmlDir, { recursive: true });
+  const filePathsXmlPath = path.join(xmlDir, 'file_paths.xml');
+
+  const requiredEntries = [
+    {
+      name: 'my_cache_images',
+      tag: 'cache-path',
+      line: '    <cache-path name="my_cache_images" path="." />',
+    },
+    {
+      name: 'my_files',
+      tag: 'files-path',
+      line: '    <files-path name="my_files" path="." />',
+    },
+  ];
+
+  let xml = fs.existsSync(filePathsXmlPath)
+    ? fs.readFileSync(filePathsXmlPath, 'utf8')
+    : `<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n</paths>\n`;
+
+  const missingLines = requiredEntries
+    .filter((entry) => !new RegExp(`<${entry.tag}\\b[^>]*name=["']${entry.name}["']`, 'i').test(xml))
+    .map((entry) => entry.line);
+
+  if (missingLines.length > 0) {
+    if (xml.includes('</paths>')) {
+      xml = xml.replace('</paths>', `${missingLines.join('\n')}\n</paths>`);
+    } else {
+      xml =
+        `<?xml version="1.0" encoding="utf-8"?>\n` +
+        `<paths xmlns:android="http://schemas.android.com/apk/res/android">\n` +
+        `${requiredEntries.map((e) => e.line).join('\n')}\n` +
+        `</paths>\n`;
+    }
+    fs.writeFileSync(filePathsXmlPath, xml, 'utf8');
+  } else if (!fs.existsSync(filePathsXmlPath)) {
+    fs.writeFileSync(filePathsXmlPath, xml, 'utf8');
+  }
 }
 
 function hasMipmapResource(resDir, baseName) {
@@ -884,6 +943,7 @@ function configureAndroid() {
 
   patchAndroidManifest(manifestPath, packageName);
   const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+  ensureAndroidFilePathsXml(resDir);
   populateAndroidFallbackIcons(resDir);
   fixAndroidLauncherIcons(resDir);
 

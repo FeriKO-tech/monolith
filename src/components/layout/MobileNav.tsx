@@ -37,7 +37,7 @@ export const MobileNav: React.FC = () => {
     <nav
       aria-label="Mobile Navigation"
       style={{ transform: 'translateZ(0)', willChange: 'transform' }}
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#08080d]/[0.97] backdrop-blur-md border-t border-white/[0.12] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] select-none"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 glass-panel border-0 border-t border-[var(--border-subtle)] hover:border-[var(--border-subtle)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] select-none"
     >
       <div className="flex items-center justify-around h-14 px-1">
         {navItems.map((item) => {

@@ -184,7 +184,7 @@ export const ThemeStudioModal: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setThemeStudioOpen(false)}
-          className="fixed inset-0 z-50 bg-black/40 flex justify-end select-none"
+          className="fixed inset-0 z-50 bg-black/30 flex justify-end select-none"
         >
           <motion.aside
             initial={{ x: '100%' }}
@@ -192,7 +192,7 @@ export const ThemeStudioModal: React.FC = () => {
             exit={{ x: '100%' }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[400px] h-full glass-panel border-l border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-[400px] h-full glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header */}
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
@@ -491,6 +491,18 @@ export const ThemeStudioModal: React.FC = () => {
                         }
                         className="w-full"
                       />
+                      {themeConfig.glassBlur > 0 && themeConfig.glassOpacity > 88 && (
+                        <div className="flex items-center justify-between gap-2 pt-1 text-[10px] font-mono text-amber-300/90">
+                          <span>High opacity masks blur behind glass panels.</span>
+                          <button
+                            type="button"
+                            onClick={() => setThemeConfig({ glassOpacity: 76 })}
+                            className="px-2 py-0.5 rounded bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 shrink-0 transition-colors"
+                          >
+                            Set 76%
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">

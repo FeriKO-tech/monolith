@@ -6,9 +6,11 @@
   --bg-surface: #080808;
   --surface-1: #080808;
   --surface-2: #111111;
+  --bg-surface-glass: rgba(8, 8, 8, 0.82);
   --surface-glass: rgba(8, 8, 8, 0.82);
   --surface-header: rgba(0, 0, 0, 0.88);
-  --glass-blur: 16px;
+  --glass-blur: 24px;
+  --glass-blur-ratio: 1.000;
   --glass-opacity: 0.82;
   --accent: #ffffff;
   --accent-rgb: 255, 255, 255;
@@ -67,17 +69,19 @@ body {
   font-feature-settings: "tnum" on, "zero" on;
 }
 
-/* Translucent Panel */
-.glass-panel {
-  background: var(--surface-glass);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  border: 1px solid var(--border-subtle);
-  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease, backdrop-filter 0.3s ease;
-}
+@layer components {
+  /* Translucent Panel */
+  .glass-panel {
+    background-color: var(--bg-surface-glass);
+    backdrop-filter: blur(var(--glass-blur)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 35%)));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 35%)));
+    border: 1px solid var(--border-subtle);
+    transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease, backdrop-filter 0.3s ease;
+  }
 
-.glass-panel:hover {
-  border-color: var(--border-active);
+  .glass-panel:hover {
+    border-color: var(--border-active);
+  }
 }
 
 /* Reusable Theme Studio Helpers */

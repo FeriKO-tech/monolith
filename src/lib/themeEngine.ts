@@ -332,16 +332,21 @@ export function buildThemeCssVars(
     ambientGradient = `radial-gradient(at 14% 18%, rgba(${accentRgb}, 0.24) 0px, transparent 55%), radial-gradient(at 86% 14%, rgba(${accentSecRgb}, 0.19) 0px, transparent 52%), radial-gradient(at 52% 90%, rgba(${accentRgb}, 0.14) 0px, transparent 58%)`;
   }
 
+  const glassOpacityStr = opacityFrac.toFixed(2);
+  const glassSurfaceColor = `rgba(${surf.r}, ${surf.g}, ${surf.b}, ${glassOpacityStr})`;
+
   return {
     '--background': safe.bgBase,
     '--bg-base': safe.bgBase,
     '--bg-surface': safe.bgSurface,
     '--surface-1': safe.bgSurface,
     '--surface-2': mixHex(safe.bgSurface, '#ffffff', 0.05),
-    '--surface-glass': `rgba(${surf.r}, ${surf.g}, ${surf.b}, ${opacityFrac.toFixed(2)})`,
+    '--bg-surface-glass': glassSurfaceColor,
+    '--surface-glass': glassSurfaceColor,
     '--surface-header': `rgba(${base.r}, ${base.g}, ${base.b}, ${headerOpacity.toFixed(2)})`,
-    '--glass-blur': `${Math.min(12, safe.glassBlur)}px`,
-    '--glass-opacity': opacityFrac.toFixed(2),
+    '--glass-blur': `${safe.glassBlur}px`,
+    '--glass-blur-ratio': (safe.glassBlur / 24).toFixed(3),
+    '--glass-opacity': glassOpacityStr,
     '--accent': effectiveAccent,
     '--accent-rgb': accentRgb,
     '--accent-foreground': foreground,

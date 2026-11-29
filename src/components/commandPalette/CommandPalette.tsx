@@ -580,7 +580,11 @@ export const CommandPalette: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setCommandPaletteOpen(false)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xl flex items-start justify-center pt-24 px-4 select-none"
+          style={{
+            backdropFilter: 'blur(var(--glass-blur))',
+            WebkitBackdropFilter: 'blur(var(--glass-blur))',
+          }}
+          className="fixed inset-0 z-50 bg-black/65 flex items-start justify-center pt-24 px-4 select-none"
         >
           <motion.div
             initial={{ scale: 0.96, opacity: 0, y: -10 }}
@@ -588,7 +592,7 @@ export const CommandPalette: React.FC = () => {
             exit={{ scale: 0.96, opacity: 0, y: -10 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-2xl bg-[#0d0d0d] border border-white/[0.16] shadow-2xl overflow-hidden flex flex-col"
+            className="w-full max-w-xl rounded-2xl glass-panel border-white/[0.16] shadow-2xl overflow-hidden flex flex-col"
           >
             {/* Search Header */}
             <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">

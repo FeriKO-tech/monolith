@@ -201,7 +201,7 @@ export const DockPlayer: React.FC = () => {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 8, scale: 0.94 }}
           transition={{ duration: 0.2 }}
-          className="fixed md:absolute bottom-36 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-[#111111]/95 border border-white/20 text-white text-[11px] font-mono shadow-2xl backdrop-blur-md pointer-events-auto max-w-[90vw] truncate"
+          className="fixed md:absolute bottom-36 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full glass-panel border-white/20 text-white text-[11px] font-mono shadow-2xl pointer-events-auto max-w-[90vw] truncate"
         >
           {activeToastKind === 'sleep' ? (
             <Moon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -272,11 +272,7 @@ export const DockPlayer: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 36 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              style={{
-                backgroundColor:
-                  'color-mix(in srgb, color-mix(in srgb, var(--bg-surface) 75%, #0c0c14) 96%, transparent)',
-              }}
-              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] bg-[#0c0c14]/95 backdrop-blur-md border border-white/10 hover:border-[var(--border-active)] px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
+              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
                 isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
               }`}
             >
@@ -661,7 +657,7 @@ export const DockPlayer: React.FC = () => {
             ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
             : undefined
         }
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] bg-[#0c0c12]/[0.96] backdrop-blur-md border border-white/[0.14] border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >

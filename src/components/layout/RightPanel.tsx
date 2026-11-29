@@ -54,7 +54,7 @@ export const RightPanel: React.FC = () => {
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-            className="md:hidden fixed inset-x-0 bottom-0 z-[60] h-[82dvh] rounded-t-[var(--radius-lg)] bg-[#0b0b12]/[0.98] border-t border-[var(--border-active)] flex flex-col select-none overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
+            className="md:hidden fixed inset-x-0 bottom-0 z-[60] h-[82dvh] rounded-t-[var(--radius-lg)] glass-panel border-0 border-t border-[var(--border-active)] hover:border-[var(--border-active)] flex flex-col select-none overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
           >
             {/* Mobile Drag Handle */}
             <div className="flex justify-center pt-2.5 pb-1 shrink-0">
@@ -102,7 +102,7 @@ export const RightPanel: React.FC = () => {
             animate={{ width: 340, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="hidden md:flex relative z-20 h-screen bg-[var(--bg-surface)]/[0.97] border-l border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden"
+            className="hidden md:flex relative z-20 h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden"
           >
             <div className="flex items-center justify-between h-18 px-4 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-1">

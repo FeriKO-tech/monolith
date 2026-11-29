@@ -632,7 +632,7 @@ const TrackRow = React.memo<TrackRowProps>(
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
+                  className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] glass-panel border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
                 >
                   <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-white/40 border-b border-[var(--border-subtle)] mb-1">
                     {t('table.addToPlaylistHeader')}

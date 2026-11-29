@@ -13,6 +13,9 @@ import {
   Image as ImageIcon,
   Loader2,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { fetchTrackLyrics } from '@/lib/lyricsProvider';
 
@@ -625,32 +628,164 @@ export const ShareCardModal: React.FC = () => {
     });
   };
 
-  const triggerDownload = (blob: Blob) => {
-    const slug = (currentTrack?.title || 'monolith-track')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gi, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'track';
+  const buildExportFileName = () => {
+    const slug =
+      (currentTrack?.title || 'monolith-track')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/gi, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'track';
+    return `${slug}-monolith-${format}.png`;
+  };
 
+  const showTransientFeedback = (msg: string, ms = 2400) => {
+    setCopyFeedback(msg);
+    setTimeout(() => setCopyFeedback(null), ms);
+  };
+
+  const blobToBase64 = (blob: Blob): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = res.indexOf(',');
+        if (commaIdx === -1) {
+          reject(new Error('Failed to encode PNG as base64'));
+          return;
+        }
+        resolve(res.slice(commaIdx + 1));
+      };
+      reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  const isShareCancelError = (err: unknown): boolean => {
+    if (!err) return false;
+    const name =
+      typeof (err as { name?: unknown }).name === 'string' ? (err as { name: string }).name : '';
+    const msg =
+      typeof (err as { message?: unknown }).message === 'string'
+        ? (err as { message: string }).message.toLowerCase()
+        : '';
+    return name === 'AbortError' || msg.includes('cancel') || msg.includes('abort');
+  };
+
+  const isMobileWebBrowser = (): boolean => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+      return true;
+    }
+    return Boolean(window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth < 1024);
+  };
+
+  const triggerDownload = (blob: Blob, fileName = buildExportFileName()) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${slug}-monolith-${format}.png`;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const shareImageViaSystemSheet = async (
+    blob: Blob
+  ): Promise<'shared' | 'canceled' | 'unsupported'> => {
+    const fileName = buildExportFileName();
+    const shareTitle = currentTrack
+      ? `${currentTrack.title} — ${currentTrack.artist}`
+      : 'MONOLITH Share Card';
+
+    if (Capacitor.isNativePlatform()) {
+      const base64Data = await blobToBase64(blob);
+      const written = await Filesystem.writeFile({
+        path: fileName,
+        data: base64Data,
+        directory: Directory.Cache,
+      });
+      const fileUri =
+        written?.uri ||
+        (
+          await Filesystem.getUri({
+            path: fileName,
+            directory: Directory.Cache,
+          })
+        ).uri;
+
+      try {
+        await Share.share({
+          title: shareTitle,
+          url: fileUri,
+          dialogTitle: 'Share or Save Card',
+        });
+        return 'shared';
+      } catch (err) {
+        if (isShareCancelError(err)) return 'canceled';
+        throw err;
+      }
+    }
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof File !== 'undefined' &&
+      typeof navigator.share === 'function'
+    ) {
+      const pngFile = new File([blob], fileName, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [pngFile] })) {
+        try {
+          await navigator.share({
+            files: [pngFile],
+            title: shareTitle,
+          });
+          return 'shared';
+        } catch (err) {
+          if (isShareCancelError(err)) return 'canceled';
+          throw err;
+        }
+      }
+    }
+
+    return 'unsupported';
+  };
+
   const handleDownloadPng = async () => {
     setIsExporting(true);
     try {
       const blob = await exportBlob();
-      if (blob) {
-        triggerDownload(blob);
-        setCopyFeedback('PNG Downloaded');
-        setTimeout(() => setCopyFeedback(null), 2200);
+      if (!blob) return;
+
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const outcome = await shareImageViaSystemSheet(blob);
+          if (outcome === 'shared') {
+            showTransientFeedback('Share Sheet Opened');
+          }
+        } catch {
+          showTransientFeedback('Export failed', 2600);
+        }
+        return;
       }
+
+      if (isMobileWebBrowser()) {
+        try {
+          const outcome = await shareImageViaSystemSheet(blob);
+          if (outcome === 'shared') {
+            showTransientFeedback('Share Sheet Opened');
+            return;
+          }
+          if (outcome === 'canceled') {
+            return;
+          }
+        } catch {
+          showTransientFeedback('Share unavailable — downloading', 2600);
+        }
+      }
+
+      triggerDownload(blob);
+      showTransientFeedback('PNG Downloaded', 2200);
     } finally {
       setIsExporting(false);
     }
@@ -663,23 +798,35 @@ export const ShareCardModal: React.FC = () => {
       if (!blob) return;
 
       if (
+        !Capacitor.isNativePlatform() &&
         typeof navigator !== 'undefined' &&
         navigator.clipboard &&
         typeof ClipboardItem !== 'undefined'
       ) {
         try {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          setCopyFeedback('Image Copied!');
-          setTimeout(() => setCopyFeedback(null), 2400);
+          showTransientFeedback('Image Copied!', 2400);
           return;
         } catch {
-          // Fallback cleanly to PNG download if clipboard blocked
+          // Clipboard API blocked on mobile/WebView: fall back to native/Web Share sheet
         }
       }
 
-      triggerDownload(blob);
-      setCopyFeedback('Saved PNG (Clipboard blocked)');
-      setTimeout(() => setCopyFeedback(null), 2600);
+      try {
+        const outcome = await shareImageViaSystemSheet(blob);
+        if (outcome === 'shared') {
+          showTransientFeedback('Opened Share Sheet', 2400);
+          return;
+        }
+        if (outcome === 'canceled') {
+          return;
+        }
+      } catch {
+        showTransientFeedback('Share failed — try Download', 2800);
+        return;
+      }
+
+      showTransientFeedback('Clipboard blocked — use Download', 2800);
     } finally {
       setIsExporting(false);
     }
@@ -693,7 +840,11 @@ export const ShareCardModal: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setShareCardModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md"
+          style={{
+            backdropFilter: 'blur(var(--glass-blur))',
+            WebkitBackdropFilter: 'blur(var(--glass-blur))',
+          }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-5 bg-black/75"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -701,10 +852,10 @@ export const ShareCardModal: React.FC = () => {
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-2xl p-4 sm:p-6 flex flex-col gap-5"
+            className="w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-[var(--radius-lg)] glass-panel border-[var(--border-active)] shadow-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 flex flex-col gap-4 sm:gap-5"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)] shrink-0">
                   <ImageIcon className="w-4 h-4" />
@@ -729,11 +880,11 @@ export const ShareCardModal: React.FC = () => {
               </button>
             </div>
 
-            {/* Body Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            {/* Body Container: vertical stack on mobile (< md), 2-column grid on md+ */}
+            <div className="flex flex-col md:grid md:grid-cols-2 gap-4 sm:gap-5 items-stretch md:items-start">
               {/* Left: Live High-Res Canvas Preview */}
-              <div className="flex flex-col items-center gap-3 p-4 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)]">
-                <div className="flex items-center justify-between w-full gap-2">
+              <div className="flex flex-col items-center gap-3 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] min-w-0">
+                <div className="flex flex-wrap items-center justify-between w-full gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -774,42 +925,42 @@ export const ShareCardModal: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="w-full flex items-center justify-center py-2">
+                <div className="w-full flex items-center justify-center py-1 sm:py-2">
                   <canvas
                     ref={canvasRef}
                     className={`rounded-xl shadow-2xl border border-white/[0.1] ${
                       format === 'story'
-                        ? 'h-[360px] sm:h-[420px] w-auto aspect-[9/16]'
-                        : 'w-full max-w-[340px] aspect-square'
+                        ? 'h-[280px] sm:h-[420px] w-auto aspect-[9/16]'
+                        : 'w-full max-w-[260px] sm:max-w-[340px] aspect-square'
                     }`}
                   />
                 </div>
 
-                <div className="flex items-center gap-2.5 w-full">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full">
                   <button
                     type="button"
                     onClick={handleDownloadPng}
                     disabled={isExporting}
-                    className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity disabled:opacity-50"
+                    className="flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity disabled:opacity-50"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download PNG</span>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Download PNG</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleCopyImage}
                     disabled={isExporting}
-                    className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
+                    className="flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
                   >
                     {copyFeedback ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                         <span className="truncate">{copyFeedback}</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Image</span>
+                        <Copy className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Copy Image</span>
                       </>
                     )}
                   </button>
@@ -820,21 +971,21 @@ export const ShareCardModal: React.FC = () => {
               <div className="flex flex-col gap-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-mono text-white/80">
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span>Select up to 4 lyric lines ({selectedIndices.length}/4)</span>
                   </div>
                   {selectedIndices.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setSelectedIndices([])}
-                      className="text-[10px] font-mono text-white/50 hover:text-white underline"
+                      className="text-[10px] font-mono text-white/50 hover:text-white underline shrink-0"
                     >
                       Cover Only
                     </button>
                   )}
                 </div>
 
-                <div className="h-[340px] sm:h-[400px] overflow-y-auto rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] p-2.5 space-y-1.5">
+                <div className="h-[240px] sm:h-[340px] md:h-[400px] overflow-y-auto rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] p-2.5 space-y-1.5 touch-pan-y">
                   {isLoadingLyrics ? (
                     <div className="flex flex-col items-center justify-center h-full gap-2 text-xs font-mono text-white/50">
                       <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />

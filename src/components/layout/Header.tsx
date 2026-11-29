@@ -142,7 +142,7 @@ export const Header: React.FC = () => {
     <>
       <header
         style={{ transform: 'translateZ(0)', willChange: 'transform' }}
-        className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden bg-[#0a0b10]/95 md:bg-[var(--surface-header)] backdrop-blur-md border-b border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
+        className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
       >
         {/* LEFT: Mobile (M + MONOLITH + Status Dot) / Desktop (Page Title) */}
         <div className="flex items-center gap-2 min-w-0 shrink-0 md:flex-1">
@@ -406,7 +406,7 @@ export const Header: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
               transition={{ duration: 0.16 }}
-              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-50 w-68 max-w-[calc(100vw-24px)] rounded-[var(--radius-lg)] bg-[#0e0f16]/[0.98] backdrop-blur-md border border-[var(--border-active)] shadow-2xl p-2.5 space-y-1.5 text-xs"
+              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-50 w-68 max-w-[calc(100vw-24px)] rounded-[var(--radius-lg)] glass-panel border-[var(--border-active)] shadow-2xl p-2.5 space-y-1.5 text-xs"
             >
               <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08]">
                 <span className="font-mono text-[10px] uppercase tracking-widest text-white/45">
