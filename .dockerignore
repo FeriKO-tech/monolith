@@ -14,3 +14,6 @@ src-tauri
 android
 ios
 assets
+promo
+*.jks
+*.keystore

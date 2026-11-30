@@ -121,6 +121,8 @@ export default function Home() {
 
   // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
   const lastPublishedUidRef = useRef<string | null>(null);
+  const currentTrackId = currentTrack?.id ?? null;
+  const playlistsCount = playlists.length;
   useEffect(() => {
     if (!authUser) {
       if (lastPublishedUidRef.current) {
@@ -129,21 +131,25 @@ export default function Home() {
       }
       return;
     }
-    lastPublishedUidRef.current = authUser.uid;
+    const uid = authUser.uid;
+    lastPublishedUidRef.current = uid;
 
     const publishTimer = setTimeout(() => {
+      const liveState = useMonolithStore.getState();
+      const liveUser = liveState.authUser;
+      if (!liveUser || liveUser.uid !== uid) return;
       const payload = buildForYouPayloadFromStore();
       void publishPublicProfile({
-        uid: authUser.uid,
+        uid: liveUser.uid,
         displayName:
-          authUser.displayName || authUser.email?.split('@')[0] || 'MONOLITH Listener',
-        photoURL: authUser.photoURL,
-        shareActivity: shareActivityPublicly,
-        currentTrack,
-        isPlaying,
+          liveUser.displayName || liveUser.email?.split('@')[0] || 'MONOLITH Listener',
+        photoURL: liveUser.photoURL,
+        shareActivity: liveState.shareActivityPublicly,
+        currentTrack: liveState.currentTrack,
+        isPlaying: liveState.isPlaying,
         topArtists: payload.favoriteArtists,
         topSeedIds: payload.seeds.map((s) => s.id),
-        playlists,
+        playlists: liveState.playlists,
       });
     }, 4000);
 
@@ -151,7 +157,7 @@ export default function Home() {
     if (!isPlaying) {
       pauseClearTimer = setTimeout(() => {
         if (!useMonolithStore.getState().isPlaying) {
-          void clearNowPlayingPublicProfile(authUser.uid);
+          void clearNowPlayingPublicProfile(uid);
         }
       }, 60_000);
     }
@@ -160,15 +166,7 @@ export default function Home() {
       clearTimeout(publishTimer);
       if (pauseClearTimer) clearTimeout(pauseClearTimer);
     };
-  }, [
-    authUser,
-    shareActivityPublicly,
-    currentTrack?.id,
-    isPlaying,
-    playlists.length,
-    currentTrack,
-    playlists,
-  ]);
+  }, [authUser, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount]);
 
   // Adaptive Cover Sync: dynamically extract cover colors when enabled
   useEffect(() => {

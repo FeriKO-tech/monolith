@@ -73,3 +73,10 @@ ios/
 assets/
 *.apk
 *.ipa
+
+# Promo video generator outputs
+promo/
+
+# Signing keystores
+*.jks
+*.keystore

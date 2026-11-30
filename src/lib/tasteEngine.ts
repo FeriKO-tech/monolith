@@ -1048,12 +1048,12 @@ export function getTopSeeds(): {
 
   if (seeds.length < 3) {
     const fallbackMap: Record<string, { artist: string; title: string }> = {
-      phonk: { artist: 'Kordhell', title: 'Live Another Day' },
-      'dark synthwave': { artist: 'Carpenter Brut', title: 'Turbo Killer' },
-      'cyberpunk trap': { artist: 'Crystal Castles', title: 'Suffocation' },
+      pop: { artist: 'The Weeknd', title: 'Blinding Lights' },
+      electronic: { artist: 'Daft Punk', title: 'Instant Crush' },
+      indie: { artist: 'Tame Impala', title: 'The Less I Know The Better' },
       'drum & bass': { artist: 'Pendulum', title: 'Propane Nightmares' },
       techno: { artist: 'Gesaffelstein', title: 'Opr' },
-      'lo-fi': { artist: 'Lofi Girl', title: 'Midnight Chill' },
+      'lo-fi': { artist: 'Nujabes', title: 'Feather' },
       ambient: { artist: 'Brian Eno', title: 'An Ending' },
       'alt rock': { artist: 'Deftones', title: 'Be Quiet and Drive' },
     };
@@ -1061,7 +1061,7 @@ export function getTopSeeds(): {
     const chosenGenres =
       profile.selectedGenres.length > 0
         ? profile.selectedGenres
-        : ['Phonk', 'Dark Synthwave', 'Cyberpunk Trap'];
+        : ['Pop', 'Electronic', 'Indie'];
 
     for (const g of chosenGenres) {
       if (seeds.length >= 3) break;

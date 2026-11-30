@@ -411,23 +411,12 @@ function setCachedRecommendations(videoId: string, tracks: RecommendedTrack[]): 
 }
 
 async function queryInnertubeRelated(yt: Innertube, videoId: string): Promise<RecommendedTrack[]> {
-  // Primary: YouTube Music Automix / Up Next
+  // Strictly use YouTube Music Automix / Up Next (avoid noisy non-music watch_next_feed)
   try {
     const panel = await yt.music.getUpNext(videoId, true);
     const upNext = extractUpNextFromPanel(panel, videoId);
     if (upNext.length > 0) {
       return upNext;
-    }
-  } catch {
-    // Fall through to getInfo watch_next_feed
-  }
-
-  // Fallback: standard YouTube watch_next_feed
-  try {
-    const info = await yt.getInfo(videoId);
-    const watchNext = extractFromWatchNextFeed(info.watch_next_feed, videoId);
-    if (watchNext.length > 0) {
-      return watchNext;
     }
   } catch {
     // Caller handles next fallback tier
