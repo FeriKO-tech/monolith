@@ -72,6 +72,12 @@ export async function POST(req: NextRequest) {
           ...(patch.goalDescription !== undefined
             ? { goalDescription: String(patch.goalDescription) }
             : {}),
+          ...(patch.goalTitleI18n && typeof patch.goalTitleI18n === 'object'
+            ? { goalTitleI18n: patch.goalTitleI18n as Record<string, string> }
+            : {}),
+          ...(patch.goalDescriptionI18n && typeof patch.goalDescriptionI18n === 'object'
+            ? { goalDescriptionI18n: patch.goalDescriptionI18n as Record<string, string> }
+            : {}),
           ...(patch.currentAmount !== undefined
             ? { currentAmount: Number(patch.currentAmount) }
             : {}),

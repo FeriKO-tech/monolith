@@ -3,13 +3,36 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getSuperAdminEmails, isValidEmailFormat, normalizeEmail } from './accessStore';
 import {
+  LocalizedSupportText,
   PublicSupportConfig,
   SupportConfig,
   SupporterRecord,
   SupporterTier,
 } from './supportTypes';
 
-export type { PublicSupportConfig, SupportConfig, SupporterRecord, SupporterTier };
+export type {
+  LocalizedSupportText,
+  PublicSupportConfig,
+  SupportConfig,
+  SupporterRecord,
+  SupporterTier,
+};
+
+const LEGACY_RU_DEFAULT_TITLE = 'Сервер и стабильный стриминг без лимитов';
+const LEGACY_RU_DEFAULT_DESC =
+  'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.';
+
+const DEFAULT_GOAL_TITLE_I18N: Required<LocalizedSupportText> = {
+  ru: LEGACY_RU_DEFAULT_TITLE,
+  uk: 'Сервер і стабільний стримінг без лімітів',
+  en: 'Server & stable streaming with no limits',
+};
+
+const DEFAULT_GOAL_DESC_I18N: Required<LocalizedSupportText> = {
+  ru: LEGACY_RU_DEFAULT_DESC,
+  uk: 'MONOLITH працює без реклами та платних підписок на музику. Усі кошти йдуть на сервер і розвиток майданчика.',
+  en: 'MONOLITH runs with zero ads and no music paywalls. All contributions go toward servers and platform development.',
+};
 
 const globalSupportStore = globalThis as typeof globalThis & {
   __monolithSupportQueue?: Promise<unknown>;
@@ -27,9 +50,10 @@ export function getSupportStorePath(): string {
 function createDefaultSupportConfig(): SupportConfig {
   return {
     enabled: true,
-    goalTitle: 'Сервер и стабильный стриминг без лимитов',
-    goalDescription:
-      'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.',
+    goalTitle: DEFAULT_GOAL_TITLE_I18N.ru,
+    goalDescription: DEFAULT_GOAL_DESC_I18N.ru,
+    goalTitleI18n: { ...DEFAULT_GOAL_TITLE_I18N },
+    goalDescriptionI18n: { ...DEFAULT_GOAL_DESC_I18N },
     currentAmount: 0,
     goalAmount: 2000,
     currency: '₴',
@@ -63,6 +87,16 @@ function sanitizeHttpsUrl(raw: unknown): string {
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   return raw.trim().slice(0, maxLen);
+}
+
+function sanitizeLocalizedText(raw: unknown, maxLen: number): LocalizedSupportText | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: LocalizedSupportText = {};
+  if (typeof obj.en === 'string') out.en = sanitizeText(obj.en, maxLen);
+  if (typeof obj.ru === 'string') out.ru = sanitizeText(obj.ru, maxLen);
+  if (typeof obj.uk === 'string') out.uk = sanitizeText(obj.uk, maxLen);
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function sanitizeTelegramHandle(raw: unknown): string {
@@ -108,16 +142,49 @@ function normalizeSupportConfig(raw: unknown): SupportConfig {
     }
   }
 
+  const rawGoalTitle =
+    typeof obj.goalTitle === 'string' && obj.goalTitle.trim()
+      ? sanitizeText(obj.goalTitle, 140)
+      : base.goalTitle;
+  const rawGoalDesc =
+    typeof obj.goalDescription === 'string'
+      ? sanitizeText(obj.goalDescription, 400)
+      : base.goalDescription;
+
+  const parsedTitleI18n = sanitizeLocalizedText(obj.goalTitleI18n, 140);
+  const parsedDescI18n = sanitizeLocalizedText(obj.goalDescriptionI18n, 400);
+
+  const isLegacyDefaultTitle =
+    !rawGoalTitle || rawGoalTitle.trim() === LEGACY_RU_DEFAULT_TITLE;
+  const isLegacyDefaultDesc =
+    !rawGoalDesc || rawGoalDesc.trim() === LEGACY_RU_DEFAULT_DESC;
+
+  const goalTitleI18n: LocalizedSupportText = parsedTitleI18n
+    ? {
+        en: parsedTitleI18n.en ?? '',
+        ru: parsedTitleI18n.ru ?? '',
+        uk: parsedTitleI18n.uk ?? '',
+      }
+    : isLegacyDefaultTitle
+    ? { ...DEFAULT_GOAL_TITLE_I18N }
+    : { ru: rawGoalTitle, uk: '', en: '' };
+
+  const goalDescriptionI18n: LocalizedSupportText = parsedDescI18n
+    ? {
+        en: parsedDescI18n.en ?? '',
+        ru: parsedDescI18n.ru ?? '',
+        uk: parsedDescI18n.uk ?? '',
+      }
+    : isLegacyDefaultDesc
+    ? { ...DEFAULT_GOAL_DESC_I18N }
+    : { ru: rawGoalDesc, uk: '', en: '' };
+
   return {
     enabled: obj.enabled === undefined ? true : Boolean(obj.enabled),
-    goalTitle:
-      typeof obj.goalTitle === 'string' && obj.goalTitle.trim()
-        ? sanitizeText(obj.goalTitle, 140)
-        : base.goalTitle,
-    goalDescription:
-      typeof obj.goalDescription === 'string'
-        ? sanitizeText(obj.goalDescription, 400)
-        : base.goalDescription,
+    goalTitle: rawGoalTitle,
+    goalDescription: rawGoalDesc,
+    goalTitleI18n,
+    goalDescriptionI18n,
     currentAmount: sanitizeNonNegativeAmount(obj.currentAmount, base.currentAmount),
     goalAmount: sanitizeNonNegativeAmount(obj.goalAmount, base.goalAmount),
     currency: sanitizeText(obj.currency, 8) || base.currency,
@@ -204,6 +271,8 @@ export function toPublicSupportConfig(
     enabled: config.enabled,
     goalTitle: config.goalTitle,
     goalDescription: config.goalDescription,
+    ...(config.goalTitleI18n ? { goalTitleI18n: config.goalTitleI18n } : {}),
+    ...(config.goalDescriptionI18n ? { goalDescriptionI18n: config.goalDescriptionI18n } : {}),
     currentAmount: config.currentAmount,
     goalAmount: config.goalAmount,
     currency: config.currency,
@@ -274,8 +343,30 @@ export async function mutateSupportStore(mutation: SupportMutation): Promise<Sup
       }
 
       if (p.enabled !== undefined) store.enabled = Boolean(p.enabled);
-      if (p.goalTitle !== undefined) store.goalTitle = sanitizeText(p.goalTitle, 140);
-      if (p.goalDescription !== undefined) store.goalDescription = sanitizeText(p.goalDescription, 400);
+      if (p.goalTitleI18n !== undefined) {
+        const nextTitleI18n = sanitizeLocalizedText(p.goalTitleI18n, 140) || {
+          en: '',
+          ru: '',
+          uk: '',
+        };
+        store.goalTitleI18n = nextTitleI18n;
+        store.goalTitle =
+          nextTitleI18n.ru || nextTitleI18n.en || nextTitleI18n.uk || store.goalTitle;
+      } else if (p.goalTitle !== undefined) {
+        store.goalTitle = sanitizeText(p.goalTitle, 140);
+      }
+      if (p.goalDescriptionI18n !== undefined) {
+        const nextDescI18n = sanitizeLocalizedText(p.goalDescriptionI18n, 400) || {
+          en: '',
+          ru: '',
+          uk: '',
+        };
+        store.goalDescriptionI18n = nextDescI18n;
+        store.goalDescription =
+          nextDescI18n.ru || nextDescI18n.en || nextDescI18n.uk || store.goalDescription;
+      } else if (p.goalDescription !== undefined) {
+        store.goalDescription = sanitizeText(p.goalDescription, 400);
+      }
       if (p.currency !== undefined) store.currency = sanitizeText(p.currency, 8) || '₴';
       if (nextJar !== undefined) store.monobankJarUrl = nextJar;
       if (nextBase !== undefined) store.monobankBaseUrl = nextBase;

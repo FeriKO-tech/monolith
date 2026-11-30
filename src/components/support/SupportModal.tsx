@@ -28,8 +28,12 @@ function shortenAddress(addr: string): string {
   return `${clean.slice(0, 8)}...${clean.slice(-8)}`;
 }
 
+const LEGACY_RU_DEFAULT_TITLE = 'Сервер и стабильный стриминг без лимитов';
+const LEGACY_RU_DEFAULT_DESC =
+  'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.';
+
 export const SupportModal: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const {
     isSupportModalOpen,
     setSupportModalOpen,
@@ -64,6 +68,26 @@ export const SupportModal: React.FC = () => {
 
   const isSupporter = hasSupporterPerks(supporterTier);
   const cfg = supportConfig;
+
+  const resolvedGoalTitle = (() => {
+    const localized = cfg?.goalTitleI18n?.[locale]?.trim();
+    if (localized) return localized;
+    const raw = cfg?.goalTitle?.trim() || '';
+    if (!raw || raw === LEGACY_RU_DEFAULT_TITLE) {
+      return t('support.defaultGoalTitle');
+    }
+    return cfg?.goalTitleI18n?.en?.trim() || raw || t('support.defaultGoalTitle');
+  })();
+
+  const resolvedGoalDescription = (() => {
+    const localized = cfg?.goalDescriptionI18n?.[locale]?.trim();
+    if (localized) return localized;
+    const raw = cfg?.goalDescription?.trim() || '';
+    if (!raw || raw === LEGACY_RU_DEFAULT_DESC) {
+      return t('support.defaultGoalDescription');
+    }
+    return cfg?.goalDescriptionI18n?.en?.trim() || raw || t('support.defaultGoalDescription');
+  })();
 
   const currentAmount = cfg?.currentAmount ?? 0;
   const goalAmount = cfg?.goalAmount ?? 0;
@@ -163,7 +187,7 @@ export const SupportModal: React.FC = () => {
                 {t('support.modalTitle')}
               </h2>
               <p className="text-xs text-white/60 leading-relaxed">
-                {cfg?.goalDescription || t('support.modalSubtitle')}
+                {resolvedGoalDescription}
               </p>
             </div>
 
@@ -210,7 +234,7 @@ export const SupportModal: React.FC = () => {
               <div className="p-4 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-display font-bold text-white truncate">
-                    {cfg?.goalTitle || t('support.defaultGoalTitle')}
+                    {resolvedGoalTitle}
                   </span>
                   <span className="text-xs font-mono font-bold text-[var(--accent)] shrink-0">
                     {pct}%

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { useMonolithStore } from '@/lib/store';
-import type { SupportConfig, SupporterTier } from '@/lib/supportTypes';
+import type { LocalizedSupportText, SupportConfig, SupporterTier } from '@/lib/supportTypes';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { useTranslation } from '@/lib/i18n';
 
@@ -22,17 +22,35 @@ interface AdminSupportTabProps {
   token: string;
 }
 
+type SupportEditLocale = 'ru' | 'uk' | 'en';
+const EDIT_LOCALE_TABS: { id: SupportEditLocale; label: string }[] = [
+  { id: 'ru', label: 'RU' },
+  { id: 'uk', label: 'UA' },
+  { id: 'en', label: 'EN' },
+];
+
 export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const [config, setConfig] = useState<SupportConfig | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isBusySupporter, setIsBusySupporter] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [editLocale, setEditLocale] = useState<SupportEditLocale>(
+    locale === 'uk' ? 'uk' : locale === 'en' ? 'en' : 'ru'
+  );
 
   // Form fields
-  const [goalTitle, setGoalTitle] = useState('');
-  const [goalDescription, setGoalDescription] = useState('');
+  const [goalTitleI18n, setGoalTitleI18n] = useState<Required<LocalizedSupportText>>({
+    ru: '',
+    uk: '',
+    en: '',
+  });
+  const [goalDescriptionI18n, setGoalDescriptionI18n] = useState<Required<LocalizedSupportText>>({
+    ru: '',
+    uk: '',
+    en: '',
+  });
   const [currentAmount, setCurrentAmount] = useState('0');
   const [goalAmount, setGoalAmount] = useState('2000');
   const [currency, setCurrency] = useState('₴');
@@ -51,8 +69,16 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
   const hydrateForm = useCallback((cfg: SupportConfig) => {
     setConfig(cfg);
-    setGoalTitle(cfg.goalTitle || '');
-    setGoalDescription(cfg.goalDescription || '');
+    setGoalTitleI18n({
+      ru: cfg.goalTitleI18n?.ru ?? cfg.goalTitle ?? '',
+      uk: cfg.goalTitleI18n?.uk ?? '',
+      en: cfg.goalTitleI18n?.en ?? '',
+    });
+    setGoalDescriptionI18n({
+      ru: cfg.goalDescriptionI18n?.ru ?? cfg.goalDescription ?? '',
+      uk: cfg.goalDescriptionI18n?.uk ?? '',
+      en: cfg.goalDescriptionI18n?.en ?? '',
+    });
     setCurrentAmount(String(cfg.currentAmount ?? 0));
     setGoalAmount(String(cfg.goalAmount ?? 0));
     setCurrency(cfg.currency || '₴');
@@ -112,8 +138,11 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
           action: 'updateConfig',
           patch: {
             enabled: true,
-            goalTitle,
-            goalDescription,
+            goalTitle: goalTitleI18n.ru || goalTitleI18n.en || goalTitleI18n.uk,
+            goalDescription:
+              goalDescriptionI18n.ru || goalDescriptionI18n.en || goalDescriptionI18n.uk,
+            goalTitleI18n,
+            goalDescriptionI18n,
             currentAmount: Number(currentAmount) || 0,
             goalAmount: Number(goalAmount) || 0,
             currency,
@@ -242,26 +271,53 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="sm:col-span-2">
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+          {/* RU | UA | EN Language Switcher for Goal Title & Description */}
+          <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-0.5">
+            <label className="text-[10px] font-mono uppercase text-white/50">
               {t('support.adminGoalTitleLabel')}
             </label>
+            <div className="flex items-center p-0.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] gap-0.5">
+              {EDIT_LOCALE_TABS.map((tab) => {
+                const active = editLocale === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEditLocale(tab.id)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 -mt-1.5">
             <input
               type="text"
-              value={goalTitle}
-              onChange={(e) => setGoalTitle(e.target.value)}
+              value={goalTitleI18n[editLocale]}
+              onChange={(e) =>
+                setGoalTitleI18n((prev) => ({ ...prev, [editLocale]: e.target.value }))
+              }
               className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white focus:outline-none"
             />
           </div>
 
           <div className="sm:col-span-2">
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
-              {t('support.adminGoalDescLabel')}
+              {t('support.adminGoalDescLabel')} ({editLocale === 'uk' ? 'UA' : editLocale.toUpperCase()})
             </label>
             <textarea
               rows={2}
-              value={goalDescription}
-              onChange={(e) => setGoalDescription(e.target.value)}
+              value={goalDescriptionI18n[editLocale]}
+              onChange={(e) =>
+                setGoalDescriptionI18n((prev) => ({ ...prev, [editLocale]: e.target.value }))
+              }
               className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white focus:outline-none resize-none"
             />
           </div>
@@ -322,7 +378,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
           <div>
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
-              Monobank Банка (https://)
+              {t('support.methodMonobankJar')} (https://)
             </label>
             <input
               type="text"
@@ -335,7 +391,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
           <div>
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
-              Base by Monobank (https://)
+              {t('support.methodMonobankBase')} (https://)
             </label>
             <input
               type="text"
@@ -348,7 +404,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
           <div>
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
-              Telegram Tribute / Stars (https://)
+              {t('support.methodTribute')} (https://)
             </label>
             <input
               type="text"
@@ -361,7 +417,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
           <div>
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
-              Ko-fi / Buy Me a Coffee (https://)
+              {t('support.methodKofi')} (https://)
             </label>
             <input
               type="text"

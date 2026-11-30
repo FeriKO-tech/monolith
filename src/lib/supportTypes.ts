@@ -2,6 +2,12 @@
 
 export type SupporterTier = 'none' | 'supporter' | 'founder';
 
+export interface LocalizedSupportText {
+  en?: string;
+  ru?: string;
+  uk?: string;
+}
+
 export interface SupporterRecord {
   tier: 'supporter' | 'founder';
   note?: string;
@@ -12,6 +18,8 @@ export interface SupportConfig {
   enabled: boolean;
   goalTitle: string;
   goalDescription: string;
+  goalTitleI18n?: LocalizedSupportText;
+  goalDescriptionI18n?: LocalizedSupportText;
   currentAmount: number;
   goalAmount: number;
   currency: string;
@@ -30,6 +38,8 @@ export interface PublicSupportConfig {
   enabled: boolean;
   goalTitle: string;
   goalDescription: string;
+  goalTitleI18n?: LocalizedSupportText;
+  goalDescriptionI18n?: LocalizedSupportText;
   currentAmount: number;
   goalAmount: number;
   currency: string;

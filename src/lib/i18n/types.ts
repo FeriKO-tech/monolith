@@ -1085,6 +1085,7 @@ export interface Dictionary {
     modalTitle: string;
     modalSubtitle: string;
     defaultGoalTitle: string;
+    defaultGoalDescription: string;
     supportersCountLabel: string;
     thankYouTitle: string;
     thankYouDesc: string;
