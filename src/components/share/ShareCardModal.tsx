@@ -12,15 +12,18 @@ import {
   Sparkles,
   Image as ImageIcon,
   Loader2,
+  Crown,
+  Lock,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { useMonolithStore, TrackItem } from '@/lib/store';
+import { useMonolithStore, TrackItem, hasSupporterPerks } from '@/lib/store';
 import { fetchTrackLyrics } from '@/lib/lyricsProvider';
 import { useTranslation } from '@/lib/i18n';
 
 type CardFormat = 'square' | 'story';
+type CardFrameStyle = 'classic' | 'founder-gold' | 'obsidian-foil';
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '').trim();
@@ -181,9 +184,13 @@ export const ShareCardModal: React.FC = () => {
     themeConfig,
     dynamicCoverColors,
     isMonochromeCover,
+    supporterTier,
+    setSupportModalOpen,
   } = useMonolithStore();
 
+  const canUseSupporterStyles = hasSupporterPerks(supporterTier);
   const [format, setFormat] = useState<CardFormat>('square');
+  const [frameStyle, setFrameStyle] = useState<CardFrameStyle>('classic');
   const [availableLines, setAvailableLines] = useState<string[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
@@ -383,12 +390,80 @@ export const ShareCardModal: React.FC = () => {
       const innerH = H - pad * 2;
       ctx.save();
       drawRoundedRectPath(ctx, pad, pad, innerW, innerH, 42);
-      ctx.fillStyle = 'rgba(10, 10, 14, 0.68)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = hexToRgba(accentColor, 0.28);
-      ctx.stroke();
+      if (frameStyle === 'obsidian-foil') {
+        const foilGrad = ctx.createLinearGradient(pad, pad, pad + innerW, pad + innerH);
+        foilGrad.addColorStop(0, 'rgba(34, 38, 48, 0.86)');
+        foilGrad.addColorStop(0.35, 'rgba(14, 16, 22, 0.82)');
+        foilGrad.addColorStop(0.55, 'rgba(72, 78, 94, 0.72)');
+        foilGrad.addColorStop(0.75, 'rgba(12, 13, 18, 0.86)');
+        foilGrad.addColorStop(1, 'rgba(38, 42, 54, 0.88)');
+        ctx.fillStyle = foilGrad;
+        ctx.fill();
+        const foilStroke = ctx.createLinearGradient(pad, pad, pad + innerW, pad + innerH);
+        foilStroke.addColorStop(0, 'rgba(226, 232, 240, 0.65)');
+        foilStroke.addColorStop(0.5, 'rgba(148, 163, 184, 0.25)');
+        foilStroke.addColorStop(1, 'rgba(248, 250, 252, 0.7)');
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = foilStroke;
+        ctx.stroke();
+      } else if (frameStyle === 'founder-gold') {
+        const goldBg = ctx.createLinearGradient(pad, pad, pad + innerW, pad + innerH);
+        goldBg.addColorStop(0, 'rgba(26, 20, 10, 0.82)');
+        goldBg.addColorStop(0.5, 'rgba(10, 10, 12, 0.82)');
+        goldBg.addColorStop(1, 'rgba(30, 21, 8, 0.86)');
+        ctx.fillStyle = goldBg;
+        ctx.fill();
+        const goldStroke = ctx.createLinearGradient(pad, pad, pad + innerW, pad + innerH);
+        goldStroke.addColorStop(0, '#fde047');
+        goldStroke.addColorStop(0.5, '#f59e0b');
+        goldStroke.addColorStop(1, '#fbbf24');
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = goldStroke;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(10, 10, 14, 0.68)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = hexToRgba(accentColor, 0.28);
+        ctx.stroke();
+      }
       ctx.restore();
+
+      // Supporter / Founder Corner Pill inside Founder Gold or Obsidian Foil frame
+      if (frameStyle === 'founder-gold' || frameStyle === 'obsidian-foil') {
+        const badgeText =
+          supporterTier === 'founder' ? 'MONOLITH FOUNDER' : 'MONOLITH SUPPORTER';
+        ctx.save();
+        ctx.font = '700 20px monospace';
+        const textW = ctx.measureText(badgeText).width;
+        const bw = textW + 40;
+        const bh = 42;
+        const bx = W - pad - 36 - bw;
+        const by = pad + 34;
+        drawRoundedRectPath(ctx, bx, by, bw, bh, 21);
+        if (frameStyle === 'founder-gold') {
+          const pillGrad = ctx.createLinearGradient(bx, by, bx + bw, by);
+          pillGrad.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
+          pillGrad.addColorStop(1, 'rgba(253, 224, 71, 0.22)');
+          ctx.fillStyle = pillGrad;
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+          ctx.stroke();
+          ctx.fillStyle = '#fde68a';
+        } else {
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+          ctx.stroke();
+          ctx.fillStyle = '#e2e8f0';
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 1);
+        ctx.restore();
+      }
 
       const drawArtwork = (ax: number, ay: number, aSize: number, radius: number) => {
         ctx.save();
@@ -607,7 +682,17 @@ export const ShareCardModal: React.FC = () => {
       });
       ctx.restore();
     },
-    [format, loadedCoverImg, monochromeArt, selectedQuotes, accentColor, bgBaseColor, bgSurfaceColor]
+    [
+      format,
+      frameStyle,
+      supporterTier,
+      loadedCoverImg,
+      monochromeArt,
+      selectedQuotes,
+      accentColor,
+      bgBaseColor,
+      bgSurfaceColor,
+    ]
   );
 
   useEffect(() => {
@@ -925,6 +1010,56 @@ export const ShareCardModal: React.FC = () => {
                   >
                     {monochromeArt ? t('shareCard.noirArt') : t('shareCard.colorArt')}
                   </button>
+                </div>
+
+                {/* Exclusive Supporter Frame Style Selector */}
+                <div className="flex flex-wrap items-center gap-1.5 w-full">
+                  {(
+                    [
+                      { id: 'classic' as const, label: t('support.shareStyleClassic'), locked: false },
+                      {
+                        id: 'founder-gold' as const,
+                        label: t('support.shareStyleFounderGold'),
+                        locked: !canUseSupporterStyles,
+                      },
+                      {
+                        id: 'obsidian-foil' as const,
+                        label: t('support.shareStyleObsidianFoil'),
+                        locked: !canUseSupporterStyles,
+                      },
+                    ]
+                  ).map((st) => {
+                    const active = frameStyle === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          if (st.locked) {
+                            setShareCardModalOpen(false);
+                            setSupportModalOpen(true);
+                            return;
+                          }
+                          setFrameStyle(st.id);
+                        }}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all ${
+                          active
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold'
+                            : st.locked
+                            ? 'bg-amber-500/10 text-amber-200/80 border-amber-400/25 hover:border-amber-400/50'
+                            : 'bg-white/[0.04] text-white/65 border-[var(--border-subtle)] hover:text-white'
+                        }`}
+                      >
+                        {st.id !== 'classic' &&
+                          (st.locked ? (
+                            <Lock className="w-2.5 h-2.5" />
+                          ) : (
+                            <Crown className="w-2.5 h-2.5" />
+                          ))}
+                        <span>{st.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="w-full flex items-center justify-center py-1 sm:py-2">

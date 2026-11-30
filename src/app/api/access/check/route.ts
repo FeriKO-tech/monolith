@@ -3,6 +3,7 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { checkEmailAccess } from '@/lib/accessStore';
 import { ensureUserInUsageStore } from '@/lib/usageStore';
+import { getSupporterTierForEmail } from '@/lib/supportStore';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
   const code = searchParams.get('code')?.trim() || '';
 
   const result = await checkEmailAccess(email, code || undefined);
+  const supporterTier = email ? await getSupporterTierForEmail(email) : 'none';
 
   if (result.allowed && email) {
     try {
@@ -31,6 +33,7 @@ export async function GET(req: NextRequest) {
       allowed: result.allowed,
       openAccess: result.openAccess,
       superAdmin: result.superAdmin,
+      supporterTier,
       ...(result.inviteValid !== undefined ? { inviteValid: result.inviteValid } : {}),
       ...(result.inviteReason ? { inviteReason: result.inviteReason } : {}),
     },

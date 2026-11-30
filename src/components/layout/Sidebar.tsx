@@ -24,8 +24,10 @@ import {
   Settings,
   User,
   Users,
+  Heart,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
+import { SupporterBadge } from '@/components/support/SupporterBadge';
 import audioEngine from '@/lib/audioEngine';
 import { getPresetById } from '@/lib/themeEngine';
 import { signOutUser } from '@/lib/firebase';
@@ -51,6 +53,8 @@ export const Sidebar: React.FC = () => {
     setJamModalOpen,
     setFriendsModalOpen,
     friendUids,
+    supporterTier,
+    setSupportModalOpen,
     currentTrack,
     isPlaying,
     offlineTrackIds,
@@ -82,6 +86,8 @@ export const Sidebar: React.FC = () => {
       setJamModalOpen: s.setJamModalOpen,
       setFriendsModalOpen: s.setFriendsModalOpen,
       friendUids: s.friendUids,
+      supporterTier: s.supporterTier,
+      setSupportModalOpen: s.setSupportModalOpen,
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       offlineTrackIds: s.offlineTrackIds,
@@ -524,6 +530,24 @@ export const Sidebar: React.FC = () => {
                   </span>
                 </button>
 
+                {/* 3b. Voluntary Support */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setSupportModalOpen(true);
+                  }}
+                  title={t('support.navLabel')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Heart className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate font-medium">{t('support.navLabel')}</span>
+                  </span>
+                  {supporterTier !== 'none' && <SupporterBadge tier={supporterTier} compact />}
+                </button>
+
                 {/* 4. Divider */}
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
 
@@ -653,8 +677,11 @@ export const Sidebar: React.FC = () => {
                   </div>
 
                   <div className="min-w-0 text-left">
-                    <div className="text-xs font-medium text-white truncate">
-                      {authUser.displayName || authUser.email?.split('@')[0]}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-medium text-white truncate">
+                        {authUser.displayName || authUser.email?.split('@')[0]}
+                      </span>
+                      <SupporterBadge tier={supporterTier} compact />
                     </div>
                     <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50 truncate">
                       {cloudSyncStatus === 'syncing' ? (

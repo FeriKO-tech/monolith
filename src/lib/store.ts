@@ -127,11 +127,21 @@ import {
   StreamNodeStatus,
   initStreamNodeRouter,
   subscribeStreamNode,
+  awaitStreamNodeResolution,
   resolveApiUrl,
   resolveStreamUrl,
   isLocalOrigin,
   prefetchYoutubeTrack,
 } from './streamNode';
+import {
+  PublicSupportConfig,
+  SupporterTier,
+  normalizeSupporterTier,
+} from './supportTypes';
+export type { PublicSupportConfig, SupporterTier };
+export function hasSupporterPerks(tier?: SupporterTier | null): boolean {
+  return tier === 'supporter' || tier === 'founder';
+}
 import {
   fetchAudiusRelatedDirect,
   searchAudiusDirect,
@@ -306,7 +316,7 @@ interface MonolithState {
   likedIds: Record<string, boolean>;
   followedArtists: FollowedArtist[];
 
-  // Audio Quality, Onboarding & Social Layer
+  // Audio Quality, Onboarding, Support & Social Layer
   audioQuality: AudioQualityMode;
   autoCacheLikesWifi: boolean;
   tasteOnboardingDone: boolean;
@@ -314,6 +324,9 @@ interface MonolithState {
   friendUids: string[];
   isFriendsModalOpen: boolean;
   activeFriendUid: string | null;
+  supporterTier: SupporterTier;
+  supportConfig: PublicSupportConfig | null;
+  isSupportModalOpen: boolean;
 
   // Offline Vault State (Pinned Manual Vault + Smart Auto-Cache)
   isOnline: boolean;
@@ -493,6 +506,9 @@ interface MonolithState {
   removeFriendUid: (uid: string) => void;
   setFriendsModalOpen: (open: boolean) => void;
   openFriendProfile: (uid: string | null) => void;
+  setSupportModalOpen: (open: boolean) => void;
+  setSupporterTier: (tier: SupporterTier) => void;
+  loadSupportConfig: () => Promise<void>;
   refreshOfflineStatus: () => Promise<void>;
   downloadTrackOffline: (track: TrackItem, externalSignal?: AbortSignal) => Promise<boolean>;
   downloadPlaylistOffline: (playlistId: string, overrideTracks?: TrackItem[]) => Promise<void>;
@@ -1871,6 +1887,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   friendUids: [],
   isFriendsModalOpen: false,
   activeFriendUid: null,
+  supporterTier: 'none',
+  supportConfig: null,
+  isSupportModalOpen: false,
 
   // Offline Cache
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -4400,6 +4419,44 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
   },
 
+  setSupportModalOpen: (open) => {
+    set({ isSupportModalOpen: open });
+    if (open) {
+      void get().loadSupportConfig();
+    }
+  },
+
+  setSupporterTier: (tier) => {
+    set({ supporterTier: normalizeSupporterTier(tier) });
+  },
+
+  loadSupportConfig: async () => {
+    if (typeof window === 'undefined') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const node = await awaitStreamNodeResolution(4500);
+      const canCallNode = isLocalOrigin() || (node.status === 'online' && Boolean(node.activeUrl));
+      if (!canCallNode) return;
+
+      const email = get().authUser?.email?.trim().toLowerCase() || '';
+      const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+      const res = await fetch(resolveApiUrl(`/api/support/config${qs}`), {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as PublicSupportConfig;
+      if (data && typeof data === 'object') {
+        set({
+          supportConfig: data,
+          ...(email && data.myTier ? { supporterTier: normalizeSupporterTier(data.myTier) } : {}),
+        });
+      }
+    } catch {
+      // Non-fatal when offline or node unreachable
+    }
+  },
+
   saveQueueAsPlaylist: (name) => {
     const queue = get().queue;
     queue.forEach((t) => {
@@ -4895,6 +4952,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
       });
       initStreamNodeRouter();
+      void get().loadSupportConfig();
 
       // Pre-warm live Audius discovery gateway if online for zero-latency 24/7 fallback
       if (typeof navigator === 'undefined' || navigator.onLine) {
@@ -5140,6 +5198,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           shareActivityPublicly: true,
           isFriendsModalOpen: false,
           activeFriendUid: null,
+          supporterTier: 'none',
+          isSupportModalOpen: false,
           hiddenSystemPlaylistIds: [],
           library: s.library.filter((t) => t.isLocal || t.source === 'local'),
           customDSPPresets: [],
@@ -5217,6 +5277,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             pendingInviteCode: getPendingInviteCode(),
           });
           startCloudSync(user.uid);
+          void get().loadSupportConfig();
           subscribeUserCollabPlaylists(
             user.uid,
             (docs) => set({ collabPlaylists: docs, collabError: null }),
@@ -5538,6 +5599,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           uid: authUser.uid,
           name: getDisplayNameForUser(authUser),
           ...(authUser.photoURL ? { photoURL: authUser.photoURL } : {}),
+          supporterTier: get().supporterTier,
         },
         currentTrack,
         isPlaying,
@@ -5574,6 +5636,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           uid: authUser.uid,
           name: getDisplayNameForUser(authUser),
           ...(authUser.photoURL ? { photoURL: authUser.photoURL } : {}),
+          supporterTier: get().supporterTier,
         },
         onRoomUpdate: (updatedRoom, closedMsg) => {
           applyRemoteJamRoomUpdate(updatedRoom, closedMsg);

@@ -35,6 +35,7 @@ import { ShareCardModal } from '@/components/share/ShareCardModal';
 import { JamModal } from '@/components/jam/JamModal';
 import { TasteOnboardingModal } from '@/components/onboarding/TasteOnboardingModal';
 import { FriendsModal } from '@/components/social/FriendsModal';
+import { SupportModal } from '@/components/support/SupportModal';
 import {
   publishPublicProfile,
   clearNowPlayingPublicProfile,
@@ -65,6 +66,7 @@ export default function Home() {
     isPlaying,
     playlists,
     openFriendProfile,
+    supporterTier,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -83,6 +85,7 @@ export default function Home() {
       isPlaying: s.isPlaying,
       playlists: s.playlists,
       openFriendProfile: s.openFriendProfile,
+      supporterTier: s.supporterTier,
     }))
   );
 
@@ -144,6 +147,7 @@ export default function Home() {
         displayName:
           liveUser.displayName || liveUser.email?.split('@')[0] || 'MONOLITH Listener',
         photoURL: liveUser.photoURL,
+        supporterTier: liveState.supporterTier,
         shareActivity: liveState.shareActivityPublicly,
         currentTrack: liveState.currentTrack,
         isPlaying: liveState.isPlaying,
@@ -166,7 +170,7 @@ export default function Home() {
       clearTimeout(publishTimer);
       if (pauseClearTimer) clearTimeout(pauseClearTimer);
     };
-  }, [authUser, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount]);
+  }, [authUser, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount, supporterTier]);
 
   // Adaptive Cover Sync: dynamically extract cover colors when enabled
   useEffect(() => {
@@ -462,9 +466,10 @@ export default function Home() {
       {/* 14. MONOLITH Jam Listen Together Modal */}
       <JamModal />
 
-      {/* 15. Fast Taste Onboarding & Social Friends/Blend Modals */}
+      {/* 15. Fast Taste Onboarding, Social Friends/Blend & Voluntary Support Modals */}
       <TasteOnboardingModal />
       <FriendsModal />
+      <SupportModal />
     </div>
   );
 }

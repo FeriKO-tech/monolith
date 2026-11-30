@@ -29,6 +29,7 @@ import { searchAudiusDirect } from '@/lib/directProviders';
 import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { useTranslation } from '@/lib/i18n';
+import { SupporterBadge } from '@/components/support/SupporterBadge';
 
 export const JamModal: React.FC = () => {
   const { t } = useTranslation();
@@ -436,6 +437,7 @@ export const JamModal: React.FC = () => {
                           <span className="text-white font-medium max-w-[140px] truncate">
                             {p.name}
                           </span>
+                          <SupporterBadge tier={p.supporterTier} compact />
                           {pIsHost && (
                             <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-[9px] font-mono font-bold">
                               <Crown className="w-2.5 h-2.5" />

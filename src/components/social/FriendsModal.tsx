@@ -34,6 +34,7 @@ import {
 import { formatFirestoreSocialError, hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { useTranslation } from '@/lib/i18n';
 
 export const FriendsModal: React.FC = () => {
@@ -470,10 +471,11 @@ export const FriendsModal: React.FC = () => {
                               alt={prof?.displayName || uid}
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="font-display font-bold text-sm text-white truncate">
                                   {prof?.displayName || uid.slice(0, 12)}
                                 </span>
+                                <SupporterBadge tier={prof?.supporterTier} compact />
                                 {prof?.friendCode && (
                                   <span className="text-[10px] font-mono text-white/40">
                                     {prof.friendCode}
@@ -528,9 +530,12 @@ export const FriendsModal: React.FC = () => {
                       alt={viewedProfile.displayName}
                     />
                     <div className="min-w-0">
-                      <h3 className="font-display font-black text-lg text-white truncate">
-                        {viewedProfile.displayName}
-                      </h3>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-display font-black text-lg text-white truncate">
+                          {viewedProfile.displayName}
+                        </h3>
+                        <SupporterBadge tier={viewedProfile.supporterTier} />
+                      </div>
                       <div className="text-xs font-mono text-[var(--accent)] font-bold">
                         {t('friends.tasteCompatibility', { percent: compatibilityPct })}
                       </div>

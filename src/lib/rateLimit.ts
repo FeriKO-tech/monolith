@@ -20,6 +20,7 @@ export const RATE_LIMITS = {
   usageHeartbeat: 20,
   importSpotify: 10,
   importSoundcloud: 15,
+  supportConfig: 40,
 } as const;
 
 interface RateLimitEntry {

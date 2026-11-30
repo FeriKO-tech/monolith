@@ -18,10 +18,12 @@ import {
   formatFirestoreSocialError,
 } from './firestoreSocialUtils';
 import type { TrackItem } from './store';
+import type { SupporterTier } from './supportTypes';
 
 export interface JamParticipant {
   name: string;
   photoURL?: string;
+  supporterTier?: SupporterTier;
   joinedAt: number;
   lastSeenAt: number;
 }
@@ -233,7 +235,7 @@ export function toJamTrackItem(
 }
 
 export async function createJamRoomSession(params: {
-  host: { uid: string; name: string; photoURL?: string };
+  host: { uid: string; name: string; photoURL?: string; supporterTier?: SupporterTier };
   currentTrack: TrackItem | null;
   isPlaying: boolean;
   positionSec: number;
@@ -284,6 +286,9 @@ export async function createJamRoomSession(params: {
       [params.host.uid]: {
         name: params.host.name,
         ...(params.host.photoURL ? { photoURL: params.host.photoURL } : {}),
+        ...(params.host.supporterTier && params.host.supporterTier !== 'none'
+          ? { supporterTier: params.host.supporterTier }
+          : {}),
         joinedAt: now,
         lastSeenAt: now,
       },
@@ -299,7 +304,7 @@ export async function createJamRoomSession(params: {
 
 export async function joinJamRoomSession(params: {
   roomCode: string;
-  participant: { uid: string; name: string; photoURL?: string };
+  participant: { uid: string; name: string; photoURL?: string; supporterTier?: SupporterTier };
   onRoomUpdate: (room: JamRoomDoc | null, closedMessage?: string) => void;
   onError: (message: string) => void;
 }): Promise<JamRoomDoc> {
@@ -328,6 +333,9 @@ export async function joinJamRoomSession(params: {
     [`participants.${params.participant.uid}`]: sanitizeForFirestore({
       name: params.participant.name,
       ...(params.participant.photoURL ? { photoURL: params.participant.photoURL } : {}),
+      ...(params.participant.supporterTier && params.participant.supporterTier !== 'none'
+        ? { supporterTier: params.participant.supporterTier }
+        : {}),
       joinedAt: now,
       lastSeenAt: now,
     }),

@@ -19,6 +19,7 @@ import {
   toSocialTrackSnapshot,
 } from './firestoreSocialUtils';
 import type { Playlist, TrackItem } from './store';
+import type { SupporterTier } from './supportTypes';
 
 export interface PublicNowPlaying {
   id: string;
@@ -42,6 +43,7 @@ export interface PublicUserProfile {
   displayName: string;
   photoURL?: string;
   friendCode: string;
+  supporterTier?: SupporterTier;
   shareActivity: boolean;
   nowPlaying?: PublicNowPlaying | null;
   topArtists: string[];
@@ -108,6 +110,7 @@ export async function publishPublicProfile(params: {
   uid: string;
   displayName: string;
   photoURL?: string | null;
+  supporterTier?: SupporterTier;
   shareActivity: boolean;
   currentTrack: TrackItem | null;
   isPlaying: boolean;
@@ -158,6 +161,9 @@ export async function publishPublicProfile(params: {
     displayName: params.displayName || 'MONOLITH Listener',
     ...(params.photoURL ? { photoURL: params.photoURL } : {}),
     friendCode: getFriendCodeForUid(params.uid),
+    ...(params.supporterTier && params.supporterTier !== 'none'
+      ? { supporterTier: params.supporterTier }
+      : { supporterTier: 'none' }),
     shareActivity: params.shareActivity,
     nowPlaying,
     topArtists: params.topArtists.slice(0, 8),

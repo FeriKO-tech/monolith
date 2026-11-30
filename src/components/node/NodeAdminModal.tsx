@@ -32,11 +32,13 @@ import {
   RotateCcw,
   Gauge,
   Trophy,
+  Heart,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { buildInviteShareUrl } from '@/lib/accessClient';
 import { AdminUsageTab } from './AdminUsageTab';
+import { AdminSupportTab } from './AdminSupportTab';
 import { useTranslation } from '@/lib/i18n';
 
 interface TelegramTelemetry {
@@ -124,7 +126,7 @@ interface AdminAccessState {
   storePath?: string;
 }
 
-type AdminTab = 'telemetry' | 'access' | 'usage';
+type AdminTab = 'telemetry' | 'access' | 'usage' | 'support';
 type InviteLimitPreset = '1' | '5' | '0';
 
 const SESSION_TOKEN_KEY = 'monolith_admin_session_token';
@@ -736,6 +738,18 @@ export const NodeAdminModal: React.FC = () => {
                     <Trophy className="w-3.5 h-3.5" />
                     <span>{t('nodeAdmin.tabUsage')}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('support')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                      activeTab === 'support'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>{t('support.adminTabLabel')}</span>
+                  </button>
                 </div>
 
                 {activeTab === 'telemetry' ? (
@@ -1195,6 +1209,8 @@ export const NodeAdminModal: React.FC = () => {
                   </div>
                 ) : activeTab === 'usage' ? (
                   <AdminUsageTab token={token} />
+                ) : activeTab === 'support' ? (
+                  <AdminSupportTab token={token} />
                 ) : (
                   /* Access & Invites Tab */
                   <div className="space-y-4">

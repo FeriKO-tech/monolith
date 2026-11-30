@@ -10,8 +10,10 @@ import {
   PlusSquare,
   ExternalLink,
   Download,
+  Heart,
 } from 'lucide-react';
 import { isIOSBrowser } from '@/lib/platform';
+import { useMonolithStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 
 interface InstallAppModalProps {
@@ -313,6 +315,24 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     {!hasDirectIos && <ExternalLink className="w-3 h-3 text-[var(--accent)] shrink-0" />}
                   </a>
                 </div>
+              </div>
+
+              {/* Unobtrusive Support Link */}
+              <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-white/45">
+                  {t('support.installFooterHint')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    useMonolithStore.getState().setSupportModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.11] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/85 hover:text-white transition-colors shrink-0"
+                >
+                  <Heart className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{t('support.navLabel')}</span>
+                </button>
               </div>
             </div>
           </motion.div>

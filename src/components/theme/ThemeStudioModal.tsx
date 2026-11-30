@@ -13,8 +13,10 @@ import {
   RotateCcw,
   Layers,
   Image as ImageIcon,
+  Crown,
+  Lock,
 } from 'lucide-react';
-import { useMonolithStore } from '@/lib/store';
+import { useMonolithStore, hasSupporterPerks } from '@/lib/store';
 import {
   THEME_PRESETS,
   ThemeAmbientBg,
@@ -262,70 +264,123 @@ export const ThemeStudioModal: React.FC = () => {
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-              {activeTab === 'presets' && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  {THEME_PRESETS.map((preset) => {
-                    const isSelected = themeConfig.presetId === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyThemePreset(preset.id)}
-                        className={`text-left p-3 rounded-[var(--radius-md)] border transition-all relative overflow-hidden group ${
-                          isSelected
-                            ? 'border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                            : 'border-[var(--border-subtle)] hover:border-[var(--border-active)]'
-                        }`}
-                        style={{ backgroundColor: preset.config.bgBase }}
+              {activeTab === 'presets' && (() => {
+                const supporterTier = useMonolithStore.getState().supporterTier;
+                const unlocked = hasSupporterPerks(supporterTier);
+                const freePresets = THEME_PRESETS.filter((p) => !p.supporterOnly);
+                const supporterPresets = THEME_PRESETS.filter((p) => p.supporterOnly);
+
+                const renderPresetCard = (preset: (typeof THEME_PRESETS)[number]) => {
+                  const isSelected = themeConfig.presetId === preset.id;
+                  const isLocked = Boolean(preset.supporterOnly && !unlocked);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        if (isLocked) {
+                          setThemeStudioOpen(false);
+                          useMonolithStore.getState().setSupportModalOpen(true);
+                          return;
+                        }
+                        applyThemePreset(preset.id);
+                      }}
+                      className={`text-left p-3 rounded-[var(--radius-md)] border transition-all relative overflow-hidden group ${
+                        isSelected
+                          ? 'border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                          : isLocked
+                          ? 'border-amber-400/25 hover:border-amber-400/55 opacity-90'
+                          : 'border-[var(--border-subtle)] hover:border-[var(--border-active)]'
+                      }`}
+                      style={{ backgroundColor: preset.config.bgBase }}
+                    >
+                      {/* Mini Preview Surface Bar */}
+                      <div
+                        className="p-2 rounded-[var(--radius-sm)] border border-white/10 mb-2.5 flex items-center justify-between"
+                        style={{ backgroundColor: preset.config.bgSurface }}
                       >
-                        {/* Mini Preview Surface Bar */}
-                        <div
-                          className="p-2 rounded-[var(--radius-sm)] border border-white/10 mb-2.5 flex items-center justify-between"
-                          style={{ backgroundColor: preset.config.bgSurface }}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full border border-white/20"
-                              style={{
-                                backgroundColor: preset.config.accent,
-                                boxShadow: `0 0 8px ${preset.config.accent}`,
-                              }}
-                            />
-                            <span
-                              className="w-2.5 h-2.5 rounded-full opacity-90"
-                              style={{ backgroundColor: preset.config.accentSecondary }}
-                            />
-                          </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white/20"
+                            style={{
+                              backgroundColor: preset.config.accent,
+                              boxShadow: `0 0 8px ${preset.config.accent}`,
+                            }}
+                          />
+                          <span
+                            className="w-2.5 h-2.5 rounded-full opacity-90"
+                            style={{ backgroundColor: preset.config.accentSecondary }}
+                          />
+                        </div>
+                        {isLocked ? (
+                          <Lock className="w-3 h-3 text-amber-300/90" />
+                        ) : (
                           <span
                             className="h-1.5 w-8 rounded-full"
                             style={{ backgroundColor: preset.config.accent }}
                           />
-                        </div>
+                        )}
+                      </div>
 
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-display font-bold text-xs text-white truncate">
-                            {preset.name}
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-display font-bold text-xs text-white truncate">
+                          {preset.name}
+                        </span>
+                        {isSelected ? (
+                          <span
+                            className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: preset.config.accent,
+                              color: preset.config.accent === '#ffffff' ? '#000000' : '#ffffff',
+                            }}
+                          >
+                            <Check className="w-2.5 h-2.5" />
                           </span>
-                          {isSelected && (
-                            <span
-                              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
-                              style={{
-                                backgroundColor: preset.config.accent,
-                                color: preset.config.accent === '#ffffff' ? '#000000' : '#ffffff',
+                        ) : preset.supporterOnly ? (
+                          <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        ) : null}
+                      </div>
+                      <p className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                        {preset.tagline}
+                      </p>
+                    </button>
+                  );
+                };
+
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {freePresets.map(renderPresetCard)}
+                    </div>
+
+                    {supporterPresets.length > 0 && (
+                      <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-amber-300/90 font-bold">
+                            <Crown className="w-3 h-3" />
+                            <span>{t('support.supporterThemesHeading')}</span>
+                          </span>
+                          {!unlocked && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setThemeStudioOpen(false);
+                                useMonolithStore.getState().setSupportModalOpen(true);
                               }}
+                              className="text-[10px] font-mono text-[var(--accent)] hover:underline"
                             >
-                              <Check className="w-2.5 h-2.5" />
-                            </span>
+                              {t('support.unlockPerksLink')}
+                            </button>
                           )}
                         </div>
-                        <p className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-                          {preset.tagline}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {supporterPresets.map(renderPresetCard)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {activeTab === 'colors' && (
                 <div className="space-y-3">

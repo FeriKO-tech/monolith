@@ -81,6 +81,8 @@ export const CommandPalette: React.FC = () => {
     setShortcutsModalOpen,
     setAdminModalOpen,
     setJamModalOpen,
+    setSupportModalOpen,
+    supporterTier,
     applyThemePreset,
   } = useMonolithStore(
     useShallow((s) => ({
@@ -112,6 +114,8 @@ export const CommandPalette: React.FC = () => {
       setShortcutsModalOpen: s.setShortcutsModalOpen,
       setAdminModalOpen: s.setAdminModalOpen,
       setJamModalOpen: s.setJamModalOpen,
+      setSupportModalOpen: s.setSupportModalOpen,
+      supporterTier: s.supporterTier,
       applyThemePreset: s.applyThemePreset,
     }))
   );
@@ -380,8 +384,23 @@ export const CommandPalette: React.FC = () => {
         title: t('commandPalette.themePrefix', { name: preset.name }),
         subtitle: preset.tagline,
         icon: Palette,
-        action: () => applyThemePreset(preset.id),
+        action: () => {
+          if (preset.supporterOnly && supporterTier === 'none') {
+            setSupportModalOpen(true);
+          } else {
+            applyThemePreset(preset.id);
+          }
+        },
       });
+    });
+
+    list.push({
+      id: 'open-support-modal',
+      category: catActions,
+      title: t('support.navLabel'),
+      subtitle: t('support.commandSubtitle'),
+      icon: Heart,
+      action: () => setSupportModalOpen(true),
     });
 
     // 2. Navigation
@@ -547,6 +566,8 @@ export const CommandPalette: React.FC = () => {
     setShortcutsModalOpen,
     setAdminModalOpen,
     setJamModalOpen,
+    setSupportModalOpen,
+    supporterTier,
     applyThemePreset,
     library,
     playTrack,

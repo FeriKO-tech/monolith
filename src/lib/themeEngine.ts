@@ -7,6 +7,9 @@ export type ThemePresetId =
   | 'crimson-void'
   | 'emerald-matrix'
   | 'amber-studio'
+  | 'obsidian-gold'
+  | 'rose-quartz'
+  | 'arctic-prism'
   | 'custom';
 
 export type ThemeRadiusPreset = 'sharp' | 'balanced' | 'soft';
@@ -31,6 +34,7 @@ export interface ThemePresetDefinition {
   id: Exclude<ThemePresetId, 'custom'>;
   name: string;
   tagline: string;
+  supporterOnly?: boolean;
   config: UserThemeConfig;
 }
 
@@ -158,6 +162,66 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
       compactMode: false,
     },
   },
+  {
+    id: 'obsidian-gold',
+    name: 'Obsidian Gold',
+    tagline: 'Founder Edition Noir & 24K',
+    supporterOnly: true,
+    config: {
+      presetId: 'obsidian-gold',
+      accent: '#eab308',
+      accentSecondary: '#f59e0b',
+      bgBase: '#050402',
+      bgSurface: '#0f0c06',
+      borderGlow: 58,
+      glassBlur: 22,
+      glassOpacity: 82,
+      radius: 'balanced',
+      ambientBg: 'radial-glow',
+      adaptiveCover: false,
+      compactMode: false,
+    },
+  },
+  {
+    id: 'rose-quartz',
+    name: 'Rose Quartz',
+    tagline: 'Smoked Graphite & Ruby Neon',
+    supporterOnly: true,
+    config: {
+      presetId: 'rose-quartz',
+      accent: '#f43f5e',
+      accentSecondary: '#fb7185',
+      bgBase: '#090507',
+      bgSurface: '#140b10',
+      borderGlow: 60,
+      glassBlur: 22,
+      glassOpacity: 80,
+      radius: 'soft',
+      ambientBg: 'mesh',
+      adaptiveCover: false,
+      compactMode: false,
+    },
+  },
+  {
+    id: 'arctic-prism',
+    name: 'Arctic Prism',
+    tagline: 'Cryo Obsidian & Crystal Cyan',
+    supporterOnly: true,
+    config: {
+      presetId: 'arctic-prism',
+      accent: '#22d3ee',
+      accentSecondary: '#38bdf8',
+      bgBase: '#02070b',
+      bgSurface: '#06121b',
+      borderGlow: 56,
+      glassBlur: 24,
+      glassOpacity: 78,
+      radius: 'sharp',
+      ambientBg: 'radial-glow',
+      adaptiveCover: false,
+      compactMode: false,
+    },
+  },
 ];
 
 const VALID_PRESET_IDS = new Set<ThemePresetId>([
@@ -167,6 +231,9 @@ const VALID_PRESET_IDS = new Set<ThemePresetId>([
   'crimson-void',
   'emerald-matrix',
   'amber-studio',
+  'obsidian-gold',
+  'rose-quartz',
+  'arctic-prism',
   'custom',
 ]);
 const VALID_RADII = new Set<ThemeRadiusPreset>(['sharp', 'balanced', 'soft']);

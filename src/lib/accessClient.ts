@@ -7,6 +7,7 @@ import {
   resolveApiUrl,
 } from './streamNode';
 import { isNativeApp } from './platform';
+import { SupporterTier, normalizeSupporterTier } from './supportTypes';
 
 const PENDING_INVITE_KEY = 'monolith_pending_invite_code';
 
@@ -64,6 +65,7 @@ export interface NodeAccessCheckResult {
   allowed: boolean;
   openAccess: boolean;
   superAdmin?: boolean;
+  supporterTier?: SupporterTier;
   inviteValid?: boolean;
   inviteReason?: string;
 }
@@ -105,6 +107,7 @@ export async function checkEmailAccessWithNode(
       allowed: Boolean(data?.allowed),
       openAccess: Boolean(data?.openAccess),
       superAdmin: Boolean(data?.superAdmin),
+      supporterTier: normalizeSupporterTier(data?.supporterTier),
       ...(data?.inviteValid !== undefined ? { inviteValid: Boolean(data.inviteValid) } : {}),
       ...(typeof data?.inviteReason === 'string' ? { inviteReason: data.inviteReason } : {}),
     };
