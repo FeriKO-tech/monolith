@@ -21,9 +21,13 @@ import {
   Check,
   Music,
   ArrowRight,
+  Compass,
+  Repeat,
+  Moon,
+  Zap,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
-import { getTopSeeds } from '@/lib/tasteEngine';
+import { getTopSeeds, loadTasteProfile } from '@/lib/tasteEngine';
 import {
   prefetchYoutubeTrack,
   resolveApiUrl,
@@ -101,6 +105,11 @@ export const DiscoverSearch: React.FC = () => {
   const [isLaunchingWave, setIsLaunchingWave] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [activeMixMode, setActiveMixMode] = useState<
+    'wave' | 'discover' | 'repeat' | 'night' | 'energy'
+  >('wave');
+  const [mixTracks, setMixTracks] = useState<TrackItem[] | null>(null);
+  const [isMixLoading, setIsMixLoading] = useState(false);
 
   // Suggestions & Recent Searches dropdown state
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -340,6 +349,115 @@ export const DiscoverSearch: React.FC = () => {
     } finally {
       forYouInFlightRef.current = false;
       setIsLaunchingWave(false);
+    }
+  };
+
+  const handleSelectMixMode = async (
+    mode: 'wave' | 'discover' | 'repeat' | 'night' | 'energy'
+  ) => {
+    if (mode === 'wave') {
+      setActiveMixMode('wave');
+      setMixTracks(null);
+      setIsMixLoading(false);
+      return;
+    }
+
+    setActiveMixMode(mode);
+
+    // 1. On Repeat: instant client-side mix from recentPlays + favorites (zero network requests)
+    if (mode === 'repeat') {
+      setIsMixLoading(false);
+      const s = useMonolithStore.getState();
+      const lookup = new Map<string, TrackItem>();
+      for (const tr of [...s.library, ...s.history, ...s.playlists.flatMap((p) => p.tracks), ...s.forYouTracks]) {
+        if (!lookup.has(tr.id)) lookup.set(tr.id, tr);
+      }
+      const profile = loadTasteProfile();
+      const picked: TrackItem[] = [];
+      const seen = new Set<string>();
+
+      const sortedRecent = [...profile.recentPlays].sort(
+        (a, b) =>
+          (b.playCount || 1) + (b.completedCount || 0) * 2 -
+          ((a.playCount || 1) + (a.completedCount || 0) * 2)
+      );
+      for (const rp of sortedRecent) {
+        const candidateId = `yt-${rp.videoId}`;
+        const found = lookup.get(candidateId) || lookup.get(rp.videoId);
+        if (found && !seen.has(found.id)) {
+          seen.add(found.id);
+          picked.push(found);
+        } else if (!seen.has(candidateId)) {
+          seen.add(candidateId);
+          picked.push({
+            id: candidateId,
+            title: rp.title || 'YouTube Track',
+            artist: rp.artist || 'YouTube Artist',
+            album: 'On Repeat',
+            genre: 'Electronic',
+            bpm: 0,
+            duration: 0,
+            mood: { x: 0.5, y: 0.5 },
+            tags: ['energetic'],
+            coverSeed: rp.videoId.length * 19,
+            coverUrl: `https://i.ytimg.com/vi/${rp.videoId}/hqdefault.jpg`,
+            streamUrl: `/api/music/stream?provider=youtube&id=${rp.videoId}`,
+            source: 'youtube',
+          });
+        }
+        if (picked.length >= 20) break;
+      }
+
+      if (picked.length < 20) {
+        for (const [id, liked] of Object.entries(s.likedIds)) {
+          if (!liked || seen.has(id)) continue;
+          const found = lookup.get(id);
+          if (found) {
+            seen.add(id);
+            picked.push(found);
+          }
+          if (picked.length >= 20) break;
+        }
+      }
+
+      setMixTracks(picked);
+      return;
+    }
+
+    // 2. Server-backed mixes (discover / night / energy) — triggered ONLY on explicit click
+    setIsMixLoading(true);
+    try {
+      const s = useMonolithStore.getState();
+      const payload = buildForYouPayloadFromStore();
+      const libraryIds = Array.from(
+        new Set([
+          ...s.library.map((t) => t.id),
+          ...s.history.map((t) => t.id),
+          ...Object.keys(s.likedIds).filter((id) => s.likedIds[id]),
+        ])
+      ).slice(0, 250);
+
+      const res = await fetch(resolveApiUrl('/api/music/for-you'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          mode,
+          ...(mode === 'discover' ? { libraryIds } : {}),
+          limit: 20,
+          refresh: true,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.tracks)) {
+          setMixTracks(data.tracks as TrackItem[]);
+        }
+      }
+    } catch (err) {
+      console.warn(`[AUTO-MIX ${mode} ERROR]`, err);
+    } finally {
+      setIsMixLoading(false);
     }
   };
 
@@ -666,8 +784,17 @@ export const DiscoverSearch: React.FC = () => {
       displayedTracks = library;
     }
   } else if (activeTab === 'foryou' && !debouncedQuery) {
-    displayedTracks = forYouTracks;
-    tableTitle = t('discover.titlePersonalMixGraph');
+    displayedTracks = activeMixMode === 'wave' ? forYouTracks : mixTracks || [];
+    tableTitle =
+      activeMixMode === 'discover'
+        ? t('discover.mixDiscoveryTitle')
+        : activeMixMode === 'repeat'
+        ? t('discover.mixRepeatTitle')
+        : activeMixMode === 'night'
+        ? t('discover.mixNightTitle')
+        : activeMixMode === 'energy'
+        ? t('discover.mixEnergyTitle')
+        : t('discover.titlePersonalMixGraph');
   } else {
     displayedTracks = onlineResults;
     if (debouncedQuery) {
@@ -746,7 +873,7 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
-  const isOnlineLoading = isLoading && activeTab !== 'vault';
+  const isOnlineLoading = (isLoading || (activeTab === 'foryou' && isMixLoading)) && activeTab !== 'vault';
   const showEntityFilters = activeTab !== 'vault' && debouncedQuery.length > 0;
   const showArtistsSection =
     !isOnlineLoading &&
@@ -976,46 +1103,139 @@ export const DiscoverSearch: React.FC = () => {
           </div>
         )}
 
-        {/* Personal Wave Panel (visible on FOR YOU tab without manual genre chips) */}
+        {/* Personal Wave Panel + 4 Auto-Mix Cards (visible on FOR YOU tab) */}
         {activeTab === 'foryou' && !searchQuery && (
-          <div className="pt-2.5 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <span className="text-[10px] font-mono tracking-widest text-white/70 uppercase flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              <span className="truncate">{forYouStatusLabel}</span>
-            </span>
+          <div className="pt-2.5 border-t border-white/[0.06] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span className="text-[10px] font-mono tracking-widest text-white/70 uppercase flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="truncate">{forYouStatusLabel}</span>
+              </span>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleLaunchMyWave}
-                disabled={isLaunchingWave}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all shrink-0 disabled:opacity-60"
-                title={t('discover.playMyWaveTooltip')}
-              >
-                {isLaunchingWave ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Play className="w-3 h-3 fill-current" />
+              <div className="flex items-center gap-2 shrink-0">
+                {activeMixMode !== 'wave' && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectMixMode('wave')}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white border border-[var(--border-subtle)] transition-colors"
+                  >
+                    <Sparkles className="w-3 h-3 text-[var(--accent)]" />
+                    <span>{t('discover.backToMyWave')}</span>
+                  </button>
                 )}
-                <span>{t('discover.playMyWave')}</span>
-              </button>
 
-              <button
-                type="button"
-                onClick={handleRefreshWave}
-                disabled={isLoading || isLaunchingWave}
-                className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
-                title={t('discover.refreshMixTooltip')}
-              >
-                <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>{t('discover.refreshMix')}</span>
-                {forYouStale && !isLoading && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeMixMode !== 'wave' && mixTracks && mixTracks.length > 0) {
+                      setAutoRadio(true);
+                      void playTrack(mixTracks[0], 0, mixTracks);
+                    } else {
+                      void handleLaunchMyWave();
+                    }
+                  }}
+                  disabled={isLaunchingWave || isMixLoading}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all shrink-0 disabled:opacity-60"
+                  title={t('discover.playMyWaveTooltip')}
+                >
+                  {isLaunchingWave ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3 h-3 fill-current" />
+                  )}
+                  <span>{t('discover.playMyWave')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeMixMode !== 'wave') {
+                      void handleSelectMixMode(activeMixMode);
+                    } else {
+                      handleRefreshWave();
+                    }
+                  }}
+                  disabled={isLoading || isLaunchingWave || isMixLoading}
+                  className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
+                  title={t('discover.refreshMixTooltip')}
+                >
+                  <RefreshCw className={`w-3 h-3 ${isLoading || isMixLoading ? 'animate-spin' : ''}`} />
+                  <span>{t('discover.refreshMix')}</span>
+                  {forYouStale && !isLoading && activeMixMode === 'wave' && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* 4 Themed Auto-Mixes Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  {
+                    id: 'discover' as const,
+                    title: t('discover.mixDiscoveryTitle'),
+                    desc: t('discover.mixDiscoveryDesc'),
+                    icon: Compass,
+                  },
+                  {
+                    id: 'repeat' as const,
+                    title: t('discover.mixRepeatTitle'),
+                    desc: t('discover.mixRepeatDesc'),
+                    icon: Repeat,
+                  },
+                  {
+                    id: 'night' as const,
+                    title: t('discover.mixNightTitle'),
+                    desc: t('discover.mixNightDesc'),
+                    icon: Moon,
+                  },
+                  {
+                    id: 'energy' as const,
+                    title: t('discover.mixEnergyTitle'),
+                    desc: t('discover.mixEnergyDesc'),
+                    icon: Zap,
+                  },
+                ]
+              ).map((mix) => {
+                const MixIcon = mix.icon;
+                const isActive = activeMixMode === mix.id;
+                return (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    onClick={() =>
+                      void handleSelectMixMode(isActive ? 'wave' : mix.id)
+                    }
+                    className={`flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] border text-left transition-all ${
+                      isActive
+                        ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                        : 'bg-white/[0.03] border-[var(--border-subtle)] hover:bg-white/[0.07] hover:border-[var(--border-active)]'
+                    }`}
+                  >
+                    <div
+                      className={`p-1.5 rounded-[var(--radius-sm)] shrink-0 ${
+                        isActive
+                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                          : 'bg-white/[0.06] text-[var(--accent)]'
+                      }`}
+                    >
+                      <MixIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-display font-bold text-white truncate">
+                        {mix.title}
+                      </div>
+                      <div className="text-[10px] font-mono text-white/50 truncate">
+                        {mix.desc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

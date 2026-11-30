@@ -4,6 +4,7 @@ import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import {
   buildForYouFeed,
   extractCleanVideoId,
+  ForYouMixMode,
   ForYouSeedInput,
 } from '@/lib/yt-recommend';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
@@ -94,9 +95,14 @@ export async function POST(req: NextRequest) {
   const payload = body as Record<string, unknown>;
   const seeds = sanitizeSeeds(payload.seeds);
   const excludeIds = sanitizeIdArray(payload.excludeIds, 200);
+  const libraryIds = sanitizeIdArray(payload.libraryIds, 300);
   const dislikedIds = sanitizeIdArray(payload.dislikedIds, 200);
   const dislikedArtists = sanitizeStringArray(payload.dislikedArtists, 100);
   const favoriteArtists = sanitizeStringArray(payload.favoriteArtists, 50);
+  const mode: ForYouMixMode =
+    payload.mode === 'discover' || payload.mode === 'night' || payload.mode === 'energy'
+      ? payload.mode
+      : 'wave';
 
   const rawLimit = Number(payload.limit);
   const limit = Number.isFinite(rawLimit)
@@ -106,8 +112,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const cacheKey = `fy:${hashCacheKey({
+      mode,
       seeds: seeds.map((s) => `${s.id}:${Math.round(s.weight || 1)}`),
       excludeIds: [...excludeIds].sort(),
+      libraryIds: mode === 'discover' ? [...libraryIds].sort().slice(0, 120) : [],
       dislikedIds: [...dislikedIds].sort(),
       dislikedArtists: [...dislikedArtists].map((a) => a.toLowerCase()).sort(),
       favoriteArtists: [...favoriteArtists].map((a) => a.toLowerCase()).sort(),
@@ -121,11 +129,13 @@ export async function POST(req: NextRequest) {
         buildForYouFeed({
           seeds,
           excludeIds,
+          libraryIds,
           dislikedIds,
           dislikedArtists,
           favoriteArtists,
           limit,
           refresh,
+          mode,
         }),
       {
         bypassCache: refresh,
@@ -133,8 +143,32 @@ export async function POST(req: NextRequest) {
       }
     );
 
+    let enrichedTracks = result?.tracks ? enrichTracksFromMetaCache(result.tracks) : [];
+
+    if (mode === 'night' && enrichedTracks.length > 1) {
+      const scoreNight = (tr: (typeof enrichedTracks)[number]) => {
+        const bpm = Number(tr.bpm) || 0;
+        const text = `${tr.title} ${tr.genre} ${(tr.tags || []).join(' ')}`.toLowerCase();
+        const calmBonus = /chill|lofi|lo-fi|ambient|night|slow|acoustic|dream|piano|soft/.test(text) ? 4 : 0;
+        if (bpm > 0 && bpm <= 112) return 100 - Math.abs(bpm - 90) * 0.2 + calmBonus;
+        if (bpm === 0) return 45 + calmBonus;
+        return 10 - (bpm - 112) * 0.1 + calmBonus;
+      };
+      enrichedTracks = [...enrichedTracks].sort((a, b) => scoreNight(b) - scoreNight(a));
+    } else if (mode === 'energy' && enrichedTracks.length > 1) {
+      const scoreEnergy = (tr: (typeof enrichedTracks)[number]) => {
+        const bpm = Number(tr.bpm) || 0;
+        const text = `${tr.title} ${tr.genre} ${(tr.tags || []).join(' ')}`.toLowerCase();
+        const energyBonus = /phonk|rock|metal|trap|dnb|drum|techno|hard|remix|club|fast|workout|hype/.test(text) ? 4 : 0;
+        if (bpm >= 128) return 100 + Math.min(40, (bpm - 128) * 0.5) + energyBonus;
+        if (bpm === 0) return 45 + energyBonus;
+        return 10 + bpm * 0.1 + energyBonus;
+      };
+      enrichedTracks = [...enrichedTracks].sort((a, b) => scoreEnergy(b) - scoreEnergy(a));
+    }
+
     const enrichedResult = result?.tracks
-      ? { ...result, tracks: enrichTracksFromMetaCache(result.tracks) }
+      ? { ...result, tracks: enrichedTracks, mode }
       : result;
 
     return corsJson(

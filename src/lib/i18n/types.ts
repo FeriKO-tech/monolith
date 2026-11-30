@@ -149,6 +149,15 @@ export interface Dictionary {
     titleAudius: string;
     titleYoutube: string;
     titleAll: string;
+    backToMyWave: string;
+    mixDiscoveryTitle: string;
+    mixDiscoveryDesc: string;
+    mixRepeatTitle: string;
+    mixRepeatDesc: string;
+    mixNightTitle: string;
+    mixNightDesc: string;
+    mixEnergyTitle: string;
+    mixEnergyDesc: string;
   };
   table: {
     tracksDefaultTitle: string;
@@ -243,6 +252,11 @@ export interface Dictionary {
     removeFromOfflineTooltip: string;
     removedFromVaultToast: string;
     removedFromOfflineToast: string;
+    tabArtists: string;
+    noFollowedArtistsTitle: string;
+    noFollowedArtistsDesc: string;
+    artistCardLabel: string;
+    unfollowArtistBtn: string;
   };
   playlists: {
     title: string;
@@ -367,6 +381,17 @@ export interface Dictionary {
     noExternalMatchesFound: string;
     matchingCanceled: string;
     externalImportFailed: string;
+    sortLabel: string;
+    sortManual: string;
+    sortDateAdded: string;
+    sortTitle: string;
+    sortArtist: string;
+    sortBpm: string;
+    sortDuration: string;
+    removeDuplicatesBtn: string;
+    duplicatesRemovedToast: string;
+    uploadCoverBtn: string;
+    coverUploadedReady: string;
   };
   player: {
     selectTrackPrompt: string;
@@ -498,6 +523,13 @@ export interface Dictionary {
     stereoReverb: string;
     spatial8dTitle: string;
     spatial8dDesc: string;
+    audioQualityTitle: string;
+    qualityHighBadge: string;
+    qualitySaverBadge: string;
+    qualityHighBtn: string;
+    qualitySaverBtn: string;
+    wifiAutoCacheLikesTitle: string;
+    wifiAutoCacheLikesDesc: string;
     spatial8dAria: string;
     eqTitle: string;
     eqFlat: string;
@@ -1002,5 +1034,47 @@ export interface Dictionary {
     moduleErrorNamed: string;
     moduleErrorGeneric: string;
     reloadModuleBtn: string;
+    followArtistBtn: string;
+    followingArtistBtn: string;
+  };
+  onboarding: {
+    badge: string;
+    title: string;
+    subtitle: string;
+    searchPlaceholder: string;
+    selectedCounter: string;
+    skipBtn: string;
+    tuneWaveBtn: string;
+    tuningBtn: string;
+  };
+  friends: {
+    navLabel: string;
+    modalTitle: string;
+    tabMyFriends: string;
+    tabFriendBlend: string;
+    myFriendCodeLabel: string;
+    copyCodeBtn: string;
+    copyProfileLinkBtn: string;
+    shareActivityLabel: string;
+    signInToShareHint: string;
+    signInBtn: string;
+    addFriendPlaceholder: string;
+    addFriendBtn: string;
+    profileNotFound: string;
+    cannotAddSelf: string;
+    emptyFriendsTitle: string;
+    emptyFriendsDesc: string;
+    listeningNowLabel: string;
+    offlineStatus: string;
+    tasteCompatibility: string;
+    createBlendBtn: string;
+    blendPlaylistName: string;
+    blendPlaylistDesc: string;
+    blendCreatedToast: string;
+    blendEmptyError: string;
+    publicPlaylistsTitle: string;
+    noPublicPlaylists: string;
+    savePlaylistBtn: string;
+    playlistSavedToast: string;
   };
 }

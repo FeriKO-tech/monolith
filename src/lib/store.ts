@@ -17,8 +17,14 @@ import {
   loadOnlineTracksFromStorage,
   StoredOnlineTrack,
   CustomDSPPreset,
+  FollowedArtist,
+  AudioQualityMode,
   saveCustomDSPPresetsToStorage,
   loadCustomDSPPresetsFromStorage,
+  saveFollowedArtistsToStorage,
+  loadFollowedArtistsFromStorage,
+  saveFriendUidsToStorage,
+  loadFriendUidsFromStorage,
   cleanupLegacyDemoStorage,
   isLegacyDemoTrack,
   isLegacyDemoTrackId,
@@ -161,6 +167,8 @@ import {
   joinCollaborativePlaylist,
   leaveCollaborativePlaylist,
   removeTrackAtCollabPlaylist,
+  reorderCollabPlaylistTracks,
+  replaceCollabPlaylistTracks,
   stopCollabPlaylistsSubscription,
   subscribeUserCollabPlaylists,
   updateCollabPlaylistMeta,
@@ -296,6 +304,16 @@ interface MonolithState {
   playlists: Playlist[];
   hiddenSystemPlaylistIds: string[];
   likedIds: Record<string, boolean>;
+  followedArtists: FollowedArtist[];
+
+  // Audio Quality, Onboarding & Social Layer
+  audioQuality: AudioQualityMode;
+  autoCacheLikesWifi: boolean;
+  tasteOnboardingDone: boolean;
+  shareActivityPublicly: boolean;
+  friendUids: string[];
+  isFriendsModalOpen: boolean;
+  activeFriendUid: string | null;
 
   // Offline Vault State (Pinned Manual Vault + Smart Auto-Cache)
   isOnline: boolean;
@@ -355,7 +373,7 @@ interface MonolithState {
   artistTarget: ArtistNavTarget | null;
   albumTargetId: string | null;
   entityHistory: EntityHistorySnapshot[];
-  libraryFilterTab: 'all' | 'liked' | 'offline';
+  libraryFilterTab: 'all' | 'liked' | 'offline' | 'artists';
   rightPanel: RightPanel;
   sidebarCollapsed: boolean;
   commandPaletteOpen: boolean;
@@ -465,7 +483,16 @@ interface MonolithState {
   // Offline Cache & Connectivity Actions
   setIsOnline: (online: boolean) => void;
   setAutoCacheEnabled: (enabled: boolean) => void;
-  setLibraryFilterTab: (tab: 'all' | 'liked' | 'offline') => void;
+  setLibraryFilterTab: (tab: 'all' | 'liked' | 'offline' | 'artists') => void;
+  setAudioQuality: (quality: AudioQualityMode) => void;
+  setAutoCacheLikesWifi: (enabled: boolean) => void;
+  setTasteOnboardingDone: (done: boolean) => void;
+  setShareActivityPublicly: (enabled: boolean) => void;
+  toggleFollowArtist: (artist: { id?: string; name: string; thumbnail?: string }) => boolean;
+  addFriendUid: (uid: string) => void;
+  removeFriendUid: (uid: string) => void;
+  setFriendsModalOpen: (open: boolean) => void;
+  openFriendProfile: (uid: string | null) => void;
   refreshOfflineStatus: () => Promise<void>;
   downloadTrackOffline: (track: TrackItem, externalSignal?: AbortSignal) => Promise<boolean>;
   downloadPlaylistOffline: (playlistId: string, overrideTracks?: TrackItem[]) => Promise<void>;
@@ -502,6 +529,8 @@ interface MonolithState {
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   removeTrackAtIndexFromPlaylist: (playlistId: string, index: number) => void;
   moveTrackInPlaylist: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  reorderPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  removePlaylistDuplicates: (playlistId: string) => number;
   saveQueueAsPlaylist: (name: string) => void;
   rebuildPlaylistsFromLibrary: () => void;
   setIncomingSharedPlaylist: (snapshot: SharedPlaylistSnapshot | null) => void;
@@ -1115,6 +1144,78 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
   }
 }
 
+const wifiLikeAutoCacheQueue: TrackItem[] = [];
+let wifiLikeAutoCacheRunning = false;
+
+function isWifiOrUnmeteredConnection(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  if (!navigator.onLine) return false;
+  const navConn = (
+    navigator as Navigator & {
+      connection?: { type?: string; effectiveType?: string; saveData?: boolean };
+    }
+  )?.connection;
+  if (navConn?.saveData) return false;
+  if (navConn?.type) {
+    const t = navConn.type.toLowerCase();
+    if (t === 'wifi' || t === 'ethernet') return true;
+    if (t === 'cellular' || t === 'none') return false;
+  }
+  const ua = navigator.userAgent || '';
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  if (!isMobile) return true;
+  // On mobile when Network Information API doesn't expose `type`, allow only non-2g/3g
+  const eff = (navConn?.effectiveType || '').toLowerCase();
+  if (eff === 'slow-2g' || eff === '2g' || eff === '3g') return false;
+  return true;
+}
+
+async function processWifiLikeAutoCacheQueue(): Promise<void> {
+  if (wifiLikeAutoCacheRunning) return;
+  wifiLikeAutoCacheRunning = true;
+  try {
+    while (wifiLikeAutoCacheQueue.length > 0) {
+      const nextTrack = wifiLikeAutoCacheQueue.shift();
+      if (!nextTrack?.id || !nextTrack.streamUrl) continue;
+      const state = useMonolithStore.getState();
+      if (!state.autoCacheLikesWifi) break;
+      if (!isWifiOrUnmeteredConnection()) break;
+      if (state.offlineTrackIds.length >= 100) break;
+      if (
+        state.offlineTrackIds.includes(nextTrack.id) ||
+        state.downloadingTrackIds.includes(nextTrack.id)
+      ) {
+        continue;
+      }
+      try {
+        await state.downloadTrackOffline(nextTrack);
+      } catch {
+        // Silent background download
+      }
+    }
+  } finally {
+    wifiLikeAutoCacheRunning = false;
+  }
+}
+
+function enqueueWifiLikeAutoCache(track: TrackItem): void {
+  if (typeof window === 'undefined' || !track?.id || !track.streamUrl) return;
+  if (track.isLocal || track.source === 'local') return;
+  const state = useMonolithStore.getState();
+  if (!state.autoCacheLikesWifi) return;
+  if (!isWifiOrUnmeteredConnection()) return;
+  if (state.offlineTrackIds.length >= 100) return;
+  if (
+    state.offlineTrackIds.includes(track.id) ||
+    state.downloadingTrackIds.includes(track.id) ||
+    wifiLikeAutoCacheQueue.some((q) => q.id === track.id)
+  ) {
+    return;
+  }
+  wifiLikeAutoCacheQueue.push(track);
+  void processWifiLikeAutoCacheQueue();
+}
+
 export function buildForYouPayloadFromStore() {
   const s = useMonolithStore.getState();
   return getRecommendationPayload(s.likedIds, {
@@ -1122,6 +1223,7 @@ export function buildForYouPayloadFromStore() {
     history: s.history,
     currentTrack: s.currentTrack,
     library: s.library,
+    followedArtists: s.followedArtists,
   });
 }
 
@@ -1759,6 +1861,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   playlists: [],
   hiddenSystemPlaylistIds: [],
   likedIds: {},
+  followedArtists: [],
+
+  // Audio Quality, Onboarding & Social Layer
+  audioQuality: 'high',
+  autoCacheLikesWifi: false,
+  tasteOnboardingDone: true, // Will be computed cleanly in hydrateStorage so it doesn't flash before hydration
+  shareActivityPublicly: true,
+  friendUids: [],
+  isFriendsModalOpen: false,
+  activeFriendUid: null,
 
   // Offline Cache
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -4103,7 +4215,29 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   moveTrackInPlaylist: (playlistId, fromIndex, toIndex) => {
+    get().reorderPlaylistTracks(playlistId, fromIndex, toIndex);
+  },
+
+  reorderPlaylistTracks: (playlistId, fromIndex, toIndex) => {
     if (fromIndex === toIndex) return;
+    const collabDoc = get().collabPlaylists.find(
+      (c) => `collab:${c.id}` === playlistId || c.id === playlistId
+    );
+    if (collabDoc) {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= collabDoc.tracks.length ||
+        toIndex >= collabDoc.tracks.length
+      ) {
+        return;
+      }
+      void reorderCollabPlaylistTracks(collabDoc, fromIndex, toIndex).catch((err) => {
+        set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+      });
+      return;
+    }
+
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       if (
@@ -4122,6 +4256,148 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
     scheduleCloudSync();
+  },
+
+  removePlaylistDuplicates: (playlistId) => {
+    const normalizeKey = (artist?: string, title?: string) => {
+      const a = (artist || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const ti = (title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      return a && ti ? `${a}::${ti}` : '';
+    };
+
+    const collabDoc = get().collabPlaylists.find(
+      (c) => `collab:${c.id}` === playlistId || c.id === playlistId
+    );
+    if (collabDoc) {
+      const seenIds = new Set<string>();
+      const seenMeta = new Set<string>();
+      const deduped = collabDoc.tracks.filter((tr) => {
+        if (seenIds.has(tr.id)) return false;
+        const metaKey = normalizeKey(tr.artist, tr.title);
+        if (metaKey && seenMeta.has(metaKey)) return false;
+        seenIds.add(tr.id);
+        if (metaKey) seenMeta.add(metaKey);
+        return true;
+      });
+      const removed = collabDoc.tracks.length - deduped.length;
+      if (removed > 0) {
+        void replaceCollabPlaylistTracks(collabDoc.id, deduped).catch((err) => {
+          set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+        });
+      }
+      return removed;
+    }
+
+    let removedCount = 0;
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const seenIds = new Set<string>();
+      const seenMeta = new Set<string>();
+      const deduped = pl.tracks.filter((tr) => {
+        if (seenIds.has(tr.id)) return false;
+        const metaKey = normalizeKey(tr.artist, tr.title);
+        if (metaKey && seenMeta.has(metaKey)) return false;
+        seenIds.add(tr.id);
+        if (metaKey) seenMeta.add(metaKey);
+        return true;
+      });
+      removedCount = pl.tracks.length - deduped.length;
+      return removedCount > 0 ? { ...pl, tracks: deduped } : pl;
+    });
+
+    if (removedCount > 0) {
+      set({ playlists: updated });
+      savePlaylistsToStorage(updated);
+      scheduleCloudSync();
+    }
+    return removedCount;
+  },
+
+  setAudioQuality: (quality) => {
+    const safe: AudioQualityMode = quality === 'saver' ? 'saver' : 'high';
+    set({ audioQuality: safe });
+    saveSettingsToStorage({ audioQuality: safe });
+    scheduleCloudSync();
+  },
+
+  setAutoCacheLikesWifi: (enabled) => {
+    set({ autoCacheLikesWifi: Boolean(enabled) });
+    saveSettingsToStorage({ autoCacheLikesWifi: Boolean(enabled) });
+    scheduleCloudSync();
+  },
+
+  setTasteOnboardingDone: (done) => {
+    set({ tasteOnboardingDone: Boolean(done) });
+    saveSettingsToStorage({ tasteOnboardingDone: Boolean(done) });
+    scheduleCloudSync();
+  },
+
+  setShareActivityPublicly: (enabled) => {
+    set({ shareActivityPublicly: Boolean(enabled) });
+    saveSettingsToStorage({ shareActivityPublicly: Boolean(enabled) });
+    scheduleCloudSync();
+  },
+
+  toggleFollowArtist: (artist) => {
+    const cleanName = (artist?.name || '').trim();
+    if (!cleanName) return false;
+    const key = cleanName.toLowerCase();
+    const current = get().followedArtists;
+    const exists = current.some((a) => a.name.trim().toLowerCase() === key);
+    let next: FollowedArtist[];
+    if (exists) {
+      next = current.filter((a) => a.name.trim().toLowerCase() !== key);
+    } else {
+      next = [
+        {
+          ...(artist.id ? { id: artist.id } : {}),
+          name: cleanName,
+          ...(artist.thumbnail ? { thumbnail: artist.thumbnail } : {}),
+          followedAt: Date.now(),
+        },
+        ...current,
+      ].slice(0, 120);
+    }
+    set({ followedArtists: next });
+    saveFollowedArtistsToStorage(next);
+    scheduleCloudSync();
+    return !exists;
+  },
+
+  addFriendUid: (uid) => {
+    const clean = uid.trim();
+    if (!clean || clean === get().authUser?.uid) return;
+    const current = get().friendUids;
+    if (current.includes(clean)) return;
+    const next = [clean, ...current].slice(0, 100);
+    set({ friendUids: next });
+    saveFriendUidsToStorage(next);
+    scheduleCloudSync();
+  },
+
+  removeFriendUid: (uid) => {
+    const clean = uid.trim();
+    const next = get().friendUids.filter((id) => id !== clean);
+    set({
+      friendUids: next,
+      ...(get().activeFriendUid === clean ? { activeFriendUid: null } : {}),
+    });
+    saveFriendUidsToStorage(next);
+    scheduleCloudSync();
+  },
+
+  setFriendsModalOpen: (open) => {
+    set({
+      isFriendsModalOpen: open,
+      ...(!open ? { activeFriendUid: null } : {}),
+    });
+  },
+
+  openFriendProfile: (uid) => {
+    set({
+      activeFriendUid: uid,
+      isFriendsModalOpen: true,
+    });
   },
 
   saveQueueAsPlaylist: (name) => {
@@ -4318,6 +4594,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       if (resolvedTrack) {
         recordLike(resolvedTrack);
+        if (state.autoCacheLikesWifi && resolvedTrack.streamUrl) {
+          enqueueWifiLikeAutoCache(resolvedTrack);
+        }
       }
 
       const nextSignals = state.forYouSignalsSinceFetch + 1;
@@ -4483,10 +4762,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     }
 
-    // 1. Hydrate liked IDs
+    // 1. Hydrate liked IDs, followed artists & friends
     const liked = loadLikedFromStorage();
     if (Object.keys(liked).length > 0) {
       set({ likedIds: liked });
+    }
+    const storedFollowedArtists = loadFollowedArtistsFromStorage();
+    if (storedFollowedArtists.length > 0) {
+      set({ followedArtists: storedFollowedArtists });
+    }
+    const storedFriendUids = loadFriendUidsFromStorage();
+    if (storedFriendUids.length > 0) {
+      set({ friendUids: storedFriendUids });
     }
 
     // 2. Hydrate custom DSP presets
@@ -4564,6 +4851,34 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const clampedXfade = Math.max(0, Math.min(8, settings.crossfadeDuration));
       set({ crossfadeDuration: clampedXfade });
       audioEngine.setCrossfadeDuration(clampedXfade);
+    }
+    if (settings.audioQuality === 'saver' || settings.audioQuality === 'high') {
+      set({ audioQuality: settings.audioQuality });
+    }
+    if (settings.autoCacheLikesWifi !== undefined) {
+      set({ autoCacheLikesWifi: Boolean(settings.autoCacheLikesWifi) });
+    }
+    if (settings.shareActivityPublicly !== undefined) {
+      set({ shareActivityPublicly: Boolean(settings.shareActivityPublicly) });
+    }
+
+    // Compute onboarding eligibility: auto-complete for existing users with any likes/playlists/history/followedArtists
+    const existingTaste = loadTasteProfile();
+    const existingPlaylists = loadPlaylistsFromStorage();
+    const hasExistingUserActivity =
+      Object.values(liked).some(Boolean) ||
+      existingPlaylists.length > 0 ||
+      storedFollowedArtists.length > 0 ||
+      existingTaste.recentPlays.length > 0 ||
+      existingTaste.pulseStats.tracksPlayedCount > 0;
+
+    if (settings.tasteOnboardingDone || hasExistingUserActivity) {
+      set({ tasteOnboardingDone: true });
+      if (!settings.tasteOnboardingDone && hasExistingUserActivity) {
+        saveSettingsToStorage({ tasteOnboardingDone: true });
+      }
+    } else {
+      set({ tasteOnboardingDone: false });
     }
 
     // 4. Wire Firebase Auth, Stream Node Router & Firestore Cloud Sync Subscriptions (once)
@@ -4647,6 +4962,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             })),
             savedOnlineTracks: loadOnlineTracksFromStorage().map(({ waveform, ...rest }) => rest),
             customDspPresets: s.customDSPPresets,
+            followedArtists: s.followedArtists,
+            friendUids: s.friendUids,
             tasteProfile: loadTasteProfile(),
             dspPreset: s.dspPreset,
             eqGains: s.eqGains,
@@ -4654,6 +4971,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             autoRadio: s.autoRadio,
             autoGain: s.autoGain,
             preservesPitch: s.preservesPitch,
+            audioQuality: s.audioQuality,
+            autoCacheLikesWifi: s.autoCacheLikesWifi,
+            tasteOnboardingDone: s.tasteOnboardingDone,
+            shareActivityPublicly: s.shareActivityPublicly,
             themeConfig: s.themeConfig,
             locale: s.locale,
             hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
@@ -4737,6 +5058,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             likedIds: cleanLikedIds,
             library: updatedLibrary,
             playlists: rebuiltPlaylists,
+            followedArtists: Array.isArray(cloudData.followedArtists)
+              ? cloudData.followedArtists
+              : s.followedArtists,
+            friendUids: Array.isArray(cloudData.friendUids)
+              ? cloudData.friendUids
+              : s.friendUids,
             hiddenSystemPlaylistIds: resolvedHiddenSystem,
             customDSPPresets: cloudData.customDspPresets || [],
             dspPreset: (cloudData.dspPreset as DSPPreset) || 'original',
@@ -4745,6 +5072,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             autoRadio: cloudData.autoRadio ?? true,
             autoGain: cloudData.autoGain ?? false,
             preservesPitch: cloudData.preservesPitch ?? true,
+            audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
+            autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
+            tasteOnboardingDone: Boolean(
+              cloudData.tasteOnboardingDone ||
+                Object.values(cleanLikedIds).some(Boolean) ||
+                rebuiltPlaylists.length > 0 ||
+                (cloudData.followedArtists?.length || 0) > 0 ||
+                s.tasteOnboardingDone
+            ),
+            shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
             themeConfig: resolvedTheme,
             locale: resolvedLocale,
             forYouStale: true,
@@ -4795,6 +5132,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         set((s) => ({
           likedIds: {},
           playlists: [],
+          followedArtists: [],
+          friendUids: [],
+          audioQuality: 'high',
+          autoCacheLikesWifi: false,
+          tasteOnboardingDone: true,
+          shareActivityPublicly: true,
+          isFriendsModalOpen: false,
+          activeFriendUid: null,
           hiddenSystemPlaylistIds: [],
           library: s.library.filter((t) => t.isLocal || t.source === 'local'),
           customDSPPresets: [],

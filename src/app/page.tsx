@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useMonolithStore, TrackItem } from '@/lib/store';
+import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 
 // Components
@@ -33,6 +33,12 @@ import { PulseModal } from '@/components/pulse/PulseModal';
 import { KeyboardShortcutsModal } from '@/components/shortcuts/KeyboardShortcutsModal';
 import { ShareCardModal } from '@/components/share/ShareCardModal';
 import { JamModal } from '@/components/jam/JamModal';
+import { TasteOnboardingModal } from '@/components/onboarding/TasteOnboardingModal';
+import { FriendsModal } from '@/components/social/FriendsModal';
+import {
+  publishPublicProfile,
+  clearNowPlayingPublicProfile,
+} from '@/lib/socialProfiles';
 import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { importAudioFile } from '@/lib/audioImporter';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -53,6 +59,12 @@ export default function Home() {
     currentCoverUrl,
     adaptiveCover,
     setDynamicCoverColors,
+    authUser,
+    shareActivityPublicly,
+    currentTrack,
+    isPlaying,
+    playlists,
+    openFriendProfile,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -65,6 +77,12 @@ export default function Home() {
       currentCoverUrl: s.currentTrack?.coverUrl,
       adaptiveCover: s.themeConfig.adaptiveCover,
       setDynamicCoverColors: s.setDynamicCoverColors,
+      authUser: s.authUser,
+      shareActivityPublicly: s.shareActivityPublicly,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      playlists: s.playlists,
+      openFriendProfile: s.openFriendProfile,
     }))
   );
 
@@ -72,6 +90,85 @@ export default function Home() {
   useMediaSession();
   useKeyboardShortcuts();
   useUsageTracker();
+
+  // Deep-link ?profile=<uid> + Windows Tauri Tray action listener
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const profileUid = params.get('profile')?.trim();
+    if (profileUid && profileUid.length > 4) {
+      openFriendProfile(profileUid);
+      params.delete('profile');
+      const nextUrl = `${window.location.pathname}${
+        params.toString() ? `?${params.toString()}` : ''
+      }${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+
+    const handleTrayAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail === 'toggle-play') {
+        void useMonolithStore.getState().togglePlay();
+      } else if (detail === 'next') {
+        useMonolithStore.getState().playNext(false);
+      }
+    };
+    window.addEventListener('monolith-tray-action', handleTrayAction);
+    return () => {
+      window.removeEventListener('monolith-tray-action', handleTrayAction);
+    };
+  }, [openFriendProfile]);
+
+  // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
+  const lastPublishedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authUser) {
+      if (lastPublishedUidRef.current) {
+        void clearNowPlayingPublicProfile(lastPublishedUidRef.current);
+        lastPublishedUidRef.current = null;
+      }
+      return;
+    }
+    lastPublishedUidRef.current = authUser.uid;
+
+    const publishTimer = setTimeout(() => {
+      const payload = buildForYouPayloadFromStore();
+      void publishPublicProfile({
+        uid: authUser.uid,
+        displayName:
+          authUser.displayName || authUser.email?.split('@')[0] || 'MONOLITH Listener',
+        photoURL: authUser.photoURL,
+        shareActivity: shareActivityPublicly,
+        currentTrack,
+        isPlaying,
+        topArtists: payload.favoriteArtists,
+        topSeedIds: payload.seeds.map((s) => s.id),
+        playlists,
+      });
+    }, 4000);
+
+    let pauseClearTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!isPlaying) {
+      pauseClearTimer = setTimeout(() => {
+        if (!useMonolithStore.getState().isPlaying) {
+          void clearNowPlayingPublicProfile(authUser.uid);
+        }
+      }, 60_000);
+    }
+
+    return () => {
+      clearTimeout(publishTimer);
+      if (pauseClearTimer) clearTimeout(pauseClearTimer);
+    };
+  }, [
+    authUser,
+    shareActivityPublicly,
+    currentTrack?.id,
+    isPlaying,
+    playlists.length,
+    currentTrack,
+    playlists,
+  ]);
 
   // Adaptive Cover Sync: dynamically extract cover colors when enabled
   useEffect(() => {
@@ -366,6 +463,10 @@ export default function Home() {
 
       {/* 14. MONOLITH Jam Listen Together Modal */}
       <JamModal />
+
+      {/* 15. Fast Taste Onboarding & Social Friends/Blend Modals */}
+      <TasteOnboardingModal />
+      <FriendsModal />
     </div>
   );
 }

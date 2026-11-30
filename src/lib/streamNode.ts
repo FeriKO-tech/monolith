@@ -366,6 +366,21 @@ export function resolveStreamUrl(
       sp.set('download', '1');
     }
 
+    // Append quality=low when Data Saver mode is active (skip for explicit high-quality offline download unless requested)
+    if (basePath.includes('/api/music/stream') && !sp.has('quality')) {
+      let saverActive = false;
+      try {
+        const raw = typeof window !== 'undefined' ? localStorage.getItem('monolith_settings') : null;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          saverActive = parsed?.audioQuality === 'saver';
+        }
+      } catch {}
+      if (saverActive) {
+        sp.set('quality', 'low');
+      }
+    }
+
     // Attach title & artist for YouTube Smart Mirror Fallback when original video is unavailable
     if (provider === 'youtube' && basePath.includes('/api/music/stream')) {
       appendYoutubeMetaParams(sp, options?.title, options?.artist);

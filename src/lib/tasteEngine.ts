@@ -88,6 +88,7 @@ export interface RecommendationSourceContext {
   history?: TasteTrackSource[];
   currentTrack?: TasteTrackSource | null;
   library?: TasteTrackSource[];
+  followedArtists?: Array<{ name: string }>;
 }
 
 export interface RecommendationPayload {
@@ -709,6 +710,15 @@ export function getRecommendationPayload(
     const decayed = decayWeight(rawWeight, profile.artistUpdatedAt[norm], now);
     if (decayed > 0) {
       decayedArtistScores.set(norm, decayed);
+    }
+  }
+
+  // Boost explicitly followed artists as a priority taste source
+  if (Array.isArray(context.followedArtists)) {
+    for (const fa of context.followedArtists) {
+      const norm = normalizeArtistName(fa?.name || '');
+      if (!norm || isGenericArtist(norm) || dislikedArtistSet.has(norm)) continue;
+      decayedArtistScores.set(norm, (decayedArtistScores.get(norm) || 0) + 8);
     }
   }
 

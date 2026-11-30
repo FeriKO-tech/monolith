@@ -73,6 +73,15 @@ export interface CustomDSPPreset {
   is8D: boolean;
 }
 
+export interface FollowedArtist {
+  id?: string;
+  name: string;
+  thumbnail?: string;
+  followedAt: number;
+}
+
+export type AudioQualityMode = 'high' | 'saver';
+
 export interface PersistedSettings {
   locale?: Locale;
   dspPreset: string;
@@ -88,6 +97,10 @@ export interface PersistedSettings {
   autoGain?: boolean;
   preservesPitch?: boolean;
   autoCacheEnabled?: boolean;
+  audioQuality?: AudioQualityMode;
+  autoCacheLikesWifi?: boolean;
+  tasteOnboardingDone?: boolean;
+  shareActivityPublicly?: boolean;
   hiddenSystemPlaylistIds?: string[];
 }
 
@@ -374,6 +387,8 @@ const SETTINGS_KEY = 'monolith_settings';
 const ONLINE_SAVED_KEY = 'monolith_saved_online_tracks';
 const CUSTOM_DSP_PRESETS_KEY = 'monolith_custom_dsp_presets';
 const TASTE_PROFILE_KEY = 'monolith_taste_profile';
+const FOLLOWED_ARTISTS_KEY = 'monolith_followed_artists';
+const FRIEND_UIDS_KEY = 'monolith_friend_uids';
 const LAST_UID_KEY = 'monolith_last_auth_uid';
 const DEMO_CLEANUP_VERSION_KEY = 'monolith_demo_cleanup_v2';
 
@@ -412,6 +427,8 @@ export function clearAccountSessionStorage(): void {
     localStorage.removeItem(ONLINE_SAVED_KEY);
     localStorage.removeItem(CUSTOM_DSP_PRESETS_KEY);
     localStorage.removeItem(TASTE_PROFILE_KEY);
+    localStorage.removeItem(FOLLOWED_ARTISTS_KEY);
+    localStorage.removeItem(FRIEND_UIDS_KEY);
     localStorage.removeItem('monolith_theme_config');
     localStorage.removeItem('monolith_recent_searches');
     localStorage.removeItem(SETTINGS_KEY);
@@ -839,6 +856,65 @@ export function loadSettingsFromStorage(): Partial<PersistedSettings> {
     return data ? JSON.parse(data) : {};
   } catch {
     return {};
+  }
+}
+
+export function saveFollowedArtistsToStorage(artists: FollowedArtist[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const normalized = artists
+      .filter((a) => a && typeof a.name === 'string' && a.name.trim().length > 0)
+      .slice(0, 120);
+    localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(normalized));
+  } catch (err) {
+    console.error('Failed to save followed artists to localStorage:', err);
+  }
+}
+
+export function loadFollowedArtistsFromStorage(): FollowedArtist[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FOLLOWED_ARTISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((a): a is FollowedArtist => Boolean(a && typeof a.name === 'string' && a.name.trim()))
+      .map((a) => ({
+        id: typeof a.id === 'string' ? a.id : undefined,
+        name: a.name.trim(),
+        thumbnail: typeof a.thumbnail === 'string' ? a.thumbnail : undefined,
+        followedAt: Number.isFinite(Number(a.followedAt)) ? Number(a.followedAt) : Date.now(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveFriendUidsToStorage(uids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = Array.from(
+      new Set(uids.filter((u): u is string => typeof u === 'string' && u.trim().length > 0))
+    ).slice(0, 100);
+    localStorage.setItem(FRIEND_UIDS_KEY, JSON.stringify(clean));
+  } catch (err) {
+    console.error('Failed to save friend UIDs to localStorage:', err);
+  }
+}
+
+export function loadFriendUidsFromStorage(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FRIEND_UIDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0))
+    ).slice(0, 100);
+  } catch {
+    return [];
   }
 }
 

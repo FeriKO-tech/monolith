@@ -16,6 +16,8 @@ import {
   Moon,
   Activity,
   X,
+  Wifi,
+  Signal,
 } from 'lucide-react';
 import audioEngine, { DSPPreset } from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
@@ -52,6 +54,10 @@ export const DSPPanel: React.FC = () => {
     sleepTimerRemainingSec,
     setSleepTimer,
     cancelSleepTimer,
+    audioQuality,
+    setAudioQuality,
+    autoCacheLikesWifi,
+    setAutoCacheLikesWifi,
   } = useMonolithStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -79,6 +85,10 @@ export const DSPPanel: React.FC = () => {
       sleepTimerRemainingSec: s.sleepTimerRemainingSec,
       setSleepTimer: s.setSleepTimer,
       cancelSleepTimer: s.cancelSleepTimer,
+      audioQuality: s.audioQuality,
+      setAudioQuality: s.setAudioQuality,
+      autoCacheLikesWifi: s.autoCacheLikesWifi,
+      setAutoCacheLikesWifi: s.setAutoCacheLikesWifi,
     }))
   );
 
@@ -570,6 +580,72 @@ export const DSPPanel: React.FC = () => {
             <div
               className={`w-4 h-4 rounded-full transition-transform ${
                 is8D ? 'translate-x-4 bg-[var(--accent-foreground)]' : 'translate-x-0 bg-white'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Stream Quality (Data Saver) */}
+        <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+          <div className="flex items-center justify-between text-[11px] font-mono">
+            <span className="flex items-center gap-1.5 text-white/75">
+              <Signal className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>{t('dsp.audioQualityTitle')}</span>
+            </span>
+            <span className="text-[10px] text-[var(--accent)] font-bold">
+              {audioQuality === 'saver' ? t('dsp.qualitySaverBadge') : t('dsp.qualityHighBadge')}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAudioQuality('high')}
+              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono font-bold border transition-colors ${
+                audioQuality === 'high'
+                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
+                  : 'bg-black/30 text-white/60 border-[var(--border-subtle)] hover:text-white'
+              }`}
+            >
+              {t('dsp.qualityHighBtn')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAudioQuality('saver')}
+              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono font-bold border transition-colors ${
+                audioQuality === 'saver'
+                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
+                  : 'bg-black/30 text-white/60 border-[var(--border-subtle)] hover:text-white'
+              }`}
+            >
+              {t('dsp.qualitySaverBtn')}
+            </button>
+          </div>
+        </div>
+
+        {/* Wi-Fi Auto-Cache Liked Tracks */}
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+          <div className="min-w-0 pr-2">
+            <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Wifi className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>{t('dsp.wifiAutoCacheLikesTitle')}</span>
+            </div>
+            <div className="text-[10px] font-mono text-white/40 leading-snug">
+              {t('dsp.wifiAutoCacheLikesDesc')}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAutoCacheLikesWifi(!autoCacheLikesWifi)}
+            className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+              autoCacheLikesWifi ? 'bg-[var(--accent)]' : 'bg-white/15'
+            }`}
+            aria-label={t('dsp.wifiAutoCacheLikesTitle')}
+          >
+            <div
+              className={`w-4 h-4 rounded-full transition-transform ${
+                autoCacheLikesWifi
+                  ? 'translate-x-4 bg-[var(--accent-foreground)]'
+                  : 'translate-x-0 bg-white'
               }`}
             />
           </button>

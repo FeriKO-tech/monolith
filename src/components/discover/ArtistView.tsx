@@ -11,6 +11,8 @@ import {
   Loader2,
   AlertTriangle,
   RefreshCw,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, startTracksMetadataSync } from '@/lib/store';
 import {
@@ -67,6 +69,8 @@ export const ArtistView: React.FC = () => {
     openArtistPage,
     playTrack,
     setAutoRadio,
+    followedArtists,
+    toggleFollowArtist,
   } = useMonolithStore(
     useShallow((s) => ({
       artistTarget: s.artistTarget,
@@ -81,6 +85,8 @@ export const ArtistView: React.FC = () => {
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
       setAutoRadio: s.setAutoRadio,
+      followedArtists: s.followedArtists,
+      toggleFollowArtist: s.toggleFollowArtist,
     }))
   );
 
@@ -341,6 +347,41 @@ export const ArtistView: React.FC = () => {
                     <Shuffle className="w-3.5 h-3.5" />
                     <span>{t('entity.shuffleArtistRadioBtn')}</span>
                   </button>
+
+                  {(() => {
+                    const isFollowing = followedArtists.some(
+                      (a) => a.name.trim().toLowerCase() === profile.name.trim().toLowerCase()
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toggleFollowArtist({
+                            id: profile.id,
+                            name: profile.name,
+                            thumbnail: profile.avatarUrl,
+                          })
+                        }
+                        className={`flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] border text-xs font-mono font-bold transition-all ${
+                          isFollowing
+                            ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)]'
+                            : 'bg-white/[0.06] hover:bg-white/[0.12] border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>{t('entity.followingArtistBtn')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>{t('entity.followArtistBtn')}</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

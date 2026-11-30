@@ -11,8 +11,11 @@ import {
   CheckCircle2,
   Pin,
   Sparkles,
+  Users,
+  UserMinus,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
+import { CoverArt } from '@/components/ui/CoverArt';
 import {
   AUTO_CACHE_MAX_BYTES,
   AUTO_CACHE_MAX_TRACKS,
@@ -42,6 +45,9 @@ export const LibraryView: React.FC = () => {
     removeOfflineTrack,
     activeTab,
     setActiveTab,
+    followedArtists,
+    toggleFollowArtist,
+    openArtistPage,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
@@ -62,6 +68,9 @@ export const LibraryView: React.FC = () => {
       removeOfflineTrack: s.removeOfflineTrack,
       activeTab: s.libraryFilterTab,
       setActiveTab: s.setLibraryFilterTab,
+      followedArtists: s.followedArtists,
+      toggleFollowArtist: s.toggleFollowArtist,
+      openArtistPage: s.openArtistPage,
     }))
   );
 
@@ -249,10 +258,73 @@ export const LibraryView: React.FC = () => {
           <CheckCircle2 className="w-3.5 h-3.5" />
           <span>{t('library.tabOfflineSaved', { count: totalOfflineCount })}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('artists')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+            activeTab === 'artists'
+              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
+              : 'bg-[var(--surface-2)] text-white/65 border-[var(--border-subtle)] hover:text-white'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>{t('library.tabArtists', { count: followedArtists.length })}</span>
+        </button>
       </div>
 
       {/* Content */}
-      {activeTab === 'offline' ? (
+      {activeTab === 'artists' ? (
+        followedArtists.length === 0 ? (
+          <div className="py-16 px-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-2">
+            <Users className="w-8 h-8 text-white/25 mx-auto" />
+            <p className="font-display font-bold text-sm text-white/80">
+              {t('library.noFollowedArtistsTitle')}
+            </p>
+            <p className="font-mono text-xs text-white/40 max-w-md mx-auto">
+              {t('library.noFollowedArtistsDesc')}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+            {followedArtists.map((artist) => (
+              <div
+                key={artist.name.toLowerCase()}
+                onClick={() => openArtistPage({ id: artist.id, name: artist.name })}
+                className="group relative flex flex-col items-center gap-3 p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-all"
+              >
+                <CoverArt
+                  seed={artist.name.length * 41}
+                  coverUrl={artist.thumbnail}
+                  size={104}
+                  className="rounded-full border border-[var(--border-subtle)] group-hover:border-[var(--border-active)] transition-colors"
+                  alt={artist.name}
+                />
+                <div className="text-center min-w-0 w-full">
+                  <div className="font-display font-bold text-sm text-white truncate">
+                    {artist.name}
+                  </div>
+                  <div className="text-[10px] font-mono text-white/40 uppercase tracking-wider mt-0.5">
+                    {t('library.artistCardLabel')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFollowArtist(artist);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors"
+                  title={t('library.unfollowArtistBtn')}
+                >
+                  <UserMinus className="w-3 h-3" />
+                  <span>{t('library.unfollowArtistBtn')}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === 'offline' ? (
         <div className="space-y-6">
           {/* Pinned vs Auto-Cache Breakdown & Controls */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

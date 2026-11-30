@@ -23,6 +23,7 @@ import {
   ChevronDown,
   ChevronRight,
   Smartphone,
+  Users,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -51,6 +52,7 @@ export const Header: React.FC = () => {
     jamRoom,
     jamAutoplayBlocked,
     setJamModalOpen,
+    setFriendsModalOpen,
     tapToSyncJamAudio,
   } = useMonolithStore(
     useShallow((s) => ({
@@ -73,6 +75,7 @@ export const Header: React.FC = () => {
       jamRoom: s.jamRoom,
       jamAutoplayBlocked: s.jamAutoplayBlocked,
       setJamModalOpen: s.setJamModalOpen,
+      setFriendsModalOpen: s.setFriendsModalOpen,
       tapToSyncJamAudio: s.tapToSyncJamAudio,
     }))
   );
@@ -506,6 +509,18 @@ export const Header: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFriendsModalOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.08] text-white/85 font-mono text-[11px]"
+              >
+                <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="truncate">{t('friends.navLabel')}</span>
+              </button>
 
               <button
                 type="button"

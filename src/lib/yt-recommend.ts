@@ -32,14 +32,18 @@ export interface ForYouSeedInput {
   artist?: string;
 }
 
+export type ForYouMixMode = 'wave' | 'discover' | 'night' | 'energy';
+
 export interface BuildForYouParams {
   seeds?: ForYouSeedInput[];
   excludeIds?: string[];
+  libraryIds?: string[];
   dislikedIds?: string[];
   dislikedArtists?: string[];
   favoriteArtists?: string[];
   limit?: number;
   refresh?: boolean;
+  mode?: ForYouMixMode;
 }
 
 export interface BuildForYouResult {
@@ -715,6 +719,12 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
   for (const id of params.excludeIds || []) {
     const clean = extractCleanVideoId(id);
     if (clean) excludeSet.add(clean);
+  }
+  if (params.mode === 'discover' && Array.isArray(params.libraryIds)) {
+    for (const id of params.libraryIds) {
+      const clean = extractCleanVideoId(id);
+      if (clean) excludeSet.add(clean);
+    }
   }
 
   const dislikedArtistSet = new Set<string>();

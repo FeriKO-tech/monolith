@@ -23,6 +23,7 @@ import {
   Globe,
   Settings,
   User,
+  Users,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -48,6 +49,8 @@ export const Sidebar: React.FC = () => {
     setAdminModalOpen,
     jamRoom,
     setJamModalOpen,
+    setFriendsModalOpen,
+    friendUids,
     currentTrack,
     isPlaying,
     offlineTrackIds,
@@ -77,6 +80,8 @@ export const Sidebar: React.FC = () => {
       setAdminModalOpen: s.setAdminModalOpen,
       jamRoom: s.jamRoom,
       setJamModalOpen: s.setJamModalOpen,
+      setFriendsModalOpen: s.setFriendsModalOpen,
+      friendUids: s.friendUids,
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       offlineTrackIds: s.offlineTrackIds,
@@ -449,6 +454,26 @@ export const Sidebar: React.FC = () => {
                     {jamRoom
                       ? `${Object.keys(jamRoom.participants || {}).length} ${t('sidebar.jamLiveBadge')}`
                       : t('sidebar.jamSyncBadge')}
+                  </span>
+                </button>
+
+                {/* 1b. Friends & Blend */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setFriendsModalOpen(true);
+                  }}
+                  title={t('friends.modalTitle')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate font-medium">{t('friends.navLabel')}</span>
+                  </span>
+                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
+                    {friendUids.length > 0 ? `${friendUids.length}` : 'BLEND'}
                   </span>
                 </button>
 

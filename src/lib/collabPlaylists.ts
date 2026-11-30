@@ -226,6 +226,43 @@ export async function removeTrackAtCollabPlaylist(
   });
 }
 
+export async function reorderCollabPlaylistTracks(
+  docItem: CollabPlaylistDoc,
+  fromIndex: number,
+  toIndex: number
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error('Firebase is not configured');
+  }
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= docItem.tracks.length ||
+    toIndex >= docItem.tracks.length ||
+    fromIndex === toIndex
+  ) {
+    return;
+  }
+  const nextTracks = [...docItem.tracks];
+  const [moved] = nextTracks.splice(fromIndex, 1);
+  nextTracks.splice(toIndex, 0, moved);
+  await updateDoc(doc(db, 'collabPlaylists', docItem.id), {
+    tracks: nextTracks,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function replaceCollabPlaylistTracks(
+  collabId: string,
+  nextTracks: CollabPlaylistTrack[]
+): Promise<void> {
+  if (!isFirebaseConfigured || !db) return;
+  await updateDoc(doc(db, 'collabPlaylists', collabId), {
+    tracks: sanitizeForFirestore(nextTracks),
+    updatedAt: Date.now(),
+  });
+}
+
 export async function updateCollabPlaylistMeta(
   collabId: string,
   patch: { name?: string; description?: string; coverUrl?: string }

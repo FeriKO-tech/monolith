@@ -12,7 +12,9 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import {
+  AudioQualityMode,
   CustomDSPPreset,
+  FollowedArtist,
   StoredOnlineTrack,
   loadLikedFromStorage,
   saveLikedToStorage,
@@ -23,6 +25,10 @@ import {
   loadSettingsFromStorage,
   saveSettingsToStorage,
   loadPlaylistsFromStorage,
+  loadFollowedArtistsFromStorage,
+  saveFollowedArtistsToStorage,
+  loadFriendUidsFromStorage,
+  saveFriendUidsToStorage,
   isLegacyDemoTrack,
   isLegacyDemoTrackId,
 } from './storage';
@@ -88,6 +94,8 @@ export interface CloudProfileData {
   playlists: CloudPlaylistRef[];
   savedOnlineTracks: Omit<StoredOnlineTrack, 'waveform'>[];
   customDspPresets: CustomDSPPreset[];
+  followedArtists?: FollowedArtist[];
+  friendUids?: string[];
   tasteProfile: TasteProfile;
   dspPreset: string;
   eqGains: number[];
@@ -95,6 +103,10 @@ export interface CloudProfileData {
   autoRadio: boolean;
   autoGain?: boolean;
   preservesPitch?: boolean;
+  audioQuality?: AudioQualityMode;
+  autoCacheLikesWifi?: boolean;
+  tasteOnboardingDone?: boolean;
+  shareActivityPublicly?: boolean;
   locale?: Locale;
   hiddenSystemPlaylistIds?: string[];
   themeConfig?: UserThemeConfig;
@@ -437,6 +449,40 @@ function mergeLocalAndCloud(
   // 5. Merge Taste Profile
   const mergedTaste = mergeTasteProfiles(cloud.tasteProfile, local.tasteProfile);
 
+  // 5b. Merge Followed Artists (deduped by normalized name)
+  const followedMap = new Map<string, FollowedArtist>();
+  const upsertFollowed = (a?: FollowedArtist) => {
+    if (!a?.name) return;
+    const key = a.name.trim().toLowerCase();
+    if (!key) return;
+    const prev = followedMap.get(key);
+    if (!prev) {
+      followedMap.set(key, {
+        ...(a.id ? { id: a.id } : {}),
+        name: a.name.trim(),
+        ...(a.thumbnail ? { thumbnail: a.thumbnail } : {}),
+        followedAt: Number.isFinite(Number(a.followedAt)) ? Number(a.followedAt) : Date.now(),
+      });
+    } else {
+      followedMap.set(key, {
+        id: prev.id || a.id,
+        name: prev.name,
+        thumbnail: prev.thumbnail || a.thumbnail,
+        followedAt: Math.max(prev.followedAt || 0, Number(a.followedAt) || 0),
+      });
+    }
+  };
+  (cloud.followedArtists || []).forEach(upsertFollowed);
+  (local.followedArtists || []).forEach(upsertFollowed);
+  const mergedFollowedArtists = Array.from(followedMap.values())
+    .sort((a, b) => (b.followedAt || 0) - (a.followedAt || 0))
+    .slice(0, 120);
+
+  // 5c. Merge Friend UIDs
+  const mergedFriendUids = Array.from(
+    new Set([...normalizeIdList(cloud.friendUids), ...normalizeIdList(local.friendUids)])
+  ).slice(0, 100);
+
   // 6. Settings: Prefer cloud on fresh device if local is unset/default, otherwise respect cloud if present
   const localRawSettings = loadSettingsFromStorage();
   const hasLocalSettings = Object.keys(localRawSettings).length > 0;
@@ -456,6 +502,8 @@ function mergeLocalAndCloud(
     playlists: Array.from(playlistMap.values()),
     savedOnlineTracks: mergedTracks,
     customDspPresets: Array.from(presetMap.values()),
+    followedArtists: mergedFollowedArtists,
+    friendUids: mergedFriendUids,
     tasteProfile: mergedTaste,
     dspPreset:
       hasLocalSettings && local.dspPreset !== 'original'
@@ -483,6 +531,21 @@ function mergeLocalAndCloud(
       hasLocalSettings && localRawSettings.preservesPitch !== undefined
         ? local.preservesPitch
         : cloud.preservesPitch ?? local.preservesPitch ?? true,
+    audioQuality:
+      hasLocalSettings && localRawSettings.audioQuality
+        ? localRawSettings.audioQuality
+        : cloud.audioQuality === 'saver'
+        ? 'saver'
+        : local.audioQuality || 'high',
+    autoCacheLikesWifi:
+      hasLocalSettings && localRawSettings.autoCacheLikesWifi !== undefined
+        ? local.autoCacheLikesWifi
+        : cloud.autoCacheLikesWifi ?? local.autoCacheLikesWifi ?? false,
+    tasteOnboardingDone: Boolean(cloud.tasteOnboardingDone || local.tasteOnboardingDone),
+    shareActivityPublicly:
+      hasLocalSettings && localRawSettings.shareActivityPublicly !== undefined
+        ? local.shareActivityPublicly
+        : cloud.shareActivityPublicly ?? local.shareActivityPublicly ?? true,
     locale:
       hasLocalSettings && localRawSettings.locale
         ? normalizeLocale(localRawSettings.locale)
@@ -514,6 +577,8 @@ function collectFallbackFromStorage(): CloudProfileData {
     })),
     savedOnlineTracks: stripWaveforms(loadOnlineTracksFromStorage()),
     customDspPresets: loadCustomDSPPresetsFromStorage(),
+    followedArtists: loadFollowedArtistsFromStorage(),
+    friendUids: loadFriendUidsFromStorage(),
     tasteProfile: loadTasteProfile(),
     dspPreset: settings.dspPreset || 'original',
     eqGains: settings.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -521,6 +586,10 @@ function collectFallbackFromStorage(): CloudProfileData {
     autoRadio: settings.autoRadio ?? true,
     autoGain: settings.autoGain ?? false,
     preservesPitch: settings.preservesPitch ?? true,
+    audioQuality: settings.audioQuality === 'saver' ? 'saver' : 'high',
+    autoCacheLikesWifi: settings.autoCacheLikesWifi ?? false,
+    tasteOnboardingDone: Boolean(settings.tasteOnboardingDone),
+    shareActivityPublicly: settings.shareActivityPublicly ?? true,
     ...(settings.locale ? { locale: normalizeLocale(settings.locale) } : {}),
     hiddenSystemPlaylistIds: normalizeIdList(settings.hiddenSystemPlaylistIds),
     themeConfig: loadThemeFromStorage(),
@@ -533,6 +602,8 @@ function buildCanonicalProfileSnapshot(payload: CloudProfileData) {
     playlists: payload.playlists,
     savedOnlineTracks: stripWaveforms(payload.savedOnlineTracks as StoredOnlineTrack[]),
     customDspPresets: payload.customDspPresets,
+    followedArtists: Array.isArray(payload.followedArtists) ? payload.followedArtists.slice(0, 120) : [],
+    friendUids: normalizeIdList(payload.friendUids),
     tasteProfile: payload.tasteProfile,
     dspPreset: payload.dspPreset,
     eqGains: payload.eqGains,
@@ -540,6 +611,10 @@ function buildCanonicalProfileSnapshot(payload: CloudProfileData) {
     autoRadio: payload.autoRadio,
     autoGain: Boolean(payload.autoGain),
     preservesPitch: payload.preservesPitch ?? true,
+    audioQuality: payload.audioQuality === 'saver' ? 'saver' : 'high',
+    autoCacheLikesWifi: Boolean(payload.autoCacheLikesWifi),
+    tasteOnboardingDone: Boolean(payload.tasteOnboardingDone),
+    shareActivityPublicly: payload.shareActivityPublicly ?? true,
     ...(payload.locale ? { locale: normalizeLocale(payload.locale) } : {}),
     hiddenSystemPlaylistIds: normalizeIdList(payload.hiddenSystemPlaylistIds),
     themeConfig: normalizeThemeConfig(payload.themeConfig || DEFAULT_THEME_CONFIG),
@@ -712,6 +787,8 @@ export function startCloudSync(uid: string): void {
           })),
           savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
           customDspPresets: cloudData.customDspPresets || [],
+          followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],
+          friendUids: normalizeIdList(cloudData.friendUids),
           tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
           dspPreset: cloudData.dspPreset || 'original',
           eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -719,6 +796,10 @@ export function startCloudSync(uid: string): void {
           autoRadio: cloudData.autoRadio ?? true,
           autoGain: cloudData.autoGain ?? false,
           preservesPitch: cloudData.preservesPitch ?? true,
+          audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
+          autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
+          tasteOnboardingDone: Boolean(cloudData.tasteOnboardingDone),
+          shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
           ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
           hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
           themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
@@ -746,6 +827,12 @@ function persistMergedLocally(data: CloudProfileData) {
   saveLikedToStorage(data.likedIds);
   saveOnlineTracksToStorage(data.savedOnlineTracks as StoredOnlineTrack[]);
   saveCustomDSPPresetsToStorage(data.customDspPresets);
+  if (Array.isArray(data.followedArtists)) {
+    saveFollowedArtistsToStorage(data.followedArtists);
+  }
+  if (Array.isArray(data.friendUids)) {
+    saveFriendUidsToStorage(data.friendUids);
+  }
   saveTasteProfile(data.tasteProfile, true);
   if (data.themeConfig) {
     saveThemeToStorage(data.themeConfig);
@@ -757,6 +844,10 @@ function persistMergedLocally(data: CloudProfileData) {
     autoRadio: data.autoRadio,
     autoGain: data.autoGain,
     preservesPitch: data.preservesPitch,
+    audioQuality: data.audioQuality === 'saver' ? 'saver' : 'high',
+    autoCacheLikesWifi: Boolean(data.autoCacheLikesWifi),
+    tasteOnboardingDone: Boolean(data.tasteOnboardingDone),
+    shareActivityPublicly: data.shareActivityPublicly ?? true,
     ...(data.locale ? { locale: normalizeLocale(data.locale) } : {}),
     hiddenSystemPlaylistIds: normalizeIdList(data.hiddenSystemPlaylistIds),
   });

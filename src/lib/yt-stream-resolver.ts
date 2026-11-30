@@ -26,9 +26,12 @@ export function isValidYtVideoId(id: string | null | undefined): id is string {
   return Boolean(id && YT_VIDEO_ID_REGEX.test(id));
 }
 
+export type YtStreamQuality = 'high' | 'low';
+
 export interface ResolveYtOptions {
   title?: string;
   artist?: string;
+  quality?: YtStreamQuality;
 }
 
 export interface ResolvedYtStream {
@@ -512,7 +515,10 @@ function appendPoTokenIfMissing(rawUrl: string, poToken: string | null): string 
   }
 }
 
-async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcome> {
+async function resolveViaInnertube(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): Promise<DirectResolveOutcome> {
   const potBaseUrl = getPotBaseUrl();
   const maxSlotAttempts = Math.min(5, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
@@ -569,16 +575,17 @@ async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcom
           const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
           if (!adaptiveAudio && !mixedAudio) continue;
 
-          // Prefer widely supported containers: m4a (audio/mp4) first, then webm, then best audio
+          // Prefer widely supported containers: m4a (audio/mp4) first, then webm, then best/lowest audio
           const formatCandidates = ['mp4', 'webm', undefined] as const;
+          const targetQuality = quality === 'low' ? 'lowest' : 'best';
           let format: ReturnType<typeof info.chooseFormat> | null = null;
           let deciphered = '';
 
           for (const preferredFmt of formatCandidates) {
             try {
               const candidate = preferredFmt
-                ? info.chooseFormat({ type: 'audio', quality: 'best', format: preferredFmt })
-                : info.chooseFormat({ type: 'audio', quality: 'best' });
+                ? info.chooseFormat({ type: 'audio', quality: targetQuality, format: preferredFmt })
+                : info.chooseFormat({ type: 'audio', quality: targetQuality });
               if (!candidate || (!candidate.url && !candidate.signature_cipher && !candidate.cipher)) {
                 continue;
               }
@@ -679,9 +686,16 @@ async function resolveViaInnertube(videoId: string): Promise<DirectResolveOutcom
   return { stream: null, unavailable: false };
 }
 
-async function resolveViaYtDlp(videoId: string): Promise<DirectResolveOutcome> {
+async function resolveViaYtDlp(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): Promise<DirectResolveOutcome> {
   const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
+  const formatSelector =
+    quality === 'low'
+      ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
+      : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
 
   for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
     const slot = selectNextCookieSlot(triedSlots);
@@ -700,7 +714,7 @@ async function resolveViaYtDlp(videoId: string): Promise<DirectResolveOutcome> {
       '--extractor-args',
       'youtube:player_client=web_creator,mweb,web',
       '-f',
-      'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio',
+      formatSelector,
       '--print',
       '%(url)s\t%(ext)s',
       `https://www.youtube.com/watch?v=${videoId}`,
@@ -769,23 +783,27 @@ async function resolveViaYtDlp(videoId: string): Promise<DirectResolveOutcome> {
   return { stream: null, unavailable: false };
 }
 
-async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutcome> {
+async function resolveDirectYtStream(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
-  const cached = cache.get(videoId);
+  const cacheKey = `${videoId}:${quality}`;
+  const cached = cache.get(cacheKey);
   if (cached) {
     if (Date.now() < cached.expiresAt) {
-      cache.delete(videoId);
-      cache.set(videoId, cached);
+      cache.delete(cacheKey);
+      cache.set(cacheKey, cached);
       return { stream: cached, unavailable: false };
     }
-    cache.delete(videoId);
+    cache.delete(cacheKey);
   }
 
   if (isYtVideoUnavailable(videoId)) {
     return { stream: null, unavailable: true };
   }
 
-  const existingJob = inflight.get(videoId);
+  const existingJob = inflight.get(cacheKey);
   if (existingJob) {
     return existingJob;
   }
@@ -795,7 +813,7 @@ async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutc
     if (isYtVideoLive(videoId)) {
       return { stream: null, unavailable: false, isLive: true };
     }
-    const primary = await resolveViaInnertube(videoId);
+    const primary = await resolveViaInnertube(videoId, quality);
     if (primary.isLive) {
       markYtVideoLive(videoId);
       stats.streamErrors += 1;
@@ -805,7 +823,7 @@ async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutc
     }
     if (primary.stream) {
       stats.innertubeHits += 1;
-      setCachedStream(videoId, primary.stream);
+      setCachedStream(cacheKey, primary.stream);
       return { stream: primary.stream, unavailable: false };
     }
     if (primary.unavailable) {
@@ -816,11 +834,11 @@ async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutc
       return { stream: null, unavailable: true };
     }
 
-    const fallback = await resolveViaYtDlp(videoId);
+    const fallback = await resolveViaYtDlp(videoId, quality);
     if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       recordYtDegradationEvent(`Innertube miss -> yt-dlp fallback for ${videoId}`);
-      setCachedStream(videoId, fallback.stream);
+      setCachedStream(cacheKey, fallback.stream);
       return { stream: fallback.stream, unavailable: false };
     }
     if (fallback.unavailable) {
@@ -838,13 +856,13 @@ async function resolveDirectYtStream(videoId: string): Promise<DirectResolveOutc
     return { stream: null, unavailable: false };
   })();
 
-  inflight.set(videoId, job);
+  inflight.set(cacheKey, job);
   try {
     checkMemoryThresholdAndAlert();
     return await job;
   } finally {
-    if (inflight.get(videoId) === job) {
-      inflight.delete(videoId);
+    if (inflight.get(cacheKey) === job) {
+      inflight.delete(cacheKey);
     }
   }
 }
@@ -961,7 +979,8 @@ export async function resolveYtStream(
     return { isLive: true };
   }
 
-  const directOutcome = await resolveDirectYtStream(videoId);
+  const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
+  const directOutcome = await resolveDirectYtStream(videoId, quality);
   if (directOutcome.isLive) {
     return { isLive: true };
   }
@@ -984,7 +1003,10 @@ export async function resolveYtStream(
  */
 export function invalidateYtStream(videoId: string): void {
   if (!videoId) return;
-  getYtState().cache.delete(videoId);
+  const cache = getYtState().cache;
+  cache.delete(videoId);
+  cache.delete(`${videoId}:high`);
+  cache.delete(`${videoId}:low`);
 }
 
 export function recordYtdlpFallback(isDegradation = false): void {

@@ -63,14 +63,31 @@ jobs:
         run: |
           cd android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/monolith-release.keystore"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/monolith-release.jks
             ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$RUNNER_TEMP/monolith-release.keystore" \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/monolith-release.jks" \
               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
             RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-            cp "$RELEASE_APK" ../MONOLITH-android.apk
+            if [[ "$RELEASE_APK" == *"unsigned"* ]]; then
+              BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+              if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/zipalign" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+                "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$RELEASE_APK" app/build/outputs/apk/release/app-release-aligned.apk
+                "$BUILD_TOOLS_DIR/apksigner" sign \
+                  --ks app/monolith-release.jks \
+                  --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+                  --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                  --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+                  --out ../MONOLITH-android.apk \
+                  app/build/outputs/apk/release/app-release-aligned.apk
+              else
+                cp "$RELEASE_APK" ../MONOLITH-android.apk
+              fi
+            else
+              cp "$RELEASE_APK" ../MONOLITH-android.apk
+            fi
+            rm -f app/monolith-release.jks
           else
             ./gradlew assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../MONOLITH-android.apk

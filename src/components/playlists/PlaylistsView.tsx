@@ -31,6 +31,8 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  ArrowUpDown,
+  Upload,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -83,7 +85,8 @@ export const PlaylistsView: React.FC = () => {
     hiddenSystemPlaylistIds,
     hideSystemPlaylist,
     restoreSystemPlaylists,
-    moveTrackInPlaylist,
+    reorderPlaylistTracks,
+    removePlaylistDuplicates,
     removeTrackAtIndexFromPlaylist,
     likedIds,
     offlineTrackIds,
@@ -124,7 +127,8 @@ export const PlaylistsView: React.FC = () => {
       hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
       hideSystemPlaylist: s.hideSystemPlaylist,
       restoreSystemPlaylists: s.restoreSystemPlaylists,
-      moveTrackInPlaylist: s.moveTrackInPlaylist,
+      reorderPlaylistTracks: s.reorderPlaylistTracks,
+      removePlaylistDuplicates: s.removePlaylistDuplicates,
       removeTrackAtIndexFromPlaylist: s.removeTrackAtIndexFromPlaylist,
       likedIds: s.likedIds,
       offlineTrackIds: s.offlineTrackIds,
@@ -322,16 +326,89 @@ export const PlaylistsView: React.FC = () => {
   const activePlaylist = allPlaylists.find((p) => p.id === selectedPlaylistId);
   const editingPlaylist = allPlaylists.find((p) => p.id === editingPlaylistId);
 
+  const [playlistSort, setPlaylistSort] = useState<
+    'manual' | 'dateAdded' | 'title' | 'artist' | 'bpm' | 'duration'
+  >('manual');
+
+  const duplicateCount = useMemo(() => {
+    if (!activePlaylist || activePlaylist.isSystem) return 0;
+    const seenIds = new Set<string>();
+    const seenMeta = new Set<string>();
+    let dups = 0;
+    for (const tr of activePlaylist.tracks) {
+      const a = (tr.artist || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const ti = (tr.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const metaKey = a && ti ? `${a}::${ti}` : '';
+      if (seenIds.has(tr.id) || (metaKey && seenMeta.has(metaKey))) {
+        dups += 1;
+      } else {
+        seenIds.add(tr.id);
+        if (metaKey) seenMeta.add(metaKey);
+      }
+    }
+    return dups;
+  }, [activePlaylist]);
+
   const filteredActiveTracks = useMemo(() => {
     if (!activePlaylist) return [];
     const q = playlistSearch.trim().toLowerCase();
-    if (!q) return activePlaylist.tracks;
-    return activePlaylist.tracks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.artist.toLowerCase().includes(q)
-    );
-  }, [activePlaylist, playlistSearch]);
+    const base = !q
+      ? [...activePlaylist.tracks]
+      : activePlaylist.tracks.filter(
+          (tr) =>
+            tr.title.toLowerCase().includes(q) ||
+            tr.artist.toLowerCase().includes(q) ||
+            (tr.album || '').toLowerCase().includes(q)
+        );
+
+    switch (playlistSort) {
+      case 'dateAdded':
+        return base.reverse();
+      case 'title':
+        return base.sort((a, b) => a.title.localeCompare(b.title));
+      case 'artist':
+        return base.sort((a, b) => a.artist.localeCompare(b.artist));
+      case 'bpm':
+        return base.sort((a, b) => (b.bpm || 0) - (a.bpm || 0));
+      case 'duration':
+        return base.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+      case 'manual':
+      default:
+        return base;
+    }
+  }, [activePlaylist, playlistSearch, playlistSort]);
+
+  const handleCoverFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const size = 384;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          const compressed = canvas.toDataURL('image/jpeg', 0.78);
+          setEditCoverUrl(compressed);
+        } catch {
+          setEditCoverUrl(dataUrl);
+        }
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const editCandidateCovers = useMemo(() => {
     if (!editingPlaylist) return [];
@@ -1279,31 +1356,90 @@ export const PlaylistsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Search & Filter inside Active Playlist */}
-          {activePlaylist.tracks.length > 5 && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={playlistSearch}
-                  onChange={(e) => setPlaylistSearch(e.target.value)}
-                  placeholder={t('playlists.searchInsidePlaceholder')}
-                  className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
-                />
-                {playlistSearch && (
+          {/* Search, Sort & Duplicate Cleanup inside Active Playlist */}
+          {activePlaylist.tracks.length > 0 && (
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                <div className="relative flex-1 min-w-[200px] max-w-md">
+                  <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={playlistSearch}
+                    onChange={(e) => setPlaylistSearch(e.target.value)}
+                    placeholder={t('playlists.searchInsidePlaceholder')}
+                    className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
+                  />
+                  {playlistSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <select
+                    value={playlistSort}
+                    onChange={(e) =>
+                      setPlaylistSort(
+                        e.target.value as
+                          | 'manual'
+                          | 'dateAdded'
+                          | 'title'
+                          | 'artist'
+                          | 'bpm'
+                          | 'duration'
+                      )
+                    }
+                    className="bg-transparent text-xs font-mono text-white focus:outline-none cursor-pointer"
+                    aria-label={t('playlists.sortLabel')}
+                  >
+                    <option value="manual" className="bg-[#111] text-white">
+                      {t('playlists.sortManual')}
+                    </option>
+                    <option value="dateAdded" className="bg-[#111] text-white">
+                      {t('playlists.sortDateAdded')}
+                    </option>
+                    <option value="title" className="bg-[#111] text-white">
+                      {t('playlists.sortTitle')}
+                    </option>
+                    <option value="artist" className="bg-[#111] text-white">
+                      {t('playlists.sortArtist')}
+                    </option>
+                    <option value="bpm" className="bg-[#111] text-white">
+                      {t('playlists.sortBpm')}
+                    </option>
+                    <option value="duration" className="bg-[#111] text-white">
+                      {t('playlists.sortDuration')}
+                    </option>
+                  </select>
+                </div>
+
+                {!activePlaylist.isSystem && duplicateCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setPlaylistSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                    onClick={() => {
+                      const removed = removePlaylistDuplicates(activePlaylist.id);
+                      if (removed > 0) {
+                        showPlaylistToast(
+                          t('playlists.duplicatesRemovedToast', { count: removed })
+                        );
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-xs font-mono font-semibold transition-colors"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t('playlists.removeDuplicatesBtn', { count: duplicateCount })}</span>
                   </button>
                 )}
               </div>
 
               {!activePlaylist.isSystem && (
-                <div className="text-[11px] font-mono text-white/40">
+                <div className="text-[11px] font-mono text-white/40 shrink-0">
                   {playlistSearch.trim()
                     ? t('playlists.showingOfTracks', {
                         shown: filteredActiveTracks.length,
@@ -1483,8 +1619,8 @@ export const PlaylistsView: React.FC = () => {
                 ? undefined
                 : activePlaylist.collabDoc
                 ? {
-                    canMove: false,
-                    onMove: () => {},
+                    canMove: !playlistSearch.trim() && playlistSort === 'manual',
+                    onMove: (from, to) => reorderPlaylistTracks(activePlaylist.id, from, to),
                     canRemoveTrack: (track) => {
                       const origIdx = activePlaylist.tracks.indexOf(track);
                       if (origIdx === -1) return false;
@@ -1503,8 +1639,8 @@ export const PlaylistsView: React.FC = () => {
                     },
                   }
                 : {
-                    canMove: !playlistSearch.trim(),
-                    onMove: (from, to) => moveTrackInPlaylist(activePlaylist.id, from, to),
+                    canMove: !playlistSearch.trim() && playlistSort === 'manual',
+                    onMove: (from, to) => reorderPlaylistTracks(activePlaylist.id, from, to),
                     onRemoveTrack: (track) => {
                       const origIdx = activePlaylist.tracks.indexOf(track);
                       if (origIdx !== -1) {
@@ -1857,13 +1993,42 @@ export const PlaylistsView: React.FC = () => {
                       </button>
                     )}
                   </div>
-                  <input
-                    type="url"
-                    value={editCoverUrl}
-                    onChange={(e) => setEditCoverUrl(e.target.value)}
-                    placeholder={t('playlists.customCoverPlaceholder')}
-                    className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={editCoverUrl}
+                      onChange={(e) => setEditCoverUrl(e.target.value)}
+                      placeholder={t('playlists.customCoverPlaceholder')}
+                      className="flex-1 px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                    />
+                    <label className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white cursor-pointer shrink-0 transition-colors">
+                      <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{t('playlists.uploadCoverBtn')}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCoverFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {editCoverUrl && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <div className="w-12 h-12 rounded-[var(--radius-sm)] overflow-hidden border border-[var(--border-active)] shrink-0 bg-black/40">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={editCoverUrl}
+                          alt="Preview"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono text-white/45 truncate">
+                        {editCoverUrl.startsWith('data:')
+                          ? t('playlists.coverUploadedReady')
+                          : editCoverUrl}
+                      </span>
+                    </div>
+                  )}
 
                   {editCandidateCovers.length > 0 && (
                     <div className="space-y-1.5 pt-1">

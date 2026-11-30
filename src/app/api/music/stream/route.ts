@@ -369,6 +369,7 @@ export async function GET(req: NextRequest) {
   const provider = searchParams.get('provider')?.toLowerCase();
   const id = searchParams.get('id');
   const isDownload = searchParams.get('download') === '1';
+  const quality = searchParams.get('quality') === 'low' ? 'low' : 'high';
   const title = searchParams.get('title')?.trim().slice(0, 120) || undefined;
   const artist = searchParams.get('artist')?.trim().slice(0, 120) || undefined;
 
@@ -500,7 +501,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Step B: Direct Range-proxy via Innertube / cached resolver + Smart Mirror Fallback
-      const resolved = await resolveYtStream(id, { title, artist });
+      const resolved = await resolveYtStream(id, { title, artist, quality });
       if (resolved?.isLive) {
         return liveStreamResponse();
       }
