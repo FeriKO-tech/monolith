@@ -29,6 +29,7 @@ import {
   VolumeX,
   Volume1,
   Volume2,
+  Car,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -88,6 +89,7 @@ export const TheaterMode: React.FC = () => {
     openArtistPage,
     setShareCardModalOpen,
     setRightPanel,
+    setCarModeOpen,
     volume,
     setVolume,
     isMuted,
@@ -120,6 +122,7 @@ export const TheaterMode: React.FC = () => {
       openArtistPage: s.openArtistPage,
       setShareCardModalOpen: s.setShareCardModalOpen,
       setRightPanel: s.setRightPanel,
+      setCarModeOpen: s.setCarModeOpen,
       volume: s.volume,
       setVolume: s.setVolume,
       isMuted: s.isMuted,
@@ -623,6 +626,20 @@ export const TheaterMode: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTheaterMode(false);
+                    setCarModeOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-white/[0.05] text-white/75 border border-white/[0.1] hover:text-white hover:border-[var(--border-active)] transition-all"
+                  title={t('carMode.navLabel')}
+                  aria-label={t('carMode.navLabel')}
+                >
+                  <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span className="hidden sm:inline">{t('carMode.shortBtn')}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => openPanelFromTheater('lyrics')}

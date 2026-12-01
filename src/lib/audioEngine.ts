@@ -135,6 +135,17 @@ class AudioEngine {
   private _isCrossfading = false;
   private _crossfadeTimer: NodeJS.Timeout | null = null;
 
+  // Auto-DJ BPM Beatmatch State
+  private _autoDjEnabled = false;
+  private _autoDjRampTimer: ReturnType<typeof setInterval> | null = null;
+  private _autoDjActiveDeckId: 'deckA' | 'deckB' | null = null;
+
+  // A-B Loop State
+  private _abLoopA: number | null = null;
+  private _abLoopB: number | null = null;
+  private _abLoopActive = false;
+  private _lastAbJumpAt = 0;
+
   // Event Callbacks
   private _onTimeUpdate: ((time: number, duration: number) => void) | null = null;
   private _onDurationChange: ((duration: number) => void) | null = null;
@@ -455,6 +466,14 @@ class AudioEngine {
   }
 
   private evaluateDeckTransitions(cur: number, dur: number) {
+    if (
+      this._abLoopActive &&
+      this._abLoopA !== null &&
+      this._abLoopB !== null &&
+      this._abLoopB > this._abLoopA + 0.5
+    ) {
+      return;
+    }
     if (!this._isPlaying || !Number.isFinite(dur) || dur <= 0 || this._isCrossfading) {
       return;
     }
@@ -508,13 +527,38 @@ class AudioEngine {
           if (activeDeck?.isPlaying && activeDeck.audio) {
             const cur = activeDeck.audio.currentTime;
             const dur = activeDeck.audio.duration || 0;
-            this.evaluateDeckTransitions(cur, dur);
+            if (
+              this._abLoopActive &&
+              this._abLoopA !== null &&
+              this._abLoopB !== null &&
+              this._abLoopB > this._abLoopA + 0.5 &&
+              cur >= this._abLoopB &&
+              Date.now() - this._lastAbJumpAt > 180
+            ) {
+              this._lastAbJumpAt = Date.now();
+              activeDeck.audio.currentTime = this._abLoopA;
+              this._onTimeUpdate?.(this._abLoopA, dur);
+            } else {
+              this.evaluateDeckTransitions(cur, dur);
+            }
           }
         } else if (this.bufferSourceNode && this._currentBuffer) {
           const cur = this.currentTime;
           const dur = this.duration;
-          this._onTimeUpdate?.(cur, dur);
-          this.evaluateDeckTransitions(cur, dur);
+          if (
+            this._abLoopActive &&
+            this._abLoopA !== null &&
+            this._abLoopB !== null &&
+            this._abLoopB > this._abLoopA + 0.5 &&
+            cur >= this._abLoopB &&
+            Date.now() - this._lastAbJumpAt > 180
+          ) {
+            this._lastAbJumpAt = Date.now();
+            void this.playBuffer(this._currentBuffer, this._abLoopA);
+          } else {
+            this._onTimeUpdate?.(cur, dur);
+            this.evaluateDeckTransitions(cur, dur);
+          }
         }
 
         if (this._bpmDetectionEnabled && this.analyser && !this._isCrossfading) {
@@ -774,6 +818,109 @@ class AudioEngine {
     (audio as any).mozPreservesPitch = this._preservesPitch;
   }
 
+  setAutoDjEnabled(enabled: boolean) {
+    this._autoDjEnabled = Boolean(enabled);
+    if (!this._autoDjEnabled) {
+      this.cancelAutoDjTempoRamp(true);
+    }
+  }
+
+  setAbLoop(loopA: number | null, loopB: number | null, active: boolean) {
+    this._abLoopA = loopA;
+    this._abLoopB = loopB;
+    this._abLoopActive = Boolean(
+      active && loopA !== null && loopB !== null && loopB > loopA + 0.5
+    );
+  }
+
+  clearAbLoop() {
+    this._abLoopA = null;
+    this._abLoopB = null;
+    this._abLoopActive = false;
+  }
+
+  private computeOptimalBpmRatio(currentBpm?: number, nextBpm?: number): number | null {
+    if (
+      !currentBpm ||
+      !nextBpm ||
+      !Number.isFinite(currentBpm) ||
+      !Number.isFinite(nextBpm) ||
+      currentBpm <= 0 ||
+      nextBpm <= 0
+    ) {
+      return null;
+    }
+    const candidates = [
+      currentBpm / nextBpm,
+      (currentBpm * 2) / nextBpm,
+      (currentBpm * 0.5) / nextBpm,
+    ];
+    let best = candidates[0];
+    let bestDist = Math.abs(best - 1);
+    for (let i = 1; i < candidates.length; i++) {
+      const dist = Math.abs(candidates[i] - 1);
+      if (dist < bestDist) {
+        best = candidates[i];
+        bestDist = dist;
+      }
+    }
+    return best >= 0.88 && best <= 1.14 ? best : null;
+  }
+
+  private cancelAutoDjTempoRamp(restoreProps = true) {
+    if (this._autoDjRampTimer) {
+      clearInterval(this._autoDjRampTimer);
+      this._autoDjRampTimer = null;
+    }
+    this._autoDjActiveDeckId = null;
+    if (restoreProps) {
+      if (this.deckA?.audio) this.syncDeckPlaybackProps(this.deckA.audio);
+      if (this.deckB?.audio) this.syncDeckPlaybackProps(this.deckB.audio);
+    }
+  }
+
+  private startAutoDjTempoRamp(
+    deck: DeckInstance,
+    startRatio: number,
+    rampDurationSec: number
+  ) {
+    this.cancelAutoDjTempoRamp(false);
+    this._autoDjActiveDeckId = deck.id;
+
+    const applyDeckRate = (ratio: number) => {
+      const clampedRate = Math.max(0.5, Math.min(2.0, this._playbackRate * ratio));
+      deck.audio.playbackRate = clampedRate;
+      deck.audio.preservesPitch = true;
+      (deck.audio as any).webkitPreservesPitch = true;
+      (deck.audio as any).mozPreservesPitch = true;
+    };
+
+    applyDeckRate(startRatio);
+    const startMs = Date.now();
+    const totalMs = Math.max(1000, Math.round(rampDurationSec * 1000));
+
+    this._autoDjRampTimer = setInterval(() => {
+      if (
+        !this._autoDjEnabled ||
+        this._autoDjActiveDeckId !== deck.id ||
+        this.activeDeckId !== deck.id
+      ) {
+        this.cancelAutoDjTempoRamp(true);
+        return;
+      }
+      const progress = Math.min(1, (Date.now() - startMs) / totalMs);
+      // Smooth ease-in-out return to 1.0x user base playbackRate
+      const eased = 0.5 - 0.5 * Math.cos(progress * Math.PI);
+      const currentRatio = startRatio + (1 - startRatio) * eased;
+
+      if (progress >= 1) {
+        this.cancelAutoDjTempoRamp(true);
+      } else {
+        applyDeckRate(currentRatio);
+      }
+    }, 50);
+  }
+
   private applyEqualPowerCrossfade(
     outgoingGain: GainNode,
     incomingGain: GainNode,
@@ -958,10 +1105,11 @@ class AudioEngine {
     return standbyDeck.audio.readyState >= 2;
   }
 
-  // Play URL through Dual-Deck with Equal-Power Crossfade, Gapless Swap, or Instant Cut
+  // Play URL through Dual-Deck with Equal-Power Crossfade, Auto-DJ BPM Beatmatch, Gapless Swap, or Instant Cut
   async playURL(
     url: string,
-    transitionMode: boolean | 'crossfade' | 'gapless' | 'cut' = false
+    transitionMode: boolean | 'crossfade' | 'gapless' | 'cut' = false,
+    bpmMeta?: { currentBpm?: number; nextBpm?: number }
   ) {
     if (!this.ctx) await this.init();
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -1045,9 +1193,20 @@ class AudioEngine {
       this._isCrossfading = true;
       this.applyEqualPowerCrossfade(outgoingDeck.gainNode, incomingDeck.gainNode, fadeDuration);
 
+      const autoDjRatio = this._autoDjEnabled
+        ? this.computeOptimalBpmRatio(bpmMeta?.currentBpm, bpmMeta?.nextBpm)
+        : null;
+
       this.activeDeckId = incomingDeckId;
       this._crossfadeTriggered = false;
       this._preloadTriggered = false;
+
+      if (autoDjRatio !== null && Math.abs(autoDjRatio - 1) > 0.004) {
+        this.startAutoDjTempoRamp(incomingDeck, autoDjRatio, fadeDuration + 4);
+      } else {
+        this.cancelAutoDjTempoRamp(false);
+        this.syncDeckPlaybackProps(incomingDeck.audio);
+      }
 
       try {
         this.rampAntiClickGain(1, 0.025);
@@ -1411,6 +1570,7 @@ class AudioEngine {
   stop() {
     this.clearFadeTimers();
     this.clearStallTimer();
+    this.cancelAutoDjTempoRamp(true);
     this._stallRecoverAttempts = 0;
     this._isRecoveringStall = false;
     this._lastPausedAt = 0;
@@ -1466,6 +1626,7 @@ class AudioEngine {
 
   seek(time: number, buffer?: AudioBuffer, isRemoteSync = false) {
     this.cancelActiveTransition(true);
+    this.cancelAutoDjTempoRamp(true);
     this.clearStallTimer();
     this._stallRecoverAttempts = 0;
     this._lastProgressAnchor = time;
@@ -1546,6 +1707,7 @@ class AudioEngine {
 
   // Playback Rate / Speed
   setPlaybackRate(rate: number) {
+    this.cancelAutoDjTempoRamp(false);
     this._playbackRate = Math.max(0.25, Math.min(4, rate));
 
     if (this.deckA?.audio) this.deckA.audio.playbackRate = this._playbackRate;
@@ -1973,6 +2135,103 @@ class AudioEngine {
     onProgress?.(0.3);
     const renderedBuffer = await offlineCtx.startRendering();
     onProgress?.(0.8);
+
+    const wavBlob = audioBufferToWavBlob(renderedBuffer);
+    onProgress?.(1.0);
+    return wavBlob;
+  }
+
+  // Render an A-B clip [startSec..endSec] (max 60s) with the FULL active DSP chain to 16-bit WAV
+  async renderProcessedClipWAV(
+    sourceBuffer: AudioBuffer,
+    startSec: number,
+    endSec: number,
+    onProgress?: (progress: number) => void
+  ): Promise<Blob> {
+    const rate = Math.max(0.25, Math.min(4, this._playbackRate || 1));
+    const safeStart = Math.max(0, Math.min(Math.max(0, sourceBuffer.duration - 0.5), startSec));
+    const safeEnd = Math.max(
+      safeStart + 0.5,
+      Math.min(sourceBuffer.duration, safeStart + 60, endSec)
+    );
+    const clipDurationSec = safeEnd - safeStart;
+    // Extra 1.5s tail when reverb is wet so decay doesn't hard-clip
+    const tailSec = this._reverbWet > 0.02 ? 1.5 : 0.1;
+    const outputSeconds = clipDurationSec / rate + tailSec;
+    const targetLength = Math.max(1, Math.ceil(outputSeconds * sourceBuffer.sampleRate));
+
+    const offlineCtx = new OfflineAudioContext(2, targetLength, sourceBuffer.sampleRate);
+    const source = offlineCtx.createBufferSource();
+    source.buffer = sourceBuffer;
+    source.playbackRate.value = rate;
+
+    // 10-band EQ chain
+    const filters = DEFAULT_EQ_BANDS.map((band, i) => {
+      const f = offlineCtx.createBiquadFilter();
+      f.type = band.type;
+      f.frequency.value = band.frequency;
+      f.gain.value = this.eqFilters[i]?.gain.value || 0;
+      f.Q.value = band.Q;
+      return f;
+    });
+    for (let i = 0; i < filters.length - 1; i++) {
+      filters[i].connect(filters[i + 1]);
+    }
+    const lastFilter = filters[filters.length - 1];
+
+    // Stereo Reverb split
+    const dry = offlineCtx.createGain();
+    dry.gain.value = 1 - this._reverbWet * 0.5;
+
+    const wet = offlineCtx.createGain();
+    wet.gain.value = this._reverbWet;
+
+    const convolver = offlineCtx.createConvolver();
+    if (this.convolverNode?.buffer) {
+      convolver.buffer = this.convolverNode.buffer;
+    }
+
+    lastFilter.connect(dry);
+    lastFilter.connect(convolver);
+    convolver.connect(wet);
+
+    // Dynamics / Auto-Gain / Sub-Bass Limiter
+    const mixBus = offlineCtx.createGain();
+    mixBus.gain.value = 1;
+    dry.connect(mixBus);
+    wet.connect(mixBus);
+
+    if (this._autoGain || this._bassLimiter) {
+      const comp = offlineCtx.createDynamicsCompressor();
+      const makeup = offlineCtx.createGain();
+      if (this._autoGain) {
+        comp.threshold.value = -24;
+        comp.knee.value = 18;
+        comp.ratio.value = 4.5;
+        comp.attack.value = 0.004;
+        comp.release.value = 0.18;
+        makeup.gain.value = 1.25;
+      } else {
+        comp.threshold.value = -6;
+        comp.knee.value = 8;
+        comp.ratio.value = 12;
+        comp.attack.value = 0.002;
+        comp.release.value = 0.08;
+        makeup.gain.value = 1.0;
+      }
+      mixBus.connect(comp);
+      comp.connect(makeup);
+      makeup.connect(offlineCtx.destination);
+    } else {
+      mixBus.connect(offlineCtx.destination);
+    }
+
+    source.connect(filters[0]);
+    source.start(0, safeStart, clipDurationSec);
+
+    onProgress?.(0.35);
+    const renderedBuffer = await offlineCtx.startRendering();
+    onProgress?.(0.85);
 
     const wavBlob = audioBufferToWavBlob(renderedBuffer);
     onProgress?.(1.0);

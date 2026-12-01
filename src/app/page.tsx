@@ -39,6 +39,7 @@ import { SupportModal } from '@/components/support/SupportModal';
 import { FeedbackModal } from '@/components/support/FeedbackModal';
 import { ScrobbleModal } from '@/components/settings/ScrobbleModal';
 import { RemoteControlBar } from '@/components/player/ConnectDevicesPopover';
+import { CarModeOverlay } from '@/components/player/CarModeOverlay';
 import {
   publishDevicePresence,
   subscribeUserDevices,
@@ -732,6 +733,7 @@ export default function Home() {
       <FeedbackModal />
       <ScrobbleModal />
       <RemoteControlBar />
+      <CarModeOverlay />
     </div>
   );
 }

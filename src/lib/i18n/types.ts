@@ -158,6 +158,15 @@ export interface Dictionary {
     mixNightDesc: string;
     mixEnergyTitle: string;
     mixEnergyDesc: string;
+    byLyricsBtn: string;
+    byLyricsTooltip: string;
+    lyricSearchPlaceholder: string;
+    byLyricsHeading: string;
+    byLyricsHintTitle: string;
+    byLyricsHintDesc: string;
+    byLyricsSearching: string;
+    byLyricsEmpty: string;
+    lyricAudioNotFound: string;
   };
   table: {
     tracksDefaultTitle: string;
@@ -201,6 +210,8 @@ export interface Dictionary {
     reasonTrendingWave: string;
     reasonRadarIntensity: string;
     reasonUpNext: string;
+    swipeQueueLabel: string;
+    addedToQueueToast: string;
   };
   queue: {
     playQueue: string;
@@ -392,6 +403,18 @@ export interface Dictionary {
     duplicatesRemovedToast: string;
     uploadCoverBtn: string;
     coverUploadedReady: string;
+    tabUniversalTextCsv: string;
+    universalModalTitle: string;
+    universalNameLabel: string;
+    universalNamePlaceholder: string;
+    universalDefaultName: string;
+    universalUploadFileBtn: string;
+    universalPasteLabel: string;
+    universalDetectedCount: string;
+    universalPlaceholder: string;
+    universalHint: string;
+    universalImportBtn: string;
+    universalFileReadError: string;
   };
   player: {
     selectTrackPrompt: string;
@@ -554,6 +577,14 @@ export interface Dictionary {
     exportWavBtn: string;
     selectTrackExportHint: string;
     exportError: string;
+    autoDjTitle: string;
+    autoDjActiveBadge: string;
+    autoDjDesc: string;
+    abLoopTitle: string;
+    pointABtn: string;
+    pointBBtn: string;
+    abLoopToggleBtn: string;
+    exportClipWavBtn: string;
   };
   pulse: {
     title: string;
@@ -1201,5 +1232,25 @@ export interface Dictionary {
     stopRemoteBtn: string;
     takeOverBtn: string;
     remoteBannerTitle: string;
+  };
+  carMode: {
+    navLabel: string;
+    shortBtn: string;
+    commandSubtitle: string;
+    title: string;
+    screenAwakeBadge: string;
+    exitBtn: string;
+    noTrackTitle: string;
+    noTrackDesc: string;
+    seekAria: string;
+    likeBtn: string;
+    dislikeBtn: string;
+    myWavePreset: string;
+    offlinePreset: string;
+    autoRadioPreset: string;
+    waveStartedToast: string;
+    offlineStartedToast: string;
+    noTracksToast: string;
+    noOfflineToast: string;
   };
 }

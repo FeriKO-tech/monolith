@@ -385,6 +385,10 @@ interface MonolithState {
   autoGain: boolean;
   preservesPitch: boolean;
   crossfadeDuration: number;
+  autoDjEnabled: boolean;
+  loopA: number | null;
+  loopB: number | null;
+  isAbLoopActive: boolean;
   customDSPPresets: CustomDSPPreset[];
 
   // Sleep Timer
@@ -410,6 +414,7 @@ interface MonolithState {
   isShortcutsModalOpen: boolean;
   isAdminModalOpen: boolean;
   isShareCardModalOpen: boolean;
+  isCarModeOpen: boolean;
   shareCardLinesSnapshot: string[] | null;
   incomingSharedPlaylist: SharedPlaylistSnapshot | null;
 
@@ -590,6 +595,11 @@ interface MonolithState {
   setAutoGain: (enabled: boolean) => void;
   setPreservesPitch: (enabled: boolean) => void;
   setCrossfadeDuration: (seconds: number) => void;
+  setAutoDjEnabled: (enabled: boolean) => void;
+  setLoopA: (sec: number | null) => void;
+  setLoopB: (sec: number | null) => void;
+  setAbLoopActive: (active: boolean) => void;
+  resetAbLoop: () => void;
   saveCustomDSPPreset: (name: string) => void;
   deleteCustomDSPPreset: (id: string) => void;
   applyCustomDSPPreset: (preset: CustomDSPPreset) => void;
@@ -614,6 +624,7 @@ interface MonolithState {
   setPulseModalOpen: (open: boolean) => void;
   setShortcutsModalOpen: (open: boolean) => void;
   setShareCardModalOpen: (open: boolean, presetLines?: string[]) => void;
+  setCarModeOpen: (open: boolean) => void;
 
   // MONOLITH Jam & Collaborative Playlists Actions
   setJamModalOpen: (open: boolean) => void;
@@ -1124,6 +1135,7 @@ function resetSessionListenTracking(startedPlaying = false): void {
   hasRecordedCompletionForSession = false;
   hasTriggeredAutoCacheForSession = false;
   resetScrobbleSession();
+  audioEngine.clearAbLoop();
 }
 
 async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
@@ -1958,6 +1970,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   autoGain: false,
   preservesPitch: true,
   crossfadeDuration: 0,
+  autoDjEnabled: false,
+  loopA: null,
+  loopB: null,
+  isAbLoopActive: false,
   customDSPPresets: [],
 
   // Sleep Timer
@@ -1983,6 +1999,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   isShortcutsModalOpen: false,
   isAdminModalOpen: false,
   isShareCardModalOpen: false,
+  isCarModeOpen: false,
   shareCardLinesSnapshot: null,
   incomingSharedPlaylist: null,
 
@@ -2207,6 +2224,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     if (currentTrack && currentTrack.id !== activeTrack.id) {
+      set({ loopA: null, loopB: null, isAbLoopActive: false });
       flushPulseListenBuffer(currentTrack);
       if (
         !hasRecordedCompletionForSession &&
@@ -2495,6 +2513,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     if (currentTrack && currentTrack.id !== activeTrack.id) {
+      set({ loopA: null, loopB: null, isAbLoopActive: false });
       flushPulseListenBuffer(currentTrack);
       if (
         !hasRecordedCompletionForSession &&
@@ -2541,7 +2560,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           },
         });
         scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
-        await audioEngine.playURL(offlineDetails.url, transitionMode);
+        await audioEngine.playURL(offlineDetails.url, transitionMode, {
+          currentBpm: currentTrack?.bpm,
+          nextBpm: activeTrack.bpm,
+        });
         if (reqId !== playbackRequestToken) return;
         lastSessionSaveAt = Date.now();
         persistCurrentPlaybackSessionNow();
@@ -2601,7 +2623,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       try {
         audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
-        await audioEngine.playURL(resolvedUrl, transitionMode);
+        await audioEngine.playURL(resolvedUrl, transitionMode, {
+          currentBpm: currentTrack?.bpm,
+          nextBpm: activeTrack.bpm,
+        });
         if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
         set({
           isBuffering: false,
@@ -4985,6 +5010,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({ crossfadeDuration: clampedXfade });
       audioEngine.setCrossfadeDuration(clampedXfade);
     }
+    if (settings.autoDjEnabled !== undefined) {
+      const enabled = Boolean(settings.autoDjEnabled);
+      set({ autoDjEnabled: enabled });
+      audioEngine.setAutoDjEnabled(enabled);
+    }
     if (settings.audioQuality === 'saver' || settings.audioQuality === 'high') {
       set({ audioQuality: settings.audioQuality });
     }
@@ -5265,6 +5295,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         audioEngine.setAutoGain(false);
         audioEngine.setPreservesPitch(true);
         audioEngine.setCrossfadeDuration(0);
+        audioEngine.setAutoDjEnabled(false);
+        audioEngine.clearAbLoop();
         set((s) => ({
           likedIds: {},
           playlists: [],
@@ -5292,6 +5324,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           autoGain: false,
           preservesPitch: true,
           crossfadeDuration: 0,
+          autoDjEnabled: false,
+          loopA: null,
+          loopB: null,
+          isAbLoopActive: false,
+          isCarModeOpen: false,
           themeConfig: defaultTheme,
           dynamicCoverColors: null,
           isThemeStudioOpen: false,
@@ -5490,6 +5527,72 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     scheduleCloudSync();
   },
 
+  setAutoDjEnabled: (enabled) => {
+    const next = Boolean(enabled);
+    const currentXfade = get().crossfadeDuration;
+    const nextXfade = next && currentXfade < 5 ? 6 : currentXfade;
+    set({
+      autoDjEnabled: next,
+      ...(nextXfade !== currentXfade ? { crossfadeDuration: nextXfade } : {}),
+    });
+    audioEngine.setAutoDjEnabled(next);
+    if (nextXfade !== currentXfade) {
+      audioEngine.setCrossfadeDuration(nextXfade);
+    }
+    saveSettingsToStorage({
+      autoDjEnabled: next,
+      ...(nextXfade !== currentXfade ? { crossfadeDuration: nextXfade } : {}),
+    });
+    scheduleCloudSync();
+  },
+
+  setLoopA: (sec) => {
+    const s = get();
+    const nextA = sec !== null && Number.isFinite(sec) ? Math.max(0, sec) : null;
+    let nextB = s.loopB;
+    if (nextA !== null && nextB !== null && nextB <= nextA + 0.5) {
+      nextB = null;
+    }
+    const nextActive = Boolean(
+      s.isAbLoopActive && nextA !== null && nextB !== null && nextB > nextA + 0.5
+    );
+    set({ loopA: nextA, loopB: nextB, isAbLoopActive: nextActive });
+    audioEngine.setAbLoop(nextA, nextB, nextActive);
+  },
+
+  setLoopB: (sec) => {
+    const s = get();
+    const nextB = sec !== null && Number.isFinite(sec) ? Math.max(0, sec) : null;
+    let nextA = s.loopA;
+    if (nextB !== null && nextA !== null && nextB <= nextA + 0.5) {
+      // Swap cleanly if user placed B before A
+      const oldA = nextA;
+      nextA = nextB;
+      const swappedB = oldA;
+      const canLoop = swappedB > nextA + 0.5;
+      set({ loopA: nextA, loopB: swappedB, isAbLoopActive: canLoop });
+      audioEngine.setAbLoop(nextA, swappedB, canLoop);
+      return;
+    }
+    const canLoop = Boolean(nextA !== null && nextB !== null && nextB > nextA + 0.5);
+    set({ loopB: nextB, isAbLoopActive: canLoop });
+    audioEngine.setAbLoop(nextA, nextB, canLoop);
+  },
+
+  setAbLoopActive: (active) => {
+    const s = get();
+    const valid = Boolean(
+      active && s.loopA !== null && s.loopB !== null && s.loopB > s.loopA + 0.5
+    );
+    set({ isAbLoopActive: valid });
+    audioEngine.setAbLoop(s.loopA, s.loopB, valid);
+  },
+
+  resetAbLoop: () => {
+    set({ loopA: null, loopB: null, isAbLoopActive: false });
+    audioEngine.clearAbLoop();
+  },
+
   setSleepTimer: (mode) => {
     if (sleepTimerInterval) {
       clearInterval(sleepTimerInterval);
@@ -5657,6 +5760,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       isShareCardModalOpen: open,
       shareCardLinesSnapshot: open ? presetLines ?? null : null,
     }),
+  setCarModeOpen: (open) => set({ isCarModeOpen: open }),
 
   /* ========================================================================= */
   /*               MONOLITH Jam (Listen Together) Actions                      */

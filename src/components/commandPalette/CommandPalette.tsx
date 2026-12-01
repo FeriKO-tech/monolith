@@ -28,6 +28,7 @@ import {
   Heart,
   Shield,
   MessageSquarePlus,
+  Car,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { THEME_PRESETS } from '@/lib/themeEngine';
@@ -85,6 +86,7 @@ export const CommandPalette: React.FC = () => {
     setSupportModalOpen,
     setFeedbackModalOpen,
     setScrobbleModalOpen,
+    setCarModeOpen,
     supporterTier,
     applyThemePreset,
   } = useMonolithStore(
@@ -120,6 +122,7 @@ export const CommandPalette: React.FC = () => {
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       setScrobbleModalOpen: s.setScrobbleModalOpen,
+      setCarModeOpen: s.setCarModeOpen,
       supporterTier: s.supporterTier,
       applyThemePreset: s.applyThemePreset,
     }))
@@ -426,6 +429,15 @@ export const CommandPalette: React.FC = () => {
       action: () => setScrobbleModalOpen(true),
     });
 
+    list.push({
+      id: 'open-car-mode',
+      category: catActions,
+      title: t('carMode.navLabel'),
+      subtitle: t('carMode.commandSubtitle'),
+      icon: Car,
+      action: () => setCarModeOpen(true),
+    });
+
     // 2. Navigation
     list.push({
       id: 'nav-discover',
@@ -592,6 +604,7 @@ export const CommandPalette: React.FC = () => {
     setSupportModalOpen,
     setFeedbackModalOpen,
     setScrobbleModalOpen,
+    setCarModeOpen,
     supporterTier,
     applyThemePreset,
     library,

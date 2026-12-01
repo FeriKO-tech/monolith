@@ -33,8 +33,10 @@ import {
   RefreshCw,
   ArrowUpDown,
   Upload,
+  FileText,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
+import { parseUniversalTrackList } from '@/lib/universalImport';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from '@/components/discover/TrackTable';
 import {
@@ -172,9 +174,12 @@ export const PlaylistsView: React.FC = () => {
   const [editDesc, setEditDesc] = useState('');
   const [editCoverUrl, setEditCoverUrl] = useState('');
 
-  // Import Playlist Modal State (YouTube Playlist, Spotify, or SoundCloud)
+  // Import Playlist Modal State (YouTube Playlist, Spotify, SoundCloud, or Text/CSV)
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importTab, setImportTab] = useState<'youtube' | 'spotify' | 'soundcloud'>('youtube');
+  const [importTab, setImportTab] = useState<'youtube' | 'spotify' | 'soundcloud' | 'text'>('youtube');
+  const [universalRawText, setUniversalRawText] = useState('');
+  const [universalPlaylistName, setUniversalPlaylistName] = useState('');
+  const [universalError, setUniversalError] = useState<string | null>(null);
   const [importUrl, setImportUrl] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -898,6 +903,47 @@ export const PlaylistsView: React.FC = () => {
         setSoundcloudUrl('');
         setSoundcloudPreview(null);
         setSoundcloudEditableName('');
+      },
+    });
+  };
+
+  const parsedUniversalTracks = useMemo(
+    () => parseUniversalTrackList(universalRawText),
+    [universalRawText]
+  );
+
+  const handleUniversalFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setUniversalRawText(content);
+      setUniversalError(null);
+      if (!universalPlaylistName.trim()) {
+        const cleanFileName = file.name.replace(/\.(csv|txt)$/i, '').trim();
+        if (cleanFileName) setUniversalPlaylistName(cleanFileName);
+      }
+    } catch {
+      setUniversalError(t('playlists.universalFileReadError'));
+    }
+    e.target.value = '';
+  };
+
+  const handleMatchAndImportUniversal = () => {
+    if (parsedUniversalTracks.length === 0) return;
+    return handleMatchAndImportExternal({
+      tracks: parsedUniversalTracks.map((tr) => ({
+        title: tr.title,
+        artist: tr.artist,
+        durationSec: tr.durationSec || 0,
+      })),
+      finalName: universalPlaylistName.trim() || t('playlists.universalDefaultName'),
+      descriptionPrefix: 'Imported from Text / CSV',
+      sourceLabel: 'Text / CSV',
+      setError: setUniversalError,
+      onComplete: () => {
+        setUniversalRawText('');
+        setUniversalPlaylistName('');
       },
     });
   };
@@ -2216,12 +2262,16 @@ export const PlaylistsView: React.FC = () => {
                           <Disc3 className="w-4 h-4 text-[var(--accent)]" />
                         ) : importTab === 'soundcloud' ? (
                           <Cloud className="w-4 h-4 text-[var(--accent)]" />
+                        ) : importTab === 'text' ? (
+                          <FileText className="w-4 h-4 text-[var(--accent)]" />
                         ) : (
                           <Download className="w-4 h-4 text-[var(--accent)]" />
                         )}
                         <h3 className="font-display font-bold text-base text-white">
                           {externalImportSummary
                             ? t('playlists.importSummaryTitle')
+                            : importTab === 'text'
+                            ? t('playlists.universalModalTitle')
                             : importTab === 'spotify'
                             ? spotifyPreview
                               ? t('playlists.importModalTitleSpotifyPreview')
@@ -2253,14 +2303,15 @@ export const PlaylistsView: React.FC = () => {
                       </button>
                     </div>
 
-                    {/* Source Tabs: YouTube vs Spotify vs SoundCloud */}
+                    {/* Source Tabs: YouTube vs Spotify vs SoundCloud vs Text/CSV */}
                     {!externalImportSummary && (
-                      <div className="flex p-1 gap-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 p-1 gap-1 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] shrink-0">
                         {(
                           [
                             { id: 'youtube', label: t('playlists.tabYtPlaylist') },
                             { id: 'spotify', label: t('playlists.tabSpotifyPlaylist') },
                             { id: 'soundcloud', label: t('playlists.tabSoundcloudPlaylist') },
+                            { id: 'text', label: t('playlists.tabUniversalTextCsv') },
                           ] as const
                         ).map((tab) => (
                           <button
@@ -2272,8 +2323,9 @@ export const PlaylistsView: React.FC = () => {
                               setImportError(null);
                               setSpotifyError(null);
                               setSoundcloudError(null);
+                              setUniversalError(null);
                             }}
-                            className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 ${
+                            className={`py-1.5 px-2 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors disabled:opacity-50 truncate ${
                               importTab === tab.id
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                                 : 'text-white/55 hover:text-white'
@@ -2405,6 +2457,133 @@ export const PlaylistsView: React.FC = () => {
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>{t('playlists.openPlaylistBtn')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : importTab === 'text' ? (
+                      <div className="flex flex-col flex-1 min-h-0 space-y-3.5 overflow-y-auto">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-mono uppercase tracking-wider text-white/60">
+                            {t('playlists.universalNameLabel')}
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono text-white cursor-pointer transition-colors">
+                            <Upload className="w-3 h-3 text-[var(--accent)]" />
+                            <span>{t('playlists.universalUploadFileBtn')}</span>
+                            <input
+                              type="file"
+                              accept=".csv,.txt,text/csv,text/plain"
+                              onChange={handleUniversalFilePick}
+                              disabled={isMatchingExternal}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={universalPlaylistName}
+                          onChange={(e) => setUniversalPlaylistName(e.target.value)}
+                          placeholder={t('playlists.universalNamePlaceholder')}
+                          disabled={isMatchingExternal}
+                          className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none disabled:opacity-50"
+                        />
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-mono">
+                            <span className="text-white/55 uppercase tracking-wider">
+                              {t('playlists.universalPasteLabel')}
+                            </span>
+                            <span className="text-[var(--accent)] font-bold">
+                              {t('playlists.universalDetectedCount', {
+                                count: parsedUniversalTracks.length,
+                              })}
+                            </span>
+                          </div>
+                          <textarea
+                            rows={6}
+                            value={universalRawText}
+                            onChange={(e) => {
+                              setUniversalRawText(e.target.value);
+                              setUniversalError(null);
+                            }}
+                            disabled={isMatchingExternal}
+                            placeholder={t('playlists.universalPlaceholder')}
+                            className="w-full px-3 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none resize-none disabled:opacity-50"
+                          />
+                          <p className="text-[10px] font-mono text-white/40">
+                            {t('playlists.universalHint')}
+                          </p>
+                        </div>
+
+                        {isMatchingExternal && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/10 border border-[var(--border-active)] space-y-2">
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="text-white flex items-center gap-1.5">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                                <span>
+                                  {t('playlists.matchingProgress', {
+                                    done: externalMatchProgress.done,
+                                    total: externalMatchProgress.total,
+                                    matched: externalMatchProgress.matched,
+                                  })}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => externalAbortRef.current?.abort()}
+                                className="flex items-center gap-1 text-[11px] text-rose-300 hover:text-rose-200"
+                              >
+                                <StopCircle className="w-3.5 h-3.5" />
+                                <span>{t('common.cancel')}</span>
+                              </button>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--accent)] transition-all duration-200"
+                                style={{
+                                  width: `${
+                                    externalMatchProgress.total > 0
+                                      ? Math.round(
+                                          (externalMatchProgress.done /
+                                            externalMatchProgress.total) *
+                                            100
+                                        )
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {universalError && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
+                            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                            <span>{universalError}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setShowImportModal(false)}
+                            disabled={isMatchingExternal}
+                            className="px-4 py-2 rounded-[var(--radius-md)] text-xs font-mono text-white/60 hover:text-white disabled:opacity-40"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMatchAndImportUniversal()}
+                            disabled={isMatchingExternal || parsedUniversalTracks.length === 0}
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] hover:opacity-90 disabled:opacity-40"
+                          >
+                            {isMatchingExternal ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span>{t('playlists.universalImportBtn')}</span>
                           </button>
                         </div>
                       </div>

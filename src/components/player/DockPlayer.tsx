@@ -619,8 +619,8 @@ export const DockPlayer: React.FC = () => {
           if (!start || e.touches.length !== 1) return;
           const dx = e.touches[0].clientX - start.x;
           const dy = e.touches[0].clientY - start.y;
-          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
-            setSwipeOffsetX(Math.max(-68, Math.min(68, dx * 0.55)));
+          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+            setSwipeOffsetX(Math.max(-64, Math.min(64, dx * 0.6)));
           }
         }}
         onTouchEnd={(e) => {
@@ -632,11 +632,14 @@ export const DockPlayer: React.FC = () => {
           const dx = e.changedTouches[0].clientX - start.x;
           const dy = e.changedTouches[0].clientY - start.y;
 
-          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.25) {
             suppressMiniClickRef.current = true;
-            if (dx < 0) {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+              navigator.vibrate(12);
+            }
+            if (dx <= -55) {
               playNext(false);
-            } else {
+            } else if (dx >= 55) {
               playPrevious();
             }
             return;
@@ -658,11 +661,10 @@ export const DockPlayer: React.FC = () => {
           }
           setTheaterMode(true);
         }}
-        style={
-          swipeOffsetX
-            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
-            : undefined
-        }
+        style={{
+          transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
+          transition: swipeOffsetX ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
         className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}

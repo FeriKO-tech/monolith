@@ -29,6 +29,9 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     duration,
     isPlaying,
     setCurrentTime,
+    loopA,
+    loopB,
+    isAbLoopActive,
   } = useMonolithStore(
     useShallow((s) => ({
       currentTrackId: s.currentTrack?.id || '',
@@ -40,6 +43,9 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       })(),
       isPlaying: s.isPlaying,
       setCurrentTime: s.setCurrentTime,
+      loopA: s.loopA,
+      loopB: s.loopB,
+      isAbLoopActive: s.isAbLoopActive,
     }))
   );
 
@@ -315,6 +321,46 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       style={{ height }}
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
+
+      {/* A-B Loop Highlight Region & Markers */}
+      {duration > 0 && (loopA !== null || loopB !== null) && (
+        <div className="pointer-events-none absolute inset-y-1 inset-x-0 z-10">
+          {loopA !== null && loopB !== null && loopB > loopA && (
+            <div
+              className={`absolute inset-y-0 rounded-sm border-x border-[var(--accent)] transition-opacity ${
+                isAbLoopActive ? 'bg-[var(--accent)]/25' : 'bg-[var(--accent)]/12'
+              }`}
+              style={{
+                left: `${Math.min(100, Math.max(0, (loopA / duration) * 100))}%`,
+                width: `${Math.min(
+                  100,
+                  Math.max(0.5, ((loopB - loopA) / duration) * 100)
+                )}%`,
+              }}
+            />
+          )}
+          {loopA !== null && (
+            <div
+              className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent)]"
+              style={{ left: `${Math.min(100, Math.max(0, (loopA / duration) * 100))}%` }}
+            >
+              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[8px] font-black leading-tight shadow">
+                A
+              </span>
+            </div>
+          )}
+          {loopB !== null && (
+            <div
+              className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent)]"
+              style={{ left: `${Math.min(100, Math.max(0, (loopB / duration) * 100))}%` }}
+            >
+              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[8px] font-black leading-tight shadow">
+                B
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Hover Timecode Pill */}
       {hoverX !== null && hoverTime !== null && (

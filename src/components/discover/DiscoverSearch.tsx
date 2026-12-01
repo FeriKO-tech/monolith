@@ -25,9 +25,19 @@ import {
   Repeat,
   Moon,
   Zap,
+  Quote,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import { getTopSeeds, loadTasteProfile } from '@/lib/tasteEngine';
+import {
+  LyricPhraseMatch,
+  searchTracksByLyricPhrase,
+} from '@/lib/lyricsProvider';
+import {
+  buildSpotifySearchQueries,
+  pickBestYouTubeMatch,
+} from '@/lib/spotifyMatch';
+import { formatTime } from '@/lib/utils';
 import {
   prefetchYoutubeTrack,
   resolveApiUrl,
@@ -121,6 +131,13 @@ export const DiscoverSearch: React.FC = () => {
   const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
   const [savedPlaylistIds, setSavedPlaylistIds] = useState<Record<string, boolean>>({});
 
+  // Lyric Phrase Search mode (LRCLIB -> best YouTube audio match)
+  const [lyricSearchMode, setLyricSearchMode] = useState(false);
+  const [lyricResults, setLyricResults] = useState<LyricPhraseMatch[]>([]);
+  const [isLyricLoading, setIsLyricLoading] = useState(false);
+  const [resolvingLyricId, setResolvingLyricId] = useState<string | null>(null);
+  const [lyricStatusNotice, setLyricStatusNotice] = useState<string | null>(null);
+
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -198,7 +215,7 @@ export const DiscoverSearch: React.FC = () => {
     if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
 
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 2 || !isDropdownOpen || activeTab === 'vault') {
+    if (trimmed.length < 2 || !isDropdownOpen || activeTab === 'vault' || lyricSearchMode) {
       suggestAbortRef.current?.abort();
       if (trimmed.length < 2) setSuggestions([]);
       return;
@@ -228,7 +245,120 @@ export const DiscoverSearch: React.FC = () => {
       if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
       suggestAbortRef.current?.abort();
     };
-  }, [searchQuery, isDropdownOpen, activeTab, streamNodeStatus]);
+  }, [searchQuery, isDropdownOpen, activeTab, streamNodeStatus, lyricSearchMode]);
+
+  // Lyric Phrase Search effect when lyricSearchMode is active
+  useEffect(() => {
+    if (!lyricSearchMode) return;
+    const clean = debouncedQuery.trim();
+    if (clean.length < 3) {
+      setLyricResults([]);
+      setIsLyricLoading(false);
+      setLyricStatusNotice(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setIsLyricLoading(true);
+    setLyricStatusNotice(null);
+
+    void searchTracksByLyricPhrase(clean, controller.signal)
+      .then((matches) => {
+        if (cancelled || controller.signal.aborted) return;
+        setLyricResults(matches);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLyricLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [lyricSearchMode, debouncedQuery, searchSubmitNonce]);
+
+  const handlePlayLyricMatch = async (match: LyricPhraseMatch) => {
+    if (resolvingLyricId) return;
+    setResolvingLyricId(match.id);
+    setLyricStatusNotice(null);
+    try {
+      const preview = {
+        title: match.title,
+        artist: match.artist,
+        durationSec: match.duration || 0,
+      };
+      const queries = buildSpotifySearchQueries(preview);
+
+      if (streamNodeStatus === 'offline') {
+        const direct = await searchAudiusDirect(queries.primary, 8);
+        const picked = pickBestYouTubeMatch(preview, direct, { relaxed: true }) || direct[0];
+        if (picked) {
+          await playTrack(picked, 0, [picked]);
+          return;
+        }
+        setLyricStatusNotice(t('discover.lyricAudioNotFound'));
+        return;
+      }
+
+      const primaryRes = await searchMusicWithCache({
+        query: queries.primary,
+        provider: 'youtube',
+        filter: 'tracks',
+      });
+      let best = pickBestYouTubeMatch(preview, primaryRes.tracks);
+      if (!best && queries.fallback) {
+        const fbRes = await searchMusicWithCache({
+          query: queries.fallback,
+          provider: 'youtube',
+          filter: 'tracks',
+        });
+        best =
+          pickBestYouTubeMatch(preview, fbRes.tracks, { relaxed: true }) ||
+          fbRes.tracks[0] ||
+          null;
+      }
+      if (!best && primaryRes.tracks.length > 0) {
+        best =
+          pickBestYouTubeMatch(preview, primaryRes.tracks, { relaxed: true }) ||
+          primaryRes.tracks[0];
+      }
+
+      if (best) {
+        await playTrack(best, 0, [best]);
+      } else {
+        setLyricStatusNotice(t('discover.lyricAudioNotFound'));
+      }
+    } catch {
+      setLyricStatusNotice(t('discover.lyricAudioNotFound'));
+    } finally {
+      setResolvingLyricId(null);
+    }
+  };
+
+  const renderHighlightedSnippet = (snippet: string, phrase: string) => {
+    if (!snippet) return null;
+    const tokens = phrase
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (tokens.length === 0) return snippet;
+    const regex = new RegExp(`(${tokens.join('|')})`, 'gi');
+    const parts = snippet.split(regex);
+    return parts.map((part, idx) =>
+      idx % 2 === 1 ? (
+        <mark
+          key={idx}
+          className="bg-[var(--accent)]/25 text-[var(--accent)] font-semibold px-0.5 rounded"
+        >
+          {part}
+        </mark>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      )
+    );
+  };
 
   const executeImmediateSearch = (rawQuery: string, forceRefresh = false) => {
     const clean = rawQuery.trim();
@@ -835,7 +965,7 @@ export const DiscoverSearch: React.FC = () => {
   const isTyping = searchQuery.trim().length > 0;
   const dropdownItems = isTyping ? suggestions : recentSearches;
   const showDropdown =
-    isDropdownOpen && activeTab !== 'vault' && dropdownItems.length > 0;
+    isDropdownOpen && activeTab !== 'vault' && !lyricSearchMode && dropdownItems.length > 0;
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || isComposingRef.current || e.keyCode === 229) {
@@ -880,10 +1010,12 @@ export const DiscoverSearch: React.FC = () => {
     showEntityFilters &&
     (resultFilter === 'artists' || (resultFilter === 'all' && searchArtists.length > 0));
   const showPlaylistsSection =
+    !lyricSearchMode &&
     !isOnlineLoading &&
     showEntityFilters &&
     (resultFilter === 'playlists' || (resultFilter === 'all' && searchPlaylists.length > 0));
   const showTracksSection =
+    !lyricSearchMode &&
     !isOnlineLoading &&
     (!showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks');
 
@@ -931,7 +1063,11 @@ export const DiscoverSearch: React.FC = () => {
                   setIsDropdownOpen(true);
                 }}
                 onKeyDown={handleInputKeyDown}
-                placeholder={t('discover.searchPlaceholder')}
+                placeholder={
+                  lyricSearchMode
+                    ? t('discover.lyricSearchPlaceholder')
+                    : t('discover.searchPlaceholder')
+                }
                 className="w-full pl-10 pr-20 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden"
               />
               {searchQuery && (
@@ -1050,6 +1186,25 @@ export const DiscoverSearch: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Compact Search-By-Lyrics Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              setLyricSearchMode((prev) => !prev);
+              setIsDropdownOpen(false);
+              setLyricStatusNotice(null);
+            }}
+            title={t('discover.byLyricsTooltip')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
+              lyricSearchMode
+                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                : 'bg-white/[0.04] text-white/70 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
+            }`}
+          >
+            <Quote className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('discover.byLyricsBtn')}</span>
+          </button>
 
           {/* Provider Tabs */}
           <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
@@ -1283,8 +1438,86 @@ export const DiscoverSearch: React.FC = () => {
         </div>
       </div>
 
+      {/* Lyric Phrase Search Results Section */}
+      {lyricSearchMode && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2">
+              <Quote className="w-4 h-4 text-[var(--accent)]" />
+              <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/85">
+                {t('discover.byLyricsHeading')}
+              </h3>
+            </div>
+            {lyricStatusNotice && (
+              <span className="text-[11px] font-mono text-amber-300">{lyricStatusNotice}</span>
+            )}
+          </div>
+
+          {debouncedQuery.trim().length < 3 ? (
+            <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center space-y-1.5">
+              <Quote className="w-6 h-6 text-[var(--accent)] mx-auto opacity-75" />
+              <p className="text-xs font-medium text-white/85">{t('discover.byLyricsHintTitle')}</p>
+              <p className="text-[11px] font-mono text-white/45">{t('discover.byLyricsHintDesc')}</p>
+            </div>
+          ) : isLyricLoading ? (
+            <div className="p-8 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] flex items-center justify-center gap-2 text-xs font-mono text-white/65">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+              <span>{t('discover.byLyricsSearching')}</span>
+            </div>
+          ) : lyricResults.length === 0 ? (
+            <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center text-xs font-mono text-white/50">
+              {t('discover.byLyricsEmpty', { query: debouncedQuery })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {lyricResults.map((match) => {
+                const isResolving = resolvingLyricId === match.id;
+                return (
+                  <button
+                    key={match.id}
+                    type="button"
+                    onClick={() => void handlePlayLyricMatch(match)}
+                    disabled={Boolean(resolvingLyricId)}
+                    className="group p-3.5 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-left transition-all flex items-start gap-3 disabled:opacity-60"
+                  >
+                    <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] flex items-center justify-center shrink-0 group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)] transition-colors">
+                      {isResolving ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-bold text-sm text-white truncate">
+                          {match.title}
+                        </span>
+                        {match.duration > 0 && (
+                          <span className="text-[10px] font-mono text-white/45 shrink-0 tabular-nums">
+                            {formatTime(match.duration)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-mono text-white/60 truncate">
+                        {match.artist}
+                        {match.album ? ` • ${match.album}` : ''}
+                      </div>
+                      {match.matchedSnippet && (
+                        <p className="text-[11px] text-white/75 leading-relaxed line-clamp-2 pt-0.5 italic">
+                          «{renderHighlightedSnippet(match.matchedSnippet, debouncedQuery)}»
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Matching Artists Shelf */}
-      {showArtistsSection && (
+      {!lyricSearchMode && showArtistsSection && (
         <section className="space-y-2.5">
           <div className="flex items-center gap-2 px-1">
             <Users className="w-4 h-4 text-[var(--accent)]" />

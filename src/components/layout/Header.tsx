@@ -26,6 +26,7 @@ import {
   Users,
   Heart,
   MessageSquarePlus,
+  Car,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -59,6 +60,7 @@ export const Header: React.FC = () => {
     setScrobbleModalOpen,
     setSupportModalOpen,
     setFeedbackModalOpen,
+    setCarModeOpen,
     tapToSyncJamAudio,
   } = useMonolithStore(
     useShallow((s) => ({
@@ -85,6 +87,7 @@ export const Header: React.FC = () => {
       setScrobbleModalOpen: s.setScrobbleModalOpen,
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
+      setCarModeOpen: s.setCarModeOpen,
       tapToSyncJamAudio: s.tapToSyncJamAudio,
     }))
   );
@@ -548,6 +551,18 @@ export const Header: React.FC = () => {
                     {Object.keys(jamRoom.participants || {}).length}
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setCarModeOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+              >
+                <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t('carMode.navLabel')}</span>
               </button>
 
               <button

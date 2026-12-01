@@ -289,26 +289,93 @@ const TrackRow = React.memo<TrackRowProps>(
     const resolvedBpm = Number.isFinite(rawBpm) && rawBpm > 0 ? Math.round(rawBpm) : 0;
     const albumGenreMeta = formatTrackAlbumGenre(track.album, track.genre);
 
+    // Mobile swipe-right to add to queue (< md)
+    const [swipeX, setSwipeX] = useState(0);
+    const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+    const suppressClickRef = useRef(false);
+
+    const handleRowTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (e.touches.length !== 1) return;
+      if (typeof window !== 'undefined' && window.innerWidth >= 768) return;
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      suppressClickRef.current = false;
+    };
+
+    const handleRowTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      const start = touchStartRef.current;
+      if (!start || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - start.x;
+      const dy = e.touches[0].clientY - start.y;
+      if (dx > 14 && dx > Math.abs(dy) * 1.4) {
+        setSwipeX(Math.min(76, dx * 0.72));
+      } else if (dx <= 8 && swipeX > 0) {
+        setSwipeX(0);
+      }
+    };
+
+    const handleRowTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      setSwipeX(0);
+      if (!start || e.changedTouches.length === 0) return;
+      const dx = e.changedTouches[0].clientX - start.x;
+      const dy = e.changedTouches[0].clientY - start.y;
+      if (dx >= 60 && dx > Math.abs(dy) * 1.4) {
+        suppressClickRef.current = true;
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(15);
+        }
+        onAddToQueue(track);
+      }
+    };
+
     return (
+      <div
+        className={`relative rounded-[var(--radius-md)] ${swipeX > 0 ? 'overflow-hidden' : ''}`}
+      >
+        {swipeX > 0 && (
+          <div className="md:hidden pointer-events-none absolute inset-y-0 left-0 w-24 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center gap-1.5 pl-3 font-mono text-[10px] font-bold uppercase tracking-wider">
+            <ListPlus className="w-4 h-4 shrink-0" />
+            <span>{t('table.swipeQueueLabel')}</span>
+          </div>
+        )}
       <div
         draggable={canReorderHere}
         onDragStart={(e) => onDragStartRow(index, e)}
         onDragOver={(e) => onDragOverRow(index, e)}
         onDrop={(e) => onDropRow(index, e)}
         onDragEnd={onDragEndRow}
-        onClick={() => onPlay(track, index)}
+        onTouchStart={handleRowTouchStart}
+        onTouchMove={handleRowTouchMove}
+        onTouchEnd={handleRowTouchEnd}
+        onTouchCancel={() => {
+          touchStartRef.current = null;
+          setSwipeX(0);
+        }}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          onPlay(track, index);
+        }}
         onMouseEnter={() => onMouseEnterTrack(track)}
         onMouseLeave={onMouseLeaveTrack}
         style={
           isMenuOpen
             ? undefined
             : {
-                contain: 'layout style paint',
-                contentVisibility: 'auto',
-                containIntrinsicSize: compactMode ? '0 52px' : '0 64px',
+                ...(swipeX > 0
+                  ? { transform: `translate3d(${swipeX}px, 0, 0)`, transition: 'none' }
+                  : {
+                      contain: 'layout style paint',
+                      contentVisibility: 'auto',
+                      containIntrinsicSize: compactMode ? '0 52px' : '0 64px',
+                      transition: 'transform 160ms ease-out',
+                    }),
               }
         }
-        className={`flex items-center gap-2.5 sm:gap-3 rounded-[var(--radius-md)] cursor-pointer transition-colors duration-150 border group relative ${
+        className={`flex items-center gap-2.5 sm:gap-3 rounded-[var(--radius-md)] cursor-pointer transition-colors duration-150 border group relative touch-pan-y ${
           isMenuOpen ? 'z-40' : ''
         } ${
           compactMode ? 'px-2 sm:px-2.5 py-1.5' : 'px-2.5 sm:px-3 py-2 sm:py-2.5'
@@ -852,6 +919,7 @@ const TrackRow = React.memo<TrackRowProps>(
           </button>
         </div>
       </div>
+      </div>
     );
   }
 );
@@ -932,6 +1000,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   const [addedFeedback, setAddedFeedback] = useState<{ type: RowFeedbackType; id: string } | null>(
     null
   );
+  const [queueToastTitle, setQueueToastTitle] = useState<string | null>(null);
+  const queueToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
   const [searchFilter, setSearchFilter] = useState('');
 
@@ -1109,9 +1179,23 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     (track: TrackItem) => {
       addToQueue(track);
       showRowFeedback('q', track.id);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setQueueToastTitle(track.title);
+        if (queueToastTimerRef.current) clearTimeout(queueToastTimerRef.current);
+        queueToastTimerRef.current = setTimeout(() => {
+          setQueueToastTitle(null);
+          queueToastTimerRef.current = null;
+        }, 1900);
+      }
     },
     [addToQueue, showRowFeedback]
   );
+
+  useEffect(() => {
+    return () => {
+      if (queueToastTimerRef.current) clearTimeout(queueToastTimerRef.current);
+    };
+  }, []);
 
   const handleShareTrackRow = useCallback(
     async (track: TrackItem) => {
@@ -1333,6 +1417,23 @@ export const TrackTable: React.FC<TrackTableProps> = ({
           )}
         </div>
       </div>
+
+      {/* Mobile Swipe-to-Queue Toast (< md) */}
+      <AnimatePresence>
+        {queueToastTitle && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="md:hidden fixed bottom-[calc(7.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[65] max-w-[90vw] px-3.5 py-2 rounded-full bg-[#0a0a0e]/[0.96] border border-[var(--border-active)] shadow-[var(--glow-shadow)] flex items-center gap-2 text-xs font-mono text-white pointer-events-none"
+          >
+            <ListPlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            <span className="truncate">
+              {t('table.addedToQueueToast', { title: queueToastTitle })}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Mobile Bottom Sheet Track Menu (< md) */}
       <TrackActionSheet

@@ -18,11 +18,15 @@ import {
   X,
   Wifi,
   Signal,
+  Disc3,
+  Repeat,
+  Scissors,
 } from 'lucide-react';
 import audioEngine, { DSPPreset } from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { getLocalTrackBlob, getOfflineAudio } from '@/lib/storage';
 import { resolveStreamUrl } from '@/lib/streamNode';
+import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
 const EQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
@@ -46,6 +50,15 @@ export const DSPPanel: React.FC = () => {
     setPreservesPitch,
     crossfadeDuration,
     setCrossfadeDuration,
+    autoDjEnabled,
+    setAutoDjEnabled,
+    loopA,
+    loopB,
+    isAbLoopActive,
+    setLoopA,
+    setLoopB,
+    setAbLoopActive,
+    resetAbLoop,
     customDSPPresets,
     saveCustomDSPPreset,
     deleteCustomDSPPreset,
@@ -77,6 +90,15 @@ export const DSPPanel: React.FC = () => {
       setPreservesPitch: s.setPreservesPitch,
       crossfadeDuration: s.crossfadeDuration,
       setCrossfadeDuration: s.setCrossfadeDuration,
+      autoDjEnabled: s.autoDjEnabled,
+      setAutoDjEnabled: s.setAutoDjEnabled,
+      loopA: s.loopA,
+      loopB: s.loopB,
+      isAbLoopActive: s.isAbLoopActive,
+      setLoopA: s.setLoopA,
+      setLoopB: s.setLoopB,
+      setAbLoopActive: s.setAbLoopActive,
+      resetAbLoop: s.resetAbLoop,
       customDSPPresets: s.customDSPPresets,
       saveCustomDSPPreset: s.saveCustomDSPPreset,
       deleteCustomDSPPreset: s.deleteCustomDSPPreset,
@@ -97,6 +119,8 @@ export const DSPPanel: React.FC = () => {
   const [newPresetName, setNewPresetName] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [isExportingClip, setIsExportingClip] = useState(false);
+  const [clipExportProgress, setClipExportProgress] = useState(0);
   const { t } = useTranslation();
 
   const dspPresets: { id: Exclude<DSPPreset, 'custom'>; label: string; desc: string }[] = [
@@ -273,6 +297,76 @@ export const DSPPanel: React.FC = () => {
     }
   };
 
+  const formatClipStamp = (sec: number) => {
+    const total = Math.max(0, Math.round(sec));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}m${String(s).padStart(2, '0')}s`;
+  };
+
+  const resolveCurrentAudioBuffer = async (): Promise<AudioBuffer | undefined> => {
+    if (!currentTrack) return undefined;
+    let buffer: AudioBuffer | undefined = currentTrack.buffer;
+    if (!buffer && currentTrack.isLocal) {
+      const blob = await getLocalTrackBlob(currentTrack.id);
+      if (blob) buffer = await audioEngine.decodeFile(blob);
+    }
+    if (!buffer) {
+      const offline = await getOfflineAudio(currentTrack.id);
+      if (offline?.blob) buffer = await audioEngine.decodeFile(offline.blob);
+    }
+    if (!buffer && currentTrack.streamUrl) {
+      const url = resolveStreamUrl(currentTrack.streamUrl, { download: true });
+      if (url) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const arrayBuf = await res.arrayBuffer();
+        buffer = await audioEngine.decodeAudioData(arrayBuf);
+      }
+    }
+    return buffer;
+  };
+
+  const handleExportClipWAV = async () => {
+    if (!currentTrack || isExportingClip || loopA === null || loopB === null || loopB <= loopA + 0.5) {
+      return;
+    }
+    setIsExportingClip(true);
+    setClipExportProgress(0.08);
+    try {
+      const buffer = await resolveCurrentAudioBuffer();
+      if (!buffer) {
+        throw new Error('No audio source available for clip export.');
+      }
+      const startSec = Math.max(0, loopA);
+      const endSec = Math.min(buffer.duration, startSec + 60, loopB);
+      const wavBlob = await audioEngine.renderProcessedClipWAV(
+        buffer,
+        startSec,
+        endSec,
+        (p) => setClipExportProgress(p)
+      );
+      const safeArtist = (currentTrack.artist || 'Artist').replace(/[\\/:*?"<>|]+/g, '').slice(0, 36);
+      const safeTitle = (currentTrack.title || 'Track').replace(/[\\/:*?"<>|]+/g, '').slice(0, 44);
+      const filename = `${safeArtist} - ${safeTitle} (clip ${formatClipStamp(startSec)}-${formatClipStamp(endSec)}).wav`;
+
+      const url = URL.createObjectURL(wavBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      console.error('[DSP CLIP WAV EXPORT ERROR]', err);
+      alert(t('dsp.exportError'));
+    } finally {
+      setIsExportingClip(false);
+      setClipExportProgress(0);
+    }
+  };
+
   const formatTimerClock = (sec: number | null) => {
     if (sec === null) return t('dsp.sleepStopsAfterTrack');
     const m = Math.floor(sec / 60);
@@ -324,6 +418,48 @@ export const DSPPanel: React.FC = () => {
             onChange={(e) => setCrossfadeDuration(parseFloat(e.target.value))}
             className="w-full accent-[var(--accent)] cursor-pointer"
           />
+        </div>
+
+        {/* Auto-DJ BPM Beatmatch Toggle */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+          <div className="flex items-start gap-2 min-w-0 pr-1">
+            <Disc3
+              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                autoDjEnabled ? 'text-[var(--accent)] animate-spin' : 'text-white/40'
+              }`}
+              style={autoDjEnabled ? { animationDuration: '4s' } : undefined}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-semibold text-white">{t('dsp.autoDjTitle')}</span>
+                {autoDjEnabled && (
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[8px] font-bold uppercase text-[var(--accent)]">
+                    {t('dsp.autoDjActiveBadge')}
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] font-mono text-white/45 leading-snug mt-0.5">
+                {t('dsp.autoDjDesc')}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAutoDjEnabled(!autoDjEnabled)}
+            className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+              autoDjEnabled ? 'bg-[var(--accent)]' : 'bg-white/15'
+            }`}
+            aria-label={t('dsp.autoDjTitle')}
+          >
+            <div
+              className={`w-4 h-4 rounded-full transition-transform ${
+                autoDjEnabled
+                  ? 'translate-x-4 bg-[var(--accent-foreground)]'
+                  : 'translate-x-0 bg-white'
+              }`}
+            />
+          </button>
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
@@ -764,6 +900,111 @@ export const DSPPanel: React.FC = () => {
             );
           })}
         </div>
+      </div>
+
+      {/* 5b. A-B Loop & Processed Clip Export */}
+      <div className="space-y-2.5 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Scissors className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            <span className="text-[10px] font-mono uppercase tracking-widest text-white/70 truncate">
+              {t('dsp.abLoopTitle')}
+            </span>
+          </div>
+          {(loopA !== null || loopB !== null) && (
+            <button
+              type="button"
+              onClick={resetAbLoop}
+              className="text-[10px] font-mono text-white/45 hover:text-white transition-colors"
+            >
+              {t('dsp.resetBtn')}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            disabled={!currentTrack}
+            onClick={() => {
+              const nowSec = audioEngine.isPlaying
+                ? audioEngine.getCurrentTime()
+                : useMonolithStore.getState().currentTime;
+              setLoopA(nowSec);
+            }}
+            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+              loopA !== null
+                ? 'bg-[var(--accent)]/18 border-[var(--border-active)] text-[var(--accent)] font-bold'
+                : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
+            }`}
+          >
+            {loopA !== null ? `A · ${formatTime(loopA)}` : t('dsp.pointABtn')}
+          </button>
+
+          <button
+            type="button"
+            disabled={!currentTrack}
+            onClick={() => {
+              const nowSec = audioEngine.isPlaying
+                ? audioEngine.getCurrentTime()
+                : useMonolithStore.getState().currentTime;
+              setLoopB(nowSec);
+            }}
+            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+              loopB !== null
+                ? 'bg-[var(--accent)]/18 border-[var(--border-active)] text-[var(--accent)] font-bold'
+                : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
+            }`}
+          >
+            {loopB !== null ? `B · ${formatTime(loopB)}` : t('dsp.pointBBtn')}
+          </button>
+
+          <button
+            type="button"
+            disabled={loopA === null || loopB === null || loopB <= loopA + 0.5}
+            onClick={() => setAbLoopActive(!isAbLoopActive)}
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+              isAbLoopActive
+                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
+                : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
+            }`}
+          >
+            <Repeat className="w-3 h-3 shrink-0" />
+            <span>{t('dsp.abLoopToggleBtn')}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={
+            !currentTrack ||
+            isExportingClip ||
+            loopA === null ||
+            loopB === null ||
+            loopB <= loopA + 0.5
+          }
+          onClick={() => void handleExportClipWAV()}
+          className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-white font-semibold text-[11px] disabled:opacity-40 transition-all"
+        >
+          {isExportingClip ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>
+                {t('dsp.renderingChain', { pct: Math.round(clipExportProgress * 100) })}
+              </span>
+            </>
+          ) : (
+            <>
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {t('dsp.exportClipWavBtn')}
+                {loopA !== null && loopB !== null && loopB > loopA + 0.5
+                  ? ` (${Math.min(60, Math.round(loopB - loopA))}${t('dsp.secShort')})`
+                  : ''}
+              </span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* 6. Offline Master DSP Render & Export */}

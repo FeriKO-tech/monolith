@@ -94,6 +94,7 @@ export interface PersistedSettings {
   isMonochromeCover: boolean;
   autoRadio?: boolean;
   crossfadeDuration?: number;
+  autoDjEnabled?: boolean;
   autoGain?: boolean;
   preservesPitch?: boolean;
   autoCacheEnabled?: boolean;

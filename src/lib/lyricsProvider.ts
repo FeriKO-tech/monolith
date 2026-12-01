@@ -26,6 +26,15 @@ export interface LyricsCandidate {
   plainLyrics: string | null;
 }
 
+export interface LyricPhraseMatch {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  matchedSnippet: string;
+}
+
 interface CachedLyricsEntry {
   result: LyricsResult;
   cachedAt: number;
@@ -558,4 +567,105 @@ export async function fetchTrackLyrics(
   const result = await queryLrclibAndFallbacks(parsed.artist, parsed.title, track.duration);
   setCachedLyrics(track.id, result);
   return result;
+}
+
+function extractLyricSnippet(rawLyrics: string, phrase: string): string {
+  const lines = rawLyrics
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g, '').trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return '';
+
+  const normPhrase = normalizeTextForComparison(phrase);
+  const phraseTokens = normPhrase.split(' ').filter((w) => w.length >= 2);
+
+  let bestIdx = -1;
+  let bestScore = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const normLine = normalizeTextForComparison(lines[i]);
+    if (!normLine) continue;
+    if (normPhrase && normLine.includes(normPhrase)) {
+      bestIdx = i;
+      bestScore = 1000;
+      break;
+    }
+    if (phraseTokens.length > 0) {
+      const pairText =
+        i + 1 < lines.length
+          ? `${normLine} ${normalizeTextForComparison(lines[i + 1])}`
+          : normLine;
+      const hits = phraseTokens.filter((w) => pairText.includes(w)).length;
+      if (hits > bestScore) {
+        bestScore = hits;
+        bestIdx = i;
+      }
+    }
+  }
+
+  if (bestIdx < 0) bestIdx = 0;
+  const snippetLines = lines.slice(bestIdx, Math.min(lines.length, bestIdx + 2));
+  return snippetLines.join(' / ');
+}
+
+export async function searchTracksByLyricPhrase(
+  phrase: string,
+  externalSignal?: AbortSignal
+): Promise<LyricPhraseMatch[]> {
+  const cleanPhrase = phrase.trim();
+  if (cleanPhrase.length < 3) return [];
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const res = await fetch(
+      `https://lrclib.net/api/search?q=${encodeURIComponent(cleanPhrase)}`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) return [];
+    const rawList = await res.json().catch(() => []);
+    if (!Array.isArray(rawList)) return [];
+
+    const deduped: LyricPhraseMatch[] = [];
+    const seen = new Set<string>();
+
+    for (let i = 0; i < rawList.length; i++) {
+      const item = rawList[i];
+      const title = String(item?.trackName || item?.name || '').trim();
+      const artist = String(item?.artistName || '').trim();
+      if (!title || !artist) continue;
+
+      const key = `${normalizeTextForComparison(artist)}::${normalizeTextForComparison(title)}`;
+      if (!key || seen.has(key)) continue;
+
+      const rawLyrics =
+        (typeof item?.plainLyrics === 'string' && item.plainLyrics.trim()) ||
+        (typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim()) ||
+        '';
+      if (!rawLyrics) continue;
+
+      seen.add(key);
+      deduped.push({
+        id: String(item?.id ?? `lrc-phrase-${i}`),
+        title,
+        artist,
+        album: String(item?.albumName || '').trim(),
+        duration: Number.isFinite(Number(item?.duration)) ? Math.round(Number(item.duration)) : 0,
+        matchedSnippet: extractLyricSnippet(rawLyrics, cleanPhrase),
+      });
+
+      if (deduped.length >= 10) break;
+    }
+
+    return deduped;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 }
