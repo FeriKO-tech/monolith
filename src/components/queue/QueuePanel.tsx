@@ -14,6 +14,7 @@ import {
   Radio,
   Trash2,
   GripVertical,
+  Sparkles,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -31,8 +32,10 @@ export const QueuePanel: React.FC = () => {
     playTrack,
     removeFromQueue,
     moveInQueue,
+    arrangeQueueByBpmFlow,
     clearQueue,
     saveQueueAsPlaylist,
+    showPlaylistToast,
     autoRadio,
     toggleAutoRadio,
   } = useMonolithStore(
@@ -45,8 +48,10 @@ export const QueuePanel: React.FC = () => {
       playTrack: s.playTrack,
       removeFromQueue: s.removeFromQueue,
       moveInQueue: s.moveInQueue,
+      arrangeQueueByBpmFlow: s.arrangeQueueByBpmFlow,
       clearQueue: s.clearQueue,
       saveQueueAsPlaylist: s.saveQueueAsPlaylist,
+      showPlaylistToast: s.showPlaylistToast,
       autoRadio: s.autoRadio,
       toggleAutoRadio: s.toggleAutoRadio,
     }))
@@ -75,6 +80,16 @@ export const QueuePanel: React.FC = () => {
 
   const upcomingCount = Math.max(0, queue.length - Math.max(0, queueIndex + 1));
 
+  const handleArrangeBpmFlow = () => {
+    if (upcomingCount < 3) return;
+    const arranged = arrangeQueueByBpmFlow();
+    if (arranged > 0) {
+      showPlaylistToast(t('queue.bpmFlowToast', { count: arranged }));
+    } else {
+      showPlaylistToast(t('queue.bpmFlowNoData'));
+    }
+  };
+
   return (
     <div className="flex flex-col h-full select-none">
       {/* Header Toolbar */}
@@ -91,6 +106,18 @@ export const QueuePanel: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {upcomingCount >= 3 && (
+              <button
+                type="button"
+                onClick={handleArrangeBpmFlow}
+                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[10px] font-mono font-semibold transition-colors"
+                title={t('queue.bpmFlowTooltip')}
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>{t('queue.bpmFlowBtn')}</span>
+              </button>
+            )}
+
             {queue.length > 0 && (
               <button
                 type="button"

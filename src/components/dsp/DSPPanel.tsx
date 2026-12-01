@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Sliders,
@@ -21,8 +21,19 @@ import {
   Disc3,
   Repeat,
   Scissors,
+  MicOff,
+  Headphones,
+  CloudRain,
+  Flame,
+  TrainFront,
+  Volume2,
 } from 'lucide-react';
 import audioEngine, { DSPPreset } from '@/lib/audioEngine';
+import ambienceEngine, {
+  AmbienceLayerId,
+  AmbienceStateSnapshot,
+} from '@/lib/ambienceEngine';
+import { AUTO_EQ_PRESETS, getAutoEqPresetById } from '@/lib/autoEqPresets';
 import { useMonolithStore } from '@/lib/store';
 import { getLocalTrackBlob, getOfflineAudio } from '@/lib/storage';
 import { resolveStreamUrl } from '@/lib/streamNode';
@@ -52,6 +63,8 @@ export const DSPPanel: React.FC = () => {
     setCrossfadeDuration,
     autoDjEnabled,
     setAutoDjEnabled,
+    vocalCutEnabled,
+    setVocalCutEnabled,
     loopA,
     loopB,
     isAbLoopActive,
@@ -92,6 +105,8 @@ export const DSPPanel: React.FC = () => {
       setCrossfadeDuration: s.setCrossfadeDuration,
       autoDjEnabled: s.autoDjEnabled,
       setAutoDjEnabled: s.setAutoDjEnabled,
+      vocalCutEnabled: s.vocalCutEnabled,
+      setVocalCutEnabled: s.setVocalCutEnabled,
       loopA: s.loopA,
       loopB: s.loopB,
       isAbLoopActive: s.isAbLoopActive,
@@ -115,6 +130,10 @@ export const DSPPanel: React.FC = () => {
   );
 
   const [activeEQPreset, setActiveEQPreset] = useState<string>('flat');
+  const [selectedAutoEqId, setSelectedAutoEqId] = useState<string>('');
+  const [ambienceState, setAmbienceState] = useState<AmbienceStateSnapshot>(() =>
+    ambienceEngine.getState()
+  );
   const [isSavingPreset, setIsSavingPreset] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
   const [isExporting, setIsExporting] = useState(false);
@@ -122,6 +141,11 @@ export const DSPPanel: React.FC = () => {
   const [isExportingClip, setIsExportingClip] = useState(false);
   const [clipExportProgress, setClipExportProgress] = useState(0);
   const { t } = useTranslation();
+
+  useEffect(() => {
+    setAmbienceState(ambienceEngine.getState());
+    return ambienceEngine.subscribe(setAmbienceState);
+  }, []);
 
   const dspPresets: { id: Exclude<DSPPreset, 'custom'>; label: string; desc: string }[] = [
     { id: 'original', label: t('dsp.presetOriginalLabel'), desc: t('dsp.presetOriginalDesc') },
@@ -201,17 +225,49 @@ export const DSPPanel: React.FC = () => {
     setEQGains(nextGains);
     audioEngine.setEQBand(index, gain);
     setActiveEQPreset('custom');
+    setSelectedAutoEqId('');
     setDSPPreset('custom');
   };
 
   const handleEQPreset = (presetName: string) => {
     setActiveEQPreset(presetName);
+    setSelectedAutoEqId('');
     const gains = audioEngine.setEQPreset(presetName);
     if (gains) {
       setEQGains(gains);
     }
     setDSPPreset('custom');
   };
+
+  const handleAutoEqChange = (profileId: string) => {
+    setSelectedAutoEqId(profileId);
+    if (!profileId) return;
+    const profile = getAutoEqPresetById(profileId);
+    if (!profile) return;
+    const gains = [...profile.gains];
+    setEQGains(gains);
+    gains.forEach((g, idx) => audioEngine.setEQBand(idx, g));
+    setActiveEQPreset(profile.id === 'studio-flat' ? 'flat' : 'custom');
+    setDSPPreset('custom');
+  };
+
+  const handleResetAllDsp = () => {
+    handleApplyDSPPreset('original');
+    setVocalCutEnabled(false);
+    setSelectedAutoEqId('studio-flat');
+  };
+
+  const ambienceLayers: Array<{
+    id: AmbienceLayerId;
+    label: string;
+    icon: React.ReactNode;
+  }> = [
+    { id: 'rain', label: t('dsp.ambienceRain'), icon: <CloudRain className="w-3 h-3 shrink-0" /> },
+    { id: 'vinyl', label: t('dsp.ambienceVinyl'), icon: <Disc3 className="w-3 h-3 shrink-0" /> },
+    { id: 'brown', label: t('dsp.ambienceBrown'), icon: <Waves className="w-3 h-3 shrink-0" /> },
+    { id: 'train', label: t('dsp.ambienceTrain'), icon: <TrainFront className="w-3 h-3 shrink-0" /> },
+    { id: 'fire', label: t('dsp.ambienceFire'), icon: <Flame className="w-3 h-3 shrink-0" /> },
+  ];
 
   const handleRateChange = (val: number) => {
     const clamped = Math.max(0.65, Math.min(1.5, Number(val.toFixed(2))));
@@ -387,7 +443,7 @@ export const DSPPanel: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => handleApplyDSPPreset('original')}
+          onClick={handleResetAllDsp}
           className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/70 hover:text-white transition-colors"
           title={t('dsp.resetTooltip')}
         >
@@ -721,6 +777,39 @@ export const DSPPanel: React.FC = () => {
           </button>
         </div>
 
+        {/* Karaoke Mid/Side Vocal Cut */}
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+          <div className="flex items-start gap-2 min-w-0 pr-2">
+            <MicOff
+              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                vocalCutEnabled ? 'text-[var(--accent)]' : 'text-white/40'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white">{t('dsp.vocalCutTitle')}</div>
+              <div className="text-[10px] font-mono text-white/40 leading-snug">
+                {t('dsp.vocalCutDesc')}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVocalCutEnabled(!vocalCutEnabled)}
+            className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+              vocalCutEnabled ? 'bg-[var(--accent)]' : 'bg-white/15'
+            }`}
+            aria-label={t('dsp.vocalCutTitle')}
+          >
+            <div
+              className={`w-4 h-4 rounded-full transition-transform ${
+                vocalCutEnabled
+                  ? 'translate-x-4 bg-[var(--accent-foreground)]'
+                  : 'translate-x-0 bg-white'
+              }`}
+            />
+          </button>
+        </div>
+
         {/* Stream Quality (Data Saver) */}
         <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
           <div className="flex items-center justify-between text-[11px] font-mono">
@@ -788,6 +877,74 @@ export const DSPPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* 3b. Procedural Offline Ambience Soundscape Mixer */}
+      <div className="space-y-2.5 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <CloudRain
+              className={`w-3.5 h-3.5 shrink-0 ${
+                ambienceState.layer ? 'text-[var(--accent)]' : 'text-white/45'
+              }`}
+            />
+            <span className="text-[10px] font-mono uppercase tracking-widest text-white/70 truncate">
+              {t('dsp.ambienceTitle')}
+            </span>
+          </div>
+          {ambienceState.layer && (
+            <button
+              type="button"
+              onClick={() => ambienceEngine.stop()}
+              className="text-[10px] font-mono text-white/50 hover:text-white transition-colors"
+            >
+              {t('dsp.off')}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {ambienceLayers.map((item) => {
+            const active = ambienceState.layer === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => ambienceEngine.setLayer(active ? null : item.id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono border transition-all ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
+                    : 'bg-black/30 text-white/70 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:text-white'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1 pt-0.5">
+          <div className="flex items-center justify-between text-[10px] font-mono">
+            <span className="flex items-center gap-1.5 text-white/55">
+              <Volume2 className="w-3 h-3 text-[var(--accent)]" />
+              <span>{t('dsp.ambienceVolume')}</span>
+            </span>
+            <span className="text-[var(--accent)] font-bold">
+              {Math.round(ambienceState.volume * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={ambienceState.volume}
+            onChange={(e) => ambienceEngine.setVolume(parseFloat(e.target.value))}
+            aria-label={t('dsp.ambienceVolume')}
+            className="w-full accent-[var(--accent)] cursor-pointer"
+          />
+        </div>
+      </div>
+
       {/* 4. 10-Band Parametric Equalizer */}
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -810,6 +967,30 @@ export const DSPPanel: React.FC = () => {
               </button>
             ))}
           </div>
+        </div>
+
+        {/* AutoEQ Headphone Compensation Selector */}
+        <div className="space-y-1">
+          <label
+            htmlFor="monolith-autoeq-select"
+            className="flex items-center gap-1.5 text-[10px] font-mono text-white/55"
+          >
+            <Headphones className="w-3 h-3 text-[var(--accent)] shrink-0" />
+            <span>{t('dsp.autoEqLabel')}</span>
+          </label>
+          <select
+            id="monolith-autoeq-select"
+            value={selectedAutoEqId}
+            onChange={(e) => handleAutoEqChange(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-[11px] font-mono text-white focus:outline-none cursor-pointer"
+          >
+            <option value="">{t('dsp.autoEqPlaceholder')}</option>
+            {AUTO_EQ_PRESETS.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.id === 'studio-flat' ? t('dsp.autoEqStudioFlat') : profile.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="grid grid-cols-10 gap-1 pt-1">

@@ -230,6 +230,10 @@ export interface Dictionary {
     tabLyrics: string;
     tabDsp: string;
     closeDrawer: string;
+    bpmFlowBtn: string;
+    bpmFlowTooltip: string;
+    bpmFlowToast: string;
+    bpmFlowNoData: string;
   };
   library: {
     title: string;
@@ -585,6 +589,18 @@ export interface Dictionary {
     pointBBtn: string;
     abLoopToggleBtn: string;
     exportClipWavBtn: string;
+    vocalCutTitle: string;
+    vocalCutDesc: string;
+    ambienceTitle: string;
+    ambienceVolume: string;
+    ambienceRain: string;
+    ambienceVinyl: string;
+    ambienceBrown: string;
+    ambienceTrain: string;
+    ambienceFire: string;
+    autoEqLabel: string;
+    autoEqPlaceholder: string;
+    autoEqStudioFlat: string;
   };
   pulse: {
     title: string;
@@ -859,6 +875,15 @@ export interface Dictionary {
     addedBy: string;
     playInJamTooltip: string;
     removeFromJamTooltip: string;
+    tabQueue: string;
+    tabChat: string;
+    chatEmpty: string;
+    chatPlaceholder: string;
+    chatSendBtn: string;
+    reactionsLabel: string;
+    sendReactionTooltip: string;
+    voteSkipBtn: string;
+    voteSkipTooltip: string;
   };
   streamNode: {
     title: string;

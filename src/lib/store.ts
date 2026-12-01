@@ -164,6 +164,7 @@ import {
 import {
   JamRoomDoc,
   JamTrackItem,
+  JamReactionEmoji,
   JAM_CLIENT_ID,
   appendTrackToJamRoom,
   createJamRoomSession,
@@ -173,6 +174,9 @@ import {
   pushJamPlaybackState,
   scheduleJamSeekBroadcast,
   removeTrackFromJamRoom,
+  sendJamChatMessage,
+  sendJamReaction,
+  voteSkipInJamRoom,
   stopJamRoomListeners,
   toJamTrackItem,
 } from './jamEngine';
@@ -386,6 +390,7 @@ interface MonolithState {
   preservesPitch: boolean;
   crossfadeDuration: number;
   autoDjEnabled: boolean;
+  vocalCutEnabled: boolean;
   loopA: number | null;
   loopB: number | null;
   isAbLoopActive: boolean;
@@ -502,6 +507,7 @@ interface MonolithState {
   clearQueue: () => void;
   removeFromQueue: (index: number) => void;
   moveInQueue: (from: number, to: number) => void;
+  arrangeQueueByBpmFlow: () => number;
   setQueueIndex: (index: number) => void;
   playNext: (fromNaturalEnd?: boolean) => void;
   playPrevious: () => void;
@@ -596,6 +602,7 @@ interface MonolithState {
   setPreservesPitch: (enabled: boolean) => void;
   setCrossfadeDuration: (seconds: number) => void;
   setAutoDjEnabled: (enabled: boolean) => void;
+  setVocalCutEnabled: (enabled: boolean) => void;
   setLoopA: (sec: number | null) => void;
   setLoopB: (sec: number | null) => void;
   setAbLoopActive: (active: boolean) => void;
@@ -637,6 +644,9 @@ interface MonolithState {
   toggleJamAllowGuestControl: () => Promise<void>;
   addTrackToJam: (track: TrackItem) => Promise<boolean>;
   removeTrackFromJam: (index: number) => Promise<void>;
+  sendJamChat: (text: string) => Promise<boolean>;
+  sendJamEmojiReaction: (emoji: JamReactionEmoji) => Promise<boolean>;
+  voteSkipJamTrack: () => Promise<{ voted: boolean; skipped: boolean }>;
   tapToSyncJamAudio: () => Promise<void>;
 
   makePlaylistCollaborative: (playlistId: string) => Promise<string | null>;
@@ -1423,10 +1433,25 @@ async function applyRemoteJamRoomUpdate(
   }
 
   const stateBefore = useMonolithStore.getState();
+  const prevRoom = stateBefore.jamRoom;
   useMonolithStore.setState({ jamRoom: room, jamError: null });
 
   const localTrackId = stateBefore.currentTrack?.id || null;
   const remoteTrackId = room.currentTrack?.id || null;
+
+  // Skip audio resync when only social fields changed (chat messages, reactions, skip votes, heartbeat)
+  const isSocialOnlyUpdate =
+    Boolean(prevRoom) &&
+    prevRoom!.roomId === room.roomId &&
+    (prevRoom!.currentTrack?.id || null) === remoteTrackId &&
+    Boolean(prevRoom!.isPlaying) === Boolean(room.isPlaying) &&
+    (prevRoom!.positionUpdatedAt || 0) === (room.positionUpdatedAt || 0) &&
+    (prevRoom!.queue?.map((q) => q.id).join(',') || '') ===
+      (room.queue?.map((q) => q.id).join(',') || '');
+
+  if (isSocialOnlyUpdate) {
+    return;
+  }
 
   // Avoid re-applying our own write echo unless track drifted
   if (room.updatedByClientId === JAM_CLIENT_ID && localTrackId === remoteTrackId) {
@@ -1971,6 +1996,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   preservesPitch: true,
   crossfadeDuration: 0,
   autoDjEnabled: false,
+  vocalCutEnabled: false,
   loopA: null,
   loopB: null,
   isAbLoopActive: false,
@@ -3295,6 +3321,116 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       else if (from > s.queueIndex && to <= s.queueIndex) newIndex++;
       return { queue: q, queueIndex: newIndex };
     });
+  },
+  arrangeQueueByBpmFlow: () => {
+    const s = get();
+    if (s.queue.length === 0) return 0;
+
+    const anchorIdx =
+      s.queueIndex >= 0 && s.queueIndex < s.queue.length ? s.queueIndex : -1;
+    const prefix = anchorIdx >= 0 ? s.queue.slice(0, anchorIdx + 1) : [];
+    const upcoming = anchorIdx >= 0 ? s.queue.slice(anchorIdx + 1) : [...s.queue];
+
+    if (upcoming.length < 2) return 0;
+
+    const getEffectiveBpm = (tr: TrackItem | null | undefined): number => {
+      if (!tr) return 0;
+      const meta = getTrackMetaFromMap(s.trackMetaById, tr.id);
+      if (meta?.bpm && Number.isFinite(meta.bpm) && meta.bpm > 0) return meta.bpm;
+      const verified = resolveVerifiedTrackBpm(tr);
+      if (verified > 0) return verified;
+      return typeof tr.bpm === 'number' && Number.isFinite(tr.bpm) && tr.bpm > 0 ? tr.bpm : 0;
+    };
+
+    const withBpm: Array<{ track: TrackItem; bpm: number }> = [];
+    const withoutBpm: TrackItem[] = [];
+
+    for (const track of upcoming) {
+      const bpm = getEffectiveBpm(track);
+      if (bpm > 0) {
+        withBpm.push({ track, bpm });
+      } else {
+        withoutBpm.push(track);
+      }
+    }
+
+    if (withBpm.length < 2) {
+      return 0;
+    }
+
+    const sorted = [...withBpm].sort((a, b) => a.bpm - b.bpm);
+    const anchorTrack = anchorIdx >= 0 ? s.queue[anchorIdx] : s.currentTrack;
+    const anchorBpm = getEffectiveBpm(anchorTrack);
+
+    // Pick first track closest to current track's BPM (or calmest if anchor BPM unknown)
+    let startIdx = 0;
+    if (anchorBpm > 0) {
+      let bestDiff = Infinity;
+      for (let i = 0; i < sorted.length; i++) {
+        const diff = Math.abs(sorted[i].bpm - anchorBpm);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          startIdx = i;
+        }
+      }
+    }
+
+    const [startEntry] = sorted.splice(startIdx, 1);
+
+    let arrangedWithBpm: TrackItem[];
+    if (sorted.length === 1) {
+      arrangedWithBpm = [startEntry.track, sorted[0].track];
+    } else {
+      // Highest BPM sits at the ~70% energy peak of the upcoming set
+      const peakEntry = sorted.pop()!;
+      const totalWithBpm = sorted.length + 2;
+      const peakPos = Math.max(1, Math.min(totalWithBpm - 1, Math.round((totalWithBpm - 1) * 0.7)));
+      const coolCount = Math.max(0, totalWithBpm - 1 - peakPos);
+
+      const coolIndices = new Set<number>();
+      if (coolCount > 0 && sorted.length > 0) {
+        const step = sorted.length / coolCount;
+        for (let k = 0; k < coolCount; k++) {
+          const idx = Math.min(sorted.length - 1, Math.floor((k + 0.5) * step));
+          coolIndices.add(idx);
+        }
+        // Guarantee exact coolCount picks even on small arrays
+        for (let i = sorted.length - 1; i >= 0 && coolIndices.size < coolCount; i--) {
+          coolIndices.add(i);
+        }
+      }
+
+      const riseEntries: Array<{ track: TrackItem; bpm: number }> = [];
+      const coolEntries: Array<{ track: TrackItem; bpm: number }> = [];
+      for (let i = 0; i < sorted.length; i++) {
+        if (coolIndices.has(i)) {
+          coolEntries.push(sorted[i]);
+        } else {
+          riseEntries.push(sorted[i]);
+        }
+      }
+
+      // Smooth climb from start -> peak, then smooth cool-down descending
+      riseEntries.sort((a, b) => a.bpm - b.bpm);
+      coolEntries.sort((a, b) => b.bpm - a.bpm);
+
+      arrangedWithBpm = [
+        startEntry.track,
+        ...riseEntries.map((e) => e.track),
+        peakEntry.track,
+        ...coolEntries.map((e) => e.track),
+      ];
+    }
+
+    const nextQueue = [...prefix, ...arrangedWithBpm, ...withoutBpm];
+
+    pendingShufflePick = null;
+    standbyPreloadToken++;
+    isStandbyPreloading = false;
+    audioEngine.clearStandbyDeck();
+
+    set({ queue: nextQueue });
+    return arrangedWithBpm.length;
   },
   setQueueIndex: (index) => set({ queueIndex: index }),
 
@@ -5015,6 +5151,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({ autoDjEnabled: enabled });
       audioEngine.setAutoDjEnabled(enabled);
     }
+    if (settings.vocalCutEnabled !== undefined) {
+      const enabled = Boolean(settings.vocalCutEnabled);
+      set({ vocalCutEnabled: enabled });
+      audioEngine.setVocalCut(enabled);
+    }
     if (settings.audioQuality === 'saver' || settings.audioQuality === 'high') {
       set({ audioQuality: settings.audioQuality });
     }
@@ -5296,6 +5437,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         audioEngine.setPreservesPitch(true);
         audioEngine.setCrossfadeDuration(0);
         audioEngine.setAutoDjEnabled(false);
+        audioEngine.setVocalCut(false);
         audioEngine.clearAbLoop();
         set((s) => ({
           likedIds: {},
@@ -5325,6 +5467,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           preservesPitch: true,
           crossfadeDuration: 0,
           autoDjEnabled: false,
+  vocalCutEnabled: false,
           loopA: null,
           loopB: null,
           isAbLoopActive: false,
@@ -5543,6 +5686,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       autoDjEnabled: next,
       ...(nextXfade !== currentXfade ? { crossfadeDuration: nextXfade } : {}),
     });
+    scheduleCloudSync();
+  },
+
+  setVocalCutEnabled: (enabled) => {
+    const next = Boolean(enabled);
+    set({ vocalCutEnabled: next });
+    audioEngine.setVocalCut(next);
+    saveSettingsToStorage({ vocalCutEnabled: next });
     scheduleCloudSync();
   },
 
@@ -5908,6 +6059,61 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       await removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+    }
+  },
+
+  sendJamChat: async (text) => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser) return false;
+    try {
+      return await sendJamChatMessage(
+        jamRoom.roomId,
+        jamRoom.messages,
+        {
+          uid: authUser.uid,
+          name: getDisplayNameForUser(authUser),
+        },
+        text
+      );
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      return false;
+    }
+  },
+
+  sendJamEmojiReaction: async (emoji) => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser) return false;
+    try {
+      return await sendJamReaction(
+        jamRoom.roomId,
+        {
+          uid: authUser.uid,
+          name: getDisplayNameForUser(authUser),
+        },
+        emoji
+      );
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      return false;
+    }
+  },
+
+  voteSkipJamTrack: async () => {
+    const { jamRoom, authUser } = get();
+    if (!jamRoom || !authUser || !jamRoom.currentTrack?.id) {
+      return { voted: false, skipped: false };
+    }
+    try {
+      const res = await voteSkipInJamRoom(
+        jamRoom.roomId,
+        jamRoom.currentTrack.id,
+        authUser.uid
+      );
+      return { voted: res.voted, skipped: res.skipped };
+    } catch (err) {
+      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      return { voted: false, skipped: false };
     }
   },
 

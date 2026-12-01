@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -20,10 +20,19 @@ import {
   Crown,
   Sliders,
   Cloud,
+  MessageSquare,
+  ListMusic,
+  Send,
+  SkipForward,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { isFirebaseConfigured } from '@/lib/firebase';
-import { buildJamInviteUrl } from '@/lib/jamEngine';
+import {
+  buildJamInviteUrl,
+  getJamSkipThreshold,
+  JAM_REACTION_EMOJIS,
+  JamReactionEmoji,
+} from '@/lib/jamEngine';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
@@ -51,6 +60,9 @@ export const JamModal: React.FC = () => {
     toggleJamAllowGuestControl,
     addTrackToJam,
     removeTrackFromJam,
+    sendJamChat,
+    sendJamEmojiReaction,
+    voteSkipJamTrack,
     tapToSyncJamAudio,
     playTrack,
     streamNodeStatus,
@@ -66,11 +78,130 @@ export const JamModal: React.FC = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [addedTrackId, setAddedTrackId] = useState<string | null>(null);
 
+  // Live Chat, Floating Reactions & Vote-to-Skip UI state
+  const [activeRoomTab, setActiveRoomTab] = useState<'queue' | 'chat'>('queue');
+  const [chatInput, setChatInput] = useState('');
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [isVotingSkip, setIsVotingSkip] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [floatingReactions, setFloatingReactions] = useState<
+    Array<{ key: string; emoji: string; name: string; offsetPct: number }>
+  >([]);
+
+  const lastSeenReactionIdRef = useRef<string | null>(null);
+  const lastSeenMessageIdRef = useRef<string | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (isJamModalOpen && pendingJamRoomId && !joinCode) {
       setJoinCode(pendingJamRoomId);
     }
   }, [isJamModalOpen, pendingJamRoomId, joinCode]);
+
+  // Reset social UI refs on room switch / exit
+  useEffect(() => {
+    setActiveRoomTab('queue');
+    setUnreadChatCount(0);
+    setFloatingReactions([]);
+    lastSeenReactionIdRef.current = jamRoom?.lastReaction?.id || null;
+    const msgs = jamRoom?.messages || [];
+    lastSeenMessageIdRef.current = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jamRoom?.roomId]);
+
+  // Spawn floating emoji reactions whenever a fresh reaction arrives
+  useEffect(() => {
+    const rx = jamRoom?.lastReaction;
+    if (!rx?.id || rx.id === lastSeenReactionIdRef.current) return;
+    lastSeenReactionIdRef.current = rx.id;
+
+    if (Date.now() - rx.ts > 8000) return;
+
+    const key = `${rx.id}-${Math.random().toString(36).slice(2, 6)}`;
+    const offsetPct = 18 + Math.round(Math.random() * 64);
+    setFloatingReactions((prev) => [...prev.slice(-6), { key, emoji: rx.emoji, name: rx.name, offsetPct }]);
+
+    const timer = setTimeout(() => {
+      setFloatingReactions((prev) => prev.filter((item) => item.key !== key));
+    }, 2300);
+
+    return () => clearTimeout(timer);
+  }, [jamRoom?.lastReaction]);
+
+  // Track unread chat messages & auto-scroll chat list
+  const jamMessages = jamRoom?.messages || [];
+  const latestMessageId = jamMessages.length > 0 ? jamMessages[jamMessages.length - 1].id : null;
+  useEffect(() => {
+    if (!latestMessageId) return;
+    if (activeRoomTab === 'chat' && isJamModalOpen) {
+      lastSeenMessageIdRef.current = latestMessageId;
+      setUnreadChatCount(0);
+      requestAnimationFrame(() => {
+        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      });
+      return;
+    }
+
+    if (latestMessageId !== lastSeenMessageIdRef.current) {
+      const prevIdx = lastSeenMessageIdRef.current
+        ? jamMessages.findIndex((m) => m.id === lastSeenMessageIdRef.current)
+        : -1;
+      const newCount =
+        prevIdx >= 0 ? Math.max(1, jamMessages.length - 1 - prevIdx) : Math.min(9, jamMessages.length);
+      setUnreadChatCount(newCount);
+    }
+  }, [latestMessageId, jamMessages.length, activeRoomTab, isJamModalOpen, jamMessages]);
+
+  const handleSelectRoomTab = (tab: 'queue' | 'chat') => {
+    setActiveRoomTab(tab);
+    if (tab === 'chat') {
+      if (latestMessageId) {
+        lastSeenMessageIdRef.current = latestMessageId;
+      }
+      setUnreadChatCount(0);
+      setTimeout(() => {
+        chatBottomRef.current?.scrollIntoView({ behavior: 'auto' });
+      }, 40);
+    }
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed || isSendingChat) return;
+    setIsSendingChat(true);
+    try {
+      const ok = await sendJamChat(trimmed);
+      if (ok) {
+        setChatInput('');
+      }
+    } finally {
+      setIsSendingChat(false);
+    }
+  };
+
+  const handleSendReaction = (emoji: JamReactionEmoji) => {
+    void sendJamEmojiReaction(emoji);
+  };
+
+  const handleVoteSkip = async () => {
+    if (isVotingSkip) return;
+    setIsVotingSkip(true);
+    try {
+      await voteSkipJamTrack();
+    } finally {
+      setIsVotingSkip(false);
+    }
+  };
+
+  const formatChatTime = (ts: number): string => {
+    try {
+      const d = new Date(ts);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    } catch {
+      return '';
+    }
+  };
 
   const isHost = Boolean(authUser?.uid && jamRoom?.hostUid === authUser.uid);
   const canControl = Boolean(isHost || jamRoom?.allowGuestControl);
@@ -80,6 +211,13 @@ export const JamModal: React.FC = () => {
         ...info,
       }))
     : [];
+  const activeSkipTrackId = jamRoom?.currentTrack?.id || null;
+  const activeSkipUids =
+    activeSkipTrackId && jamRoom?.skipVotes?.trackId === activeSkipTrackId
+      ? jamRoom.skipVotes.uids || []
+      : [];
+  const skipThreshold = getJamSkipThreshold(participantsList.length);
+  const hasVotedSkip = Boolean(authUser?.uid && activeSkipUids.includes(authUser.uid));
 
   const handleStartSession = async () => {
     setIsBusy(true);
@@ -319,7 +457,32 @@ export const JamModal: React.FC = () => {
               </div>
             ) : (
               /* INSIDE ACTIVE JAM ROOM */
-              <div className="space-y-5">
+              <div className="relative space-y-4">
+                {/* Floating Animated Emoji Reactions Layer */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-28 overflow-visible z-30"
+                >
+                  <AnimatePresence>
+                    {floatingReactions.map((rx) => (
+                      <motion.div
+                        key={rx.key}
+                        initial={{ opacity: 0, y: 36, scale: 0.7 }}
+                        animate={{ opacity: [0, 1, 1, 0], y: -44, scale: [0.75, 1.15, 1, 0.92] }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 2.1, ease: 'easeOut' }}
+                        style={{ left: `${rx.offsetPct}%` }}
+                        className="absolute -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-base)]/90 border border-[var(--border-active)] shadow-[var(--glow-shadow)] backdrop-blur-md whitespace-nowrap"
+                      >
+                        <span className="text-base leading-none">{rx.emoji}</span>
+                        <span className="text-[10px] font-mono text-white/85 max-w-[100px] truncate">
+                          {rx.name}
+                        </span>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
+
                 {/* Room Identity & Actions Bar */}
                 <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -450,13 +613,115 @@ export const JamModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Shared Jam Queue + Quick Add */}
-                <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono uppercase tracking-widest text-white/50">
-                      {t('jam.sharedQueueCount', { count: jamRoom.queue?.length || 0 })}
+                {/* Now Playing Strip + Vote-to-Skip + Quick Drop Reactions */}
+                <div className="p-3 rounded-[var(--radius-md)] bg-black/40 border border-[var(--border-subtle)] space-y-2.5">
+                  {jamRoom.currentTrack && (
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <CoverArt
+                          seed={jamRoom.currentTrack.coverSeed}
+                          coverUrl={jamRoom.currentTrack.coverUrl}
+                          size={38}
+                          className="rounded-[var(--radius-sm)] shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {jamRoom.currentTrack.title}
+                          </div>
+                          <div className="text-[10px] font-mono text-white/50 truncate">
+                            {jamRoom.currentTrack.artist}
+                          </div>
+                        </div>
+                      </div>
+
+                      {participantsList.length >= 2 && (
+                        <button
+                          type="button"
+                          disabled={hasVotedSkip || isVotingSkip}
+                          onClick={() => void handleVoteSkip()}
+                          title={t('jam.voteSkipTooltip')}
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-[10px] font-mono transition-all shrink-0 ${
+                            hasVotedSkip
+                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
+                              : 'bg-white/[0.06] hover:bg-white/[0.12] border-[var(--border-active)] text-white/85'
+                          } disabled:opacity-80`}
+                        >
+                          {isVotingSkip ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          ) : (
+                            <SkipForward className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>
+                            {t('jam.voteSkipBtn', {
+                              votes: activeSkipUids.length,
+                              threshold: skipThreshold,
+                            })}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Quick Reactions Bar */}
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-white/45">
+                      {t('jam.reactionsLabel')}
                     </span>
-                    {currentTrack && currentTrack.streamUrl && (
+                    <div className="flex items-center gap-1.5">
+                      {JAM_REACTION_EMOJIS.map((emoji) => (
+                        <motion.button
+                          key={emoji}
+                          type="button"
+                          whileTap={{ scale: 0.82 }}
+                          onClick={() => handleSendReaction(emoji)}
+                          title={t('jam.sendReactionTooltip', { emoji })}
+                          className="w-8 h-7 rounded-[var(--radius-pill)] bg-white/[0.05] hover:bg-[var(--accent)]/20 border border-[var(--border-subtle)] hover:border-[var(--border-active)] flex items-center justify-center text-sm transition-colors cursor-pointer"
+                        >
+                          {emoji}
+                        </motion.button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Queue / Live Chat Tabs */}
+                <div className="space-y-3 pt-1 border-t border-[var(--border-subtle)]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="inline-flex items-center p-0.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)]">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRoomTab('queue')}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+                          activeRoomTab === 'queue'
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                            : 'text-white/60 hover:text-white'
+                        }`}
+                      >
+                        <ListMusic className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('jam.tabQueue')}</span>
+                        <span className="opacity-75">({jamRoom.queue?.length || 0})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRoomTab('chat')}
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+                          activeRoomTab === 'chat'
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                            : 'text-white/60 hover:text-white'
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('jam.tabChat')}</span>
+                        {unreadChatCount > 0 && activeRoomTab !== 'chat' && (
+                          <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] text-[9px] font-bold">
+                            {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+
+                    {activeRoomTab === 'queue' && currentTrack && currentTrack.streamUrl && (
                       <button
                         type="button"
                         onClick={() => handleQueueTrack(currentTrack)}
@@ -468,136 +733,203 @@ export const JamModal: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Quick Search to Queue inside Jam */}
-                  <form onSubmit={handleSearchTracks} className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={t('jam.searchPlaceholder')}
-                        className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={isSearching || !searchQuery.trim()}
-                      className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50"
-                    >
-                      {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t('jam.searchBtn')}
-                    </button>
-                  </form>
-
-                  {searchResults.length > 0 && (
-                    <div className="max-h-40 overflow-y-auto rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
-                      {searchResults.map((resTrack) => (
-                        <div
-                          key={`jam-search-${resTrack.id}`}
-                          className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-white font-semibold truncate">{resTrack.title}</div>
-                            <div className="text-[10px] font-mono text-white/45 truncate">
-                              {resTrack.artist}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleQueueTrack(resTrack)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-mono font-bold shrink-0"
-                          >
-                            {addedTrackId === resTrack.id ? (
-                              <>
-                                <Check className="w-3 h-3" />
-                                <span>{t('jam.addedBtn')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus className="w-3 h-3" />
-                                <span>{t('jam.queueBtn')}</span>
-                              </>
-                            )}
-                          </button>
+                  {activeRoomTab === 'queue' ? (
+                    <>
+                      {/* Quick Search to Queue inside Jam */}
+                      <form onSubmit={handleSearchTracks} className="flex gap-2">
+                        <div className="relative flex-1">
+                          <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder={t('jam.searchPlaceholder')}
+                            className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
+                          />
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        <button
+                          type="submit"
+                          disabled={isSearching || !searchQuery.trim()}
+                          className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50"
+                        >
+                          {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t('jam.searchBtn')}
+                        </button>
+                      </form>
 
-                  {/* Queue Rows */}
-                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-                    {(jamRoom.queue || []).length === 0 ? (
-                      <div className="p-4 text-center text-xs font-mono text-white/40 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)]">
-                        {t('jam.emptyQueue')}
-                      </div>
-                    ) : (
-                      jamRoom.queue.map((item, idx) => {
-                        const isActive = jamRoom.currentTrack?.id === item.id;
-                        const canRemove =
-                          isHost || item.addedByUid === authUser.uid || jamRoom.allowGuestControl;
-                        return (
-                          <div
-                            key={`${item.id}-${idx}`}
-                            className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-[var(--radius-sm)] border text-xs ${
-                              isActive
-                                ? 'bg-[var(--accent)]/15 border-[var(--border-active)]'
-                                : 'bg-black/35 border-[var(--border-subtle)]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              <CoverArt
-                                seed={item.coverSeed}
-                                coverUrl={item.coverUrl}
-                                size={32}
-                                className="rounded shrink-0"
-                              />
+                      {searchResults.length > 0 && (
+                        <div className="max-h-40 overflow-y-auto rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
+                          {searchResults.map((resTrack) => (
+                            <div
+                              key={`jam-search-${resTrack.id}`}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                            >
                               <div className="min-w-0 flex-1">
-                                <div className="font-semibold text-white truncate">
-                                  {item.title}
-                                </div>
-                                <div className="flex items-center gap-2 text-[10px] font-mono text-white/50 truncate">
-                                  <span className="truncate">{item.artist}</span>
-                                  <span>•</span>
-                                  <span className="text-[var(--accent)] shrink-0">
-                                    {t('jam.addedBy', { name: item.addedByName })}
-                                  </span>
+                                <div className="text-white font-semibold truncate">{resTrack.title}</div>
+                                <div className="text-[10px] font-mono text-white/45 truncate">
+                                  {resTrack.artist}
                                 </div>
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => handleQueueTrack(resTrack)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-mono font-bold shrink-0"
+                              >
+                                {addedTrackId === resTrack.id ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    <span>{t('jam.addedBtn')}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="w-3 h-3" />
+                                    <span>{t('jam.queueBtn')}</span>
+                                  </>
+                                )}
+                              </button>
                             </div>
+                          ))}
+                        </div>
+                      )}
 
-                            <div className="flex items-center gap-1 shrink-0">
-                              {canControl && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    playTrack(
-                                      hydrateSocialTrack(item),
-                                      idx,
-                                      jamRoom.queue.map(hydrateSocialTrack)
-                                    )
-                                  }
-                                  className="p-1.5 rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
-                                  title={t('jam.playInJamTooltip')}
-                                >
-                                  <Play className="w-3 h-3 fill-current" />
-                                </button>
-                              )}
-                              {canRemove && (
-                                <button
-                                  type="button"
-                                  onClick={() => removeTrackFromJam(idx)}
-                                  className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
-                                  title={t('jam.removeFromJamTooltip')}
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
+                      {/* Queue Rows */}
+                      <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                        {(jamRoom.queue || []).length === 0 ? (
+                          <div className="p-4 text-center text-xs font-mono text-white/40 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)]">
+                            {t('jam.emptyQueue')}
                           </div>
-                        );
-                      })
-                    )}
-                  </div>
+                        ) : (
+                          jamRoom.queue.map((item, idx) => {
+                            const isActive = jamRoom.currentTrack?.id === item.id;
+                            const canRemove =
+                              isHost || item.addedByUid === authUser.uid || jamRoom.allowGuestControl;
+                            return (
+                              <div
+                                key={`${item.id}-${idx}`}
+                                className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-[var(--radius-sm)] border text-xs ${
+                                  isActive
+                                    ? 'bg-[var(--accent)]/15 border-[var(--border-active)]'
+                                    : 'bg-black/35 border-[var(--border-subtle)]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <CoverArt
+                                    seed={item.coverSeed}
+                                    coverUrl={item.coverUrl}
+                                    size={32}
+                                    className="rounded shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-semibold text-white truncate">
+                                      {item.title}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[10px] font-mono text-white/50 truncate">
+                                      <span className="truncate">{item.artist}</span>
+                                      <span>•</span>
+                                      <span className="text-[var(--accent)] shrink-0">
+                                        {t('jam.addedBy', { name: item.addedByName })}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {canControl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        playTrack(
+                                          hydrateSocialTrack(item),
+                                          idx,
+                                          jamRoom.queue.map(hydrateSocialTrack)
+                                        )
+                                      }
+                                      className="p-1.5 rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
+                                      title={t('jam.playInJamTooltip')}
+                                    >
+                                      <Play className="w-3 h-3 fill-current" />
+                                    </button>
+                                  )}
+                                  {canRemove && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeTrackFromJam(idx)}
+                                      className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
+                                      title={t('jam.removeFromJamTooltip')}
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    /* LIVE CHAT TAB */
+                    <div className="space-y-2.5">
+                      <div className="h-60 overflow-y-auto rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] p-3 space-y-2">
+                        {jamMessages.length === 0 ? (
+                          <div className="h-full flex flex-col items-center justify-center text-center gap-1.5 text-white/40">
+                            <MessageSquare className="w-5 h-5 opacity-60" />
+                            <p className="text-xs font-mono">{t('jam.chatEmpty')}</p>
+                          </div>
+                        ) : (
+                          jamMessages.map((msg) => {
+                            const isMine = msg.uid === authUser.uid;
+                            return (
+                              <div
+                                key={msg.id}
+                                className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                              >
+                                <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 mb-0.5 px-1">
+                                  <span className={isMine ? 'text-[var(--accent)] font-semibold' : 'text-white/70 font-semibold'}>
+                                    {msg.name}
+                                  </span>
+                                  <span>{formatChatTime(msg.ts)}</span>
+                                </div>
+                                <div
+                                  className={`max-w-[85%] px-3 py-1.5 rounded-[var(--radius-md)] text-xs leading-snug break-words border ${
+                                    isMine
+                                      ? 'bg-[var(--accent)]/18 border-[var(--border-active)] text-white'
+                                      : 'bg-white/[0.05] border-[var(--border-subtle)] text-white/90'
+                                  }`}
+                                >
+                                  {msg.text}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                        <div ref={chatBottomRef} />
+                      </div>
+
+                      <form onSubmit={handleSendChat} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          maxLength={240}
+                          placeholder={t('jam.chatPlaceholder')}
+                          className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs text-white placeholder-white/35 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isSendingChat || !chatInput.trim()}
+                          aria-label={t('jam.chatSendBtn')}
+                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-45 transition-opacity shrink-0"
+                        >
+                          {isSendingChat ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span className="hidden sm:inline">{t('jam.chatSendBtn')}</span>
+                        </button>
+                      </form>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

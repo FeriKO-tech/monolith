@@ -126,12 +126,39 @@ export const DockPlayer: React.FC = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [isDesktopTauri, setIsDesktopTauri] = useState(false);
+  const [dockReaction, setDockReaction] = useState<{
+    id: string;
+    emoji: string;
+    name: string;
+  } | null>(null);
+  const lastDockReactionIdRef = useRef<string | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressMiniClickRef = useRef(false);
 
   useEffect(() => {
     setIsDesktopTauri(isTauri());
   }, []);
+
+  // Brief floating emoji pop above DockPlayer when a Jam reaction fires
+  useEffect(() => {
+    const rx = jamRoom?.lastReaction;
+    if (!rx?.id || rx.id === lastDockReactionIdRef.current) return;
+    lastDockReactionIdRef.current = rx.id;
+    if (Date.now() - rx.ts > 6000) return;
+
+    setDockReaction({ id: rx.id, emoji: rx.emoji, name: rx.name });
+    const timer = setTimeout(() => {
+      setDockReaction((prev) => (prev?.id === rx.id ? null : prev));
+    }, 2200);
+    return () => clearTimeout(timer);
+  }, [jamRoom?.lastReaction]);
+
+  useEffect(() => {
+    if (!jamRoom?.roomId) {
+      lastDockReactionIdRef.current = null;
+      setDockReaction(null);
+    }
+  }, [jamRoom?.roomId]);
 
   // Sync Audio Engine Playback Clock (~4 Hz only while playing & tab is visible)
   useEffect(() => {
@@ -505,15 +532,34 @@ export const DockPlayer: React.FC = () => {
         {/* RIGHT: Volume, Context Toggles & Theater Expansion */}
         <div className="flex items-center justify-end gap-2 shrink-0">
           {jamRoom && (
-            <button
-              type="button"
-              onClick={() => setJamModalOpen(true)}
-              className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] font-bold hover:bg-[var(--accent)]/25 transition-colors shrink-0"
-              title={`MONOLITH Jam (${jamRoom.roomId})`}
-            >
-              <Radio className="w-3 h-3 animate-pulse" />
-              <span>JAM · {Object.keys(jamRoom.participants || {}).length}</span>
-            </button>
+            <div className="relative hidden lg:flex items-center shrink-0">
+              <AnimatePresence>
+                {dockReaction && (
+                  <motion.div
+                    key={dockReaction.id}
+                    initial={{ opacity: 0, y: 6, scale: 0.75 }}
+                    animate={{ opacity: 1, y: -28, scale: 1 }}
+                    exit={{ opacity: 0, y: -44, scale: 0.85 }}
+                    transition={{ duration: 0.35, ease: 'easeOut' }}
+                    className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-base)]/95 border border-[var(--border-active)] shadow-[var(--glow-shadow)] whitespace-nowrap z-40"
+                  >
+                    <span className="text-sm leading-none">{dockReaction.emoji}</span>
+                    <span className="text-[9px] font-mono text-white/80 max-w-[72px] truncate">
+                      {dockReaction.name}
+                    </span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <button
+                type="button"
+                onClick={() => setJamModalOpen(true)}
+                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] font-bold hover:bg-[var(--accent)]/25 transition-colors shrink-0"
+                title={`MONOLITH Jam (${jamRoom.roomId})`}
+              >
+                <Radio className="w-3 h-3 animate-pulse" />
+                <span>JAM · {Object.keys(jamRoom.participants || {}).length}</span>
+              </button>
+            </div>
           )}
           <button
             type="button"

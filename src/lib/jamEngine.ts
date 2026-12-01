@@ -34,6 +34,30 @@ export interface JamTrackItem extends SocialTrackSnapshot {
   addedAt: number;
 }
 
+export interface JamChatMessage {
+  id: string;
+  uid: string;
+  name: string;
+  text: string;
+  ts: number;
+}
+
+export const JAM_REACTION_EMOJIS = ['🔥', '💜', '🤯', '🕺', '🌙'] as const;
+export type JamReactionEmoji = (typeof JAM_REACTION_EMOJIS)[number];
+
+export interface JamReactionEvent {
+  id: string;
+  emoji: string;
+  uid: string;
+  name: string;
+  ts: number;
+}
+
+export interface JamSkipVotes {
+  trackId: string;
+  uids: string[];
+}
+
 export interface JamRoomDoc {
   roomId: string;
   hostUid: string;
@@ -47,6 +71,9 @@ export interface JamRoomDoc {
   positionUpdatedAt: number;
   queue: JamTrackItem[];
   participants: Record<string, JamParticipant>;
+  messages?: JamChatMessage[];
+  lastReaction?: JamReactionEvent | null;
+  skipVotes?: JamSkipVotes | null;
   updatedByClientId?: string;
   updatedAt?: number;
 }
@@ -59,12 +86,22 @@ export const JAM_CLIENT_ID =
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const HEARTBEAT_INTERVAL_MS = 120_000;
 const SEEK_DEBOUNCE_MS = 600;
+const CHAT_SPAM_COOLDOWN_MS = 1000;
+const REACTION_COOLDOWN_MS = 600;
+const MAX_CHAT_MESSAGES = 40;
+const MAX_CHAT_TEXT_LEN = 240;
 
 let activeRoomUnsub: Unsubscribe | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let visibilityCleanup: (() => void) | null = null;
 let lastHeartbeatSentAt = 0;
 let seekDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let lastChatSentAt = 0;
+let lastReactionSentAt = 0;
+
+export function getJamSkipThreshold(activeParticipantsCount: number): number {
+  return Math.max(2, Math.ceil(activeParticipantsCount / 2));
+}
 
 interface BroadcastDiffSnapshot {
   roomId: string;
@@ -432,10 +469,15 @@ export async function pushJamPlaybackState(
   }
 
   const now = Date.now();
+  const trackChanged =
+    patch.currentTrack !== undefined &&
+    (patch.currentTrack?.id || null) !== (lastRoomDiffSnapshot?.trackId || null);
+
   await updateDoc(
     doc(db, 'jamRooms', roomId),
     sanitizeForFirestore({
       ...patch,
+      ...(trackChanged ? { skipVotes: null } : {}),
       positionUpdatedAt: now,
       updatedByClientId: JAM_CLIENT_ID,
       updatedAt: now,
@@ -506,4 +548,162 @@ export async function removeTrackFromJamRoom(
       updatedAt: Date.now(),
     })
   );
+}
+
+export async function sendJamChatMessage(
+  roomId: string,
+  existingMessages: JamChatMessage[] | undefined,
+  actor: { uid: string; name: string },
+  rawText: string
+): Promise<boolean> {
+  if (!isFirebaseConfigured || !db || !roomId || !actor.uid) return false;
+
+  const now = Date.now();
+  if (now - lastChatSentAt < CHAT_SPAM_COOLDOWN_MS) {
+    return false;
+  }
+
+  const sanitized = rawText
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CHAT_TEXT_LEN);
+
+  if (!sanitized) return false;
+  lastChatSentAt = now;
+
+  const newMessage: JamChatMessage = {
+    id: `msg-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    uid: actor.uid,
+    name: (actor.name || 'Listener').trim().slice(0, 40),
+    text: sanitized,
+    ts: now,
+  };
+
+  const base = Array.isArray(existingMessages) ? existingMessages : [];
+  const nextMessages = [...base, newMessage].slice(-MAX_CHAT_MESSAGES);
+
+  await updateDoc(
+    doc(db, 'jamRooms', roomId),
+    sanitizeForFirestore({
+      messages: nextMessages,
+      updatedAt: now,
+    })
+  );
+  return true;
+}
+
+export async function sendJamReaction(
+  roomId: string,
+  actor: { uid: string; name: string },
+  emoji: JamReactionEmoji
+): Promise<boolean> {
+  if (!isFirebaseConfigured || !db || !roomId || !actor.uid) return false;
+  if (!(JAM_REACTION_EMOJIS as readonly string[]).includes(emoji)) return false;
+
+  const now = Date.now();
+  if (now - lastReactionSentAt < REACTION_COOLDOWN_MS) {
+    return false;
+  }
+  lastReactionSentAt = now;
+
+  const reaction: JamReactionEvent = {
+    id: `rx-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    emoji,
+    uid: actor.uid,
+    name: (actor.name || 'Listener').trim().slice(0, 32),
+    ts: now,
+  };
+
+  await updateDoc(
+    doc(db, 'jamRooms', roomId),
+    sanitizeForFirestore({
+      lastReaction: reaction,
+      updatedAt: now,
+    })
+  );
+  return true;
+}
+
+export async function voteSkipInJamRoom(
+  roomId: string,
+  trackId: string,
+  uid: string
+): Promise<{ voted: boolean; skipped: boolean; votes: number; threshold: number }> {
+  if (!isFirebaseConfigured || !db || !roomId || !trackId || !uid) {
+    return { voted: false, skipped: false, votes: 0, threshold: 2 };
+  }
+
+  const roomRef = doc(db, 'jamRooms', roomId);
+  const snap = await getDoc(roomRef);
+  if (!snap.exists()) {
+    return { voted: false, skipped: false, votes: 0, threshold: 2 };
+  }
+
+  const data = snap.data() as JamRoomDoc;
+  if (!data.active || !data.currentTrack || data.currentTrack.id !== trackId) {
+    return { voted: false, skipped: false, votes: 0, threshold: 2 };
+  }
+
+  const activeParticipantsCount = Object.keys(data.participants || {}).length;
+  const threshold = getJamSkipThreshold(activeParticipantsCount);
+  if (activeParticipantsCount < 2) {
+    return { voted: false, skipped: false, votes: 0, threshold };
+  }
+
+  const prevUids =
+    data.skipVotes && data.skipVotes.trackId === trackId && Array.isArray(data.skipVotes.uids)
+      ? data.skipVotes.uids
+      : [];
+  const nextUids = prevUids.includes(uid) ? prevUids : [...prevUids, uid];
+  const now = Date.now();
+
+  if (nextUids.length >= threshold) {
+    const queue = Array.isArray(data.queue) ? data.queue : [];
+    const currentIdx = queue.findIndex((t) => t.id === trackId);
+    let nextTrack: JamTrackItem | null = null;
+    if (currentIdx >= 0 && currentIdx + 1 < queue.length) {
+      nextTrack = queue[currentIdx + 1];
+    } else if (queue.length > 1) {
+      const candidate = queue.find((t) => t.id !== trackId) || null;
+      nextTrack = candidate;
+    }
+
+    await updateDoc(
+      roomRef,
+      sanitizeForFirestore({
+        currentTrack: nextTrack,
+        isPlaying: Boolean(nextTrack),
+        positionSec: 0,
+        positionUpdatedAt: now,
+        skipVotes: null,
+        updatedByClientId: 'jam-vote-skip',
+        updatedAt: now,
+      })
+    );
+
+    if (lastRoomDiffSnapshot && lastRoomDiffSnapshot.roomId === roomId) {
+      lastRoomDiffSnapshot = {
+        ...lastRoomDiffSnapshot,
+        trackId: nextTrack?.id || null,
+        isPlaying: Boolean(nextTrack),
+        positionSecRounded: 0,
+      };
+    }
+
+    return { voted: true, skipped: true, votes: nextUids.length, threshold };
+  }
+
+  await updateDoc(
+    roomRef,
+    sanitizeForFirestore({
+      skipVotes: {
+        trackId,
+        uids: nextUids,
+      },
+      updatedAt: now,
+    })
+  );
+
+  return { voted: true, skipped: false, votes: nextUids.length, threshold };
 }

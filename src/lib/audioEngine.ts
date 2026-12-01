@@ -80,6 +80,16 @@ class AudioEngine {
   private _isUsingElement = false;
 
   // Audio Processing Nodes
+  private inputBus: GainNode | null = null;
+  private vocalBypassGain: GainNode | null = null;
+  private vocalWetGain: GainNode | null = null;
+  private vocalSplitter: ChannelSplitterNode | null = null;
+  private vocalBassSum: GainNode | null = null;
+  private vocalLowpass: BiquadFilterNode | null = null;
+  private vocalHighpassL: BiquadFilterNode | null = null;
+  private vocalHighpassR: BiquadFilterNode | null = null;
+  private vocalInvertR: GainNode | null = null;
+  private vocalDiffGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
   private compressorNode: DynamicsCompressorNode | null = null;
@@ -106,6 +116,7 @@ class AudioEngine {
   private _bassLimiter = false;
   private _reverbWet = 0;
   private _is8D = false;
+  private _vocalCut = false;
   private _8dAnimId: number | null = null;
   private _isPlaying = false;
   private _playRequestId = 0;
@@ -204,6 +215,45 @@ class AudioEngine {
       return filter;
     });
 
+    // Create Mid/Side Vocal Cut (Karaoke) stage before EQ with click-free parallel bypass
+    this.inputBus = this.ctx.createGain();
+    this.inputBus.gain.value = 1;
+
+    this.vocalBypassGain = this.ctx.createGain();
+    this.vocalBypassGain.gain.value = this._vocalCut ? 0 : 1;
+
+    this.vocalWetGain = this.ctx.createGain();
+    this.vocalWetGain.gain.value = this._vocalCut ? 1 : 0;
+
+    this.vocalSplitter = this.ctx.createChannelSplitter(2);
+
+    this.vocalBassSum = this.ctx.createGain();
+    this.vocalBassSum.gain.value = 0.5;
+    this.vocalBassSum.channelCount = 1;
+    this.vocalBassSum.channelCountMode = 'explicit';
+    this.vocalBassSum.channelInterpretation = 'speakers';
+
+    this.vocalLowpass = this.ctx.createBiquadFilter();
+    this.vocalLowpass.type = 'lowpass';
+    this.vocalLowpass.frequency.value = 150;
+    this.vocalLowpass.Q.value = 0.707;
+
+    this.vocalHighpassL = this.ctx.createBiquadFilter();
+    this.vocalHighpassL.type = 'highpass';
+    this.vocalHighpassL.frequency.value = 150;
+    this.vocalHighpassL.Q.value = 0.707;
+
+    this.vocalHighpassR = this.ctx.createBiquadFilter();
+    this.vocalHighpassR.type = 'highpass';
+    this.vocalHighpassR.frequency.value = 150;
+    this.vocalHighpassR.Q.value = 0.707;
+
+    this.vocalInvertR = this.ctx.createGain();
+    this.vocalInvertR.gain.value = -1;
+
+    this.vocalDiffGain = this.ctx.createGain();
+    this.vocalDiffGain.gain.value = 1.25;
+
     // Create reverb (convolver)
     this.convolverNode = this.ctx.createConvolver();
     this.convolverGain = this.ctx.createGain();
@@ -242,6 +292,42 @@ class AudioEngine {
   private connectChain() {
     if (!this.ctx || !this.analyser || !this.gainNode || !this.antiClickGain || !this.masterGain) {
       return;
+    }
+
+    // Input bus -> Parallel Bypass / Mid-Side Karaoke Vocal Cut -> EQ[0]
+    if (
+      this.inputBus &&
+      this.vocalBypassGain &&
+      this.vocalWetGain &&
+      this.vocalSplitter &&
+      this.vocalBassSum &&
+      this.vocalLowpass &&
+      this.vocalHighpassL &&
+      this.vocalHighpassR &&
+      this.vocalInvertR &&
+      this.vocalDiffGain
+    ) {
+      // Transparent dry bypass path
+      this.inputBus.connect(this.vocalBypassGain);
+      this.vocalBypassGain.connect(this.eqFilters[0]);
+
+      // Vocal Cut path: Mono sub-bass (<150Hz) + Side-only mids/highs (L - R >150Hz)
+      this.inputBus.connect(this.vocalSplitter);
+
+      this.vocalSplitter.connect(this.vocalBassSum, 0);
+      this.vocalSplitter.connect(this.vocalBassSum, 1);
+      this.vocalBassSum.connect(this.vocalLowpass);
+      this.vocalLowpass.connect(this.vocalWetGain);
+
+      this.vocalSplitter.connect(this.vocalHighpassL, 0);
+      this.vocalHighpassL.connect(this.vocalDiffGain);
+
+      this.vocalSplitter.connect(this.vocalHighpassR, 1);
+      this.vocalHighpassR.connect(this.vocalInvertR);
+      this.vocalInvertR.connect(this.vocalDiffGain);
+
+      this.vocalDiffGain.connect(this.vocalWetGain);
+      this.vocalWetGain.connect(this.eqFilters[0]);
     }
 
     for (let i = 0; i < this.eqFilters.length - 1; i++) {
@@ -314,7 +400,7 @@ class AudioEngine {
 
       const gainNode = this.ctx!.createGain();
       gainNode.gain.value = id === 'deckA' ? 1 : 0;
-      gainNode.connect(this.eqFilters[0]);
+      gainNode.connect(this.inputBus || this.eqFilters[0]);
 
       let sourceNode: MediaElementAudioSourceNode | null = null;
       try {
@@ -447,7 +533,7 @@ class AudioEngine {
     // Buffer source gain node
     this.bufferGainNode = this.ctx.createGain();
     this.bufferGainNode.gain.value = 1;
-    this.bufferGainNode.connect(this.eqFilters[0]);
+    this.bufferGainNode.connect(this.inputBus || this.eqFilters[0]);
   }
 
   private async generateImpulseResponse() {
@@ -1429,7 +1515,7 @@ class AudioEngine {
       this.bufferGainNode.gain.setValueAtTime(1, now);
       source.connect(this.bufferGainNode);
     } else {
-      source.connect(this.eqFilters[0]);
+      source.connect(this.inputBus || this.eqFilters[0]);
     }
 
     this.bufferSourceNode = source;
@@ -1750,6 +1836,28 @@ class AudioEngine {
     return this._autoGain;
   }
 
+  // Click-free Mid/Side Karaoke Vocal Cut toggle (preserves <150Hz mono bass, cancels center vocals)
+  setVocalCut(enabled: boolean) {
+    const next = Boolean(enabled);
+    this._vocalCut = next;
+    if (this.ctx && this.vocalBypassGain && this.vocalWetGain) {
+      const now = this.ctx.currentTime;
+      const rampSec = 0.03;
+      this.vocalBypassGain.gain.cancelScheduledValues(now);
+      this.vocalBypassGain.gain.setValueAtTime(this.vocalBypassGain.gain.value, now);
+      this.vocalBypassGain.gain.linearRampToValueAtTime(next ? 0 : 1, now + rampSec);
+
+      this.vocalWetGain.gain.cancelScheduledValues(now);
+      this.vocalWetGain.gain.setValueAtTime(this.vocalWetGain.gain.value, now);
+      this.vocalWetGain.gain.linearRampToValueAtTime(next ? 1 : 0, now + rampSec);
+    }
+    this._onTelemetryChange?.();
+  }
+
+  get vocalCut(): boolean {
+    return this._vocalCut;
+  }
+
   /**
    * Smoothly ramp master output gain (used for Sleep Timer fade-out & clean restore).
    */
@@ -1986,6 +2094,7 @@ class AudioEngine {
       hasEq ||
         this._reverbWet > 0.01 ||
         this._is8D ||
+        this._vocalCut ||
         this._autoGain ||
         this._bassLimiter ||
         Math.abs(this._playbackRate - 1) > 0.005
@@ -2077,6 +2186,59 @@ class AudioEngine {
     return await this.ctx!.decodeAudioData(arrayBuffer);
   }
 
+  private connectOfflineSourceWithVocalCut(
+    offlineCtx: OfflineAudioContext,
+    source: AudioBufferSourceNode,
+    targetNode: AudioNode
+  ) {
+    if (!this._vocalCut) {
+      source.connect(targetNode);
+      return;
+    }
+    const splitter = offlineCtx.createChannelSplitter(2);
+    const bassSum = offlineCtx.createGain();
+    bassSum.gain.value = 0.5;
+    bassSum.channelCount = 1;
+    bassSum.channelCountMode = 'explicit';
+    bassSum.channelInterpretation = 'speakers';
+
+    const lp = offlineCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 150;
+    lp.Q.value = 0.707;
+
+    const hpL = offlineCtx.createBiquadFilter();
+    hpL.type = 'highpass';
+    hpL.frequency.value = 150;
+    hpL.Q.value = 0.707;
+
+    const hpR = offlineCtx.createBiquadFilter();
+    hpR.type = 'highpass';
+    hpR.frequency.value = 150;
+    hpR.Q.value = 0.707;
+
+    const invR = offlineCtx.createGain();
+    invR.gain.value = -1;
+
+    const diffGain = offlineCtx.createGain();
+    diffGain.gain.value = 1.25;
+
+    source.connect(splitter);
+    splitter.connect(bassSum, 0);
+    splitter.connect(bassSum, 1);
+    bassSum.connect(lp);
+    lp.connect(targetNode);
+
+    splitter.connect(hpL, 0);
+    hpL.connect(diffGain);
+
+    splitter.connect(hpR, 1);
+    hpR.connect(invR);
+    invR.connect(diffGain);
+
+    diffGain.connect(targetNode);
+  }
+
   // Master Offline WAV Render (Applies DSP chain in OfflineAudioContext)
   async renderProcessedWAV(
     sourceBuffer: AudioBuffer,
@@ -2129,7 +2291,7 @@ class AudioEngine {
     wet.connect(master);
     master.connect(offlineCtx.destination);
 
-    source.connect(filters[0]);
+    this.connectOfflineSourceWithVocalCut(offlineCtx, source, filters[0]);
     source.start(0);
 
     onProgress?.(0.3);
@@ -2226,7 +2388,7 @@ class AudioEngine {
       mixBus.connect(offlineCtx.destination);
     }
 
-    source.connect(filters[0]);
+    this.connectOfflineSourceWithVocalCut(offlineCtx, source, filters[0]);
     source.start(0, safeStart, clipDurationSec);
 
     onProgress?.(0.35);

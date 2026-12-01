@@ -95,6 +95,7 @@ export interface PersistedSettings {
   autoRadio?: boolean;
   crossfadeDuration?: number;
   autoDjEnabled?: boolean;
+  vocalCutEnabled?: boolean;
   autoGain?: boolean;
   preservesPitch?: boolean;
   autoCacheEnabled?: boolean;
