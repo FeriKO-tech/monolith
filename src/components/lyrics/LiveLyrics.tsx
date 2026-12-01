@@ -14,6 +14,7 @@ import {
   X,
   ImageDown,
   RotateCcw,
+  Languages,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -25,6 +26,7 @@ import {
   searchLyricsCandidates,
   SyncedLyricLine,
 } from '@/lib/lyricsProvider';
+import { resolveApiUrl } from '@/lib/streamNode';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
@@ -33,6 +35,34 @@ interface LiveLyricsProps {
 }
 
 const LYRICS_OFFSET_PREFIX = 'monolith_lyrics_offset_';
+const LYRICS_TR_PREFIX = 'monolith_lyrics_tr_';
+
+interface StoredLyricsTranslation {
+  lines: string[];
+  detectedLang?: string;
+}
+
+function readStoredTranslation(trackId: string, lang: string): StoredLyricsTranslation | null {
+  if (typeof window === 'undefined' || !trackId) return null;
+  try {
+    const raw = localStorage.getItem(`${LYRICS_TR_PREFIX}${trackId}_${lang}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredLyricsTranslation;
+    if (Array.isArray(parsed?.lines)) return parsed;
+  } catch {}
+  return null;
+}
+
+function writeStoredTranslation(
+  trackId: string,
+  lang: string,
+  value: StoredLyricsTranslation
+): void {
+  if (typeof window === 'undefined' || !trackId) return;
+  try {
+    localStorage.setItem(`${LYRICS_TR_PREFIX}${trackId}_${lang}`, JSON.stringify(value));
+  } catch {}
+}
 
 function readStoredOffset(trackId: string): number {
   if (typeof window === 'undefined' || !trackId) return 0;
@@ -69,7 +99,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         setShareCardModalOpen: s.setShareCardModalOpen,
       }))
     );
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
 
   const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[] | null>(null);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
@@ -93,6 +123,22 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const [candidates, setCandidates] = useState<LyricsCandidate[]>([]);
   const [isSearchingCandidates, setIsSearchingCandidates] = useState(false);
   const [hasSearchedCandidates, setHasSearchedCandidates] = useState(false);
+
+  // Inline Translation state
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translateNotice, setTranslateNotice] = useState<string | null>(null);
+  const translateNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showTranslateToast = (msg: string) => {
+    setTranslateNotice(msg);
+    if (translateNoticeTimerRef.current) clearTimeout(translateNoticeTimerRef.current);
+    translateNoticeTimerRef.current = setTimeout(() => {
+      setTranslateNotice(null);
+      translateNoticeTimerRef.current = null;
+    }, 3200);
+  };
 
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const activePlainLineRef = useRef<HTMLParagraphElement | null>(null);
@@ -124,6 +170,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     return () => {
       if (manualPauseTimerRef.current) {
         clearTimeout(manualPauseTimerRef.current);
+      }
+      if (translateNoticeTimerRef.current) {
+        clearTimeout(translateNoticeTimerRef.current);
       }
     };
   }, []);
@@ -231,6 +280,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     setShowRefineForm(false);
     setCandidates([]);
     setHasSearchedCandidates(false);
+    setShowTranslation(false);
+    setTranslatedLines(null);
+    setTranslateNotice(null);
     clearManualPause();
     setSyncedLines(null);
     setPlainLyrics(null);
@@ -306,7 +358,89 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     });
     setNotFound(!applied.success);
     setShowRefineForm(false);
+    setShowTranslation(false);
+    setTranslatedLines(null);
     clearManualPause();
+  };
+
+  useEffect(() => {
+    setShowTranslation(false);
+    setTranslatedLines(null);
+  }, [locale]);
+
+  const handleToggleTranslate = async () => {
+    if (!currentTrack || isTranslating) return;
+    if (showTranslation) {
+      setShowTranslation(false);
+      return;
+    }
+
+    const sourceLines =
+      syncedLines && syncedLines.length > 0
+        ? syncedLines.map((l) => l.text)
+        : plainLines;
+    if (sourceLines.length === 0) return;
+
+    // 1. Check already loaded in memory
+    if (translatedLines && translatedLines.length === sourceLines.length) {
+      setShowTranslation(true);
+      return;
+    }
+
+    // 2. Check localStorage cache
+    const cached = readStoredTranslation(currentTrack.id, locale);
+    if (cached && cached.lines.length === sourceLines.length) {
+      if (cached.detectedLang && cached.detectedLang.startsWith(locale)) {
+        showTranslateToast(t('lyrics.alreadyInLang'));
+        return;
+      }
+      setTranslatedLines(cached.lines);
+      setShowTranslation(true);
+      return;
+    }
+
+    // 3. Request server translation proxy
+    setIsTranslating(true);
+    try {
+      const res = await fetch(resolveApiUrl('/api/lyrics/translate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lines: sourceLines.slice(0, 180),
+          targetLang: locale,
+          trackKey: currentTrack.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data?.translatedLines)) {
+        throw new Error(data?.error || t('lyrics.translateError'));
+      }
+
+      const detected =
+        typeof data.detectedLang === 'string' ? data.detectedLang.toLowerCase() : undefined;
+
+      // Pad if lyrics had >180 lines
+      const padded = sourceLines.map((_, idx) =>
+        typeof data.translatedLines[idx] === 'string' ? data.translatedLines[idx] : ''
+      );
+
+      writeStoredTranslation(currentTrack.id, locale, {
+        lines: padded,
+        detectedLang: detected,
+      });
+
+      if (detected && detected.startsWith(locale)) {
+        showTranslateToast(t('lyrics.alreadyInLang'));
+        return;
+      }
+
+      setTranslatedLines(padded);
+      setShowTranslation(true);
+    } catch {
+      showTranslateToast(t('lyrics.translateError'));
+    } finally {
+      setIsTranslating(false);
+    }
   };
 
   // Synchronized line index using +0.18s visual lead + per-track user sync offset
@@ -446,6 +580,26 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {(Boolean(syncedLines?.length) || Boolean(plainLyrics)) && !instrumental && (
+              <button
+                type="button"
+                onClick={handleToggleTranslate}
+                disabled={isTranslating}
+                className={`flex items-center gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] border text-[10px] font-mono font-semibold transition-colors disabled:opacity-50 ${
+                  showTranslation
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                    : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
+                }`}
+                title={t('lyrics.translateTooltip')}
+              >
+                {isTranslating ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Languages className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{t('lyrics.translateBtn')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -495,6 +649,20 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
             </button>
           </div>
         </div>
+
+        {/* Translate Status Toast */}
+        <AnimatePresence>
+          {translateNotice && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-[11px] font-mono text-white/85"
+            >
+              {translateNotice}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Sync Offset Calibration Strip (shown for synced LRC lyrics) */}
         {syncedLines && syncedLines.length > 0 && (
@@ -681,7 +849,19 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                       ).padStart(2, '0')}`,
                     })}
                   >
-                    {line.text || '♪'}
+                    <span className="block">{line.text || '♪'}</span>
+                    {showTranslation &&
+                      translatedLines?.[idx] &&
+                      translatedLines[idx].trim().toLowerCase() !==
+                        (line.text || '').trim().toLowerCase() && (
+                        <span
+                          className={`block font-sans font-normal leading-snug mt-0.5 ${
+                            isActive ? 'text-xs sm:text-sm text-white/75' : 'text-xs text-white/40'
+                          }`}
+                        >
+                          {translatedLines[idx]}
+                        </span>
+                      )}
                   </button>
                 );
               })}
@@ -707,7 +887,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                         : 'text-white/60'
                     }`}
                   >
-                    {line}
+                    <span className="block">{line}</span>
+                    {showTranslation &&
+                      translatedLines?.[idx] &&
+                      translatedLines[idx].trim().toLowerCase() !== line.trim().toLowerCase() && (
+                        <span className="block text-xs text-white/45 mt-0.5 leading-snug">
+                          {translatedLines[idx]}
+                        </span>
+                      )}
                   </p>
                 );
               })}

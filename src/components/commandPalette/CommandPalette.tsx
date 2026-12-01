@@ -27,6 +27,7 @@ import {
   Keyboard,
   Heart,
   Shield,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { THEME_PRESETS } from '@/lib/themeEngine';
@@ -82,6 +83,8 @@ export const CommandPalette: React.FC = () => {
     setAdminModalOpen,
     setJamModalOpen,
     setSupportModalOpen,
+    setFeedbackModalOpen,
+    setScrobbleModalOpen,
     supporterTier,
     applyThemePreset,
   } = useMonolithStore(
@@ -115,6 +118,8 @@ export const CommandPalette: React.FC = () => {
       setAdminModalOpen: s.setAdminModalOpen,
       setJamModalOpen: s.setJamModalOpen,
       setSupportModalOpen: s.setSupportModalOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      setScrobbleModalOpen: s.setScrobbleModalOpen,
       supporterTier: s.supporterTier,
       applyThemePreset: s.applyThemePreset,
     }))
@@ -403,6 +408,24 @@ export const CommandPalette: React.FC = () => {
       action: () => setSupportModalOpen(true),
     });
 
+    list.push({
+      id: 'open-feedback-modal',
+      category: catActions,
+      title: t('feedback.navLabel'),
+      subtitle: t('feedback.commandSubtitle'),
+      icon: MessageSquarePlus,
+      action: () => setFeedbackModalOpen(true),
+    });
+
+    list.push({
+      id: 'open-scrobble-modal',
+      category: catActions,
+      title: t('scrobble.navLabel'),
+      subtitle: t('scrobble.commandSubtitle'),
+      icon: Radio,
+      action: () => setScrobbleModalOpen(true),
+    });
+
     // 2. Navigation
     list.push({
       id: 'nav-discover',
@@ -567,6 +590,8 @@ export const CommandPalette: React.FC = () => {
     setAdminModalOpen,
     setJamModalOpen,
     setSupportModalOpen,
+    setFeedbackModalOpen,
+    setScrobbleModalOpen,
     supporterTier,
     applyThemePreset,
     library,

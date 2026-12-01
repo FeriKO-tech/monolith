@@ -3,6 +3,15 @@
 
 import { create } from 'zustand';
 import {
+  processPlaybackForScrobble,
+  resetScrobbleSession,
+  clearScrobbleConfig,
+} from './scrobbler';
+import {
+  RemoteDeviceDoc,
+  resetConnectPermissionState,
+} from './remoteConnect';
+import {
   saveLikedToStorage,
   loadLikedFromStorage,
   savePlaylistsToStorage,
@@ -351,7 +360,12 @@ interface MonolithState {
   authUser: AuthUserInfo | null;
   cloudSyncStatus: CloudSyncStatus;
   authRestrictedError: string | null;
+  authPromptReason: string | null;
   isAuthModalOpen: boolean;
+  isFeedbackModalOpen: boolean;
+  isScrobbleModalOpen: boolean;
+  connectDevices: RemoteDeviceDoc[];
+  remoteTargetDeviceId: string | null;
   pendingInviteCode: string | null;
   setPendingInviteCodeState: (code: string | null) => void;
 
@@ -524,6 +538,11 @@ interface MonolithState {
 
   // Auth & Cloud Actions
   setAuthModalOpen: (open: boolean) => void;
+  promptAuthForAction: (reason?: string | null) => void;
+  setFeedbackModalOpen: (open: boolean) => void;
+  setScrobbleModalOpen: (open: boolean) => void;
+  setConnectDevices: (devices: RemoteDeviceDoc[]) => void;
+  setRemoteTargetDeviceId: (deviceId: string | null) => void;
   setAuthRestrictedError: (err: string | null) => void;
   setNodeModalOpen: (open: boolean) => void;
 
@@ -1104,6 +1123,7 @@ function resetSessionListenTracking(startedPlaying = false): void {
   hasRecordedPlayStart = false;
   hasRecordedCompletionForSession = false;
   hasTriggeredAutoCacheForSession = false;
+  resetScrobbleSession();
 }
 
 async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
@@ -1914,7 +1934,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   authUser: null,
   cloudSyncStatus: 'idle',
   authRestrictedError: null,
+  authPromptReason: null,
   isAuthModalOpen: false,
+  isFeedbackModalOpen: false,
+  isScrobbleModalOpen: false,
+  connectDevices: [],
+  remoteTargetDeviceId: null,
   pendingInviteCode: null,
 
   // Stream Node Router
@@ -2759,6 +2784,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           pendingPulseListenSeconds += delta;
         }
       }
+
+      processPlaybackForScrobble({
+        track: currentTrack,
+        activeListenSec: activeListenSeconds,
+        durationSec: currentTrack.duration || audioEngine.duration || 0,
+      });
 
       if (pendingPulseListenSeconds >= 5) {
         flushPulseListenBuffer(currentTrack);
@@ -3906,7 +3937,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   /*                           Auth & Modal Control                            */
   /* ========================================================================= */
 
-  setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
+  setAuthModalOpen: (open) =>
+    set({
+      isAuthModalOpen: open,
+      ...(!open ? { authPromptReason: null } : {}),
+    }),
+  promptAuthForAction: (reason) =>
+    set({
+      authPromptReason: reason || t(get().locale, 'auth.guestPromptDefault'),
+      isAuthModalOpen: true,
+    }),
+  setFeedbackModalOpen: (open) => set({ isFeedbackModalOpen: open }),
+  setScrobbleModalOpen: (open) => set({ isScrobbleModalOpen: open }),
+  setConnectDevices: (devices) => set({ connectDevices: devices }),
+  setRemoteTargetDeviceId: (deviceId) => set({ remoteTargetDeviceId: deviceId }),
   setAuthRestrictedError: (err) => set({ authRestrictedError: err }),
   setPendingInviteCodeState: (code) => {
     const clean = code ? code.trim().toUpperCase() : null;
@@ -4087,6 +4131,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   /* ========================================================================= */
 
   createPlaylist: (name, fromLiked = false) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
+      return '';
+    }
     const { library, likedIds, playlists } = get();
     const tracks = fromLiked ? library.filter((t) => likedIds[t.id]) : [];
     const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -4099,6 +4147,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   addImportedPlaylist: (name, tracks, meta) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
+      return '';
+    }
     const { playlists, library } = get();
     const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newPl: Playlist = {
@@ -4187,6 +4239,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   addTrackToPlaylist: (playlistId, track, forceDuplicate = false) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
+      return false;
+    }
     const targetPlaylist = get().playlists.find((pl) => pl.id === playlistId);
     if (!targetPlaylist) return false;
     if (!forceDuplicate && targetPlaylist.tracks.some((t) => t.id === track.id)) {
@@ -4358,6 +4414,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   toggleFollowArtist: (artist) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptFollow'));
+      return false;
+    }
     const cleanName = (artist?.name || '').trim();
     if (!cleanName) return false;
     const key = cleanName.toLowerCase();
@@ -4406,6 +4466,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   setFriendsModalOpen: (open) => {
+    if (open && !get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptSocial'));
+      return;
+    }
     set({
       isFriendsModalOpen: open,
       ...(!open ? { activeFriendUid: null } : {}),
@@ -4413,6 +4477,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   openFriendProfile: (uid) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptSocial'));
+      return;
+    }
     set({
       activeFriendUid: uid,
       isFriendsModalOpen: true,
@@ -4458,6 +4526,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   saveQueueAsPlaylist: (name) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
+      return;
+    }
     const queue = get().queue;
     queue.forEach((t) => {
       if (t.streamUrl && !get().isOnlineTrackSaved(t.id)) {
@@ -4637,6 +4709,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   toggleLike: (id, trackMeta) => {
+    if (!get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptLike'));
+      return;
+    }
     const state = get();
     const next = { ...state.likedIds, [id]: !state.likedIds[id] };
 
@@ -5179,6 +5255,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         stopCollabPlaylistsSubscription();
         get().cancelSleepTimer();
         clearAccountSessionStorage();
+        clearScrobbleConfig();
+        resetConnectPermissionState();
         clearThemeFromStorage();
         resetTasteProfile(true);
         const defaultTheme = { ...DEFAULT_THEME_CONFIG };
@@ -5200,6 +5278,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           activeFriendUid: null,
           supporterTier: 'none',
           isSupportModalOpen: false,
+          isScrobbleModalOpen: false,
+          connectDevices: [],
+          remoteTargetDeviceId: null,
           hiddenSystemPlaylistIds: [],
           library: s.library.filter((t) => t.isLocal || t.source === 'local'),
           customDSPPresets: [],
@@ -5581,7 +5662,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   /*               MONOLITH Jam (Listen Together) Actions                      */
   /* ========================================================================= */
 
-  setJamModalOpen: (open) => set({ isJamModalOpen: open }),
+  setJamModalOpen: (open) => {
+    if (open && !get().authUser) {
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptJam'));
+      return;
+    }
+    set({ isJamModalOpen: open });
+  },
   clearJamError: () => set({ jamError: null }),
   clearPendingJamRoom: () => set({ pendingJamRoomId: null }),
 

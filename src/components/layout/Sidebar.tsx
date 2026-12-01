@@ -25,6 +25,7 @@ import {
   User,
   Users,
   Heart,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
@@ -55,6 +56,8 @@ export const Sidebar: React.FC = () => {
     friendUids,
     supporterTier,
     setSupportModalOpen,
+    setFeedbackModalOpen,
+    setScrobbleModalOpen,
     currentTrack,
     isPlaying,
     offlineTrackIds,
@@ -88,6 +91,8 @@ export const Sidebar: React.FC = () => {
       friendUids: s.friendUids,
       supporterTier: s.supporterTier,
       setSupportModalOpen: s.setSupportModalOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      setScrobbleModalOpen: s.setScrobbleModalOpen,
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       offlineTrackIds: s.offlineTrackIds,
@@ -546,6 +551,40 @@ export const Sidebar: React.FC = () => {
                     <span className="truncate font-medium">{t('support.navLabel')}</span>
                   </span>
                   {supporterTier !== 'none' && <SupporterBadge tier={supporterTier} compact />}
+                </button>
+
+                {/* 3c. Bug Report / Feature Idea Feedback */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setFeedbackModalOpen(true);
+                  }}
+                  title={t('feedback.navLabel')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate font-medium">{t('feedback.navLabel')}</span>
+                  </span>
+                </button>
+
+                {/* 3d. ListenBrainz / Last.fm Scrobbling */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setScrobbleModalOpen(true);
+                  }}
+                  title={t('scrobble.navLabel')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate font-medium">{t('scrobble.navLabel')}</span>
+                  </span>
                 </button>
 
                 {/* 4. Divider */}

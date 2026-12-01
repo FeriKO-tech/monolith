@@ -4,7 +4,19 @@
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { generateSyntheticWaveform } from './waveformUtils';
+import { getStreamNodeSnapshot } from './streamNode';
 import type { TrackItem, MoodTag } from './store';
+
+function getPublicOgNodeOrigin(): string | null {
+  try {
+    const snap = getStreamNodeSnapshot();
+    const url = (snap.activeUrl || snap.firestoreUrl || '').trim().replace(/\/+$/, '');
+    if (url.startsWith('https://') && !url.includes('localhost') && !url.includes('127.0.0.1')) {
+      return url;
+    }
+  } catch {}
+  return null;
+}
 
 export interface SharedPlaylistSnapshot {
   v: 1;
@@ -112,6 +124,15 @@ export function buildTrackShareUrl(track: TrackItem): string {
     ? track.id
     : null;
   const paramVal = cleanYt || track.id;
+
+  const ogOrigin = getPublicOgNodeOrigin();
+  if (ogOrigin) {
+    const qs = new URLSearchParams({ type: 'track', id: paramVal });
+    if (track.title) qs.set('t', track.title.slice(0, 100));
+    if (track.artist) qs.set('a', track.artist.slice(0, 80));
+    return `${ogOrigin}/api/share/og?${qs.toString()}`;
+  }
+
   return `${base}?track=${encodeURIComponent(paramVal)}`;
 }
 
@@ -162,7 +183,19 @@ export async function createPlaylistShareLink(playlist: {
         }),
         timeoutPromise,
       ]);
-      // Include #share fallback only if compact (<1500 chars) or pure Firestore ID
+      const ogOrigin = getPublicOgNodeOrigin();
+      if (ogOrigin) {
+        const qs = new URLSearchParams({ type: 'playlist', id: shareId });
+        if (snapshot.name) qs.set('t', snapshot.name.slice(0, 100));
+        const firstCover = snapshot.tracks.find((tr) => tr.coverUrl)?.coverUrl;
+        if (firstCover && firstCover.startsWith('https://')) {
+          qs.set('c', firstCover);
+        }
+        return {
+          url: `${ogOrigin}/api/share/og?${qs.toString()}`,
+          mode: 'firestore',
+        };
+      }
       return {
         url: `${base}?playlist=${encodeURIComponent(shareId)}`,
         mode: 'firestore',

@@ -30,6 +30,7 @@ import { signOutUser } from '@/lib/firebase';
 import { isNativeApp } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { InstallAppModal } from './InstallAppModal';
+import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
 
 export const Header: React.FC = () => {
   const {
@@ -249,6 +250,9 @@ export const Header: React.FC = () => {
               </span>
             </button>
           )}
+
+          {/* Mobile Connect Devices Button (< md) */}
+          <ConnectDevicesButton variant="header" />
 
           {/* Mobile Quick Search / Command Icon (< md) */}
           <button

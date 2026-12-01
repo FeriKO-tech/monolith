@@ -33,6 +33,7 @@ import {
   Gauge,
   Trophy,
   Heart,
+  Archive,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
@@ -107,6 +108,7 @@ interface AdminTelemetry {
   cache?: ServerCacheTelemetry;
   ytdlpPool?: YtDlpPoolTelemetry;
   cookiePool?: CookiePoolSummary;
+  lastBackupAt?: number | null;
 }
 
 interface AdminInviteItem {
@@ -169,8 +171,9 @@ export const NodeAdminModal: React.FC = () => {
     text: string;
   } | null>(null);
 
-  // Telegram Test Alert
+  // Telegram Test Alert & Manual Data Backup
   const [isSendingAlert, setIsSendingAlert] = useState(false);
+  const [isSendingBackup, setIsSendingBackup] = useState(false);
   const [alertMessage, setAlertMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -477,6 +480,43 @@ export const NodeAdminModal: React.FC = () => {
       });
     } finally {
       setIsSendingAlert(false);
+    }
+  };
+
+  const handleSendBackupNow = async () => {
+    const cleanToken = token.trim();
+    if (!cleanToken) return;
+    setIsSendingBackup(true);
+    setAlertMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/backup'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      if (typeof data.sentAt === 'number') {
+        setTelemetry((prev) => (prev ? { ...prev, lastBackupAt: data.sentAt } : prev));
+      }
+      const kb = typeof data.sizeBytes === 'number' ? (data.sizeBytes / 1024).toFixed(1) : '0.0';
+      setAlertMessage({
+        type: 'success',
+        text: t('nodeAdmin.backupSentToast', {
+          file: data.filename || 'monolith-backup.json.gz',
+          kb,
+        }),
+      });
+    } catch (err) {
+      setAlertMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : t('nodeAdmin.backupFailedDefault'),
+      });
+    } finally {
+      setIsSendingBackup(false);
     }
   };
 
@@ -881,22 +921,45 @@ export const NodeAdminModal: React.FC = () => {
                                 mb: telemetry.telegram?.highMemoryThresholdMb ?? 750,
                               })}
                             </div>
+                            <div className="text-[10px] text-white/45 mt-0.5">
+                              {t('nodeAdmin.lastBackupLabel', {
+                                time: telemetry.lastBackupAt
+                                  ? new Date(telemetry.lastBackupAt).toLocaleString()
+                                  : t('nodeAdmin.neverBackedUp'),
+                              })}
+                            </div>
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={handleSendTestAlert}
-                          disabled={isSendingAlert || !telemetry.telegram?.configured}
-                          className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] text-white disabled:opacity-40 shrink-0 transition-colors"
-                        >
-                          {isSendingAlert ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          )}
-                          <span>{t('nodeAdmin.sendTestAlertBtn')}</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleSendBackupNow}
+                            disabled={isSendingBackup || !telemetry.telegram?.configured}
+                            className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] text-white disabled:opacity-40 shrink-0 transition-colors"
+                          >
+                            {isSendingBackup ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            )}
+                            <span>{t('nodeAdmin.sendBackupBtn')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleSendTestAlert}
+                            disabled={isSendingAlert || !telemetry.telegram?.configured}
+                            className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] text-white disabled:opacity-40 shrink-0 transition-colors"
+                          >
+                            {isSendingAlert ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            )}
+                            <span>{t('nodeAdmin.sendTestAlertBtn')}</span>
+                          </button>
+                        </div>
                       </div>
 
                       {alertMessage && (

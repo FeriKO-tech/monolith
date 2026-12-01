@@ -34,6 +34,7 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
+import { ConnectDevicesButton } from './ConnectDevicesPopover';
 import { formatTime, formatDuration, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
@@ -523,6 +524,7 @@ export const DockPlayer: React.FC = () => {
                 : t('player.sleepTimerShortBtn')}
             </span>
           </button>
+          <ConnectDevicesButton variant="dock" />
           <div className="flex items-center gap-2 group">
             <button
               onClick={handleToggleMute}

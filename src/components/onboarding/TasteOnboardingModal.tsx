@@ -37,6 +37,7 @@ const CURATED_ARTISTS: OnboardingArtistChoice[] = [
 export const TasteOnboardingModal: React.FC = () => {
   const { t } = useTranslation();
   const {
+    authUser,
     tasteOnboardingDone,
     setTasteOnboardingDone,
     toggleFollowArtist,
@@ -45,6 +46,7 @@ export const TasteOnboardingModal: React.FC = () => {
     setActivePage,
   } = useMonolithStore(
     useShallow((s) => ({
+      authUser: s.authUser,
       tasteOnboardingDone: s.tasteOnboardingDone,
       setTasteOnboardingDone: s.setTasteOnboardingDone,
       toggleFollowArtist: s.toggleFollowArtist,
@@ -79,7 +81,7 @@ export const TasteOnboardingModal: React.FC = () => {
     return Array.from(map.values()).slice(0, 18);
   }, [selected, searchHits, query]);
 
-  if (tasteOnboardingDone) return null;
+  if (!authUser || tasteOnboardingDone) return null;
 
   const isSelected = (name: string) =>
     selected.some((a) => a.name.toLowerCase() === name.toLowerCase());

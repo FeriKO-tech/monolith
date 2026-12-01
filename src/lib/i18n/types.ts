@@ -487,6 +487,10 @@ export interface Dictionary {
     unavailableTitle: string;
     unavailableDesc: string;
     refineSearchBtn: string;
+    translateBtn: string;
+    translateTooltip: string;
+    alreadyInLang: string;
+    translateError: string;
   };
   dsp: {
     studioTitle: string;
@@ -607,6 +611,13 @@ export interface Dictionary {
     haveInvite: string;
     inviteLabel: string;
     invitePlaceholder: string;
+    guestPromptDefault: string;
+    guestPromptLike: string;
+    guestPromptPlaylist: string;
+    guestPromptFollow: string;
+    guestPromptSocial: string;
+    guestPromptJam: string;
+    continueAsGuest: string;
   };
   update: {
     availableBadge: string;
@@ -868,6 +879,11 @@ export interface Dictionary {
     sendTestAlertBtn: string;
     testAlertSentDefault: string;
     testAlertFailedDefault: string;
+    sendBackupBtn: string;
+    backupSentToast: string;
+    backupFailedDefault: string;
+    lastBackupLabel: string;
+    neverBackedUp: string;
     cookiesStatusPrefix: string;
     cookiesActive: string;
     cookiesMissing: string;
@@ -1137,5 +1153,49 @@ export interface Dictionary {
     adminPromoteFounder: string;
     adminSetSupporter: string;
     adminRevokeTooltip: string;
+  };
+  feedback: {
+    navLabel: string;
+    commandSubtitle: string;
+    modalTitle: string;
+    typeBug: string;
+    typeIdea: string;
+    messageLabel: string;
+    bugPlaceholder: string;
+    ideaPlaceholder: string;
+    contactLabel: string;
+    contactPlaceholder: string;
+    attachContextLabel: string;
+    sendBtn: string;
+    sentTitle: string;
+    sentDesc: string;
+    sendError: string;
+  };
+  scrobble: {
+    navLabel: string;
+    commandSubtitle: string;
+    modalTitle: string;
+    modalSubtitle: string;
+    lbTokenLabel: string;
+    lbTokenPlaceholder: string;
+    testTokenBtn: string;
+    tokenValid: string;
+    tokenValidUser: string;
+    tokenInvalid: string;
+    advancedBadge: string;
+    lastScrobbleLabel: string;
+    noScrobblesYet: string;
+    savedToast: string;
+  };
+  connect: {
+    title: string;
+    onlineCount: string;
+    noOtherDevices: string;
+    thisDevice: string;
+    idleStatus: string;
+    controlRemoteBtn: string;
+    stopRemoteBtn: string;
+    takeOverBtn: string;
+    remoteBannerTitle: string;
   };
 }

@@ -58,6 +58,12 @@ export function getTelegramAlertStatus(): {
   };
 }
 
+export async function sendTelegramTextMessage(
+  text: string
+): Promise<{ ok: boolean; error?: string }> {
+  return dispatchTelegramMessage(text);
+}
+
 async function dispatchTelegramMessage(
   text: string
 ): Promise<{ ok: boolean; error?: string }> {

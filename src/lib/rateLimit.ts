@@ -21,6 +21,9 @@ export const RATE_LIMITS = {
   importSpotify: 10,
   importSoundcloud: 15,
   supportConfig: 40,
+  feedback: 3,
+  lyricsTranslate: 20,
+  scrobble: 60,
 } as const;
 
 interface RateLimitEntry {

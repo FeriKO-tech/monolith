@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import { ensureBackupSchedulerStarted } from '@/lib/telegramBackup';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -9,6 +10,8 @@ export async function OPTIONS(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const blocked = guardApiRequest(req, 'health', RATE_LIMITS.health);
   if (blocked) return blocked;
+
+  ensureBackupSchedulerStarted();
 
   return corsJson(
     {

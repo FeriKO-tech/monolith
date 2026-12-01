@@ -36,6 +36,15 @@ import { JamModal } from '@/components/jam/JamModal';
 import { TasteOnboardingModal } from '@/components/onboarding/TasteOnboardingModal';
 import { FriendsModal } from '@/components/social/FriendsModal';
 import { SupportModal } from '@/components/support/SupportModal';
+import { FeedbackModal } from '@/components/support/FeedbackModal';
+import { ScrobbleModal } from '@/components/settings/ScrobbleModal';
+import { RemoteControlBar } from '@/components/player/ConnectDevicesPopover';
+import {
+  publishDevicePresence,
+  subscribeUserDevices,
+  subscribeIncomingCommands,
+  RemoteDeviceCommand,
+} from '@/lib/remoteConnect';
 import {
   publishPublicProfile,
   clearNowPlayingPublicProfile,
@@ -94,10 +103,150 @@ export default function Home() {
   useKeyboardShortcuts();
   useUsageTracker();
 
+  // MONOLITH Connect: Cross-device presence heartbeat & incoming remote command listener
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid) {
+      useMonolithStore.getState().setConnectDevices([]);
+      useMonolithStore.getState().setRemoteTargetDeviceId(null);
+      return;
+    }
+
+    const pushPresence = () => {
+      const s = useMonolithStore.getState();
+      const ct = s.currentTrack;
+      void publishDevicePresence(uid, {
+        track: ct
+          ? {
+              id: ct.id,
+              title: ct.title,
+              artist: ct.artist,
+              album: ct.album,
+              duration: ct.duration,
+              coverUrl: ct.coverUrl,
+              coverSeed: String(ct.coverSeed ?? ''),
+              source: ct.source,
+              streamUrl: ct.streamUrl,
+            }
+          : null,
+        isPlaying: s.isPlaying,
+        currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
+        volume: s.isMuted ? 0 : s.volume,
+      });
+    };
+
+    pushPresence();
+    const heartbeat = setInterval(pushPresence, 20_000);
+
+    const unsubDevices = subscribeUserDevices(uid, (devices) => {
+      useMonolithStore.getState().setConnectDevices(devices);
+    });
+
+    const unsubCommands = subscribeIncomingCommands(uid, (cmd: RemoteDeviceCommand) => {
+      const s = useMonolithStore.getState();
+      switch (cmd.type) {
+        case 'play':
+          if (!s.isPlaying) {
+            if (s.currentTrack) {
+              audioEngine.resume();
+              s.setIsPlaying(true);
+            }
+          }
+          break;
+        case 'pause':
+          if (s.isPlaying) {
+            audioEngine.pause();
+            s.setIsPlaying(false);
+          }
+          break;
+        case 'toggle':
+          void s.togglePlay();
+          break;
+        case 'next':
+          s.playNext(false);
+          break;
+        case 'prev':
+          s.playPrevious();
+          break;
+        case 'seek':
+          if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
+            audioEngine.seek(Math.max(0, cmd.value), s.currentTrack?.buffer);
+            s.setCurrentTime(Math.max(0, cmd.value));
+          }
+          break;
+        case 'volume':
+          if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
+            const clamped = Math.max(0, Math.min(1, cmd.value));
+            s.setVolume(clamped);
+            audioEngine.setVolume(clamped);
+          }
+          break;
+        case 'playTrack':
+          if (cmd.track?.id) {
+            void s.playTrack({
+              id: cmd.track.id,
+              title: cmd.track.title,
+              artist: cmd.track.artist,
+              album: cmd.track.album || '',
+              genre: 'Electronic',
+              bpm: 120,
+              duration: cmd.track.duration || 0,
+              mood: { x: 0.5, y: 0.5 },
+              tags: [],
+              coverSeed: Number(cmd.track.coverSeed) || 42,
+              coverUrl: cmd.track.coverUrl,
+              waveform: [],
+              source: (cmd.track.source as TrackItem['source']) || 'youtube',
+              streamUrl: cmd.track.streamUrl,
+            });
+          }
+          break;
+      }
+      setTimeout(pushPresence, 300);
+    });
+
+    return () => {
+      clearInterval(heartbeat);
+      unsubDevices();
+      unsubCommands();
+    };
+  }, [authUser?.uid]);
+
+  // Publish presence immediately on track or play/pause changes
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid) return;
+    const s = useMonolithStore.getState();
+    const ct = s.currentTrack;
+    void publishDevicePresence(uid, {
+      track: ct
+        ? {
+            id: ct.id,
+            title: ct.title,
+            artist: ct.artist,
+            album: ct.album,
+            duration: ct.duration,
+            coverUrl: ct.coverUrl,
+            coverSeed: String(ct.coverSeed ?? ''),
+            source: ct.source,
+            streamUrl: ct.streamUrl,
+          }
+        : null,
+      isPlaying: s.isPlaying,
+      currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
+      volume: s.isMuted ? 0 : s.volume,
+    });
+  }, [authUser?.uid, currentTrack?.id, isPlaying]);
+
   // Deep-link ?profile=<uid> + Windows Tauri Tray action listener
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get('invite')?.trim();
+    if (inviteCode && !useMonolithStore.getState().authUser) {
+      useMonolithStore.getState().setPendingInviteCodeState(inviteCode.toUpperCase());
+      useMonolithStore.getState().setAuthModalOpen(true);
+    }
     const profileUid = params.get('profile')?.trim();
     if (profileUid && profileUid.length > 4) {
       openFriendProfile(profileUid);
@@ -466,10 +615,13 @@ export default function Home() {
       {/* 14. MONOLITH Jam Listen Together Modal */}
       <JamModal />
 
-      {/* 15. Fast Taste Onboarding, Social Friends/Blend & Voluntary Support Modals */}
+      {/* 15. Fast Taste Onboarding, Social Friends/Blend, Support, Feedback, Scrobble & Remote Connect */}
       <TasteOnboardingModal />
       <FriendsModal />
       <SupportModal />
+      <FeedbackModal />
+      <ScrobbleModal />
+      <RemoteControlBar />
     </div>
   );
 }

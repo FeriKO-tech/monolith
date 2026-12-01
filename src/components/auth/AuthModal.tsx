@@ -38,6 +38,7 @@ export const AuthModal: React.FC = () => {
     setAuthModalOpen,
     authRestrictedError,
     setAuthRestrictedError,
+    authPromptReason,
     pendingInviteCode,
     setPendingInviteCodeState,
   } = useMonolithStore();
@@ -263,6 +264,17 @@ export const AuthModal: React.FC = () => {
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                )}
+
+                {authPromptReason && !errorMessage && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/12 border border-[var(--border-active)] flex items-start gap-2.5 text-xs text-white/90">
+                    <Cloud className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                    <span>
+                      {authPromptReason.startsWith('auth.')
+                        ? t(authPromptReason as Parameters<typeof t>[0])
+                        : authPromptReason}
+                    </span>
                   </div>
                 )}
 
@@ -501,6 +513,15 @@ export const AuthModal: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {/* Continue as Guest */}
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="w-full py-2 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] border border-[var(--border-subtle)] text-xs font-mono text-white/65 hover:text-white transition-colors"
+                >
+                  {t('auth.continueAsGuest')}
+                </button>
               </>
             )}
           </motion.div>
