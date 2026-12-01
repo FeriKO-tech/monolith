@@ -1,11 +1,13 @@
 import { NextRequest } from 'next/server';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { getYtDlpPath } from '@/lib/ytdlp';
-
-const execFileAsync = promisify(execFile);
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
+import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
 
 export interface SoundCloudTrackEntry {
   title: string;
@@ -107,20 +109,48 @@ async function resolveSoundCloudTargetUrl(rawUrl: string): Promise<string | null
 
   let resolved = initial;
   if (initial.hostname.toLowerCase() === 'on.soundcloud.com') {
-    const res = await fetch(initial.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        'User-Agent': DESKTOP_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(SHORT_LINK_TIMEOUT_MS),
-    });
-    const finalUrlRaw = res.url || '';
-    try {
-      await res.body?.cancel();
-    } catch {}
+    let current = initial;
+    let hops = 0;
+    const MAX_REDIRECT_HOPS = 3;
 
-    const verified = validateHttpsSoundCloudUrl(finalUrlRaw, RESOLVED_SC_HOSTS);
+    while (hops < MAX_REDIRECT_HOPS) {
+      const res = await fetch(current.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': DESKTOP_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(SHORT_LINK_TIMEOUT_MS),
+      });
+
+      const location = res.headers.get('location');
+      try {
+        await res.body?.cancel();
+      } catch {}
+
+      if (res.status >= 300 && res.status < 400 && location) {
+        let nextUrlRaw: string;
+        try {
+          nextUrlRaw = new URL(location, current).toString();
+        } catch {
+          return null;
+        }
+        const nextVerified = validateHttpsSoundCloudUrl(nextUrlRaw, ALLOWED_SC_HOSTS);
+        if (!nextVerified) return null;
+
+        current = nextVerified;
+        hops += 1;
+
+        if (RESOLVED_SC_HOSTS.has(current.hostname.toLowerCase())) {
+          break;
+        }
+        continue;
+      }
+
+      break;
+    }
+
+    const verified = validateHttpsSoundCloudUrl(current.toString(), RESOLVED_SC_HOSTS);
     if (!verified) return null;
     resolved = verified;
   }
@@ -149,8 +179,11 @@ export async function POST(req: NextRequest) {
 
   let body: unknown;
   try {
-    body = await req.json();
-  } catch {
+    body = await readJsonWithLimit<unknown>(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson({ error: 'Invalid JSON payload.' }, { status: 400 }, req);
   }
 
@@ -195,7 +228,6 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const ytdlpBin = getYtDlpPath();
     const args = [
       '--ignore-config',
       '--force-ipv4',
@@ -208,10 +240,12 @@ export async function POST(req: NextRequest) {
       normalizedUrl,
     ];
 
-    const { stdout } = await execFileAsync(ytdlpBin, args, {
-      timeout: YTDLP_TIMEOUT_MS,
+    const { stdout } = await runYtDlp(args, {
+      timeoutMs: YTDLP_TIMEOUT_MS,
       maxBuffer: YTDLP_MAX_BUFFER_BYTES,
-      windowsHide: true,
+      signal: req.signal,
+      allowPlaylist: true,
+      skipYouTubeExtras: true,
     });
 
     const trimmedOut = (stdout || '').trim();
@@ -290,9 +324,16 @@ export async function POST(req: NextRequest) {
       req
     );
   } catch (err) {
+    if (isYtDlpBusyError(err)) {
+      return corsJson(
+        { error: 'Server is busy importing media. Please try again in a moment.' },
+        { status: 503 },
+        req
+      );
+    }
     const errObj = err as { stderr?: string; message?: string; killed?: boolean };
     const stderrLower = (errObj?.stderr || errObj?.message || '').toLowerCase();
-    if (errObj?.killed) {
+    if (errObj?.killed || stderrLower.includes('timed out')) {
       return corsJson(
         { error: 'Timed out while loading playlist from SoundCloud.' },
         { status: 504 },

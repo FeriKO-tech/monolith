@@ -15,7 +15,7 @@ export const RATE_LIMITS = {
   lyrics: 30,
   health: 120,
   admin: 20,
-  accessCheck: 30,
+  accessCheck: 12,
   accessRedeem: 10,
   usageHeartbeat: 20,
   importSpotify: 10,
@@ -58,19 +58,43 @@ function getRateLimitStore(): RateLimitStore {
   return globalRateStore.__monolithRateLimit;
 }
 
-export function getClientIp(req: NextRequest | Request): string {
-  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
-  if (cfIp) return cfIp;
+function isLoopbackIp(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!normalized) return true;
+  if (normalized === '::1' || normalized === 'localhost') return true;
+  if (normalized.startsWith('127.')) return true;
+  if (normalized.startsWith('::ffff:127.')) return true;
+  return false;
+}
 
+export function getClientIp(req: NextRequest | Request): string {
+  // 1) Trusted reverse-proxy header explicitly injected by Caddy
+  const caddyIp = req.headers.get('x-monolith-client-ip')?.trim();
+  if (caddyIp) return caddyIp;
+
+  // 2) Standard reverse-proxy real IP header
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp && !isLoopbackIp(realIp)) return realIp;
+
+  // 3) Rightmost non-loopback IP in X-Forwarded-For (appended by Caddy from real TCP peer;
+  //    leftmost entries can be forged by the client)
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
+    const parts = forwarded
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      if (!isLoopbackIp(parts[i])) {
+        return parts[i];
+      }
+    }
+    if (parts.length > 0) {
+      return parts[parts.length - 1];
+    }
   }
 
-  const realIp = req.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp;
-
   return '127.0.0.1';
 }
 

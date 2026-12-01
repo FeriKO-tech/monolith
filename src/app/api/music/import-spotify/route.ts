@@ -1,6 +1,12 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 
 export interface SpotifyTrackEntry {
   title: string;
@@ -434,8 +440,11 @@ export async function POST(req: NextRequest) {
 
   let body: unknown;
   try {
-    body = await req.json();
-  } catch {
+    body = await readJsonWithLimit<unknown>(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson({ error: 'Invalid JSON payload.' }, { status: 400 }, req);
   }
 

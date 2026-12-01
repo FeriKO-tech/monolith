@@ -2,7 +2,6 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { checkEmailAccess } from '@/lib/accessStore';
-import { ensureUserInUsageStore } from '@/lib/usageStore';
 import { getSupporterTierForEmail } from '@/lib/supportStore';
 
 export async function OPTIONS(req: NextRequest) {
@@ -19,14 +18,6 @@ export async function GET(req: NextRequest) {
 
   const result = await checkEmailAccess(email, code || undefined);
   const supporterTier = email ? await getSupporterTierForEmail(email) : 'none';
-
-  if (result.allowed && email) {
-    try {
-      await ensureUserInUsageStore(email);
-    } catch (err) {
-      console.warn('[ACCESS CHECK] Failed to ensure user in usage store:', err);
-    }
-  }
 
   return corsJson(
     {

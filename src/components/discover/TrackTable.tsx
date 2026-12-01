@@ -1021,6 +1021,10 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   const offlineSet = useMemo(() => new Set(offlineTrackIds), [offlineTrackIds]);
   const downloadingSet = useMemo(() => new Set(downloadingTrackIds), [downloadingTrackIds]);
 
+  const PROGRESSIVE_BATCH_SIZE = 80;
+  const [visibleCount, setVisibleCount] = useState(PROGRESSIVE_BATCH_SIZE);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
   const displayedTracks = useMemo(() => {
     return tracks.filter((tr) => {
       if (selectedGenre !== 'all' && tr.genre.toLowerCase() !== selectedGenre.toLowerCase()) {
@@ -1038,17 +1042,59 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     });
   }, [tracks, selectedGenre, searchFilter]);
 
+  const dragIdxRef = useRef(dragIdx);
+  dragIdxRef.current = dragIdx;
+  const dropIdxRef = useRef(dropIdx);
+  dropIdxRef.current = dropIdx;
+
+  // Reset progressive render window when filter/tab/list identity changes
+  const firstTrackKey = tracks.length > 0 ? tracks[0].id : '';
+  useEffect(() => {
+    if (dragIdxRef.current !== null) return;
+    setVisibleCount(PROGRESSIVE_BATCH_SIZE);
+  }, [title, selectedGenre, searchFilter, firstTrackKey]);
+
+  const visibleTracks = useMemo(
+    () =>
+      displayedTracks.length > visibleCount
+        ? displayedTracks.slice(0, visibleCount)
+        : displayedTracks,
+    [displayedTracks, visibleCount]
+  );
+
+  const hasMoreTracks = visibleCount < displayedTracks.length;
+
+  useEffect(() => {
+    if (!hasMoreTracks) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) =>
+            Math.min(displayedTracks.length, prev + PROGRESSIVE_BATCH_SIZE)
+          );
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreTracks, displayedTracks.length]);
+
   const displayedMetaKey = useMemo(
     () =>
-      displayedTracks
+      visibleTracks
         .map((tr) => `${tr.id}:${tr.bpm}:${tr.duration}`)
         .join('|'),
-    [displayedTracks]
+    [visibleTracks]
   );
 
   useEffect(() => {
-    if (displayedTracks.length === 0) return;
-    return startTracksMetadataSync(displayedTracks);
+    if (visibleTracks.length === 0) return;
+    return startTracksMetadataSync(visibleTracks);
   }, [displayedMetaKey, streamNodeStatus, streamNodeUrl]);
 
   const displayedTracksRef = useRef(displayedTracks);
@@ -1057,10 +1103,6 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   playlistReorderRef.current = playlistReorder;
   const onRemoveRowRef = useRef(onRemoveRow);
   onRemoveRowRef.current = onRemoveRow;
-  const dragIdxRef = useRef(dragIdx);
-  dragIdxRef.current = dragIdx;
-  const dropIdxRef = useRef(dropIdx);
-  dropIdxRef.current = dropIdx;
 
   useEffect(() => {
     return () => {
@@ -1332,7 +1374,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               {t('table.noMatchingTracks')}
             </div>
           ) : (
-            displayedTracks.map((track, index) => {
+            <>
+            {visibleTracks.map((track, index) => {
               const isCurrent = currentTrackId === track.id;
               const isMenuOpen = playlistMenuTrackId === track.id;
               const isDownloading = downloadingSet.has(track.id);
@@ -1413,7 +1456,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   onDragEndRow={handleDragEndRow}
                 />
               );
-            })
+            })}
+            {hasMoreTracks && (
+              <div
+                ref={loadMoreSentinelRef}
+                className="h-6 w-full"
+                aria-hidden="true"
+              />
+            )}
+            </>
           )}
         </div>
       </div>

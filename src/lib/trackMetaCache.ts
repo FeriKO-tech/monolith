@@ -2,14 +2,11 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import ytSearch from 'yt-search';
 import { extractCleanVideoId, getAnonymousInnertube } from './yt-recommend';
 import { isValidYtVideoId, resolveYtStream } from './yt-stream-resolver';
 import { detectBpmFromMonoPcm, normalizeMusicalBpm } from './bpmDetector';
-
-const execFileAsync = promisify(execFile);
 
 export interface TrackMetaEntry {
   bpm: number;
@@ -38,8 +35,8 @@ const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json'
 const MAX_DB_ENTRIES = 2000;
 const COOLDOWN_PRUNE_INTERVAL_MS = 2 * 60 * 1000;
 const FLUSH_DEBOUNCE_MS = 1500;
-const MAX_CONCURRENT_DURATION = 4;
-const MAX_CONCURRENT_BPM = 3;
+const MAX_CONCURRENT_DURATION = 2;
+const MAX_CONCURRENT_BPM = 1;
 const MAX_ENRICH_QUEUE_PER_RESPONSE = 30;
 const MAX_QUEUE_SIZE = 250;
 const ANALYSIS_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
@@ -394,13 +391,54 @@ async function runFfmpegBpmSlice(
   );
 
   try {
-    const result = (await execFileAsync('ffmpeg', args, {
-      timeout: FFMPEG_TIMEOUT_MS,
-      maxBuffer: FFMPEG_MAX_BUFFER,
-      encoding: 'buffer',
-    })) as unknown as { stdout: Buffer; stderr: Buffer };
+    const pcm = await new Promise<Buffer | null>((resolve) => {
+      const child = spawn('ffmpeg', args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
 
-    const pcm = result?.stdout;
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      let settled = false;
+
+      const forceKill = () => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      };
+
+      const finish = (buf: Buffer | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        resolve(buf);
+      };
+
+      const killTimer = setTimeout(() => {
+        forceKill();
+        finish(null);
+      }, FFMPEG_TIMEOUT_MS);
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+        if (totalBytes > FFMPEG_MAX_BUFFER) {
+          forceKill();
+          finish(null);
+          return;
+        }
+        chunks.push(chunk);
+      });
+
+      child.on('error', () => finish(null));
+      child.on('close', (code) => {
+        if (code !== 0 || chunks.length === 0) {
+          finish(null);
+          return;
+        }
+        finish(Buffer.concat(chunks, totalBytes));
+      });
+    });
+
     if (!pcm || pcm.length < FFMPEG_SAMPLE_RATE * 2 * 4) {
       return 0;
     }

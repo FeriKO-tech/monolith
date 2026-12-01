@@ -2,6 +2,12 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 
 type TargetLang = 'ru' | 'uk' | 'en';
 
@@ -110,8 +116,14 @@ export async function POST(req: NextRequest) {
 
   let body: { lines?: unknown; targetLang?: unknown; trackKey?: unknown };
   try {
-    body = (await req.json()) as { lines?: unknown; targetLang?: unknown; trackKey?: unknown };
-  } catch {
+    body = await readJsonWithLimit<{ lines?: unknown; targetLang?: unknown; trackKey?: unknown }>(
+      req,
+      REQUEST_BODY_LIMITS.lyricsTranslate
+    );
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson({ error: 'Invalid JSON body' }, { status: 400 }, req);
   }
 

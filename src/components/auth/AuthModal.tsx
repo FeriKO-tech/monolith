@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   Cloud,
@@ -41,7 +42,17 @@ export const AuthModal: React.FC = () => {
     authPromptReason,
     pendingInviteCode,
     setPendingInviteCodeState,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isAuthModalOpen: s.isAuthModalOpen,
+      setAuthModalOpen: s.setAuthModalOpen,
+      authRestrictedError: s.authRestrictedError,
+      setAuthRestrictedError: s.setAuthRestrictedError,
+      authPromptReason: s.authPromptReason,
+      pendingInviteCode: s.pendingInviteCode,
+      setPendingInviteCodeState: s.setPendingInviteCodeState,
+    }))
+  );
   const { locale, setLocale, t } = useTranslation();
 
   const [providerTab, setProviderTab] = useState<AuthProviderTab>('google');

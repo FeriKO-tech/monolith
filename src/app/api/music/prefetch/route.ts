@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id')?.trim() || '';
+  const quality = searchParams.get('quality') === 'low' ? 'low' : 'high';
   const title = searchParams.get('title')?.trim().slice(0, 120) || undefined;
   const artist = searchParams.get('artist')?.trim().slice(0, 120) || undefined;
 
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const resolved = await resolveYtStream(id, { title, artist });
+    const resolved = await resolveYtStream(id, { title, artist, quality, signal: req.signal });
     return corsJson(
       {
         ok: Boolean(resolved?.url),

@@ -3,17 +3,26 @@ services:
     image: brainicism/bgutil-ytdlp-pot-provider:latest
     init: true
     restart: unless-stopped
+    mem_limit: 220m
+    memswap_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   monolith:
     image: ${MONOLITH_IMAGE:-ghcr.io/feriko-tech/monolith-node:latest}
-    pull_policy: always
     depends_on:
       - bgutil-provider
     restart: unless-stopped
+    mem_limit: 550m
+    memswap_limit: 1200m
     ports:
       - "127.0.0.1:3000:3000"
     environment:
       - NODE_ENV=production
+      - NODE_OPTIONS=--max-old-space-size=384
       - PORT=3000
       - YTDLP_POT_BASE_URL=http://bgutil-provider:4416
       - YTDLP_COOKIES_PATH=/app/cookies.txt
@@ -21,6 +30,17 @@ services:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       - NEXT_PUBLIC_ALLOWED_EMAILS=${NEXT_PUBLIC_ALLOWED_EMAILS:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
     volumes:
       - ./cookies.txt:/app/cookies.txt
       - ./data:/app/data

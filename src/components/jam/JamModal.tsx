@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   Radio,
@@ -66,7 +67,33 @@ export const JamModal: React.FC = () => {
     tapToSyncJamAudio,
     playTrack,
     streamNodeStatus,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isJamModalOpen: s.isJamModalOpen,
+      setJamModalOpen: s.setJamModalOpen,
+      jamRoom: s.jamRoom,
+      jamError: s.jamError,
+      clearJamError: s.clearJamError,
+      jamAutoplayBlocked: s.jamAutoplayBlocked,
+      pendingJamRoomId: s.pendingJamRoomId,
+      authUser: s.authUser,
+      setAuthModalOpen: s.setAuthModalOpen,
+      currentTrack: s.currentTrack,
+      startJamSession: s.startJamSession,
+      joinJamRoom: s.joinJamRoom,
+      leaveJamRoom: s.leaveJamRoom,
+      endJamSession: s.endJamSession,
+      toggleJamAllowGuestControl: s.toggleJamAllowGuestControl,
+      addTrackToJam: s.addTrackToJam,
+      removeTrackFromJam: s.removeTrackFromJam,
+      sendJamChat: s.sendJamChat,
+      sendJamEmojiReaction: s.sendJamEmojiReaction,
+      voteSkipJamTrack: s.voteSkipJamTrack,
+      tapToSyncJamAudio: s.tapToSyncJamAudio,
+      playTrack: s.playTrack,
+      streamNodeStatus: s.streamNodeStatus,
+    }))
+  );
 
   const [joinCode, setJoinCode] = useState('');
   const [isBusy, setIsBusy] = useState(false);

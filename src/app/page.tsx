@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useShallow } from 'zustand/react/shallow';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 
-// Components
+// Core first-paint shell components (static)
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -14,32 +15,110 @@ import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { RightPanel } from '@/components/layout/RightPanel';
 import { DockPlayer } from '@/components/player/DockPlayer';
 import { HandoffBanner } from '@/components/player/HandoffBanner';
-import { TheaterMode } from '@/components/player/TheaterMode';
 import { CommandPalette } from '@/components/commandPalette/CommandPalette';
 import { HeroSection } from '@/components/discover/HeroSection';
 import { DiscoverSearch } from '@/components/discover/DiscoverSearch';
-import { ArtistView } from '@/components/discover/ArtistView';
-import { AlbumView } from '@/components/discover/AlbumView';
-import { MoodMatrix } from '@/components/sonicRadar/MoodMatrix';
-import { LocalDrop } from '@/components/localDrop/LocalDrop';
-import { PlaylistsView } from '@/components/playlists/PlaylistsView';
-import { LibraryView } from '@/components/library/LibraryView';
 import { MobileNav } from '@/components/layout/MobileNav';
-import { AuthModal } from '@/components/auth/AuthModal';
-import { StreamNodeModal } from '@/components/node/StreamNodeModal';
-import { NodeAdminModal } from '@/components/node/NodeAdminModal';
-import { ThemeStudioModal } from '@/components/theme/ThemeStudioModal';
-import { PulseModal } from '@/components/pulse/PulseModal';
-import { KeyboardShortcutsModal } from '@/components/shortcuts/KeyboardShortcutsModal';
-import { ShareCardModal } from '@/components/share/ShareCardModal';
-import { JamModal } from '@/components/jam/JamModal';
-import { TasteOnboardingModal } from '@/components/onboarding/TasteOnboardingModal';
-import { FriendsModal } from '@/components/social/FriendsModal';
-import { SupportModal } from '@/components/support/SupportModal';
-import { FeedbackModal } from '@/components/support/FeedbackModal';
-import { ScrobbleModal } from '@/components/settings/ScrobbleModal';
 import { RemoteControlBar } from '@/components/player/ConnectDevicesPopover';
-import { CarModeOverlay } from '@/components/player/CarModeOverlay';
+
+// Lazy-loaded secondary views (code-split out of initial bundle)
+const MoodMatrix = dynamic(
+  () => import('@/components/sonicRadar/MoodMatrix').then((m) => m.MoodMatrix),
+  { ssr: false }
+);
+const LocalDrop = dynamic(
+  () => import('@/components/localDrop/LocalDrop').then((m) => m.LocalDrop),
+  { ssr: false }
+);
+const PlaylistsView = dynamic(
+  () => import('@/components/playlists/PlaylistsView').then((m) => m.PlaylistsView),
+  { ssr: false }
+);
+const LibraryView = dynamic(
+  () => import('@/components/library/LibraryView').then((m) => m.LibraryView),
+  { ssr: false }
+);
+const ArtistView = dynamic(
+  () => import('@/components/discover/ArtistView').then((m) => m.ArtistView),
+  { ssr: false }
+);
+const AlbumView = dynamic(
+  () => import('@/components/discover/AlbumView').then((m) => m.AlbumView),
+  { ssr: false }
+);
+
+// Lazy-loaded overlays & modals (never fetched until opened)
+const TheaterMode = dynamic(
+  () => import('@/components/player/TheaterMode').then((m) => m.TheaterMode),
+  { ssr: false }
+);
+const MiniPlayerWindow = dynamic(
+  () => import('@/components/player/MiniPlayerWindow').then((m) => m.MiniPlayerWindow),
+  { ssr: false }
+);
+const AuthModal = dynamic(
+  () => import('@/components/auth/AuthModal').then((m) => m.AuthModal),
+  { ssr: false }
+);
+const StreamNodeModal = dynamic(
+  () => import('@/components/node/StreamNodeModal').then((m) => m.StreamNodeModal),
+  { ssr: false }
+);
+const NodeAdminModal = dynamic(
+  () => import('@/components/node/NodeAdminModal').then((m) => m.NodeAdminModal),
+  { ssr: false }
+);
+const ThemeStudioModal = dynamic(
+  () => import('@/components/theme/ThemeStudioModal').then((m) => m.ThemeStudioModal),
+  { ssr: false }
+);
+const PulseModal = dynamic(
+  () => import('@/components/pulse/PulseModal').then((m) => m.PulseModal),
+  { ssr: false }
+);
+const KeyboardShortcutsModal = dynamic(
+  () =>
+    import('@/components/shortcuts/KeyboardShortcutsModal').then(
+      (m) => m.KeyboardShortcutsModal
+    ),
+  { ssr: false }
+);
+const ShareCardModal = dynamic(
+  () => import('@/components/share/ShareCardModal').then((m) => m.ShareCardModal),
+  { ssr: false }
+);
+const JamModal = dynamic(
+  () => import('@/components/jam/JamModal').then((m) => m.JamModal),
+  { ssr: false }
+);
+const TasteOnboardingModal = dynamic(
+  () =>
+    import('@/components/onboarding/TasteOnboardingModal').then(
+      (m) => m.TasteOnboardingModal
+    ),
+  { ssr: false }
+);
+const FriendsModal = dynamic(
+  () => import('@/components/social/FriendsModal').then((m) => m.FriendsModal),
+  { ssr: false }
+);
+const SupportModal = dynamic(
+  () => import('@/components/support/SupportModal').then((m) => m.SupportModal),
+  { ssr: false }
+);
+const FeedbackModal = dynamic(
+  () => import('@/components/support/FeedbackModal').then((m) => m.FeedbackModal),
+  { ssr: false }
+);
+const ScrobbleModal = dynamic(
+  () => import('@/components/settings/ScrobbleModal').then((m) => m.ScrobbleModal),
+  { ssr: false }
+);
+const CarModeOverlay = dynamic(
+  () => import('@/components/player/CarModeOverlay').then((m) => m.CarModeOverlay),
+  { ssr: false }
+);
+
 import {
   publishDevicePresence,
   subscribeUserDevices,
@@ -51,7 +130,6 @@ import {
   clearNowPlayingPublicProfile,
 } from '@/lib/socialProfiles';
 import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
-import { importAudioFile } from '@/lib/audioImporter';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
@@ -63,25 +141,16 @@ import {
   listenMiniPlayerVisibility,
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
-import { MiniPlayerWindow } from '@/components/player/MiniPlayerWindow';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { useUsageTracker } from '@/lib/usageClient';
 
 export default function Home() {
-  const [windowMode, setWindowMode] = useState<'boot' | 'mini' | 'main'>('boot');
+  const isMiniWindow =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mini') === '1';
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    setWindowMode(params.get('mini') === '1' ? 'mini' : 'main');
-  }, []);
-
-  if (windowMode === 'mini') {
+  if (isMiniWindow) {
     return <MiniPlayerWindow />;
-  }
-
-  if (windowMode === 'boot') {
-    return <div className="h-screen w-screen bg-[var(--bg-base)]" />;
   }
 
   return <MonolithMainApp />;
@@ -107,6 +176,21 @@ function MonolithMainApp() {
     playlists,
     openFriendProfile,
     supporterTier,
+    isTheaterMode,
+    isAuthModalOpen,
+    isNodeModalOpen,
+    isAdminModalOpen,
+    isThemeStudioOpen,
+    isPulseModalOpen,
+    isShortcutsModalOpen,
+    isShareCardModalOpen,
+    isJamModalOpen,
+    tasteOnboardingDone,
+    isFriendsModalOpen,
+    isSupportModalOpen,
+    isFeedbackModalOpen,
+    isScrobbleModalOpen,
+    isCarModeOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -127,6 +211,21 @@ function MonolithMainApp() {
       playlists: s.playlists,
       openFriendProfile: s.openFriendProfile,
       supporterTier: s.supporterTier,
+      isTheaterMode: s.isTheaterMode,
+      isAuthModalOpen: s.isAuthModalOpen,
+      isNodeModalOpen: s.isNodeModalOpen,
+      isAdminModalOpen: s.isAdminModalOpen,
+      isThemeStudioOpen: s.isThemeStudioOpen,
+      isPulseModalOpen: s.isPulseModalOpen,
+      isShortcutsModalOpen: s.isShortcutsModalOpen,
+      isShareCardModalOpen: s.isShareCardModalOpen,
+      isJamModalOpen: s.isJamModalOpen,
+      tasteOnboardingDone: s.tasteOnboardingDone,
+      isFriendsModalOpen: s.isFriendsModalOpen,
+      isSupportModalOpen: s.isSupportModalOpen,
+      isFeedbackModalOpen: s.isFeedbackModalOpen,
+      isScrobbleModalOpen: s.isScrobbleModalOpen,
+      isCarModeOpen: s.isCarModeOpen,
     }))
   );
 
@@ -728,6 +827,7 @@ function MonolithMainApp() {
       if (audioFiles.length === 0) return;
 
       if (!audioEngine.isInitialized) await audioEngine.init();
+      const { importAudioFile } = await import('@/lib/audioImporter');
 
       for (let i = 0; i < audioFiles.length; i++) {
         const file = audioFiles[i];
@@ -850,46 +950,32 @@ function MonolithMainApp() {
         <RightPanel />
       </ErrorBoundary>
 
-      {/* 6. Fullscreen Theater / Zen Mode */}
-      <ErrorBoundary moduleName="Zen Theater">
-        <TheaterMode />
-      </ErrorBoundary>
+      {/* 6. Fullscreen Theater / Zen Mode (loaded on demand) */}
+      {isTheaterMode && (
+        <ErrorBoundary moduleName="Zen Theater">
+          <TheaterMode />
+        </ErrorBoundary>
+      )}
 
       {/* 7. Raycast-style Command Palette (Cmd+K / Ctrl+K) */}
       <CommandPalette />
 
-      {/* 8. Cloud Sync & Authentication Modal */}
-      <AuthModal />
-
-      {/* 9. Home Stream Node Configuration Modal */}
-      <StreamNodeModal />
-
-      {/* 9b. Protected Node Web Admin Modal (Telemetry & Hot Cookies) */}
-      <NodeAdminModal />
-
-      {/* 10. Multi-User Theme Studio Drawer */}
-      <ThemeStudioModal />
-
-      {/* 11. MONOLITH Pulse Personal Wrapped Modal */}
-      <PulseModal />
-
-      {/* 12. Global Keyboard Shortcuts Overlay (?) */}
-      <KeyboardShortcutsModal />
-
-      {/* 13. PNG Share Quote Card Generator Modal */}
-      <ShareCardModal />
-
-      {/* 14. MONOLITH Jam Listen Together Modal */}
-      <JamModal />
-
-      {/* 15. Fast Taste Onboarding, Social Friends/Blend, Support, Feedback, Scrobble & Remote Connect */}
-      <TasteOnboardingModal />
-      <FriendsModal />
-      <SupportModal />
-      <FeedbackModal />
-      <ScrobbleModal />
+      {/* 8-15. Conditional Lazy Modals & Overlays (chunks downloaded only when opened) */}
+      {isAuthModalOpen && <AuthModal />}
+      {isNodeModalOpen && <StreamNodeModal />}
+      {isAdminModalOpen && <NodeAdminModal />}
+      {isThemeStudioOpen && <ThemeStudioModal />}
+      {isPulseModalOpen && <PulseModal />}
+      {isShortcutsModalOpen && <KeyboardShortcutsModal />}
+      {isShareCardModalOpen && <ShareCardModal />}
+      {isJamModalOpen && <JamModal />}
+      {Boolean(authUser && !tasteOnboardingDone) && <TasteOnboardingModal />}
+      {isFriendsModalOpen && <FriendsModal />}
+      {isSupportModalOpen && <SupportModal />}
+      {isFeedbackModalOpen && <FeedbackModal />}
+      {isScrobbleModalOpen && <ScrobbleModal />}
       <RemoteControlBar />
-      <CarModeOverlay />
+      {isCarModeOpen && <CarModeOverlay />}
     </div>
   );
 }

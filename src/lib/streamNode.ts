@@ -17,9 +17,61 @@ export interface StreamNodeState {
 }
 
 const CUSTOM_NODE_KEY = 'monolith_custom_node_url';
+const LAST_NODE_URL_KEY = 'monolith_last_node_url';
 const AUDIUS_FALLBACK_HOST = 'https://discoveryprovider.audius.co';
 const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const prefetchedYtIds = new Set<string>();
+
+// In-memory cached Data Saver preference (avoids repeated JSON.parse(localStorage) on every resolveStreamUrl)
+let cachedSettingsRaw: string | null = null;
+let cachedDataSaver = false;
+let lastSettingsCheckAt = 0;
+const SETTINGS_MEMO_TTL_MS = 1500;
+
+export function isDataSaverActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  const now = Date.now();
+  if (now - lastSettingsCheckAt < SETTINGS_MEMO_TTL_MS) {
+    return cachedDataSaver;
+  }
+  lastSettingsCheckAt = now;
+  try {
+    const raw = localStorage.getItem('monolith_settings');
+    if (raw === cachedSettingsRaw) {
+      return cachedDataSaver;
+    }
+    cachedSettingsRaw = raw;
+    if (!raw) {
+      cachedDataSaver = false;
+      return false;
+    }
+    const parsed = JSON.parse(raw);
+    cachedDataSaver = parsed?.audioQuality === 'saver';
+    return cachedDataSaver;
+  } catch {
+    cachedDataSaver = false;
+    return false;
+  }
+}
+
+export function getLastWorkingNodeUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = (localStorage.getItem(LAST_NODE_URL_KEY) || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\//i.test(saved) ? saved : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastWorkingNodeUrl(url: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = (url || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(clean)) return;
+  try {
+    localStorage.setItem(LAST_NODE_URL_KEY, clean);
+  } catch {}
+}
 
 const PLACEHOLDER_TITLE_RE = /^YouTube Stream \([a-zA-Z0-9_-]{11}\)$/i;
 const PLACEHOLDER_ARTIST_RE =
@@ -49,7 +101,9 @@ export function extractYoutubeId(track?: { id?: string; source?: string } | null
 }
 
 export function isYoutubePrefetched(idOrVideoId: string): boolean {
-  return prefetchedYtIds.has(idOrVideoId.replace(/^yt-/, ''));
+  const cleanId = idOrVideoId.replace(/^yt-/, '');
+  const quality = isDataSaverActive() ? 'low' : 'high';
+  return prefetchedYtIds.has(`${cleanId}:${quality}`);
 }
 
 export function prefetchYoutubeTrack(
@@ -60,15 +114,19 @@ export function prefetchYoutubeTrack(
   if (!isLocalOrigin() && nodeState.status !== 'online') return;
 
   const videoId = extractYoutubeId(track);
-  if (!videoId || prefetchedYtIds.has(videoId)) return;
+  if (!videoId) return;
 
-  prefetchedYtIds.add(videoId);
+  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
+  const prefetchKey = `${videoId}:${quality}`;
+  if (prefetchedYtIds.has(prefetchKey)) return;
+
+  prefetchedYtIds.add(prefetchKey);
   if (prefetchedYtIds.size > 300) {
     const oldest = prefetchedYtIds.values().next().value;
     if (oldest) prefetchedYtIds.delete(oldest);
   }
 
-  const params = new URLSearchParams({ id: videoId });
+  const params = new URLSearchParams({ id: videoId, quality });
   appendYoutubeMetaParams(params, track?.title, track?.artist);
 
   const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
@@ -195,7 +253,7 @@ export async function checkNodeHealth(url: string): Promise<boolean> {
   }
 }
 
-async function evaluateAndUpdateNode() {
+async function evaluateAndUpdateNode(options?: { background?: boolean }) {
   if (isLocalOrigin()) {
     nodeState = {
       status: 'local',
@@ -209,7 +267,8 @@ async function evaluateAndUpdateNode() {
   }
 
   const customUrl = getCustomNodeUrl();
-  const candidateUrl = customUrl || nodeState.firestoreUrl;
+  const cachedLastUrl = firestoreInitialResolved ? '' : getLastWorkingNodeUrl();
+  const candidateUrl = customUrl || nodeState.firestoreUrl || cachedLastUrl;
 
   if (!candidateUrl) {
     nodeState = {
@@ -223,17 +282,28 @@ async function evaluateAndUpdateNode() {
     return;
   }
 
+  const keepOptimisticOnline =
+    Boolean(options?.background) &&
+    nodeState.status === 'online' &&
+    nodeState.activeUrl === candidateUrl;
+
+  if (!keepOptimisticOnline) {
+    nodeState = {
+      ...nodeState,
+      customUrl,
+      activeUrl: candidateUrl,
+      status: 'checking',
+    };
+    notify();
+  }
+
+  const healthy = await checkNodeHealth(candidateUrl);
+  if (healthy) {
+    saveLastWorkingNodeUrl(candidateUrl);
+  }
   nodeState = {
     ...nodeState,
     customUrl,
-    activeUrl: candidateUrl,
-    status: 'checking',
-  };
-  notify();
-
-  const healthy = await checkNodeHealth(candidateUrl);
-  nodeState = {
-    ...nodeState,
     activeUrl: candidateUrl,
     status: healthy ? 'online' : 'offline',
     lastCheckedAt: Date.now(),
@@ -277,7 +347,22 @@ export function initStreamNodeRouter(): void {
     return;
   }
 
-  // Subscribe to Firestore system/streamNode if configured
+  // Optimistic boot: immediately reuse last known working node URL to eliminate 1-2s cold-start waterfall
+  const customUrl = getCustomNodeUrl();
+  const cachedNodeUrl = getLastWorkingNodeUrl();
+  const optimisticUrl = customUrl || cachedNodeUrl;
+  if (optimisticUrl) {
+    nodeState = {
+      ...nodeState,
+      customUrl,
+      firestoreUrl: nodeState.firestoreUrl || cachedNodeUrl,
+      activeUrl: optimisticUrl,
+      status: 'online',
+    };
+    notify();
+  }
+
+  // Subscribe to Firestore system/streamNode if configured (refreshes URL in background)
   if (isFirebaseConfigured && db && !firestoreUnsub) {
     const nodeRef = doc(db, 'system', 'streamNode');
     firestoreUnsub = onSnapshot(
@@ -286,16 +371,26 @@ export function initStreamNodeRouter(): void {
         firestoreInitialResolved = true;
         const data = snap.data() as { url?: string; status?: string } | undefined;
         const remoteUrl = (data?.url || '').trim().replace(/\/+$/, '');
+        const nextFirestoreUrl = data?.status === 'offline' ? '' : remoteUrl;
+        const sameActiveUrl =
+          Boolean(nextFirestoreUrl) &&
+          !getCustomNodeUrl() &&
+          nextFirestoreUrl === nodeState.activeUrl &&
+          nodeState.status === 'online';
+
         nodeState = {
           ...nodeState,
-          firestoreUrl: data?.status === 'offline' ? '' : remoteUrl,
+          firestoreUrl: nextFirestoreUrl,
         };
-        evaluateAndUpdateNode();
+        if (nextFirestoreUrl) {
+          saveLastWorkingNodeUrl(nextFirestoreUrl);
+        }
+        void evaluateAndUpdateNode({ background: sameActiveUrl });
       },
       (err) => {
         firestoreInitialResolved = true;
         console.warn('[STREAM NODE] Firestore node listener error:', err);
-        evaluateAndUpdateNode();
+        void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
       }
     );
 
@@ -303,14 +398,14 @@ export function initStreamNodeRouter(): void {
     setTimeout(() => {
       if (!firestoreInitialResolved) {
         firestoreInitialResolved = true;
-        evaluateAndUpdateNode();
+        void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
       }
     }, 4500);
   } else {
     firestoreInitialResolved = true;
   }
 
-  evaluateAndUpdateNode();
+  void evaluateAndUpdateNode({ background: Boolean(optimisticUrl) });
 }
 
 /**
@@ -366,17 +461,9 @@ export function resolveStreamUrl(
       sp.set('download', '1');
     }
 
-    // Append quality=low when Data Saver mode is active (skip for explicit high-quality offline download unless requested)
+    // Append quality=low when Data Saver mode is active (cached in memory, no repeated JSON.parse)
     if (basePath.includes('/api/music/stream') && !sp.has('quality')) {
-      let saverActive = false;
-      try {
-        const raw = typeof window !== 'undefined' ? localStorage.getItem('monolith_settings') : null;
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          saverActive = parsed?.audioQuality === 'saver';
-        }
-      } catch {}
-      if (saverActive) {
+      if (isDataSaverActive()) {
         sp.set('quality', 'low');
       }
     }

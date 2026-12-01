@@ -70,13 +70,21 @@ export async function GET(req: NextRequest) {
       getUrl += `&duration=${Math.round(duration)}`;
     }
 
-    let res = await fetch(getUrl, { headers, next: { revalidate: 3600 } });
+    let res = await fetch(getUrl, {
+      headers,
+      signal: AbortSignal.timeout(7000),
+      next: { revalidate: 3600 },
+    });
     if (res.ok) {
       data = await res.json();
     } else {
       // 2. Fallback to search query
       const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`.trim())}`;
-      const searchRes = await fetch(searchUrl, { headers, next: { revalidate: 3600 } });
+      const searchRes = await fetch(searchUrl, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+        next: { revalidate: 3600 },
+      });
       if (searchRes.ok) {
         const searchList = await searchRes.json();
         if (Array.isArray(searchList) && searchList.length > 0) {

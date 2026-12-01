@@ -1,14 +1,32 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import { X, ListMusic, AlignLeft, Sliders } from 'lucide-react';
 import { useMonolithStore, RightPanel as RightPanelType } from '@/lib/store';
 import { QueuePanel } from '@/components/queue/QueuePanel';
-import { LiveLyrics } from '@/components/lyrics/LiveLyrics';
-import { DSPPanel } from '@/components/dsp/DSPPanel';
 import { useTranslation } from '@/lib/i18n';
+
+const PanelTabSkeleton: React.FC = () => (
+  <div className="p-4 space-y-3 animate-pulse">
+    <div className="h-4 w-28 rounded-[var(--radius-sm)] bg-white/[0.06]" />
+    <div className="h-20 w-full rounded-[var(--radius-sm)] bg-white/[0.04]" />
+    <div className="h-14 w-full rounded-[var(--radius-sm)] bg-white/[0.04]" />
+    <div className="h-14 w-5/6 rounded-[var(--radius-sm)] bg-white/[0.03]" />
+  </div>
+);
+
+const LiveLyrics = dynamic(
+  () => import('@/components/lyrics/LiveLyrics').then((m) => m.LiveLyrics),
+  { ssr: false, loading: () => <PanelTabSkeleton /> }
+);
+
+const DSPPanel = dynamic(
+  () => import('@/components/dsp/DSPPanel').then((m) => m.DSPPanel),
+  { ssr: false, loading: () => <PanelTabSkeleton /> }
+);
 
 export const RightPanel: React.FC = () => {
   const { rightPanel, setRightPanel } = useMonolithStore(

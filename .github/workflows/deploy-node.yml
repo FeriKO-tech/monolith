@@ -74,6 +74,9 @@ jobs:
 
           printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "
             set -e
+            touch /tmp/monolith-deploy.lock
+            trap 'rm -f /tmp/monolith-deploy.lock; sudo docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
             sudo docker login ghcr.io -u '$GHCR_USER' --password-stdin
             cd ~/monolith
             if [ -n '$ALLOWED_EMAILS_B64' ]; then
@@ -85,8 +88,36 @@ jobs:
               } > .env.tmp
               mv .env.tmp .env
             fi
+
+            HAS_PREV=0
+            if sudo docker image inspect '$IMAGE_NAME' >/dev/null 2>&1; then
+              sudo docker tag '$IMAGE_NAME' monolith-node:prev
+              HAS_PREV=1
+            fi
+
+            # Stop live monolith before pulling image to prevent OOM/swap storm on 1 GB VPS
+            sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose stop monolith || true
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose pull monolith
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose up -d --remove-orphans
+
+            HEALTHY=0
+            for i in \$(seq 1 35); do
+              if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+                HEALTHY=1
+                break
+              fi
+              sleep 1
+            done
+
+            if [ \"\$HEALTHY\" -ne 1 ]; then
+              echo 'ERROR: Healthcheck failed after 35s!'
+              sudo docker compose logs --tail=40 monolith || true
+              if [ \"\$HAS_PREV\" -eq 1 ]; then
+                echo 'Rolling back to monolith-node:prev...'
+                sudo env MONOLITH_IMAGE='monolith-node:prev' docker compose up -d --force-recreate monolith || true
+              fi
+              exit 1
+            fi
+
             sudo docker image prune -f
-            sudo docker logout ghcr.io
           "

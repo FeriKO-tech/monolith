@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   Palette,
@@ -142,7 +143,20 @@ export const ThemeStudioModal: React.FC = () => {
     importThemeFromCode,
     isMonochromeCover,
     setMonochromeCover,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isThemeStudioOpen: s.isThemeStudioOpen,
+      setThemeStudioOpen: s.setThemeStudioOpen,
+      themeConfig: s.themeConfig,
+      dynamicCoverColors: s.dynamicCoverColors,
+      setThemeConfig: s.setThemeConfig,
+      applyThemePreset: s.applyThemePreset,
+      resetThemeToDefault: s.resetThemeToDefault,
+      importThemeFromCode: s.importThemeFromCode,
+      isMonochromeCover: s.isMonochromeCover,
+      setMonochromeCover: s.setMonochromeCover,
+    }))
+  );
 
   const [activeTab, setActiveTab] = useState<StudioTab>('presets');
   const [copiedCode, setCopiedCode] = useState(false);

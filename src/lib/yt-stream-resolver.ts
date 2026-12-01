@@ -18,7 +18,11 @@ import {
   SelectedCookieSlot,
   selectNextCookieSlot,
 } from './cookiePool';
-import { checkMemoryThresholdAndAlert, recordYtDegradationEvent } from './telegramAlerts';
+import {
+  checkMemoryThresholdAndAlert,
+  notifyTelegramAlert,
+  recordYtDegradationEvent,
+} from './telegramAlerts';
 
 export const YT_VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -32,6 +36,7 @@ export interface ResolveYtOptions {
   title?: string;
   artist?: string;
   quality?: YtStreamQuality;
+  signal?: AbortSignal;
 }
 
 export interface ResolvedYtStream {
@@ -107,7 +112,7 @@ export interface MonolithResolverTelemetry extends MonolithResolverStats {
 const MAX_CACHE_ENTRIES = 300;
 const MAX_UNAVAILABLE_ENTRIES = 500;
 const MAX_MIRROR_ENTRIES = 500;
-const MAX_INNERTUBE_INSTANCES = 10;
+const MAX_INNERTUBE_INSTANCES = 3;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -257,6 +262,8 @@ export function markYtVideoLive(videoId: string): void {
   state.liveCache.set(videoId, Date.now() + UNAVAILABLE_TTL_MS);
   state.nonLiveCache.delete(videoId);
   state.cache.delete(videoId);
+  state.cache.delete(`${videoId}:high`);
+  state.cache.delete(`${videoId}:low`);
 }
 
 function markYtVideoNonLive(videoId: string): void {
@@ -379,6 +386,8 @@ export function markYtVideoUnavailable(videoId: string): void {
   if (!isValidYtVideoId(videoId)) return;
   const state = getYtState();
   state.cache.delete(videoId);
+  state.cache.delete(`${videoId}:high`);
+  state.cache.delete(`${videoId}:low`);
   if (state.unavailableCache.has(videoId)) {
     state.unavailableCache.delete(videoId);
   }
@@ -461,6 +470,16 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
   return creationPromise;
 }
 
+const BGUTIL_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
+
+function notifyBgutilFailure(potBaseUrl: string, detail: string): void {
+  const msg =
+    `⚠️ MONOLITH Node: bgutil-provider недоступен (${potBaseUrl})\n` +
+    `Причина: ${detail.slice(0, 180)}\n` +
+    `PO-токены временно не выдаются, возможна деградация стримов YouTube.`;
+  void notifyTelegramAlert('bgutil_down', msg, BGUTIL_ALERT_COOLDOWN_MS);
+}
+
 async function fetchPoToken(videoId: string, potBaseUrl: string): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), POT_TIMEOUT_MS);
@@ -472,12 +491,17 @@ async function fetchPoToken(videoId: string, potBaseUrl: string): Promise<string
       body: JSON.stringify({ content_binding: videoId }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      notifyBgutilFailure(potBaseUrl, `HTTP ${res.status}`);
+      return null;
+    }
 
     const data = (await res.json()) as { poToken?: string; po_token?: string };
     const token = data?.poToken || data?.po_token;
     return typeof token === 'string' && token.length > 0 ? token : null;
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    notifyBgutilFailure(potBaseUrl, detail || 'Connection failed / timed out');
     return null;
   } finally {
     clearTimeout(timer);
@@ -688,8 +712,12 @@ async function resolveViaInnertube(
 
 async function resolveViaYtDlp(
   videoId: string,
-  quality: YtStreamQuality = 'high'
+  quality: YtStreamQuality = 'high',
+  signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
   const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
   const formatSelector =
@@ -698,6 +726,9 @@ async function resolveViaYtDlp(
       : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
 
   for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
     const slot = selectNextCookieSlot(triedSlots);
     if (slot) {
       triedSlots.add(slot.id);
@@ -725,6 +756,7 @@ async function resolveViaYtDlp(
         timeoutMs: getDefaultYtDlpTimeoutMs(),
         maxBuffer: YTDLP_MAX_BUFFER,
         slotOverride: slot,
+        signal,
       });
 
       const firstLine = stdout
@@ -760,6 +792,9 @@ async function resolveViaYtDlp(
         unavailable: false,
       };
     } catch (err) {
+      if (signal?.aborted) {
+        return { stream: null, unavailable: false };
+      }
       if (isYtDlpBusyError(err)) {
         throw err;
       }
@@ -785,7 +820,8 @@ async function resolveViaYtDlp(
 
 async function resolveDirectYtStream(
   videoId: string,
-  quality: YtStreamQuality = 'high'
+  quality: YtStreamQuality = 'high',
+  signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cacheKey = `${videoId}:${quality}`;
@@ -801,6 +837,10 @@ async function resolveDirectYtStream(
 
   if (isYtVideoUnavailable(videoId)) {
     return { stream: null, unavailable: true };
+  }
+
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
   }
 
   const existingJob = inflight.get(cacheKey);
@@ -834,7 +874,14 @@ async function resolveDirectYtStream(
       return { stream: null, unavailable: true };
     }
 
-    const fallback = await resolveViaYtDlp(videoId, quality);
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
+
+    const fallback = await resolveViaYtDlp(videoId, quality, signal);
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
     if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       recordYtDegradationEvent(`Innertube miss -> yt-dlp fallback for ${videoId}`);
@@ -980,7 +1027,7 @@ export async function resolveYtStream(
   }
 
   const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
-  const directOutcome = await resolveDirectYtStream(videoId, quality);
+  const directOutcome = await resolveDirectYtStream(videoId, quality, meta?.signal);
   if (directOutcome.isLive) {
     return { isLive: true };
   }

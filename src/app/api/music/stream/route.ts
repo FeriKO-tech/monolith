@@ -5,6 +5,7 @@ import path from 'path';
 import os from 'os';
 import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
 import { getDefaultYtDlpTimeoutMs, isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
 import {
   classifyCookieError,
@@ -71,27 +72,49 @@ function findCachedFile(id: string): string | null {
   return null;
 }
 
-function cleanOldCacheFiles(maxFiles = 30) {
+const MAX_DISK_CACHE_FILES = 30;
+const MAX_DISK_CACHE_BYTES = 250 * 1024 * 1024; // 250 MB hard cap on /tmp cache
+const AUDIUS_TRACK_ID_RE = /^[a-zA-Z0-9_-]{4,32}$/;
+const MAX_AUDIUS_REDIRECTS = 3;
+
+function cleanOldCacheFiles(
+  maxFiles = MAX_DISK_CACHE_FILES,
+  maxTotalBytes = MAX_DISK_CACHE_BYTES
+) {
   try {
     const files = fs.readdirSync(CACHE_DIR);
-    if (files.length <= maxFiles) return;
+    if (files.length === 0) return;
 
     const fileStats = files
       .map((name) => {
         const fullPath = path.join(CACHE_DIR, name);
         try {
-          return { fullPath, mtime: fs.statSync(fullPath).mtimeMs };
+          const st = fs.statSync(fullPath);
+          if (!st.isFile()) return null;
+          return { fullPath, mtime: st.mtimeMs, size: st.size };
         } catch {
           return null;
         }
       })
-      .filter(Boolean) as { fullPath: string; mtime: number }[];
+      .filter(Boolean) as { fullPath: string; mtime: number; size: number }[];
 
+    let totalBytes = fileStats.reduce((sum, f) => sum + f.size, 0);
+    if (fileStats.length <= maxFiles && totalBytes <= maxTotalBytes) {
+      return;
+    }
+
+    // Oldest files first (LRU by mtimeMs)
     fileStats.sort((a, b) => a.mtime - b.mtime);
-    const toRemove = fileStats.slice(0, fileStats.length - maxFiles);
-    for (const f of toRemove) {
+
+    let remainingCount = fileStats.length;
+    for (const f of fileStats) {
+      if (remainingCount <= maxFiles && totalBytes <= maxTotalBytes) {
+        break;
+      }
       try {
         fs.unlinkSync(f.fullPath);
+        remainingCount -= 1;
+        totalBytes -= f.size;
       } catch {}
     }
   } catch (err) {
@@ -99,7 +122,11 @@ function cleanOldCacheFiles(maxFiles = 30) {
   }
 }
 
-async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<string> {
+async function downloadAndCacheYtAudio(
+  id: string,
+  watchUrl: string,
+  signal?: AbortSignal
+): Promise<string> {
   const existing = findCachedFile(id);
   if (existing) {
     try {
@@ -113,6 +140,10 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
     throw new VideoUnavailableError(id);
   }
 
+  if (signal?.aborted) {
+    throw new Error('Request aborted before download');
+  }
+
   const inflight = downloadJobs.get(id);
   if (inflight) return inflight;
 
@@ -122,6 +153,8 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
       '--force-ipv4',
       '--no-playlist',
       '--no-warnings',
+      '--max-filesize',
+      '50M',
       '-f',
       'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
       '-o',
@@ -134,6 +167,9 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
     let lastError: unknown = null;
 
     for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+      if (signal?.aborted) {
+        throw new Error('Request aborted during download');
+      }
       const slot = selectNextCookieSlot(triedSlots);
       if (slot) triedSlots.add(slot.id);
 
@@ -141,10 +177,14 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
         await runYtDlp(baseArgs, {
           timeoutMs: getDefaultYtDlpTimeoutMs(),
           slotOverride: slot,
+          signal,
         });
         reportCookieSlotSuccess(slot?.id);
         break;
       } catch (err) {
+        if (signal?.aborted) {
+          throw err;
+        }
         if (isYtDlpBusyError(err)) {
           throw err;
         }
@@ -171,7 +211,7 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
         : new Error(`Failed to find downloaded file for ${id} in ${CACHE_DIR}`);
     }
 
-    cleanOldCacheFiles(30);
+    cleanOldCacheFiles(MAX_DISK_CACHE_FILES, MAX_DISK_CACHE_BYTES);
     return downloaded;
   })();
 
@@ -181,6 +221,25 @@ async function downloadAndCacheYtAudio(id: string, watchUrl: string): Promise<st
   } finally {
     downloadJobs.delete(id);
   }
+}
+
+function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): void {
+  const onAbort = () => {
+    try {
+      fileStream.destroy();
+    } catch {}
+  };
+  if (signal.aborted) {
+    onAbort();
+    return;
+  }
+  signal.addEventListener('abort', onAbort, { once: true });
+  const cleanup = () => {
+    signal.removeEventListener('abort', onAbort);
+  };
+  fileStream.once('close', cleanup);
+  fileStream.once('end', cleanup);
+  fileStream.once('error', cleanup);
 }
 
 async function streamFile(filePath: string, req: NextRequest): Promise<Response> {
@@ -214,6 +273,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
     const chunkEnd = Math.min(end, fileSize - 1);
     const chunkSize = chunkEnd - start + 1;
     const fileStream = fs.createReadStream(filePath, { start, end: chunkEnd });
+    attachAbortCleanup(fileStream, req.signal);
 
     return new Response(Readable.toWeb(fileStream) as ReadableStream, {
       status: 206,
@@ -228,9 +288,11 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
     });
   }
 
-  // Full file request (status 200) — e.g. offline download (?download=1) with exact Content-Length
-  const fileBuffer = await fs.promises.readFile(filePath);
-  return new Response(new Uint8Array(fileBuffer), {
+  // Full file request (status 200) — streamed via ReadStream (zero full-file RAM buffering)
+  const fileStream = fs.createReadStream(filePath);
+  attachAbortCleanup(fileStream, req.signal);
+
+  return new Response(Readable.toWeb(fileStream) as ReadableStream, {
     status: 200,
     headers: {
       ...corsHeaders,
@@ -394,9 +456,13 @@ export async function GET(req: NextRequest) {
     );
 
   try {
-    // 1. AUDIUS STREAM
+    // 1. AUDIUS STREAM (Strict ID validation + SSRF-safe manual redirects)
     if (provider === 'audius') {
-      const targetStreamUrl = `https://discoveryprovider.audius.co/v1/tracks/${id}/stream?app_name=MONOLITH`;
+      if (!AUDIUS_TRACK_ID_RE.test(id)) {
+        return corsJson({ error: 'Invalid Audius track ID' }, { status: 400 }, req);
+      }
+
+      let currentUrl = `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=MONOLITH`;
       const fetchHeaders: HeadersInit = {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -406,11 +472,63 @@ export async function GET(req: NextRequest) {
         fetchHeaders['Range'] = clientRange;
       }
 
-      const upstreamRes = await fetch(targetStreamUrl, {
-        headers: fetchHeaders,
-        redirect: 'follow',
-        signal: req.signal,
-      });
+      let upstreamRes: Response | null = null;
+      for (let hop = 0; hop <= MAX_AUDIUS_REDIRECTS; hop++) {
+        const res = await fetch(currentUrl, {
+          headers: fetchHeaders,
+          redirect: 'manual',
+          signal: req.signal,
+        });
+
+        const location = res.headers.get('location');
+        if (res.status >= 300 && res.status < 400 && location) {
+          try {
+            await res.body?.cancel();
+          } catch {}
+          if (hop >= MAX_AUDIUS_REDIRECTS) {
+            return corsJson(
+              { error: 'Too many redirects from Audius stream', code: 'TOO_MANY_REDIRECTS' },
+              { status: 502 },
+              req
+            );
+          }
+
+          let nextUrlRaw: string;
+          try {
+            nextUrlRaw = new URL(location, currentUrl).toString();
+          } catch {
+            return corsJson(
+              { error: 'Invalid redirect URL from Audius', code: 'UNSAFE_REDIRECT' },
+              { status: 502 },
+              req
+            );
+          }
+
+          const safeNext = isSafePublicHttpsUrl(nextUrlRaw);
+          if (!safeNext) {
+            console.warn(`[AUDIUS STREAM] Blocked unsafe redirect target for ${id}`);
+            return corsJson(
+              { error: 'Blocked unsafe upstream redirect', code: 'UNSAFE_REDIRECT' },
+              { status: 502 },
+              req
+            );
+          }
+
+          currentUrl = safeNext.toString();
+          continue;
+        }
+
+        upstreamRes = res;
+        break;
+      }
+
+      if (!upstreamRes) {
+        return corsJson(
+          { error: 'Failed to resolve Audius stream', code: 'INVALID_UPSTREAM_AUDIO' },
+          { status: 502 },
+          req
+        );
+      }
 
       const prepared = await prepareValidatedAudioProxyResponse(
         upstreamRes,
@@ -450,7 +568,8 @@ export async function GET(req: NextRequest) {
           }
           const downloadedPath = await downloadAndCacheYtAudio(
             initialTargetId,
-            `https://www.youtube.com/watch?v=${initialTargetId}`
+            `https://www.youtube.com/watch?v=${initialTargetId}`,
+            req.signal
           );
           return await streamFile(downloadedPath, req);
         } catch (dlErr) {
@@ -458,7 +577,7 @@ export async function GET(req: NextRequest) {
             throw dlErr;
           }
           if (canFallbackToMirror && initialTargetId === id && (title || artist)) {
-            const mirrorRes = await resolveYtStream(id, { title, artist });
+            const mirrorRes = await resolveYtStream(id, { title, artist, signal: req.signal });
             if (mirrorRes?.mirrorId && !mirrorRes.unavailable) {
               return await downloadWithMirrorFallback(mirrorRes.mirrorId, false);
             }
@@ -481,13 +600,13 @@ export async function GET(req: NextRequest) {
         return await streamFile(cachedDiskFile, req);
       }
 
-      // Fast Offline Download Mode: skip throttled GoogleVideo fetch when download=1 or no Range header
-      if (isDownload || !clientRange) {
+      // Explicit Offline Download Mode (?download=1 only — normal GET without Range proxies directly)
+      if (isDownload) {
         if (await checkYtVideoIsLive(effectiveId)) {
           return liveStreamResponse();
         }
         if (effectiveId === id && isYtVideoUnavailable(id)) {
-          const mirrorRes = await resolveYtStream(id, { title, artist });
+          const mirrorRes = await resolveYtStream(id, { title, artist, signal: req.signal });
           if (mirrorRes?.isLive) {
             return liveStreamResponse();
           }
@@ -500,8 +619,13 @@ export async function GET(req: NextRequest) {
         return await downloadWithMirrorFallback(effectiveId);
       }
 
-      // Step B: Direct Range-proxy via Innertube / cached resolver + Smart Mirror Fallback
-      const resolved = await resolveYtStream(id, { title, artist, quality });
+      // Step B: Direct Stream Proxy via Innertube / cached resolver + Smart Mirror Fallback
+      const resolved = await resolveYtStream(id, {
+        title,
+        artist,
+        quality,
+        signal: req.signal,
+      });
       if (resolved?.isLive) {
         return liveStreamResponse();
       }
@@ -518,7 +642,9 @@ export async function GET(req: NextRequest) {
       }
 
       if (resolved?.url) {
-        const fetchHeaders: HeadersInit = { ...resolved.headers, Range: clientRange };
+        const fetchHeaders: HeadersInit = clientRange
+          ? { ...resolved.headers, Range: clientRange }
+          : { ...resolved.headers };
 
         try {
           const upstreamRes = await fetch(resolved.url, {
@@ -553,6 +679,9 @@ export async function GET(req: NextRequest) {
       }
 
       // Step C: Reliable disk cache fallback (uses mirrorId when a mirror was resolved)
+      if (req.signal.aborted) {
+        return new Response(null, { status: 499, headers: corsHeaders });
+      }
       invalidateYtStream(effectiveId);
       if (isYtVideoUnavailable(effectiveId)) {
         return unavailableResponse();

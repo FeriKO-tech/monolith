@@ -2,6 +2,12 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 import { sendTelegramTextMessage } from '@/lib/telegramAlerts';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -36,8 +42,11 @@ export async function POST(req: NextRequest) {
 
   let body: FeedbackRequestBody;
   try {
-    body = (await req.json()) as FeedbackRequestBody;
-  } catch {
+    body = await readJsonWithLimit<FeedbackRequestBody>(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson({ ok: false, error: 'Invalid JSON body' }, { status: 400 }, req);
   }
 

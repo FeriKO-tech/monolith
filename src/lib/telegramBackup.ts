@@ -149,7 +149,7 @@ export async function sendDataBackupToTelegram(options?: {
     for (const name of BACKUP_FILE_NAMES) {
       const fullPath = path.join(dataDir, name);
       try {
-        const raw = await fs.readFile(fullPath, 'utf8');
+        const raw = await fs.readFile(/*turbopackIgnore: true*/ fullPath, 'utf8');
         try {
           files[name] = JSON.parse(raw);
         } catch {

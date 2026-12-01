@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   Shield,
@@ -144,7 +145,12 @@ function formatUptime(sec: number): string {
 
 export const NodeAdminModal: React.FC = () => {
   const { t } = useTranslation();
-  const { isAdminModalOpen, setAdminModalOpen } = useMonolithStore();
+  const { isAdminModalOpen, setAdminModalOpen } = useMonolithStore(
+    useShallow((s) => ({
+      isAdminModalOpen: s.isAdminModalOpen,
+      setAdminModalOpen: s.setAdminModalOpen,
+    }))
+  );
 
   const [activeTab, setActiveTab] = useState<AdminTab>('telemetry');
   const [token, setToken] = useState('');

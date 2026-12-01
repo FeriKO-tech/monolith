@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   Download,
@@ -186,7 +187,19 @@ export const ShareCardModal: React.FC = () => {
     isMonochromeCover,
     supporterTier,
     setSupportModalOpen,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isShareCardModalOpen: s.isShareCardModalOpen,
+      setShareCardModalOpen: s.setShareCardModalOpen,
+      shareCardLinesSnapshot: s.shareCardLinesSnapshot,
+      currentTrack: s.currentTrack,
+      themeConfig: s.themeConfig,
+      dynamicCoverColors: s.dynamicCoverColors,
+      isMonochromeCover: s.isMonochromeCover,
+      supporterTier: s.supporterTier,
+      setSupportModalOpen: s.setSupportModalOpen,
+    }))
+  );
 
   const canUseSupporterStyles = hasSupporterPerks(supporterTier);
   const [format, setFormat] = useState<CardFormat>('square');

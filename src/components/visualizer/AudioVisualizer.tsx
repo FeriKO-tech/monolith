@@ -1,9 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
-import { WebGLVisualizer } from './WebGLVisualizer';
+
+const WebGLVisualizer = dynamic(
+  () => import('./WebGLVisualizer').then((m) => m.WebGLVisualizer),
+  { ssr: false }
+);
 
 interface AudioVisualizerProps {
   fullscreen?: boolean;

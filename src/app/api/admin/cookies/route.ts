@@ -3,6 +3,12 @@ import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { verifyAdminRequest } from '@/lib/adminAuth';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 import { getRecommendCacheSize } from '@/lib/yt-recommend';
 import {
   addCookiePoolSlot,
@@ -19,7 +25,7 @@ import {
   resetInnertubeAndStreamCache,
 } from '@/lib/yt-stream-resolver';
 
-const MAX_COOKIES_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_COOKIES_BYTES = REQUEST_BODY_LIMITS.adminCookies; // 512 KB
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -50,27 +56,13 @@ export async function POST(req: NextRequest) {
   const denied = verifyAdminRequest(req, 'admin-cookies');
   if (denied) return denied;
 
-  const contentLength = Number(req.headers.get('content-length') || '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_COOKIES_BYTES + 4096) {
-    return corsJson(
-      { error: 'Payload exceeds 2 MB limit.' },
-      { status: 413, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
-  }
-
   let body: unknown;
   try {
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, 'utf8') > MAX_COOKIES_BYTES + 4096) {
-      return corsJson(
-        { error: 'Payload exceeds 2 MB limit.' },
-        { status: 413, headers: { 'Cache-Control': 'no-store' } },
-        req
-      );
+    body = await readJsonWithLimit<unknown>(req, MAX_COOKIES_BYTES);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
     }
-    body = JSON.parse(rawBody);
-  } catch {
     return corsJson(
       { error: 'Invalid JSON payload.' },
       { status: 400, headers: { 'Cache-Control': 'no-store' } },

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { X, Server, RefreshCw, CheckCircle2, AlertCircle, RotateCcw } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import {
@@ -21,7 +22,16 @@ export const StreamNodeModal: React.FC = () => {
     streamNodeUrl,
     firestoreNodeUrl,
     customNodeUrl,
-  } = useMonolithStore();
+  } = useMonolithStore(
+    useShallow((s) => ({
+      isNodeModalOpen: s.isNodeModalOpen,
+      setNodeModalOpen: s.setNodeModalOpen,
+      streamNodeStatus: s.streamNodeStatus,
+      streamNodeUrl: s.streamNodeUrl,
+      firestoreNodeUrl: s.firestoreNodeUrl,
+      customNodeUrl: s.customNodeUrl,
+    }))
+  );
 
   const [inputUrl, setInputUrl] = useState(customNodeUrl || '');
   const [isTesting, setIsTesting] = useState(false);

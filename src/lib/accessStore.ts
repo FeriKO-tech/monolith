@@ -22,7 +22,16 @@ const INVITE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 const globalAccessStore = globalThis as typeof globalThis & {
   __monolithAccessQueue?: Promise<unknown>;
+  __monolithAccessCache?: { data: AccessStoreData; path: string } | null;
 };
+
+function cloneAccessStore(data: AccessStoreData): AccessStoreData {
+  return {
+    openAccess: data.openAccess,
+    allowedEmails: [...data.allowedEmails],
+    invites: data.invites.map((inv) => ({ ...inv })),
+  };
+}
 
 export function normalizeEmail(raw: string | null | undefined): string {
   return (raw || '').trim().toLowerCase();
@@ -133,9 +142,19 @@ function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
 
 async function readStoreUnlocked(): Promise<AccessStoreData> {
   const targetPath = getAccessStorePath();
+  const cached = globalAccessStore.__monolithAccessCache;
+  if (cached && cached.path === targetPath) {
+    return cloneAccessStore(cached.data);
+  }
+
   try {
     const raw = await fs.readFile(/*turbopackIgnore: true*/ targetPath, 'utf8');
-    return normalizeStore(JSON.parse(raw));
+    const normalized = normalizeStore(JSON.parse(raw));
+    globalAccessStore.__monolithAccessCache = {
+      data: cloneAccessStore(normalized),
+      path: targetPath,
+    };
+    return normalized;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (code === 'ENOENT') {
@@ -150,11 +169,34 @@ async function readStoreUnlocked(): Promise<AccessStoreData> {
 
 async function writeStoreUnlocked(data: AccessStoreData): Promise<void> {
   const targetPath = getAccessStorePath();
-  await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(targetPath), { recursive: true });
-  await fs.writeFile(/*turbopackIgnore: true*/ targetPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
+
+  const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    await fs.writeFile(
+      /*turbopackIgnore: true*/ tmpPath,
+      `${JSON.stringify(data, null, 2)}\n`,
+      'utf8'
+    );
+    await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ targetPath);
+    globalAccessStore.__monolithAccessCache = {
+      data: cloneAccessStore(data),
+      path: targetPath,
+    };
+  } catch (err) {
+    globalAccessStore.__monolithAccessCache = null;
+    await fs.unlink(/*turbopackIgnore: true*/ tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 export async function getAccessStoreSnapshot(): Promise<AccessStoreData> {
+  const targetPath = getAccessStorePath();
+  const cached = globalAccessStore.__monolithAccessCache;
+  if (cached && cached.path === targetPath) {
+    return cloneAccessStore(cached.data);
+  }
   return runSerialized(() => readStoreUnlocked());
 }
 

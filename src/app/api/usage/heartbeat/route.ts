@@ -1,6 +1,12 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readTextWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 import { checkEmailAccess, isValidEmailFormat, normalizeEmail } from '@/lib/accessStore';
 import { recordUsageHeartbeat } from '@/lib/usageStore';
 
@@ -14,8 +20,11 @@ export async function POST(req: NextRequest) {
 
   let rawText = '';
   try {
-    rawText = await req.text();
-  } catch {
+    rawText = await readTextWithLimit(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson(
       { error: 'Unable to read request body.' },
       { status: 400, headers: { 'Cache-Control': 'no-store' } },

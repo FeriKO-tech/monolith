@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 
 interface ScrobbleTrackPayload {
   title?: string;
@@ -49,8 +55,11 @@ export async function POST(req: NextRequest) {
 
   let body: ScrobbleRequestBody;
   try {
-    body = (await req.json()) as ScrobbleRequestBody;
-  } catch {
+    body = await readJsonWithLimit<ScrobbleRequestBody>(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
     return corsJson({ ok: false, error: 'Invalid JSON body' }, { status: 400 }, req);
   }
 

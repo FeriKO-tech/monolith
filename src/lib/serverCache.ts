@@ -81,6 +81,31 @@ function setLruEntry<T>(
   });
 }
 
+export function getCachedEntry<T>(bucketName: CacheBucketName, key: string): T | null {
+  const bucket = getCacheStore().buckets[bucketName];
+  const cached = bucket.map.get(key);
+  if (!cached) return null;
+  if (Date.now() >= cached.expiresAt) {
+    bucket.map.delete(key);
+    return null;
+  }
+  bucket.map.delete(key);
+  bucket.map.set(key, cached);
+  bucket.hits += 1;
+  return cached.value as T;
+}
+
+export function setCachedEntry<T>(
+  bucketName: CacheBucketName,
+  key: string,
+  value: T,
+  ttlMs?: number
+): void {
+  const bucket = getCacheStore().buckets[bucketName];
+  const cfg = CACHE_CONFIGS[bucketName];
+  setLruEntry(bucket.map, key, value, ttlMs ?? cfg.ttlMs, cfg.maxEntries);
+}
+
 /**
  * Resolve a value using bounded LRU caching and in-flight Promise coalescing.
  * Simultaneous callers for the same bucket + key share a single upstream execution.

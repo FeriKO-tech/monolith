@@ -54,6 +54,13 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning className="bg-[#09090d]">
       <head>
         <meta name="apple-mobile-web-app-capable" content="yes" />
+        <link
+          rel="preconnect"
+          href="https://monolith-node.duckdns.org"
+          crossOrigin="anonymous"
+        />
+        <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://lrclib.net" />
         <script
           id="monolith-theme-init"
           dangerouslySetInnerHTML={{ __html: THEME_ZERO_FOUC_SCRIPT }}

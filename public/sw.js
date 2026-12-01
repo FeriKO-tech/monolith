@@ -1,5 +1,8 @@
-// MONOLITH — Progressive Web App Service Worker (Production App Shell & Offline Launch)
-const CACHE_NAME = 'monolith-shell-v7';
+// MONOLITH — Progressive Web App Service Worker (Production App Shell, Offline Launch & Cover SWR)
+const CACHE_NAME = 'monolith-shell-v8';
+const COVER_CACHE_NAME = 'monolith-covers-v8';
+const MAX_COVER_ENTRIES = 180;
+const NAV_TIMEOUT_MS = 3500;
 
 const CORE_ASSETS = [
   '/',
@@ -30,13 +33,14 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  const keepCaches = new Set([CACHE_NAME, COVER_CACHE_NAME]);
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('monolith-') && k !== CACHE_NAME)
+            .filter((k) => k.startsWith('monolith-') && !keepCaches.has(k))
             .map((k) => caches.delete(k))
         )
       )
@@ -77,6 +81,21 @@ function shouldBypassCache(req, url) {
   return false;
 }
 
+function fetchWithTimeout(req, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(req, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+async function trimCoverCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_COVER_ENTRIES) return;
+    const excess = keys.length - MAX_COVER_ENTRIES;
+    await Promise.allSettled(keys.slice(0, excess).map((k) => cache.delete(k)));
+  } catch {}
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   let url;
@@ -95,15 +114,44 @@ self.addEventListener('fetch', (event) => {
     url.origin === 'https://fonts.googleapis.com' ||
     url.origin === 'https://fonts.gstatic.com';
 
-  // Ignore any third-party host (e.g. custom streamNodeUrl / VPS domain) except Google Fonts
+  const isCoverOrigin =
+    url.hostname === 'i.ytimg.com' ||
+    url.hostname === 'lh3.googleusercontent.com';
+
+  // 0. External Track Cover Artwork: Stale-While-Revalidate (bounded to 180 entries)
+  if (isCoverOrigin) {
+    event.respondWith(
+      caches.open(COVER_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        const networkPromise = fetch(req)
+          .then(async (res) => {
+            if (res && (res.status === 200 || res.type === 'opaque')) {
+              await cache.put(req, res.clone()).catch(() => {});
+              await trimCoverCache(cache);
+            }
+            return res;
+          })
+          .catch(() => null);
+
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        return (await networkPromise) || Response.error();
+      })
+    );
+    return;
+  }
+
+  // Ignore any other third-party host (e.g. custom streamNodeUrl / VPS domain) except Google Fonts
   if (url.origin !== self.location.origin && !isFontOrigin) {
     return;
   }
 
-  // 1. HTML Navigation: Network-First with Offline App Shell Fallback
+  // 1. HTML Navigation: Network-First with 3500ms Timeout & Offline App Shell Fallback
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
     event.respondWith(
-      fetch(req)
+      fetchWithTimeout(req, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res && res.status === 200) {
             const copyForRoot = res.clone();
@@ -171,7 +219,11 @@ self.addEventListener('fetch', (event) => {
           })
           .catch(() => null);
 
-        return cached || (await networkPromise) || Response.error();
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        return (await networkPromise) || Response.error();
       })
     );
   }

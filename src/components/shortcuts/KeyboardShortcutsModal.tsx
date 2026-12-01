@@ -2,12 +2,18 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { Keyboard, X } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 
 export const KeyboardShortcutsModal: React.FC = () => {
-  const { isShortcutsModalOpen, setShortcutsModalOpen } = useMonolithStore();
+  const { isShortcutsModalOpen, setShortcutsModalOpen } = useMonolithStore(
+    useShallow((s) => ({
+      isShortcutsModalOpen: s.isShortcutsModalOpen,
+      setShortcutsModalOpen: s.setShortcutsModalOpen,
+    }))
+  );
   const { t } = useTranslation();
 
   const shortcutGroups: {

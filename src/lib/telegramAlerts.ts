@@ -1,6 +1,12 @@
 // MONOLITH — 24/7 Telegram Monitoring Alerts with 30-Minute Per-Event Cooldown
 
-export type TelegramAlertType = 'cookies_degraded' | 'high_memory' | 'cookie_pool_low';
+export type TelegramAlertType =
+  | 'cookies_degraded'
+  | 'high_memory'
+  | 'cookie_pool_low'
+  | 'bgutil_down'
+  | 'admin_bruteforce'
+  | 'runtime_error';
 
 interface TelegramAlertState {
   lastSentByType: Record<string, number>;
@@ -11,7 +17,7 @@ interface TelegramAlertState {
 const COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
 const COOKIES_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const COOKIES_THRESHOLD = 5;
-const HIGH_MEMORY_RSS_MB = 750;
+const HIGH_MEMORY_RSS_MB = 430;
 const TELEGRAM_TIMEOUT_MS = 6000;
 
 const globalTelegramStore = globalThis as typeof globalThis & {
@@ -114,14 +120,15 @@ async function dispatchTelegramMessage(
 
 export async function maybeSendTelegramAlert(
   type: TelegramAlertType,
-  text: string
+  text: string,
+  cooldownMs: number = COOLDOWN_MS
 ): Promise<boolean> {
   if (!isTelegramConfigured()) return false;
 
   const state = getTelegramState();
   const now = Date.now();
   const lastSent = state.lastSentByType[type] || 0;
-  if (now - lastSent < COOLDOWN_MS) {
+  if (now - lastSent < cooldownMs) {
     return false;
   }
 
@@ -130,13 +137,21 @@ export async function maybeSendTelegramAlert(
   const result = await dispatchTelegramMessage(text);
   if (!result.ok) {
     // Allow retry sooner if Telegram API call failed
-    state.lastSentByType[type] = Math.max(0, now - (COOLDOWN_MS - 60_000));
+    state.lastSentByType[type] = Math.max(0, now - Math.max(0, cooldownMs - 60_000));
     state.lastErrorMessage = result.error || 'Unknown Telegram error';
     console.warn(`[TELEGRAM ALERT] Failed sending "${type}":`, state.lastErrorMessage);
     return false;
   }
 
   return true;
+}
+
+export async function notifyTelegramAlert(
+  type: TelegramAlertType,
+  text: string,
+  cooldownMs?: number
+): Promise<boolean> {
+  return maybeSendTelegramAlert(type, text, cooldownMs);
 }
 
 /**

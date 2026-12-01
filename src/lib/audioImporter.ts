@@ -1,7 +1,6 @@
 // MONOLITH — Audio File Importer with ID3 Parsing & IndexedDB Vault Storage
 'use client';
 
-import { parseBlob } from 'music-metadata';
 import audioEngine from './audioEngine';
 import { detectBpmFromAudioBuffer, setCachedBpm } from './bpmDetector';
 import { generateWaveformPeaks } from './demoTrackGenerator';
@@ -33,8 +32,9 @@ export async function importAudioFile(file: File): Promise<TrackItem> {
   let bpm = 0;
   let coverUrl: string | undefined = undefined;
 
-  // 1. Try parsing real ID3 tags and embedded album artwork
+  // 1. Try parsing real ID3 tags and embedded album artwork (lazy-loaded)
   try {
+    const { parseBlob } = await import('music-metadata');
     const metadata = await parseBlob(file);
     if (metadata.common) {
       if (metadata.common.title) title = metadata.common.title.trim();

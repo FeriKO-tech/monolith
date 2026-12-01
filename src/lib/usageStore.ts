@@ -88,9 +88,21 @@ export interface AdminUsageReport {
 
 const MAX_DAILY_RETENTION_DAYS = 90;
 const ONLINE_WINDOW_MS = 150_000; // 2.5 minutes
+const MAX_USAGE_USERS = 5000;
+const FLUSH_DEBOUNCE_MS = 15_000; // At most once every 15 seconds
+
+interface UsageMemoryState {
+  loaded: boolean;
+  path: string;
+  store: UsageStoreData;
+  dirty: boolean;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+  lastFlushAt: number;
+}
 
 const globalUsageStore = globalThis as typeof globalThis & {
   __monolithUsageQueue?: Promise<unknown>;
+  __monolithUsageMem?: UsageMemoryState;
 };
 
 export function getUsageStorePath(): string {
@@ -214,6 +226,49 @@ function normalizeUsageStore(raw: unknown): UsageStoreData {
   };
 }
 
+function getUsageMemState(): UsageMemoryState {
+  const currentPath = getUsageStorePath();
+  if (!globalUsageStore.__monolithUsageMem || globalUsageStore.__monolithUsageMem.path !== currentPath) {
+    if (globalUsageStore.__monolithUsageMem?.flushTimer) {
+      clearTimeout(globalUsageStore.__monolithUsageMem.flushTimer);
+    }
+    globalUsageStore.__monolithUsageMem = {
+      loaded: false,
+      path: currentPath,
+      store: createEmptyUsageStore(),
+      dirty: false,
+      flushTimer: null,
+      lastFlushAt: 0,
+    };
+  }
+  return globalUsageStore.__monolithUsageMem;
+}
+
+function pruneExcessUsers(store: UsageStoreData): boolean {
+  const emails = Object.keys(store.users);
+  if (emails.length <= MAX_USAGE_USERS) return false;
+
+  const superAdminSet = new Set(getSuperAdminEmails());
+  // Evict oldest inactive non-admin users first
+  const candidates = emails
+    .filter((email) => !superAdminSet.has(email))
+    .sort((a, b) => {
+      const recA = store.users[a];
+      const recB = store.users[b];
+      const tsA = recA?.lastSeenAt || recA?.firstSeenAt || 0;
+      const tsB = recB?.lastSeenAt || recB?.firstSeenAt || 0;
+      return tsA - tsB;
+    });
+
+  let excess = emails.length - MAX_USAGE_USERS;
+  for (const email of candidates) {
+    if (excess <= 0) break;
+    delete store.users[email];
+    excess -= 1;
+  }
+  return true;
+}
+
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   const prev = globalUsageStore.__monolithUsageQueue || Promise.resolve();
   const next = prev.then(fn, fn);
@@ -222,17 +277,32 @@ function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function readUsageStoreUnlocked(): Promise<UsageStoreData> {
-  const targetPath = getUsageStorePath();
+  const mem = getUsageMemState();
+  if (mem.loaded) {
+    return mem.store;
+  }
+
+  const targetPath = mem.path;
   try {
     const raw = await fs.readFile(/*turbopackIgnore: true*/ targetPath, 'utf8');
-    return normalizeUsageStore(JSON.parse(raw));
+    mem.store = normalizeUsageStore(JSON.parse(raw));
+    if (pruneExcessUsers(mem.store)) {
+      mem.dirty = true;
+      scheduleUsageFlush();
+    }
+    mem.loaded = true;
+    return mem.store;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (code === 'ENOENT') {
-      return createEmptyUsageStore();
+      mem.store = createEmptyUsageStore();
+      mem.loaded = true;
+      return mem.store;
     }
     console.warn('[USAGE STORE] Failed reading usage.json, starting empty:', err);
-    return createEmptyUsageStore();
+    mem.store = createEmptyUsageStore();
+    mem.loaded = true;
+    return mem.store;
   }
 }
 
@@ -252,6 +322,39 @@ async function writeUsageStoreUnlocked(data: UsageStoreData): Promise<void> {
   } catch (err) {
     await fs.unlink(/*turbopackIgnore: true*/ tmpPath).catch(() => {});
     throw err;
+  }
+}
+
+async function flushUsageStoreNow(): Promise<void> {
+  const mem = getUsageMemState();
+  if (!mem.dirty || !mem.loaded) return;
+  mem.dirty = false;
+  mem.lastFlushAt = Date.now();
+  pruneExcessUsers(mem.store);
+
+  try {
+    await writeUsageStoreUnlocked(mem.store);
+  } catch (err) {
+    mem.dirty = true;
+    console.warn('[USAGE STORE] Debounced disk flush failed:', err);
+  }
+}
+
+function scheduleUsageFlush(): void {
+  const mem = getUsageMemState();
+  mem.dirty = true;
+  if (mem.flushTimer) {
+    return; // Already scheduled within the 15s throttle window
+  }
+  const elapsed = Date.now() - mem.lastFlushAt;
+  const delay = Math.max(1000, FLUSH_DEBOUNCE_MS - elapsed);
+
+  mem.flushTimer = setTimeout(() => {
+    mem.flushTimer = null;
+    void runSerialized(() => flushUsageStoreNow());
+  }, delay);
+  if (typeof mem.flushTimer.unref === 'function') {
+    mem.flushTimer.unref();
   }
 }
 
@@ -322,7 +425,8 @@ export async function recordUsageHeartbeat(
 
     store.users[email] = updatedRecord;
     store.updatedAt = now;
-    await writeUsageStoreUnlocked(store);
+    pruneExcessUsers(store);
+    scheduleUsageFlush();
     return updatedRecord;
   });
 }
@@ -361,7 +465,8 @@ export async function ensureUserInUsageStore(
         daily: {},
       };
       store.updatedAt = now;
-      await writeUsageStoreUnlocked(store);
+      pruneExcessUsers(store);
+      scheduleUsageFlush();
       return;
     }
 
@@ -371,7 +476,7 @@ export async function ensureUserInUsageStore(
         displayName: cleanDisplayName,
       };
       store.updatedAt = Date.now();
-      await writeUsageStoreUnlocked(store);
+      scheduleUsageFlush();
     }
   });
 }

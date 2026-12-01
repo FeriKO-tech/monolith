@@ -104,7 +104,11 @@ export function getYtDlpPoolTelemetry(): {
   };
 }
 
-async function acquireYtDlpSlot(): Promise<void> {
+async function acquireYtDlpSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new Error('Aborted before yt-dlp queue acquire');
+  }
+
   const state = getSemaphoreState();
   const maxConc = getMaxConcurrentYtDlp();
 
@@ -119,7 +123,29 @@ async function acquireYtDlpSlot(): Promise<void> {
   }
 
   await new Promise<void>((resolve, reject) => {
-    state.queue.push({ resolve, reject });
+    const waiter: SemaphoreWaiter = {
+      resolve: () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      reject: (err: Error) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    };
+
+    const onAbort = () => {
+      const idx = state.queue.indexOf(waiter);
+      if (idx !== -1) {
+        state.queue.splice(idx, 1);
+      }
+      reject(new Error('Request aborted while waiting in yt-dlp queue'));
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    state.queue.push(waiter);
   });
 }
 
@@ -223,6 +249,8 @@ const FLAGS_WITH_VALUE = new Set([
   '--output',
   '--user-agent',
   '--referer',
+  '--max-filesize',
+  '--playlist-end',
 ]);
 
 /**
@@ -230,7 +258,8 @@ const FLAGS_WITH_VALUE = new Set([
  */
 export function buildYtDlpArgs(
   baseArgs: string[],
-  slotOverride?: SelectedCookieSlot | null
+  slotOverride?: SelectedCookieSlot | null,
+  options?: { allowPlaylist?: boolean; skipYouTubeExtras?: boolean }
 ): { args: string[]; slot: SelectedCookieSlot | null } {
   const sanitizedBaseArgs: string[] = [];
   let expectFlagValue = false;
@@ -261,11 +290,23 @@ export function buildYtDlpArgs(
   if (!sanitizedBaseArgs.includes('--force-ipv4') && !sanitizedBaseArgs.includes('-4')) {
     prefixArgs.push('--force-ipv4');
   }
-  if (!sanitizedBaseArgs.includes('--no-playlist')) {
+  if (
+    !options?.allowPlaylist &&
+    !sanitizedBaseArgs.includes('--no-playlist') &&
+    !sanitizedBaseArgs.includes('--yes-playlist') &&
+    !sanitizedBaseArgs.includes('--flat-playlist')
+  ) {
     prefixArgs.push('--no-playlist');
   }
   if (!sanitizedBaseArgs.includes('--no-warnings')) {
     prefixArgs.push('--no-warnings');
+  }
+
+  if (options?.skipYouTubeExtras) {
+    return {
+      args: [...prefixArgs, ...sanitizedBaseArgs],
+      slot: null,
+    };
   }
 
   const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim();
@@ -297,16 +338,21 @@ export async function runYtDlp(
     maxBuffer?: number;
     slotOverride?: SelectedCookieSlot | null;
     signal?: AbortSignal;
+    allowPlaylist?: boolean;
+    skipYouTubeExtras?: boolean;
   }
 ): Promise<{ stdout: string; stderr: string; slotUsed: SelectedCookieSlot | null }> {
-  await acquireYtDlpSlot();
+  await acquireYtDlpSlot(options?.signal);
 
   const state = getSemaphoreState();
   state.totalExecuted += 1;
 
   try {
     const ytDlp = getYtDlpPath();
-    const { args, slot } = buildYtDlpArgs(baseArgs, options?.slotOverride);
+    const { args, slot } = buildYtDlpArgs(baseArgs, options?.slotOverride, {
+      allowPlaylist: options?.allowPlaylist,
+      skipYouTubeExtras: options?.skipYouTubeExtras,
+    });
     const timeoutMs = Math.max(2000, options?.timeoutMs ?? getDefaultYtDlpTimeoutMs());
     const maxBuffer = options?.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
 
