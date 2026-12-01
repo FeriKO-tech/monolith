@@ -54,7 +54,8 @@ import { importAudioFile } from '@/lib/audioImporter';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
-import { isNativeApp } from '@/lib/platform';
+import { isNativeApp, isTauri } from '@/lib/platform';
+import { syncDiscordPresence, clearDiscordPresence } from '@/lib/tauriBridge';
 import { useUsageTracker } from '@/lib/usageClient';
 
 export default function Home() {
@@ -259,10 +260,17 @@ export default function Home() {
 
     const handleTrayAction = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
-      if (detail === 'toggle-play') {
-        void useMonolithStore.getState().togglePlay();
+      const state = useMonolithStore.getState();
+      if (detail === 'toggle-play' || detail === 'toggle_play') {
+        void state.togglePlay();
       } else if (detail === 'next') {
-        useMonolithStore.getState().playNext(false);
+        state.playNext(false);
+      } else if (detail === 'prev') {
+        state.playPrevious();
+      } else if (detail === 'toggle_like') {
+        if (state.currentTrack) {
+          state.toggleLike(state.currentTrack.id);
+        }
       }
     };
     window.addEventListener('monolith-tray-action', handleTrayAction);
@@ -270,6 +278,75 @@ export default function Home() {
       window.removeEventListener('monolith-tray-action', handleTrayAction);
     };
   }, [openFriendProfile]);
+
+  // Windows Desktop Discord Rich Presence (debounced 1.5s on track, play/pause, or seek)
+  const lastRpcSyncTimeRef = useRef<{ trackId: string | null; atSec: number; atWall: number }>({
+    trackId: null,
+    atSec: 0,
+    atWall: 0,
+  });
+  useEffect(() => {
+    if (!isTauri()) return;
+    if (!currentTrack || !isPlaying) {
+      const timer = setTimeout(() => {
+        void clearDiscordPresence();
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+
+    const pushRpc = () => {
+      const s = useMonolithStore.getState();
+      const ct = s.currentTrack;
+      if (!ct || !s.isPlaying) {
+        void clearDiscordPresence();
+        return;
+      }
+      const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+      lastRpcSyncTimeRef.current = {
+        trackId: ct.id,
+        atSec: elapsed,
+        atWall: Date.now(),
+      };
+      void syncDiscordPresence({
+        title: ct.title,
+        artist: ct.artist,
+        coverUrl: ct.coverUrl,
+        durationSec: ct.duration || audioEngine.duration || undefined,
+        elapsedSec: elapsed,
+        isPlaying: true,
+      });
+    };
+
+    const debounceTimer = setTimeout(pushRpc, 1500);
+
+    // Detect manual seek jumps (> 3s drift) and re-sync Discord timestamps cleanly
+    const seekCheckTimer = setInterval(() => {
+      const s = useMonolithStore.getState();
+      const ct = s.currentTrack;
+      if (!ct || !s.isPlaying) return;
+      const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+      const last = lastRpcSyncTimeRef.current;
+      if (last.trackId === ct.id && last.atWall > 0) {
+        const expected = last.atSec + (Date.now() - last.atWall) / 1000;
+        if (Math.abs(elapsed - expected) > 3.5) {
+          pushRpc();
+        }
+      }
+    }, 2000);
+
+    return () => {
+      clearTimeout(debounceTimer);
+      clearInterval(seekCheckTimer);
+    };
+  }, [currentTrack?.id, isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (isTauri()) {
+        void clearDiscordPresence();
+      }
+    };
+  }, []);
 
   // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
   const lastPublishedUidRef = useRef<string | null>(null);

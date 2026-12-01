@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Download, Sparkles, X } from 'lucide-react';
+import { Download, Loader2, Sparkles, X } from 'lucide-react';
 import {
   APP_VERSION,
   isCapacitor,
@@ -10,6 +10,7 @@ import {
   isNewerVersion,
   isTauri,
 } from '@/lib/platform';
+import { DesktopUpdateProgress, installDesktopUpdate } from '@/lib/tauriBridge';
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
@@ -32,7 +33,11 @@ interface GithubLatestRelease {
 interface AvailableUpdateInfo {
   tag: string;
   url: string;
+  canDirectInstallExe: boolean;
 }
+
+const TRUSTED_RELEASE_DOWNLOAD_PREFIX =
+  'https://github.com/FeriKO-tech/monolith-releases/releases/download/';
 
 let hasCheckedUpdatesThisSession = false;
 let cachedSessionUpdate: AvailableUpdateInfo | null = null;
@@ -80,6 +85,9 @@ export const UpdateBanner: React.FC = () => {
   const { t } = useTranslation();
   const [updateInfo, setUpdateInfo] = useState<AvailableUpdateInfo | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [isInstalling, setIsInstalling] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -118,9 +126,16 @@ export const UpdateBanner: React.FC = () => {
         const cleanTag = data.tag_name.trim();
         if (!isNewerVersion(cleanTag, APP_VERSION)) return;
 
+        const resolvedUrl = resolveReleaseDownloadUrl(data);
+        const canDirectInstallExe =
+          isTauri() &&
+          resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
+          resolvedUrl.toLowerCase().endsWith('.exe');
+
         const nextInfo: AvailableUpdateInfo = {
           tag: cleanTag,
-          url: resolveReleaseDownloadUrl(data),
+          url: resolvedUrl,
+          canDirectInstallExe,
         };
         cachedSessionUpdate = nextInfo;
 
@@ -143,6 +158,7 @@ export const UpdateBanner: React.FC = () => {
   }, []);
 
   const handleDismiss = () => {
+    if (isInstalling) return;
     if (updateInfo?.tag) {
       try {
         sessionStorage.setItem(SESSION_DISMISSED_KEY, updateInfo.tag);
@@ -151,9 +167,28 @@ export const UpdateBanner: React.FC = () => {
     setDismissed(true);
   };
 
+  const handleDirectInstall = async () => {
+    if (!updateInfo?.canDirectInstallExe || isInstalling) return;
+    setIsInstalling(true);
+    setInstallError(null);
+    setDownloadProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0 });
+    try {
+      await installDesktopUpdate(updateInfo.url, (prog) => {
+        setDownloadProgress(prog);
+      });
+    } catch (err) {
+      setInstallError(
+        err instanceof Error ? err.message : t('update.installError')
+      );
+      setIsInstalling(false);
+    }
+  };
+
   if (!updateInfo || dismissed) {
     return null;
   }
+
+  const pct = Math.max(0, Math.min(100, downloadProgress?.percent ?? 0));
 
   return (
     <AnimatePresence>
@@ -164,37 +199,79 @@ export const UpdateBanner: React.FC = () => {
         transition={{ duration: 0.2 }}
         className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
       >
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5 px-3 py-2 rounded-[var(--radius-md)] bg-[#11121c]/95 backdrop-blur-xl border border-[var(--border-active)] shadow-lg">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[9px] font-bold uppercase shrink-0">
-              <Sparkles className="w-2.5 h-2.5 shrink-0" />
-              <span>{t('update.availableBadge')}</span>
-            </span>
-            <span className="text-xs font-medium text-white/90 truncate">
-              {t('update.availableText', { version: updateInfo.tag })}
-            </span>
+        <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg space-y-1.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[9px] font-bold uppercase shrink-0">
+                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                <span>{t('update.availableBadge')}</span>
+              </span>
+              <span className="text-xs font-medium text-white/90 truncate">
+                {isInstalling
+                  ? pct >= 100
+                    ? t('update.installingStatus')
+                    : t('update.downloadingPct', { percent: pct })
+                  : t('update.availableText', { version: updateInfo.tag })}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {updateInfo.canDirectInstallExe ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDirectInstall()}
+                  disabled={isInstalling}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap disabled:opacity-65"
+                >
+                  {isInstalling ? (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  ) : (
+                    <Download className="w-3 h-3 shrink-0" />
+                  )}
+                  <span>
+                    {isInstalling
+                      ? `${pct}%`
+                      : t('update.updateNowBtn')}
+                  </span>
+                </button>
+              ) : (
+                <a
+                  href={updateInfo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3 shrink-0" />
+                  <span>{t('update.updateBtn')}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleDismiss}
+                disabled={isInstalling}
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors disabled:opacity-30"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <a
-              href={updateInfo.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap"
-            >
-              <Download className="w-3 h-3 shrink-0" />
-              <span>{t('update.updateBtn')}</span>
-            </a>
-            <button
-              type="button"
-              onClick={handleDismiss}
-              aria-label={t('common.close')}
-              title={t('common.close')}
-              className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          {isInstalling && (
+            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-[width] duration-150"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          )}
+
+          {installError && (
+            <div className="text-[11px] font-mono text-rose-300 truncate">
+              {installError}
+            </div>
+          )}
         </div>
       </motion.div>
     </AnimatePresence>

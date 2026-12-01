@@ -635,6 +635,10 @@ export const ru: Dictionary = {
     availableBadge: 'ОБНОВЛЕНИЕ',
     availableText: 'Доступна новая версия MONOLITH {{version}}',
     updateBtn: 'Обновить',
+    updateNowBtn: 'Обновить сейчас',
+    downloadingPct: 'Скачивание обновления… {{percent}}%',
+    installingStatus: 'Запуск установщика…',
+    installError: 'Не удалось скачать обновление. Попробуйте ещё раз.',
   },
   install: {
     appsBtn: 'Приложения',

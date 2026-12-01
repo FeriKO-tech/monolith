@@ -1,8 +1,337 @@
+use std::fs::File;
+use std::io::Write;
+use std::process::Command;
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
+use futures_util::StreamExt;
+use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WindowEvent,
+    AppHandle, Emitter, Manager, State, WindowEvent,
 };
+#[cfg(desktop)]
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+const DISCORD_CLIENT_ID: &str = match option_env!("MONOLITH_DISCORD_CLIENT_ID") {
+    Some(id) => {
+        if id.is_empty() {
+            "1312000000000000000"
+        } else {
+            id
+        }
+    }
+    None => "1312000000000000000",
+};
+
+const ALLOWED_UPDATE_PREFIX: &str =
+    "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
+
+enum DiscordRpcCommand {
+    Update {
+        title: String,
+        artist: String,
+        cover_url: Option<String>,
+        duration_sec: Option<f64>,
+        elapsed_sec: Option<f64>,
+        is_playing: bool,
+    },
+    Clear,
+}
+
+struct DiscordRpcState {
+    tx: Mutex<Sender<DiscordRpcCommand>>,
+}
+
+#[derive(Clone, Serialize)]
+struct UpdateProgressPayload {
+    percent: u8,
+    #[serde(rename = "downloadedBytes")]
+    downloaded_bytes: u64,
+    #[serde(rename = "totalBytes")]
+    total_bytes: u64,
+}
+
+fn spawn_discord_rpc_worker() -> DiscordRpcState {
+    let (tx, rx) = mpsc::channel::<DiscordRpcCommand>();
+
+    thread::spawn(move || {
+        let mut client: Option<DiscordIpcClient> = None;
+        let mut connected = false;
+
+        let ensure_connected = |client_slot: &mut Option<DiscordIpcClient>, is_conn: &mut bool| -> bool {
+            if *is_conn && client_slot.is_some() {
+                return true;
+            }
+            if client_slot.is_none() {
+                match DiscordIpcClient::new(DISCORD_CLIENT_ID) {
+                    Ok(c) => *client_slot = Some(c),
+                    Err(_) => return false,
+                }
+            }
+            if let Some(c) = client_slot.as_mut() {
+                if c.connect().is_ok() {
+                    *is_conn = true;
+                    return true;
+                }
+            }
+            *is_conn = false;
+            false
+        };
+
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                DiscordRpcCommand::Clear => {
+                    if connected {
+                        if let Some(c) = client.as_mut() {
+                            if c.clear_activity().is_err() {
+                                connected = false;
+                            }
+                        }
+                    }
+                }
+                DiscordRpcCommand::Update {
+                    title,
+                    artist,
+                    cover_url,
+                    duration_sec,
+                    elapsed_sec,
+                    is_playing,
+                } => {
+                    if !is_playing {
+                        if connected {
+                            if let Some(c) = client.as_mut() {
+                                if c.clear_activity().is_err() {
+                                    connected = false;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    if !ensure_connected(&mut client, &mut connected) {
+                        continue;
+                    }
+
+                    let details_text = if title.trim().is_empty() {
+                        "MONOLITH".to_string()
+                    } else {
+                        title.trim().chars().take(120).collect::<String>()
+                    };
+
+                    let artist_clean = artist.trim();
+                    let state_text = if artist_clean.is_empty() {
+                        "MONOLITH // Audio Lab".to_string()
+                    } else {
+                        format!(
+                            "by {}",
+                            artist_clean.chars().take(110).collect::<String>()
+                        )
+                    };
+
+                    let large_image = match cover_url {
+                        Some(ref u)
+                            if u.starts_with("https://") && u.len() <= 256 =>
+                        {
+                            u.clone()
+                        }
+                        _ => "monolith_logo".to_string(),
+                    };
+
+                    let now_unix = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+
+                    let elapsed = elapsed_sec
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                        .unwrap_or(0.0) as i64;
+                    let start_ts = (now_unix - elapsed).max(0);
+                    let end_ts = duration_sec
+                        .filter(|d| d.is_finite() && *d > 1.0)
+                        .map(|d| start_ts + d.round() as i64);
+
+                    let assets = activity::Assets::new()
+                        .large_image(&large_image)
+                        .large_text("MONOLITH // Audio Lab");
+
+                    let mut timestamps = activity::Timestamps::new().start(start_ts);
+                    if let Some(end_val) = end_ts {
+                        if end_val > start_ts {
+                            timestamps = timestamps.end(end_val);
+                        }
+                    }
+
+                    let payload = activity::Activity::new()
+                        .details(&details_text)
+                        .state(&state_text)
+                        .assets(assets)
+                        .timestamps(timestamps);
+
+                    if let Some(c) = client.as_mut() {
+                        if c.set_activity(payload).is_err() {
+                            // Try one silent reconnect before giving up until next track
+                            connected = false;
+                            if c.reconnect().is_ok() {
+                                connected = true;
+                                let retry_assets = activity::Assets::new()
+                                    .large_image(&large_image)
+                                    .large_text("MONOLITH // Audio Lab");
+                                let mut retry_ts = activity::Timestamps::new().start(start_ts);
+                                if let Some(end_val) = end_ts {
+                                    if end_val > start_ts {
+                                        retry_ts = retry_ts.end(end_val);
+                                    }
+                                }
+                                let retry_payload = activity::Activity::new()
+                                    .details(&details_text)
+                                    .state(&state_text)
+                                    .assets(retry_assets)
+                                    .timestamps(retry_ts);
+                                if c.set_activity(retry_payload).is_err() {
+                                    connected = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    DiscordRpcState { tx: Mutex::new(tx) }
+}
+
+#[tauri::command]
+fn update_discord_rpc(
+    state: State<'_, DiscordRpcState>,
+    title: String,
+    artist: String,
+    cover_url: Option<String>,
+    duration_sec: Option<f64>,
+    elapsed_sec: Option<f64>,
+    is_playing: bool,
+) {
+    if let Ok(sender) = state.tx.lock() {
+        let _ = sender.send(DiscordRpcCommand::Update {
+            title,
+            artist,
+            cover_url,
+            duration_sec,
+            elapsed_sec,
+            is_playing,
+        });
+    }
+}
+
+#[tauri::command]
+fn clear_discord_rpc(state: State<'_, DiscordRpcState>) {
+    if let Ok(sender) = state.tx.lock() {
+        let _ = sender.send(DiscordRpcCommand::Clear);
+    }
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    rpc_state: State<'_, DiscordRpcState>,
+    download_url: String,
+) -> Result<(), String> {
+    let trimmed = download_url.trim();
+    if !trimmed.starts_with(ALLOWED_UPDATE_PREFIX)
+        || !trimmed.to_ascii_lowercase().ends_with(".exe")
+    {
+        return Err("Blocked: update URL is outside the trusted MONOLITH release host".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent("MONOLITH-Desktop-Updater/2.0")
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
+
+    let response = client
+        .get(trimmed)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download update: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Update server returned HTTP {}", response.status()));
+    }
+
+    let total_bytes = response.content_length().unwrap_or(0);
+    let file_path = std::env::temp_dir().join("monolith-setup-update.exe");
+    let mut file = File::create(&file_path)
+        .map_err(|e| format!("Failed to create temporary installer file: {}", e))?;
+
+    let mut downloaded_bytes: u64 = 0;
+    let mut last_percent: u8 = 0;
+    let mut last_emit = Instant::now();
+    let mut stream = response.bytes_stream();
+
+    let _ = app.emit(
+        "monolith-update-progress",
+        UpdateProgressPayload {
+            percent: 0,
+            downloaded_bytes: 0,
+            total_bytes,
+        },
+    );
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Download interrupted: {}", e))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("Failed to write update file: {}", e))?;
+        downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
+
+        let percent = if total_bytes > 0 {
+            ((downloaded_bytes.saturating_mul(100)) / total_bytes).min(100) as u8
+        } else {
+            0
+        };
+
+        if percent != last_percent || last_emit.elapsed().as_millis() >= 180 {
+            last_percent = percent;
+            last_emit = Instant::now();
+            let _ = app.emit(
+                "monolith-update-progress",
+                UpdateProgressPayload {
+                    percent,
+                    downloaded_bytes,
+                    total_bytes,
+                },
+            );
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("Failed to flush installer file: {}", e))?;
+    drop(file);
+
+    let _ = app.emit(
+        "monolith-update-progress",
+        UpdateProgressPayload {
+            percent: 100,
+            downloaded_bytes,
+            total_bytes: total_bytes.max(downloaded_bytes),
+        },
+    );
+
+    if let Ok(sender) = rpc_state.tx.lock() {
+        let _ = sender.send(DiscordRpcCommand::Clear);
+    }
+
+    Command::new(&file_path)
+        .spawn()
+        .map_err(|e| format!("Failed to launch installer: {}", e))?;
+
+    app.exit(0);
+    Ok(())
+}
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -24,18 +353,63 @@ fn dispatch_tray_action(app: &AppHandle, action: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().manage(spawn_discord_rpc_worker());
 
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }));
+
+        let play_pause_sc = Shortcut::new(None, Code::MediaPlayPause);
+        let next_sc = Shortcut::new(None, Code::MediaNextTrack);
+        let prev_sc = Shortcut::new(None, Code::MediaPreviousTrack);
+        let like_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyL);
+
+        builder = builder.plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        if shortcut == &play_pause_sc {
+                            dispatch_tray_action(app, "toggle_play");
+                        } else if shortcut == &next_sc {
+                            dispatch_tray_action(app, "next");
+                        } else if shortcut == &prev_sc {
+                            dispatch_tray_action(app, "prev");
+                        } else if shortcut == &like_sc {
+                            dispatch_tray_action(app, "toggle_like");
+                        }
+                    }
+                })
+                .build(),
+        );
     }
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            update_discord_rpc,
+            clear_discord_rpc,
+            download_and_install_update
+        ])
         .setup(|app| {
+            #[cfg(desktop)]
+            {
+                let _ = app
+                    .global_shortcut()
+                    .register(Shortcut::new(None, Code::MediaPlayPause));
+                let _ = app
+                    .global_shortcut()
+                    .register(Shortcut::new(None, Code::MediaNextTrack));
+                let _ = app
+                    .global_shortcut()
+                    .register(Shortcut::new(None, Code::MediaPreviousTrack));
+                let _ = app.global_shortcut().register(Shortcut::new(
+                    Some(Modifiers::CONTROL | Modifiers::ALT),
+                    Code::KeyL,
+                ));
+            }
+
             let open_item = MenuItem::with_id(app, "open", "Открыть MONOLITH", true, None::<&str>)?;
             let toggle_play_item = MenuItem::with_id(
                 app,
@@ -60,7 +434,14 @@ pub fn run() {
                     "open" => show_main_window(app),
                     "toggle-play" => dispatch_tray_action(app, "toggle-play"),
                     "next" => dispatch_tray_action(app, "next"),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        if let Some(rpc) = app.try_state::<DiscordRpcState>() {
+                            if let Ok(sender) = rpc.tx.lock() {
+                                let _ = sender.send(DiscordRpcCommand::Clear);
+                            }
+                        }
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {

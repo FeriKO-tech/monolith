@@ -35,6 +35,8 @@ jobs:
         run: npx --yes @tauri-apps/cli@2 icon public/icons/icon-512.png
 
       - name: Build Tauri NSIS installer
+        env:
+          MONOLITH_DISCORD_CLIENT_ID: ${{ secrets.MONOLITH_DISCORD_CLIENT_ID }}
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis
 
       - name: Upload Windows installer artifact

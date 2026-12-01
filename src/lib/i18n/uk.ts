@@ -635,6 +635,10 @@ export const uk: Dictionary = {
     availableBadge: 'ОНОВЛЕННЯ',
     availableText: 'Доступна нова версія MONOLITH {{version}}',
     updateBtn: 'Оновити',
+    updateNowBtn: 'Оновити зараз',
+    downloadingPct: 'Завантаження оновлення… {{percent}}%',
+    installingStatus: 'Запуск інсталятора…',
+    installError: 'Не вдалося завантажити оновлення. Спробуйте ще раз.',
   },
   install: {
     appsBtn: 'Застосунки',

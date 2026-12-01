@@ -636,6 +636,10 @@ export const en: Dictionary = {
     availableBadge: 'UPDATE',
     availableText: 'MONOLITH {{version}} is available',
     updateBtn: 'Update',
+    updateNowBtn: 'Update Now',
+    downloadingPct: 'Downloading update… {{percent}}%',
+    installingStatus: 'Launching installer…',
+    installError: 'Failed to download update. Try again.',
   },
   install: {
     appsBtn: 'Apps',

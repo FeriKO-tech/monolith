@@ -623,6 +623,10 @@ export interface Dictionary {
     availableBadge: string;
     availableText: string;
     updateBtn: string;
+    updateNowBtn: string;
+    downloadingPct: string;
+    installingStatus: string;
+    installError: string;
   };
   install: {
     appsBtn: string;
