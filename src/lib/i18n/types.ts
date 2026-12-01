@@ -71,6 +71,7 @@ export interface Dictionary {
     dspActiveOn: string;
     dspActiveOff: string;
     autoGainFlag: string;
+    vocalCutFlag: string;
     standbyReady: string;
     standbyBuffer: string;
   };
@@ -212,6 +213,8 @@ export interface Dictionary {
     reasonUpNext: string;
     swipeQueueLabel: string;
     addedToQueueToast: string;
+    bpmAnalyzingTooltip: string;
+    bpmNotAnalyzedTooltip: string;
   };
   queue: {
     playQueue: string;
@@ -419,6 +422,18 @@ export interface Dictionary {
     universalHint: string;
     universalImportBtn: string;
     universalFileReadError: string;
+    ytNodeOfflineError: string;
+    ytPreviewFetchError: string;
+    ytEmptyOrPrivateError: string;
+    ytDefaultImportedName: string;
+    ytFetchError: string;
+    defaultLikedVaultName: string;
+    defaultNewPlaylistName: string;
+    defaultUntitledPlaylist: string;
+    externalMatchedDesc: string;
+    importedFromSpotifyPrefix: string;
+    importedFromSoundcloudPrefix: string;
+    importedFromTextCsvPrefix: string;
   };
   player: {
     selectTrackPrompt: string;
@@ -442,6 +457,7 @@ export interface Dictionary {
     sleepTimerTooltip: string;
     sleepTimerTriggeredToast: string;
     sleepTimerShortBtn: string;
+    sleepTimerEndShort: string;
     handoffTitle: string;
     handoffResume: string;
     handoffDismiss: string;
@@ -589,6 +605,7 @@ export interface Dictionary {
     pointBBtn: string;
     abLoopToggleBtn: string;
     exportClipWavBtn: string;
+    clipMaxDurationGuard: string;
     vocalCutTitle: string;
     vocalCutDesc: string;
     ambienceTitle: string;
@@ -1244,6 +1261,12 @@ export interface Dictionary {
     tokenValidUser: string;
     tokenInvalid: string;
     advancedBadge: string;
+    lastFmApiKeyLabel: string;
+    lastFmApiKeyPlaceholder: string;
+    lastFmApiSecretLabel: string;
+    lastFmApiSecretPlaceholder: string;
+    lastFmSessionKeyLabel: string;
+    lastFmSessionKeyPlaceholder: string;
     lastScrobbleLabel: string;
     noScrobblesYet: string;
     savedToast: string;

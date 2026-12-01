@@ -542,8 +542,8 @@ const TrackRow = React.memo<TrackRowProps>(
               resolvedBpm > 0
                 ? `${resolvedBpm} BPM`
                 : isCurrent && isPlaying
-                ? 'Analyzing BPM...'
-                : 'BPM not yet analyzed'
+                ? t('table.bpmAnalyzingTooltip')
+                : t('table.bpmNotAnalyzedTooltip')
             }
           >
             {resolvedBpm > 0

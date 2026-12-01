@@ -1,9 +1,64 @@
 import { NextRequest } from 'next/server';
+import { checkRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
 
 const WEB_APP_ORIGIN = 'https://monolith-audio.web.app';
 const DEFAULT_OG_IMAGE = `${WEB_APP_ORIGIN}/icons/icon-512.png`;
 const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,80}$/;
+
+const MAX_OEMBED_CACHE = 300;
+const OEMBED_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+interface CachedOEmbedEntry {
+  title?: string;
+  author?: string;
+  thumbnail?: string;
+  expiresAt: number;
+}
+
+const globalOgCache = globalThis as typeof globalThis & {
+  __monolithShareOgOEmbedCache?: Map<string, CachedOEmbedEntry>;
+};
+
+function getOEmbedCache(): Map<string, CachedOEmbedEntry> {
+  if (!globalOgCache.__monolithShareOgOEmbedCache) {
+    globalOgCache.__monolithShareOgOEmbedCache = new Map<string, CachedOEmbedEntry>();
+  }
+  return globalOgCache.__monolithShareOgOEmbedCache;
+}
+
+function readCachedOEmbed(
+  videoId: string
+): { title?: string; author?: string; thumbnail?: string } | null {
+  const cache = getOEmbedCache();
+  const entry = cache.get(videoId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(videoId);
+    return null;
+  }
+  // Refresh LRU recency
+  cache.delete(videoId);
+  cache.set(videoId, entry);
+  return { title: entry.title, author: entry.author, thumbnail: entry.thumbnail };
+}
+
+function writeCachedOEmbed(
+  videoId: string,
+  val: { title?: string; author?: string; thumbnail?: string }
+): void {
+  const cache = getOEmbedCache();
+  cache.delete(videoId);
+  cache.set(videoId, {
+    ...val,
+    expiresAt: Date.now() + OEMBED_CACHE_TTL_MS,
+  });
+  while (cache.size > MAX_OEMBED_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (!oldestKey) break;
+    cache.delete(oldestKey);
+  }
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -72,7 +127,17 @@ export async function GET(req: NextRequest) {
   const isYtTrack = type === 'track' && YT_ID_RE.test(cleanYtId);
 
   if (isYtTrack && (!title || !image)) {
-    const oembed = await fetchYoutubeOEmbed(cleanYtId);
+    let oembed = readCachedOEmbed(cleanYtId);
+    if (!oembed) {
+      // Lightweight IP rate-limit only on oEmbed cache misses; never enforce Origin so preview bots work
+      const rateLimited = checkRateLimit(req, 'shareOgOembed', RATE_LIMITS.shareOgOembed);
+      if (!rateLimited) {
+        oembed = await fetchYoutubeOEmbed(cleanYtId);
+        if (oembed) {
+          writeCachedOEmbed(cleanYtId, oembed);
+        }
+      }
+    }
     if (oembed) {
       if (!title && oembed.title) title = oembed.title;
       if (!artist && oembed.author) artist = oembed.author;

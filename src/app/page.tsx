@@ -60,6 +60,7 @@ import {
   syncDiscordPresence,
   clearDiscordPresence,
   broadcastMiniPlayerState,
+  listenMiniPlayerVisibility,
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { MiniPlayerWindow } from '@/components/player/MiniPlayerWindow';
@@ -168,6 +169,7 @@ function MonolithMainApp() {
 
     pushPresence();
     const heartbeat = setInterval(pushPresence, 20_000);
+    let commandPresenceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const unsubDevices = subscribeUserDevices(uid, (devices) => {
       useMonolithStore.getState().setConnectDevices(devices);
@@ -220,7 +222,7 @@ function MonolithMainApp() {
               artist: cmd.track.artist,
               album: cmd.track.album || '',
               genre: 'Electronic',
-              bpm: 120,
+              bpm: (cmd.track as { bpm?: number }).bpm || 0,
               duration: cmd.track.duration || 0,
               mood: { x: 0.5, y: 0.5 },
               tags: [],
@@ -233,11 +235,19 @@ function MonolithMainApp() {
           }
           break;
       }
-      setTimeout(pushPresence, 300);
+      if (commandPresenceTimer) clearTimeout(commandPresenceTimer);
+      commandPresenceTimer = setTimeout(() => {
+        commandPresenceTimer = null;
+        pushPresence();
+      }, 300);
     });
 
     return () => {
       clearInterval(heartbeat);
+      if (commandPresenceTimer) {
+        clearTimeout(commandPresenceTimer);
+        commandPresenceTimer = null;
+      }
       unsubDevices();
       unsubCommands();
     };
@@ -311,7 +321,8 @@ function MonolithMainApp() {
     };
   }, [openFriendProfile]);
 
-  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
+  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster (active only while mini window is open)
+  const [isMiniPlayerVisible, setIsMiniPlayerVisible] = useState(false);
   const miniSyncedLyricsRef = useRef<{
     trackId: string | null;
     lines: SyncedLyricLine[] | null;
@@ -362,6 +373,16 @@ function MonolithMainApp() {
 
   useEffect(() => {
     if (!isTauri()) return;
+    return listenMiniPlayerVisibility((visible) => {
+      setIsMiniPlayerVisible(visible);
+      if (visible) {
+        pushMiniStateRef.current();
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri() || !isMiniPlayerVisible) return;
     let cancelled = false;
 
     if (!currentTrack) {
@@ -375,6 +396,11 @@ function MonolithMainApp() {
         trackId: currentTrack.id,
         lines: currentTrack.syncedLyrics,
       };
+      pushMiniStateRef.current();
+      return;
+    }
+
+    if (miniSyncedLyricsRef.current.trackId === currentTrack.id && miniSyncedLyricsRef.current.lines) {
       pushMiniStateRef.current();
       return;
     }
@@ -398,10 +424,10 @@ function MonolithMainApp() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, isMiniPlayerVisible]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || !isMiniPlayerVisible) return;
     pushMiniStateRef.current();
     if (!isPlaying) return;
 
@@ -409,7 +435,7 @@ function MonolithMainApp() {
       pushMiniStateRef.current();
     }, 1000);
     return () => clearInterval(timer);
-  }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked]);
+  }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked, isMiniPlayerVisible]);
 
   // Windows Desktop Discord Rich Presence (debounced 1.5s on track, duration, play/pause, or seek)
   const lastRpcSyncTimeRef = useRef<{

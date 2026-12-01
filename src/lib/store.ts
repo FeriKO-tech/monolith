@@ -2250,6 +2250,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     if (currentTrack && currentTrack.id !== activeTrack.id) {
+      audioEngine.clearAbLoop();
       set({ loopA: null, loopB: null, isAbLoopActive: false });
       flushPulseListenBuffer(currentTrack);
       if (
@@ -2539,6 +2540,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     if (currentTrack && currentTrack.id !== activeTrack.id) {
+      audioEngine.clearAbLoop();
       set({ loopA: null, loopB: null, isAbLoopActive: false });
       flushPulseListenBuffer(currentTrack);
       if (
@@ -5524,6 +5526,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           if (previousUid && previousUid !== user.uid) {
             stopCloudSync();
             resetAccountSessionInStore();
+          } else {
+            resetConnectPermissionState();
           }
           setLastSignedInUid(user.uid);
           set({
@@ -5611,6 +5615,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             stopCloudSync();
             stopJamRoomListeners();
             stopCollabPlaylistsSubscription();
+            resetConnectPermissionState();
             if (previousUid) {
               resetAccountSessionInStore();
             }

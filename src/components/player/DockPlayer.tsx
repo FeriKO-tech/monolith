@@ -264,7 +264,7 @@ export const DockPlayer: React.FC = () => {
   };
 
   const formatTimerShort = (sec: number | null): string => {
-    if (sec === null || sec < 0) return 'END';
+    if (sec === null || sec < 0) return t('player.sleepTimerEndShort');
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${String(s).padStart(2, '0')}`;

@@ -5,13 +5,20 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Download, Loader2, Sparkles, X } from 'lucide-react';
 import {
   APP_VERSION,
-  isCapacitor,
+  isAndroidApp,
   isNativeApp,
   isNewerVersion,
   isTauri,
 } from '@/lib/platform';
-import { DesktopUpdateProgress, installDesktopUpdate } from '@/lib/tauriBridge';
-import { downloadAndInstallAndroidUpdate } from '@/lib/androidUpdater';
+import {
+  DesktopUpdateProgress,
+  getDesktopAppVersion,
+  installDesktopUpdate,
+} from '@/lib/tauriBridge';
+import {
+  downloadAndInstallAndroidUpdate,
+  getAndroidAppVersion,
+} from '@/lib/androidUpdater';
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
@@ -70,7 +77,7 @@ function resolveReleaseDownloadUrl(release: GithubLatestRelease): string {
     }
   }
 
-  if (isCapacitor()) {
+  if (isAndroidApp()) {
     const androidAsset = assets.find((a) => {
       const name = (a?.name || '').toLowerCase();
       return name.endsWith('.apk') && isSafeHttpsUrl(a?.browser_download_url);
@@ -124,10 +131,20 @@ export const UpdateBanner: React.FC = () => {
       signal: controller.signal,
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: GithubLatestRelease | null) => {
+      .then(async (data: GithubLatestRelease | null) => {
         if (cancelled || !data?.tag_name) return;
         const cleanTag = data.tag_name.trim();
-        if (!isNewerVersion(cleanTag, APP_VERSION)) return;
+
+        let installedVersion = APP_VERSION;
+        if (isTauri()) {
+          const nativeVer = await getDesktopAppVersion();
+          installedVersion = nativeVer || '2.0.0';
+        } else if (isAndroidApp()) {
+          const nativeVer = await getAndroidAppVersion();
+          installedVersion = nativeVer || '2.0.0';
+        }
+
+        if (cancelled || !isNewerVersion(cleanTag, installedVersion)) return;
 
         const resolvedUrl = resolveReleaseDownloadUrl(data);
         const canDirectInstallExe =
@@ -135,7 +152,7 @@ export const UpdateBanner: React.FC = () => {
           resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
           resolvedUrl.toLowerCase().endsWith('.exe');
         const canDirectInstallApk =
-          isCapacitor() &&
+          isAndroidApp() &&
           resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
           resolvedUrl.toLowerCase().endsWith('.apk');
 

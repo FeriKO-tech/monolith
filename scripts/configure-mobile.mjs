@@ -695,6 +695,8 @@ function buildMonolithUpdaterPluginJava(packageName) {
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -730,6 +732,29 @@ public class MonolithUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void getAppVersion(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            PackageManager pm = ctx.getPackageManager();
+            String pkgName = ctx.getPackageName();
+            PackageInfo info = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(0))
+                : pm.getPackageInfo(pkgName, 0);
+            String versionName = info.versionName != null ? info.versionName : "1.0.0";
+            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : (long) info.versionCode;
+            JSObject result = new JSObject();
+            result.put("versionName", versionName);
+            result.put("versionCode", versionCode);
+            call.resolve(result);
+        } catch (Throwable err) {
+            call.reject("Failed to read app version: " + err.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
         String rawUrl = call.getString("url");
         if (rawUrl == null || rawUrl.trim().isEmpty()) {
@@ -744,9 +769,24 @@ public class MonolithUpdaterPlugin extends Plugin {
             return;
         }
 
+        final Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            Intent settingsIntent = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + ctx.getPackageName())
+            );
+            settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(settingsIntent);
+
+            JSObject result = new JSObject();
+            result.put("status", "permission_required");
+            call.resolve(result);
+            return;
+        }
+
         DOWNLOAD_EXECUTOR.execute(() -> {
             HttpURLConnection connection = null;
-            Context ctx = getContext();
             File cacheDir = ctx.getCacheDir();
             File apkFile = new File(cacheDir, "monolith-update.apk");
             File tmpFile = new File(cacheDir, "monolith-update.apk.part");
@@ -837,21 +877,6 @@ public class MonolithUpdaterPlugin extends Plugin {
                 }
 
                 emitProgress(100);
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    && !ctx.getPackageManager().canRequestPackageInstalls()) {
-                    Intent settingsIntent = new Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + ctx.getPackageName())
-                    );
-                    settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(settingsIntent);
-
-                    JSObject result = new JSObject();
-                    result.put("status", "permission_required");
-                    call.resolve(result);
-                    return;
-                }
 
                 Uri apkUri = FileProvider.getUriForFile(
                     ctx,

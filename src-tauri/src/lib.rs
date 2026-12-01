@@ -17,16 +17,23 @@ use tauri::{
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+const PLACEHOLDER_DISCORD_CLIENT_ID: &str = "1312000000000000000";
+
 const DISCORD_CLIENT_ID: &str = match option_env!("MONOLITH_DISCORD_CLIENT_ID") {
     Some(id) => {
         if id.is_empty() {
-            "1312000000000000000"
+            PLACEHOLDER_DISCORD_CLIENT_ID
         } else {
             id
         }
     }
-    None => "1312000000000000000",
+    None => PLACEHOLDER_DISCORD_CLIENT_ID,
 };
+
+fn has_valid_discord_client_id() -> bool {
+    let trimmed = DISCORD_CLIENT_ID.trim();
+    !trimmed.is_empty() && trimmed != PLACEHOLDER_DISCORD_CLIENT_ID
+}
 
 const ALLOWED_UPDATE_PREFIX: &str =
     "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
@@ -87,6 +94,10 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
         let mut connected = false;
 
         let ensure_connected = |client_slot: &mut Option<DiscordIpcClient>, is_conn: &mut bool| -> bool {
+            if !has_valid_discord_client_id() {
+                *is_conn = false;
+                return false;
+            }
             if *is_conn && client_slot.is_some() {
                 return true;
             }
@@ -274,6 +285,11 @@ fn clear_discord_rpc(state: State<'_, DiscordRpcState>) {
 }
 
 #[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
 async fn download_and_install_update(
     app: AppHandle,
     rpc_state: State<'_, DiscordRpcState>,
@@ -302,7 +318,11 @@ async fn download_and_install_update(
     }
 
     let total_bytes = response.content_length().unwrap_or(0);
-    let file_path = std::env::temp_dir().join("monolith-setup-update.exe");
+    let update_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_path = std::env::temp_dir().join(format!("monolith-setup-update-{}.exe", update_ts));
     let mut file = File::create(&file_path)
         .map_err(|e| format!("Failed to create temporary installer file: {}", e))?;
 
@@ -389,14 +409,27 @@ fn dispatch_tray_action(app: &AppHandle, action: &str) {
     }
 }
 
+fn emit_mini_visibility(app: &AppHandle, visible: bool) {
+    let _ = app.emit_to("main", "monolith-mini-visibility", visible);
+    if let Some(window) = app.get_webview_window("main") {
+        let script = format!(
+            "window.dispatchEvent(new CustomEvent('monolith-mini-visibility', {{ detail: {} }}));",
+            if visible { "true" } else { "false" }
+        );
+        let _ = window.eval(&script);
+    }
+}
+
 fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
     if let Some(mini) = app.get_webview_window("mini") {
         if mini.is_visible().unwrap_or(false) {
             let _ = mini.hide();
+            emit_mini_visibility(app, false);
         } else {
             let _ = mini.unminimize();
             let _ = mini.show();
             let _ = mini.set_focus();
+            emit_mini_visibility(app, true);
             dispatch_tray_action(app, "request_mini_state");
         }
         return Ok(());
@@ -421,6 +454,7 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
 
     let _ = mini.show();
     let _ = mini.set_focus();
+    emit_mini_visibility(app, true);
     dispatch_tray_action(app, "request_mini_state");
     Ok(())
 }
@@ -459,6 +493,7 @@ fn mini_player_action(app: AppHandle, action: String) {
             if let Some(mini) = app.get_webview_window("mini") {
                 let _ = mini.hide();
             }
+            emit_mini_visibility(&app, false);
         }
         "toggle_play" | "next" | "prev" | "toggle_like" | "request_mini_state" => {
             dispatch_tray_action(&app, action.as_str());
@@ -504,6 +539,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            get_app_version,
             update_discord_rpc,
             clear_discord_rpc,
             download_and_install_update,
@@ -598,6 +634,9 @@ pub fn run() {
                 if label == "main" || label == "mini" {
                     api.prevent_close();
                     let _ = window.hide();
+                    if label == "mini" {
+                        emit_mini_visibility(window.app_handle(), false);
+                    }
                 }
             }
         })

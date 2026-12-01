@@ -435,7 +435,11 @@ export const PlaylistsView: React.FC = () => {
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const name = newPlaylistName.trim() || (createFromLiked ? 'Liked Vault' : 'New Playlist');
+    const name =
+      newPlaylistName.trim() ||
+      (createFromLiked
+        ? t('playlists.defaultLikedVaultName')
+        : t('playlists.defaultNewPlaylistName'));
     const createdId = createPlaylist(name, createFromLiked);
     setNewPlaylistName('');
     setCreateFromLiked(false);
@@ -456,7 +460,7 @@ export const PlaylistsView: React.FC = () => {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPlaylistId) return;
-    const trimmedName = editName.trim() || 'Untitled Playlist';
+    const trimmedName = editName.trim() || t('playlists.defaultUntitledPlaylist');
     const targetPl = allPlaylists.find((p) => p.id === editingPlaylistId);
 
     if (playlists.some((p) => p.id === editingPlaylistId)) {
@@ -536,7 +540,7 @@ export const PlaylistsView: React.FC = () => {
     if (!trimmed) return;
 
     if (!isLocalOrigin() && useMonolithStore.getState().streamNodeStatus === 'offline') {
-      setImportError('Home Stream Node offline — connect your PC node to import YouTube playlists');
+      setImportError(t('playlists.ytNodeOfflineError'));
       return;
     }
 
@@ -548,19 +552,19 @@ export const PlaylistsView: React.FC = () => {
       const data = await res.json();
 
       if (!res.ok || data.error) {
-        throw new Error(data.error || 'Failed to fetch playlist preview');
+        throw new Error(data.error || t('playlists.ytPreviewFetchError'));
       }
 
       if (!data.tracks || data.tracks.length === 0) {
-        throw new Error('Playlist contains no playable tracks or is private.');
+        throw new Error(t('playlists.ytEmptyOrPrivateError'));
       }
 
-      const resolvedName = data.playlistName || 'Imported Playlist';
+      const resolvedName = data.playlistName || t('playlists.ytDefaultImportedName');
       setImportPreview({ playlistName: resolvedName, tracks: data.tracks });
       setPreviewEditableName(resolvedName);
     } catch (err: any) {
       console.error('[IMPORT ERROR]', err);
-      setImportError(err.message || 'Error fetching playlist from YouTube.');
+      setImportError(err.message || t('playlists.ytFetchError'));
     } finally {
       setIsImporting(false);
     }
@@ -772,7 +776,11 @@ export const PlaylistsView: React.FC = () => {
 
       const newId = addImportedPlaylist(opts.finalName, matched, {
         coverUrl: opts.coverUrl,
-        description: `${opts.descriptionPrefix} (${matched.length}/${total} matched)`,
+        description: t('playlists.externalMatchedDesc', {
+          prefix: opts.descriptionPrefix,
+          matched: matched.length,
+          total,
+        }),
       });
 
       opts.onComplete();
@@ -879,7 +887,10 @@ export const PlaylistsView: React.FC = () => {
       totalTracks: spotifyPreview.totalTracks,
       finalName: spotifyEditableName.trim() || spotifyPreview.title,
       coverUrl: spotifyPreview.coverUrl,
-      descriptionPrefix: `Imported from Spotify ${spotifyPreview.kind} • ${spotifyPreview.ownerOrArtist}`,
+      descriptionPrefix: t('playlists.importedFromSpotifyPrefix', {
+        kind: spotifyPreview.kind,
+        owner: spotifyPreview.ownerOrArtist,
+      }),
       sourceLabel: 'Spotify',
       setError: setSpotifyError,
       onComplete: () => {
@@ -896,7 +907,7 @@ export const PlaylistsView: React.FC = () => {
       tracks: soundcloudPreview.tracks,
       finalName: soundcloudEditableName.trim() || soundcloudPreview.title,
       coverUrl: soundcloudPreview.coverUrl,
-      descriptionPrefix: 'Imported from SoundCloud',
+      descriptionPrefix: t('playlists.importedFromSoundcloudPrefix'),
       sourceLabel: 'SoundCloud',
       setError: setSoundcloudError,
       onComplete: () => {
@@ -938,7 +949,7 @@ export const PlaylistsView: React.FC = () => {
         durationSec: tr.durationSec || 0,
       })),
       finalName: universalPlaylistName.trim() || t('playlists.universalDefaultName'),
-      descriptionPrefix: 'Imported from Text / CSV',
+      descriptionPrefix: t('playlists.importedFromTextCsvPrefix'),
       sourceLabel: 'Text / CSV',
       setError: setUniversalError,
       onComplete: () => {

@@ -91,6 +91,15 @@ export const JamModal: React.FC = () => {
   const lastSeenReactionIdRef = useRef<string | null>(null);
   const lastSeenMessageIdRef = useRef<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const reactionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = reactionTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (isJamModalOpen && pendingJamRoomId && !joinCode) {
@@ -100,6 +109,8 @@ export const JamModal: React.FC = () => {
 
   // Reset social UI refs on room switch / exit
   useEffect(() => {
+    reactionTimersRef.current.forEach((timer) => clearTimeout(timer));
+    reactionTimersRef.current.clear();
     setActiveRoomTab('queue');
     setUnreadChatCount(0);
     setFloatingReactions([]);
@@ -122,10 +133,10 @@ export const JamModal: React.FC = () => {
     setFloatingReactions((prev) => [...prev.slice(-6), { key, emoji: rx.emoji, name: rx.name, offsetPct }]);
 
     const timer = setTimeout(() => {
+      reactionTimersRef.current.delete(key);
       setFloatingReactions((prev) => prev.filter((item) => item.key !== key));
     }, 2300);
-
-    return () => clearTimeout(timer);
+    reactionTimersRef.current.set(key, timer);
   }, [jamRoom?.lastReaction]);
 
   // Track unread chat messages & auto-scroll chat list

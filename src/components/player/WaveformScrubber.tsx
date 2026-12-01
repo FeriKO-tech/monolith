@@ -103,7 +103,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
   useEffect(() => {
     drawControllerRef.current?.syncLoop();
-  }, [isPlaying, isDragging, duration]);
+  }, [isPlaying, isDragging, duration, currentTrackId, loopA, loopB]);
 
   // Handle Seek Calculation
   const seekAtPosition = useCallback(
@@ -270,9 +270,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       }
     };
 
+    const shouldAnimate = () =>
+      !isDisposed && !document.hidden && (isPlayingRef.current || isDraggingRef.current);
+
     const tick = () => {
       animId = 0;
-      if (isDisposed || document.hidden) {
+      if (!shouldAnimate()) {
         return;
       }
       drawFrame();
@@ -281,17 +284,34 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     const syncLoop = () => {
       if (isDisposed) return;
-      if (!document.hidden) {
+      if (shouldAnimate()) {
         drawFrame();
         if (!animId) {
           animId = requestAnimationFrame(tick);
         }
       } else {
         stopLoop();
+        if (!document.hidden) {
+          drawFrame();
+        }
       }
     };
 
     drawControllerRef.current = { draw: drawFrame, syncLoop };
+
+    const unsubStore = useMonolithStore.subscribe((state, prev) => {
+      if (
+        state.currentTime !== prev.currentTime ||
+        state.currentTrack?.id !== prev.currentTrack?.id ||
+        state.currentTrack?.duration !== prev.currentTrack?.duration ||
+        state.loopA !== prev.loopA ||
+        state.loopB !== prev.loopB
+      ) {
+        if (!isPlayingRef.current && !isDraggingRef.current && !document.hidden) {
+          drawFrame();
+        }
+      }
+    });
 
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -305,6 +325,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       isDisposed = true;
       drawControllerRef.current = null;
       stopLoop();
+      unsubStore();
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };

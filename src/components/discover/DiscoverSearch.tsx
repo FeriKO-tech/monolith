@@ -622,6 +622,11 @@ export const DiscoverSearch: React.FC = () => {
   // Main track + entity loader (with AbortController cancellation, stream-node resolution, and 0ms LRU client cache)
   useEffect(() => {
     searchAbortRef.current?.abort();
+    if (lyricSearchMode) {
+      activeRequestKeyRef.current = null;
+      setIsLoading(false);
+      return;
+    }
     const controller = new AbortController();
     searchAbortRef.current = controller;
     let isCancelled = false;
@@ -873,7 +878,7 @@ export const DiscoverSearch: React.FC = () => {
         activeRequestKeyRef.current = null;
       }
     };
-  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid]);
+  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid, lyricSearchMode]);
 
   const tabs: {
     id: ProviderTab;
@@ -1003,8 +1008,9 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
-  const isOnlineLoading = (isLoading || (activeTab === 'foryou' && isMixLoading)) && activeTab !== 'vault';
-  const showEntityFilters = activeTab !== 'vault' && debouncedQuery.length > 0;
+  const isOnlineLoading =
+    !lyricSearchMode && (isLoading || (activeTab === 'foryou' && isMixLoading)) && activeTab !== 'vault';
+  const showEntityFilters = !lyricSearchMode && activeTab !== 'vault' && debouncedQuery.length > 0;
   const showArtistsSection =
     !isOnlineLoading &&
     showEntityFilters &&

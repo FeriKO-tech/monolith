@@ -1,15 +1,22 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
+import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import {
   getTrackMetaBatchSnapshot,
   upsertTrackMetaUpdates,
 } from '@/lib/trackMetaCache';
+
+const MAX_BATCH_ITEMS = 30;
+const YT_TRACK_ID_RE = /^(?:yt-)?([a-zA-Z0-9_-]{11})$/;
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
 export async function POST(req: NextRequest) {
+  const blocked = guardApiRequest(req, 'metadataBatch', RATE_LIMITS.metadataBatch);
+  if (blocked) return blocked;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -27,19 +34,50 @@ export async function POST(req: NextRequest) {
   };
 
   if (Array.isArray(payload.updates) && payload.updates.length > 0) {
-    upsertTrackMetaUpdates(
-      payload.updates as Array<{
-        id?: unknown;
-        bpm?: unknown;
-        duration?: unknown;
-        verified?: unknown;
-        analyzed?: unknown;
-      }>
-    );
+    const validUpdates: Array<{
+      id: string;
+      bpm?: number;
+      duration?: number;
+      verified?: boolean;
+      analyzed?: boolean;
+    }> = [];
+
+    for (const rawItem of payload.updates.slice(0, MAX_BATCH_ITEMS)) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const item = rawItem as Record<string, unknown>;
+      const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+      if (!YT_TRACK_ID_RE.test(rawId)) continue;
+
+      const rawDur = typeof item.duration === 'number' ? Math.round(item.duration) : NaN;
+      const validDuration =
+        Number.isFinite(rawDur) && rawDur >= 1 && rawDur <= 36000 ? rawDur : undefined;
+
+      const rawBpm = typeof item.bpm === 'number' ? Math.round(item.bpm) : NaN;
+      const validBpm =
+        Number.isFinite(rawBpm) && rawBpm >= 40 && rawBpm <= 240 ? rawBpm : undefined;
+
+      if (validDuration === undefined && validBpm === undefined) continue;
+
+      validUpdates.push({
+        id: rawId,
+        ...(validBpm !== undefined ? { bpm: validBpm } : {}),
+        ...(validDuration !== undefined ? { duration: validDuration } : {}),
+        verified: item.verified === true,
+        analyzed: item.analyzed === true,
+      });
+    }
+
+    if (validUpdates.length > 0) {
+      upsertTrackMetaUpdates(validUpdates);
+    }
   }
 
   const ids = Array.isArray(payload.ids)
-    ? payload.ids.filter((id): id is string => typeof id === 'string')
+    ? payload.ids
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter((id) => YT_TRACK_ID_RE.test(id))
+        .slice(0, MAX_BATCH_ITEMS)
     : [];
 
   const { items, pending } =

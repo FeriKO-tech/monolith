@@ -24,6 +24,8 @@ export const RATE_LIMITS = {
   feedback: 3,
   lyricsTranslate: 20,
   scrobble: 60,
+  metadataBatch: 30,
+  shareOgOembed: 30,
 } as const;
 
 interface RateLimitEntry {

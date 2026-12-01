@@ -71,10 +71,14 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   const myDeviceId = getLocalDeviceId();
 
   useEffect(() => {
+    if (!authUser) {
+      setNowMs(0);
+      return;
+    }
     setNowMs(Date.now());
     const timer = setInterval(() => setNowMs(Date.now()), 15_000);
     return () => clearInterval(timer);
-  }, [connectDevices.length]);
+  }, [authUser, connectDevices.length]);
 
   const onlineDevices = useMemo(() => {
     if (!nowMs || connectDevices.length === 0) return [];
@@ -116,7 +120,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
         artist: device.track.artist,
         album: device.track.album || '',
         genre: 'Electronic',
-        bpm: 120,
+        bpm: (device.track as { bpm?: number }).bpm || 0,
         duration: device.track.duration || 0,
         mood: { x: 0.5, y: 0.5 },
         tags: [],
@@ -345,7 +349,7 @@ export const RemoteControlBar: React.FC = () => {
         artist: targetDevice.track.artist,
         album: targetDevice.track.album || '',
         genre: 'Electronic',
-        bpm: 120,
+        bpm: (targetDevice.track as { bpm?: number }).bpm || 0,
         duration: targetDevice.track.duration || 0,
         mood: { x: 0.5, y: 0.5 },
         tags: [],

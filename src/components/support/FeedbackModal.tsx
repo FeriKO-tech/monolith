@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
+import { APP_VERSION } from '@/lib/platform';
 import { detectClientUsagePlatform } from '@/lib/usageClient';
 import { useTranslation } from '@/lib/i18n';
 
@@ -75,7 +76,7 @@ export const FeedbackModal: React.FC = () => {
                 currentTrack: currentTrack
                   ? `${currentTrack.artist} — ${currentTrack.title} (${currentTrack.id})`
                   : undefined,
-                appVersion: '2.0',
+                appVersion: APP_VERSION,
               },
             }
           : {}),

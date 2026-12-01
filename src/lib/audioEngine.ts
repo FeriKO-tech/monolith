@@ -1041,6 +1041,7 @@ class AudioEngine {
   }
 
   cancelActiveTransition(clearStandbySrc = true) {
+    this.cancelAutoDjTempoRamp(true);
     if (this._crossfadeTimer) {
       clearTimeout(this._crossfadeTimer);
       this._crossfadeTimer = null;
@@ -1342,6 +1343,7 @@ class AudioEngine {
 
     // Gapless Transition (crossfade === 0 and standby pre-buffered): 0ms deck handoff
     if (mode === 'gapless' || (mode === 'crossfade' && fadeDuration === 0) || standbyAlreadyBuffered) {
+      this.cancelAutoDjTempoRamp(true);
       if (this._crossfadeTimer) {
         clearTimeout(this._crossfadeTimer);
         this._crossfadeTimer = null;
@@ -1657,6 +1659,7 @@ class AudioEngine {
     this.clearFadeTimers();
     this.clearStallTimer();
     this.cancelAutoDjTempoRamp(true);
+    this.clearAbLoop();
     this._stallRecoverAttempts = 0;
     this._isRecoveringStall = false;
     this._lastPausedAt = 0;

@@ -18,6 +18,7 @@ interface MonolithUpdaterListenerHandle {
 }
 
 interface MonolithUpdaterNativePlugin {
+  getAppVersion?: () => Promise<{ versionName?: string; versionCode?: number }>;
   downloadAndInstallApk: (options: {
     url: string;
   }) => Promise<{ status?: string }>;
@@ -63,6 +64,20 @@ function getNativeUpdaterPlugin(): MonolithUpdaterNativePlugin | null {
     cachedRegisteredPlugin = registerPlugin<MonolithUpdaterNativePlugin>('MonolithUpdater');
   }
   return cachedRegisteredPlugin;
+}
+
+export async function getAndroidAppVersion(): Promise<string | null> {
+  const plugin = getNativeUpdaterPlugin();
+  if (!plugin || typeof plugin.getAppVersion !== 'function') {
+    return null;
+  }
+  try {
+    const res = await plugin.getAppVersion();
+    const version = typeof res?.versionName === 'string' ? res.versionName.trim() : '';
+    return version.length > 0 ? version : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function downloadAndInstallAndroidUpdate(

@@ -84,6 +84,7 @@ export const DSPPanel: React.FC = () => {
     setAudioQuality,
     autoCacheLikesWifi,
     setAutoCacheLikesWifi,
+    showPlaylistToast,
   } = useMonolithStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -126,6 +127,7 @@ export const DSPPanel: React.FC = () => {
       setAudioQuality: s.setAudioQuality,
       autoCacheLikesWifi: s.autoCacheLikesWifi,
       setAutoCacheLikesWifi: s.setAutoCacheLikesWifi,
+      showPlaylistToast: s.showPlaylistToast,
     }))
   );
 
@@ -374,10 +376,16 @@ export const DSPPanel: React.FC = () => {
     if (!buffer && currentTrack.streamUrl) {
       const url = resolveStreamUrl(currentTrack.streamUrl, { download: true });
       if (url) {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const arrayBuf = await res.arrayBuffer();
-        buffer = await audioEngine.decodeAudioData(arrayBuf);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 25_000);
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const arrayBuf = await res.arrayBuffer();
+          buffer = await audioEngine.decodeAudioData(arrayBuf);
+        } finally {
+          clearTimeout(timeoutId);
+        }
       }
     }
     return buffer;
@@ -385,6 +393,15 @@ export const DSPPanel: React.FC = () => {
 
   const handleExportClipWAV = async () => {
     if (!currentTrack || isExportingClip || loopA === null || loopB === null || loopB <= loopA + 0.5) {
+      return;
+    }
+    const trackDurationSec = currentTrack.duration || audioEngine.duration || 0;
+    if (trackDurationSec > 900) {
+      showPlaylistToast(t('dsp.exportMemoryGuard'));
+      return;
+    }
+    if (loopB - loopA > 60) {
+      showPlaylistToast(t('dsp.clipMaxDurationGuard'));
       return;
     }
     setIsExportingClip(true);

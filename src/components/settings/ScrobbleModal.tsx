@@ -243,37 +243,37 @@ export const ScrobbleModal: React.FC = () => {
                 <div className="space-y-2.5 pt-1">
                   <div>
                     <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
-                      API Key
+                      {t('scrobble.lastFmApiKeyLabel')}
                     </label>
                     <input
                       type="text"
                       value={config.lastFmApiKey}
                       onChange={(e) => updateAndPersist({ lastFmApiKey: e.target.value })}
-                      placeholder="Last.fm API Key"
+                      placeholder={t('scrobble.lastFmApiKeyPlaceholder')}
                       className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
                     />
                   </div>
                   <div>
                     <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
-                      API Secret
+                      {t('scrobble.lastFmApiSecretLabel')}
                     </label>
                     <input
                       type="password"
                       value={config.lastFmApiSecret}
                       onChange={(e) => updateAndPersist({ lastFmApiSecret: e.target.value })}
-                      placeholder="Last.fm Shared Secret"
+                      placeholder={t('scrobble.lastFmApiSecretPlaceholder')}
                       className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
                     />
                   </div>
                   <div>
                     <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
-                      Session Key
+                      {t('scrobble.lastFmSessionKeyLabel')}
                     </label>
                     <input
                       type="password"
                       value={config.lastFmSessionKey}
                       onChange={(e) => updateAndPersist({ lastFmSessionKey: e.target.value })}
-                      placeholder="Last.fm Session Key (sk)"
+                      placeholder={t('scrobble.lastFmSessionKeyPlaceholder')}
                       className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
                     />
                   </div>

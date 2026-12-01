@@ -94,6 +94,17 @@ function getTauriEventListen() {
     : null;
 }
 
+export async function getDesktopAppVersion(): Promise<string | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const version = await invoke<string>('get_app_version');
+    return typeof version === 'string' && version.trim().length > 0 ? version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function syncDiscordPresence(payload: DiscordPresencePayload): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;
@@ -290,6 +301,58 @@ export function listenMiniPlayerState(
   return () => {
     disposed = true;
     window.removeEventListener('monolith-mini-state', domListener);
+    if (unlistenTauri) {
+      try {
+        unlistenTauri();
+      } catch {}
+      unlistenTauri = null;
+    }
+  };
+}
+
+export function listenMiniPlayerVisibility(
+  onVisibility: (visible: boolean) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let disposed = false;
+  let lastVisible: boolean | null = null;
+  let unlistenTauri: (() => void) | null = null;
+
+  const deliver = (raw: unknown) => {
+    if (disposed || typeof raw !== 'boolean') return;
+    if (raw === lastVisible) return;
+    lastVisible = raw;
+    onVisibility(raw);
+  };
+
+  const domListener = (ev: Event) => {
+    deliver((ev as CustomEvent<boolean>).detail);
+  };
+  window.addEventListener('monolith-mini-visibility', domListener);
+
+  const listen = getTauriEventListen();
+  if (listen) {
+    void listen<boolean>('monolith-mini-visibility', (ev) => {
+      deliver(ev?.payload);
+    })
+      .then((unsub) => {
+        if (disposed) {
+          try {
+            unsub();
+          } catch {}
+        } else {
+          unlistenTauri = unsub;
+        }
+      })
+      .catch(() => {
+        // DOM CustomEvent bridge remains active
+      });
+  }
+
+  return () => {
+    disposed = true;
+    window.removeEventListener('monolith-mini-visibility', domListener);
     if (unlistenTauri) {
       try {
         unlistenTauri();

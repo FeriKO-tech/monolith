@@ -69,6 +69,7 @@ export const Sidebar: React.FC = () => {
     reverbWet,
     is8D,
     autoGain,
+    vocalCutEnabled,
     playbackRate,
     standbyReady,
     audioSampleRate,
@@ -104,6 +105,7 @@ export const Sidebar: React.FC = () => {
       reverbWet: s.reverbWet,
       is8D: s.is8D,
       autoGain: s.autoGain,
+      vocalCutEnabled: s.vocalCutEnabled,
       playbackRate: s.playbackRate,
       standbyReady: s.standbyReady,
       audioSampleRate: s.audioSampleRate,
@@ -173,6 +175,7 @@ export const Sidebar: React.FC = () => {
       reverbWet > 0.01 ||
       is8D ||
       autoGain ||
+      vocalCutEnabled ||
       Math.abs(playbackRate - 1) > 0.005;
     const isStandbyReady = standbyReady || engineTel.standbyReady;
 
@@ -246,6 +249,7 @@ export const Sidebar: React.FC = () => {
     if (reverbWet > 0.01) dspFlags.push(`REV ${Math.round(reverbWet * 100)}%`);
     if (is8D) dspFlags.push('8D');
     if (autoGain) dspFlags.push(t('sidebar.autoGainFlag'));
+    if (vocalCutEnabled) dspFlags.push(t('sidebar.vocalCutFlag'));
     if (Math.abs(playbackRate - 1) > 0.005) dspFlags.push(`${playbackRate.toFixed(2)}x`);
 
     return {
@@ -263,6 +267,7 @@ export const Sidebar: React.FC = () => {
     reverbWet,
     is8D,
     autoGain,
+    vocalCutEnabled,
     playbackRate,
     standbyReady,
     audioSampleRate,

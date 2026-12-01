@@ -53,6 +53,25 @@ jobs:
           npx --yes @capacitor/assets generate --android --iconBackgroundColor '#09090d' --splashBackgroundColor '#09090d'
           node scripts/configure-mobile.mjs android-icons
 
+      - name: Sync Android versionName and versionCode
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ref = (process.env.GITHUB_REF_NAME || "").trim();
+            const tagMatch = ref.match(/^v(\d+)\.(\d+)\.(\d+)$/);
+            const pkgVer = JSON.parse(fs.readFileSync("package.json", "utf8")).version || "2.2.1";
+            const verStr = tagMatch ? `${tagMatch[1]}.${tagMatch[2]}.${tagMatch[3]}` : pkgVer;
+            const [major = 0, minor = 0, patch = 0] = verStr.split(".").map((n) => parseInt(n, 10) || 0);
+            const versionCode = major * 10000 + minor * 100 + patch;
+            const gradlePath = "android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+            gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${verStr}"`);
+            fs.writeFileSync(gradlePath, gradle, "utf8");
+            console.log(`Synced Android build.gradle -> versionName=${verStr}, versionCode=${versionCode}`);
+          '
+
       - name: Build Android APK
         shell: bash
         env:

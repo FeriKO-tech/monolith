@@ -31,9 +31,12 @@ interface TrackMetaCacheState {
   flushTimer: ReturnType<typeof setTimeout> | null;
   writePromise: Promise<void>;
   dirty: boolean;
+  lastCooldownPruneAt: number;
 }
 
 const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json');
+const MAX_DB_ENTRIES = 2000;
+const COOLDOWN_PRUNE_INTERVAL_MS = 2 * 60 * 1000;
 const FLUSH_DEBOUNCE_MS = 1500;
 const MAX_CONCURRENT_DURATION = 4;
 const MAX_CONCURRENT_BPM = 3;
@@ -65,6 +68,7 @@ function getMetaState(): TrackMetaCacheState {
       flushTimer: null,
       writePromise: Promise.resolve(),
       dirty: false,
+      lastCooldownPruneAt: Date.now(),
     };
   }
   const state = globalMetaStore.__monolithTrackMetaCache;
@@ -77,6 +81,7 @@ function getMetaState(): TrackMetaCacheState {
   if (!state.bpmQueuedSet) state.bpmQueuedSet = new Set<string>();
   if (!state.bpmActiveSet) state.bpmActiveSet = new Set<string>();
   if (!state.bpmCooldownUntil) state.bpmCooldownUntil = new Map<string, number>();
+  if (typeof state.lastCooldownPruneAt !== 'number') state.lastCooldownPruneAt = Date.now();
 
   if (!state.loaded) {
     loadCacheFromDiskSync(state);
@@ -94,6 +99,38 @@ function sanitizeDurationValue(rawDuration: unknown): number {
   const num = Math.round(Number(rawDuration));
   if (!Number.isFinite(num) || num <= 0 || num > 36000) return 0;
   return num;
+}
+
+function pruneDbLru(state: TrackMetaCacheState): boolean {
+  const keys = Object.keys(state.db);
+  if (keys.length <= MAX_DB_ENTRIES) return false;
+
+  keys.sort((a, b) => (state.db[a]?.updatedAt || 0) - (state.db[b]?.updatedAt || 0));
+  const excess = keys.length - MAX_DB_ENTRIES;
+  for (let i = 0; i < excess; i++) {
+    delete state.db[keys[i]];
+  }
+  return true;
+}
+
+function pruneExpiredCooldowns(state: TrackMetaCacheState, force = false): void {
+  const now = Date.now();
+  const oversized =
+    state.durationCooldownUntil.size > 500 || state.bpmCooldownUntil.size > 500;
+  if (!force && !oversized && now - state.lastCooldownPruneAt < COOLDOWN_PRUNE_INTERVAL_MS) {
+    return;
+  }
+  state.lastCooldownPruneAt = now;
+  for (const [vid, until] of state.durationCooldownUntil.entries()) {
+    if (until <= now) {
+      state.durationCooldownUntil.delete(vid);
+    }
+  }
+  for (const [vid, until] of state.bpmCooldownUntil.entries()) {
+    if (until <= now) {
+      state.bpmCooldownUntil.delete(vid);
+    }
+  }
 }
 
 function loadCacheFromDiskSync(state: TrackMetaCacheState): void {
@@ -145,7 +182,8 @@ function loadCacheFromDiskSync(state: TrackMetaCacheState): void {
       }
     }
     state.db = cleanDb;
-    if (purgedPoisoned) {
+    const trimmedLru = pruneDbLru(state);
+    if (purgedPoisoned || trimmedLru) {
       scheduleCacheFlush();
     }
   } catch (err) {
@@ -160,6 +198,9 @@ async function flushCacheNow(): Promise<void> {
   const state = getMetaState();
   if (!state.dirty) return;
   state.dirty = false;
+
+  pruneDbLru(state);
+  pruneExpiredCooldowns(state);
 
   const snapshot = JSON.stringify(state.db, null, 2);
   state.writePromise = state.writePromise
@@ -257,6 +298,7 @@ function saveEntryPatch(
     updatedAt: Date.now(),
   };
   state.db[norm.key] = updated;
+  pruneDbLru(state);
   scheduleCacheFlush();
   return updated;
 }
@@ -517,6 +559,7 @@ function pumpBpmQueue(): void {
 export function queueServerTrackAnalysis(ids: string[]): void {
   if (!Array.isArray(ids) || ids.length === 0) return;
   const state = getMetaState();
+  pruneExpiredCooldowns(state);
 
   for (const rawId of ids) {
     const norm = normalizeMetaTrackKey(rawId);
@@ -598,6 +641,7 @@ export function getTrackMetaBatchSnapshot(ids: string[]): {
   pending: string[];
 } {
   const state = getMetaState();
+  pruneExpiredCooldowns(state);
   const items: Record<string, { bpm: number; duration: number }> = {};
   const pending: string[] = [];
   const toQueue: string[] = [];

@@ -34,6 +34,27 @@ jobs:
       - name: Generate Tauri application icons
         run: npx --yes @tauri-apps/cli@2 icon public/icons/icon-512.png
 
+      - name: Sync Tauri version from git tag or package.json
+        shell: pwsh
+        run: |
+          $refName = "$env:GITHUB_REF_NAME".Trim()
+          if ($refName -match '^v(\d+\.\d+\.\d+)$') {
+            $ver = $Matches[1]
+          } else {
+            $pkg = Get-Content -Raw package.json | ConvertFrom-Json
+            $ver = "$($pkg.version)".Trim()
+          }
+          Write-Host "Syncing desktop version -> $ver"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $confPath = (Resolve-Path "src-tauri/tauri.conf.json").Path
+          $conf = Get-Content -Raw $confPath | ConvertFrom-Json
+          $conf.version = $ver
+          [System.IO.File]::WriteAllText($confPath, ($conf | ConvertTo-Json -Depth 10) + "`n", $utf8NoBom)
+          $cargoPath = (Resolve-Path "src-tauri/Cargo.toml").Path
+          $cargo = Get-Content -Raw $cargoPath
+          $cargo = [regex]::Replace($cargo, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"", 1)
+          [System.IO.File]::WriteAllText($cargoPath, $cargo, $utf8NoBom)
+
       - name: Build Tauri NSIS installer
         env:
           MONOLITH_DISCORD_CLIENT_ID: ${{ secrets.MONOLITH_DISCORD_CLIENT_ID }}
