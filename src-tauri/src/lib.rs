@@ -12,7 +12,7 @@ use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -389,6 +389,84 @@ fn dispatch_tray_action(app: &AppHandle, action: &str) {
     }
 }
 
+fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(mini) = app.get_webview_window("mini") {
+        if mini.is_visible().unwrap_or(false) {
+            let _ = mini.hide();
+        } else {
+            let _ = mini.unminimize();
+            let _ = mini.show();
+            let _ = mini.set_focus();
+            dispatch_tray_action(app, "request_mini_state");
+        }
+        return Ok(());
+    }
+
+    let mini_url = WebviewUrl::External(
+        "https://monolith-audio.web.app/?mini=1"
+            .parse()
+            .map_err(|e| format!("Invalid mini-player URL: {}", e))?,
+    );
+
+    let mini = WebviewWindowBuilder::new(app, "mini", mini_url)
+        .title("MONOLITH Mini")
+        .inner_size(360.0, 124.0)
+        .decorations(false)
+        .always_on_top(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .focused(true)
+        .build()
+        .map_err(|e| format!("Failed to create mini-player window: {}", e))?;
+
+    let _ = mini.show();
+    let _ = mini.set_focus();
+    dispatch_tray_action(app, "request_mini_state");
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_mini_player(app: AppHandle) -> Result<(), String> {
+    toggle_mini_player_window(&app)
+}
+
+#[tauri::command]
+fn broadcast_mini_state(app: AppHandle, payload: serde_json::Value) {
+    if let Some(mini) = app.get_webview_window("mini") {
+        if mini.is_visible().unwrap_or(false) {
+            let _ = app.emit_to("mini", "monolith-mini-state", payload.clone());
+            if let Ok(json_str) = serde_json::to_string(&payload) {
+                let safe_json = json_str
+                    .replace('\u{2028}', "\\u2028")
+                    .replace('\u{2029}', "\\u2029");
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('monolith-mini-state', {{ detail: {} }}));",
+                    safe_json
+                );
+                let _ = mini.eval(&script);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn mini_player_action(app: AppHandle, action: String) {
+    match action.as_str() {
+        "show_main" => {
+            show_main_window(&app);
+        }
+        "close_mini" => {
+            if let Some(mini) = app.get_webview_window("mini") {
+                let _ = mini.hide();
+            }
+        }
+        "toggle_play" | "next" | "prev" | "toggle_like" | "request_mini_state" => {
+            dispatch_tray_action(&app, action.as_str());
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default().manage(spawn_discord_rpc_worker());
@@ -428,7 +506,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             update_discord_rpc,
             clear_discord_rpc,
-            download_and_install_update
+            download_and_install_update,
+            toggle_mini_player,
+            broadcast_mini_state,
+            mini_player_action
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -449,6 +530,7 @@ pub fn run() {
             }
 
             let open_item = MenuItem::with_id(app, "open", "Открыть MONOLITH", true, None::<&str>)?;
+            let mini_item = MenuItem::with_id(app, "mini-player", "Мини-плеер", true, None::<&str>)?;
             let toggle_play_item = MenuItem::with_id(
                 app,
                 "toggle-play",
@@ -461,7 +543,14 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&open_item, &toggle_play_item, &next_item, &separator, &quit_item],
+                &[
+                    &open_item,
+                    &mini_item,
+                    &toggle_play_item,
+                    &next_item,
+                    &separator,
+                    &quit_item,
+                ],
             )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("monolith-tray")
@@ -470,6 +559,9 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
+                    "mini-player" => {
+                        let _ = toggle_mini_player_window(app);
+                    }
                     "toggle-play" => dispatch_tray_action(app, "toggle-play"),
                     "next" => dispatch_tray_action(app, "next"),
                     "quit" => {
@@ -502,7 +594,8 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+                let label = window.label();
+                if label == "main" || label == "mini" {
                     api.prevent_close();
                     let _ = window.hide();
                 }

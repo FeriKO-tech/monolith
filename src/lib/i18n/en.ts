@@ -671,6 +671,8 @@ export const en: Dictionary = {
     downloadingPct: 'Downloading update… {{percent}}%',
     installingStatus: 'Launching installer…',
     installError: 'Failed to download update. Try again.',
+    androidInstallPermissionHint:
+      'Allow installing updates from MONOLITH in Android Settings, then tap “Update Now” again.',
   },
   install: {
     appsBtn: 'Apps',
@@ -1272,5 +1274,13 @@ export const en: Dictionary = {
     offlineStartedToast: 'Offline mix ({{count}} tracks)',
     noTracksToast: 'No tracks ready yet',
     noOfflineToast: 'No offline tracks cached yet',
+  },
+  miniPlayer: {
+    openTooltip: 'Floating Mini-Player (Always on Top)',
+    noTrack: 'Nothing Playing',
+    expandMain: 'Open main window',
+    hideMini: 'Hide mini-player',
+    toggleLike: 'Like track',
+    dragHint: 'Drag to move floating mini-player',
   },
 };

@@ -1,4 +1,4 @@
-// MONOLITH — Safe Tauri v2 Desktop Bridge (Discord RPC & 1-Click Installer Updater)
+// MONOLITH — Safe Tauri v2 Desktop Bridge (Discord RPC, Mini-Player & 1-Click Installer Updater)
 'use client';
 
 import { isTauri } from './platform';
@@ -20,11 +20,37 @@ export interface DiscordPresencePayload {
   isPlaying: boolean;
 }
 
+export interface MiniPlayerStatePayload {
+  title: string;
+  artist: string;
+  coverUrl?: string | null;
+  isPlaying: boolean;
+  isLiked: boolean;
+  currentTime: number;
+  duration: number;
+  lyricLine?: string | null;
+}
+
+export type MiniPlayerAction =
+  | 'toggle_play'
+  | 'next'
+  | 'prev'
+  | 'toggle_like'
+  | 'show_main'
+  | 'close_mini'
+  | 'request_mini_state';
+
 interface TauriEvent<T> {
   payload: T;
 }
 
 type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+interface TauriWindowHandle {
+  startDragging?: () => Promise<void>;
+  hide?: () => Promise<void>;
+  show?: () => Promise<void>;
+}
 
 interface TauriGlobalApi {
   core?: {
@@ -35,6 +61,9 @@ interface TauriGlobalApi {
       event: string,
       handler: (event: TauriEvent<T>) => void
     ) => Promise<() => void>;
+  };
+  window?: {
+    getCurrentWindow?: () => TauriWindowHandle | null;
   };
 }
 
@@ -152,4 +181,120 @@ export async function installDesktopUpdate(
       } catch {}
     }
   }
+}
+
+export async function toggleMiniPlayer(): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  try {
+    await invoke('toggle_mini_player');
+  } catch {
+    // Silent no-op outside Tauri or if unavailable
+  }
+}
+
+export async function broadcastMiniPlayerState(
+  payload: MiniPlayerStatePayload
+): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  try {
+    await invoke('broadcast_mini_state', { payload });
+  } catch {
+    // Silent no-op when mini window is closed
+  }
+}
+
+export async function sendMiniPlayerAction(action: MiniPlayerAction): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  try {
+    await invoke('mini_player_action', { action });
+  } catch {
+    // Silent no-op
+  }
+}
+
+export async function startMiniWindowDrag(): Promise<void> {
+  if (typeof window === 'undefined' || !isTauri()) return;
+  try {
+    const win = window as unknown as { __TAURI__?: TauriGlobalApi };
+    const currentWin = win.__TAURI__?.window?.getCurrentWindow?.();
+    if (currentWin && typeof currentWin.startDragging === 'function') {
+      await currentWin.startDragging();
+    }
+  } catch {
+    // Silent no-op
+  }
+}
+
+export function listenMiniPlayerState(
+  onState: (state: MiniPlayerStatePayload) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let disposed = false;
+  let lastSerialized = '';
+  let unlistenTauri: (() => void) | null = null;
+
+  const deliver = (raw: unknown) => {
+    if (disposed || !raw || typeof raw !== 'object') return;
+    const candidate = raw as Partial<MiniPlayerStatePayload>;
+    const normalized: MiniPlayerStatePayload = {
+      title: typeof candidate.title === 'string' ? candidate.title : '',
+      artist: typeof candidate.artist === 'string' ? candidate.artist : '',
+      coverUrl: typeof candidate.coverUrl === 'string' ? candidate.coverUrl : null,
+      isPlaying: Boolean(candidate.isPlaying),
+      isLiked: Boolean(candidate.isLiked),
+      currentTime:
+        typeof candidate.currentTime === 'number' && Number.isFinite(candidate.currentTime)
+          ? Math.max(0, candidate.currentTime)
+          : 0,
+      duration:
+        typeof candidate.duration === 'number' && Number.isFinite(candidate.duration)
+          ? Math.max(0, candidate.duration)
+          : 0,
+      lyricLine: typeof candidate.lyricLine === 'string' ? candidate.lyricLine : null,
+    };
+
+    const serialized = JSON.stringify(normalized);
+    if (serialized === lastSerialized) return;
+    lastSerialized = serialized;
+    onState(normalized);
+  };
+
+  const domListener = (ev: Event) => {
+    deliver((ev as CustomEvent<MiniPlayerStatePayload>).detail);
+  };
+  window.addEventListener('monolith-mini-state', domListener);
+
+  const listen = getTauriEventListen();
+  if (listen) {
+    void listen<MiniPlayerStatePayload>('monolith-mini-state', (ev) => {
+      deliver(ev?.payload);
+    })
+      .then((unsub) => {
+        if (disposed) {
+          try {
+            unsub();
+          } catch {}
+        } else {
+          unlistenTauri = unsub;
+        }
+      })
+      .catch(() => {
+        // DOM CustomEvent bridge remains active
+      });
+  }
+
+  return () => {
+    disposed = true;
+    window.removeEventListener('monolith-mini-state', domListener);
+    if (unlistenTauri) {
+      try {
+        unlistenTauri();
+      } catch {}
+      unlistenTauri = null;
+    }
+  };
 }

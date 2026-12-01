@@ -27,10 +27,13 @@ import {
   Check,
   Moon,
   ImageDown,
+  PictureInPicture2,
 } from 'lucide-react';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
+import { isTauri } from '@/lib/platform';
+import { toggleMiniPlayer } from '@/lib/tauriBridge';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
@@ -122,8 +125,13 @@ export const DockPlayer: React.FC = () => {
 
   const [shareCopied, setShareCopied] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isDesktopTauri, setIsDesktopTauri] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressMiniClickRef = useRef(false);
+
+  useEffect(() => {
+    setIsDesktopTauri(isTauri());
+  }, []);
 
   // Sync Audio Engine Playback Clock (~4 Hz only while playing & tab is visible)
   useEffect(() => {
@@ -585,6 +593,18 @@ export const DockPlayer: React.FC = () => {
           >
             <Sliders className="w-4 h-4" />
           </button>
+
+          {isDesktopTauri && (
+            <button
+              type="button"
+              onClick={() => void toggleMiniPlayer()}
+              className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-[var(--accent)] hover:bg-white/[0.06] transition-colors"
+              title={t('miniPlayer.openTooltip')}
+              aria-label={t('miniPlayer.openTooltip')}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             onClick={() => setTheaterMode(true)}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -56,11 +56,37 @@ import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
 import { isNativeApp, isTauri } from '@/lib/platform';
-import { syncDiscordPresence, clearDiscordPresence } from '@/lib/tauriBridge';
+import {
+  syncDiscordPresence,
+  clearDiscordPresence,
+  broadcastMiniPlayerState,
+} from '@/lib/tauriBridge';
+import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
+import { MiniPlayerWindow } from '@/components/player/MiniPlayerWindow';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { useUsageTracker } from '@/lib/usageClient';
 
 export default function Home() {
+  const [windowMode, setWindowMode] = useState<'boot' | 'mini' | 'main'>('boot');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    setWindowMode(params.get('mini') === '1' ? 'mini' : 'main');
+  }, []);
+
+  if (windowMode === 'mini') {
+    return <MiniPlayerWindow />;
+  }
+
+  if (windowMode === 'boot') {
+    return <div className="h-screen w-screen bg-[var(--bg-base)]" />;
+  }
+
+  return <MonolithMainApp />;
+}
+
+function MonolithMainApp() {
   const {
     activePage,
     tracksLoaded,
@@ -76,6 +102,7 @@ export default function Home() {
     shareActivityPublicly,
     currentTrack,
     isPlaying,
+    isCurrentLiked,
     playlists,
     openFriendProfile,
     supporterTier,
@@ -95,6 +122,7 @@ export default function Home() {
       shareActivityPublicly: s.shareActivityPublicly,
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
+      isCurrentLiked: Boolean(s.currentTrack && s.likedIds[s.currentTrack.id]),
       playlists: s.playlists,
       openFriendProfile: s.openFriendProfile,
       supporterTier: s.supporterTier,
@@ -273,6 +301,8 @@ export default function Home() {
         if (state.currentTrack) {
           state.toggleLike(state.currentTrack.id);
         }
+      } else if (detail === 'request_mini_state') {
+        pushMiniStateRef.current();
       }
     };
     window.addEventListener('monolith-tray-action', handleTrayAction);
@@ -280,6 +310,106 @@ export default function Home() {
       window.removeEventListener('monolith-tray-action', handleTrayAction);
     };
   }, [openFriendProfile]);
+
+  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
+  const miniSyncedLyricsRef = useRef<{
+    trackId: string | null;
+    lines: SyncedLyricLine[] | null;
+  }>({ trackId: null, lines: null });
+
+  const pushMiniStateRef = useRef<() => void>(() => {});
+  pushMiniStateRef.current = () => {
+    if (!isTauri()) return;
+    const s = useMonolithStore.getState();
+    const ct = s.currentTrack;
+    const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+    const dur = ct ? ct.duration || audioEngine.duration || 0 : 0;
+    const isLiked = Boolean(ct && s.likedIds[ct.id]);
+
+    let lyricLine: string | null = null;
+    if (ct && miniSyncedLyricsRef.current.trackId === ct.id && miniSyncedLyricsRef.current.lines) {
+      let offsetSec = 0;
+      try {
+        const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
+        if (raw) {
+          const parsed = Number.parseFloat(raw);
+          if (Number.isFinite(parsed)) offsetSec = parsed;
+        }
+      } catch {}
+      const adjusted = elapsed + offsetSec + 0.15;
+      const lines = miniSyncedLyricsRef.current.lines;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].time <= adjusted) {
+          const trimmed = lines[i].text.trim();
+          if (trimmed) lyricLine = trimmed;
+        } else {
+          break;
+        }
+      }
+    }
+
+    void broadcastMiniPlayerState({
+      title: ct?.title || '',
+      artist: ct?.artist || '',
+      coverUrl: ct?.coverUrl || null,
+      isPlaying: s.isPlaying,
+      isLiked,
+      currentTime: elapsed,
+      duration: dur,
+      lyricLine,
+    });
+  };
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+
+    if (!currentTrack) {
+      miniSyncedLyricsRef.current = { trackId: null, lines: null };
+      pushMiniStateRef.current();
+      return;
+    }
+
+    if (currentTrack.syncedLyrics && currentTrack.syncedLyrics.length > 0) {
+      miniSyncedLyricsRef.current = {
+        trackId: currentTrack.id,
+        lines: currentTrack.syncedLyrics,
+      };
+      pushMiniStateRef.current();
+      return;
+    }
+
+    miniSyncedLyricsRef.current = { trackId: currentTrack.id, lines: null };
+    pushMiniStateRef.current();
+
+    void fetchTrackLyrics(currentTrack)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success && res.syncedLyrics && res.syncedLyrics.length > 0) {
+          miniSyncedLyricsRef.current = {
+            trackId: currentTrack.id,
+            lines: res.syncedLyrics,
+          };
+          pushMiniStateRef.current();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    pushMiniStateRef.current();
+    if (!isPlaying) return;
+
+    const timer = setInterval(() => {
+      pushMiniStateRef.current();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked]);
 
   // Windows Desktop Discord Rich Presence (debounced 1.5s on track, duration, play/pause, or seek)
   const lastRpcSyncTimeRef = useRef<{

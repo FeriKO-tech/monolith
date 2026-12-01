@@ -658,6 +658,7 @@ export interface Dictionary {
     downloadingPct: string;
     installingStatus: string;
     installError: string;
+    androidInstallPermissionHint: string;
   };
   install: {
     appsBtn: string;
@@ -1252,5 +1253,13 @@ export interface Dictionary {
     offlineStartedToast: string;
     noTracksToast: string;
     noOfflineToast: string;
+  };
+  miniPlayer: {
+    openTooltip: string;
+    noTrack: string;
+    expandMain: string;
+    hideMini: string;
+    toggleLike: string;
+    dragHint: string;
   };
 }

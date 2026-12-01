@@ -11,6 +11,7 @@ import {
   isTauri,
 } from '@/lib/platform';
 import { DesktopUpdateProgress, installDesktopUpdate } from '@/lib/tauriBridge';
+import { downloadAndInstallAndroidUpdate } from '@/lib/androidUpdater';
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
@@ -34,6 +35,7 @@ interface AvailableUpdateInfo {
   tag: string;
   url: string;
   canDirectInstallExe: boolean;
+  canDirectInstallApk: boolean;
 }
 
 const TRUSTED_RELEASE_DOWNLOAD_PREFIX =
@@ -88,6 +90,7 @@ export const UpdateBanner: React.FC = () => {
   const [isInstalling, setIsInstalling] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DesktopUpdateProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [permissionHint, setPermissionHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -131,11 +134,16 @@ export const UpdateBanner: React.FC = () => {
           isTauri() &&
           resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
           resolvedUrl.toLowerCase().endsWith('.exe');
+        const canDirectInstallApk =
+          isCapacitor() &&
+          resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
+          resolvedUrl.toLowerCase().endsWith('.apk');
 
         const nextInfo: AvailableUpdateInfo = {
           tag: cleanTag,
           url: resolvedUrl,
           canDirectInstallExe,
+          canDirectInstallApk,
         };
         cachedSessionUpdate = nextInfo;
 
@@ -168,14 +176,42 @@ export const UpdateBanner: React.FC = () => {
   };
 
   const handleDirectInstall = async () => {
-    if (!updateInfo?.canDirectInstallExe || isInstalling) return;
+    if (!updateInfo || isInstalling) return;
+    if (!updateInfo.canDirectInstallExe && !updateInfo.canDirectInstallApk) return;
+
     setIsInstalling(true);
     setInstallError(null);
+    setPermissionHint(null);
     setDownloadProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0 });
+
     try {
-      await installDesktopUpdate(updateInfo.url, (prog) => {
-        setDownloadProgress(prog);
-      });
+      if (updateInfo.canDirectInstallExe) {
+        await installDesktopUpdate(updateInfo.url, (prog) => {
+          setDownloadProgress(prog);
+        });
+        return;
+      }
+
+      if (updateInfo.canDirectInstallApk) {
+        const res = await downloadAndInstallAndroidUpdate(updateInfo.url, (percent) => {
+          setDownloadProgress({ percent, downloadedBytes: 0, totalBytes: 0 });
+        });
+        if (res.status === 'permission_required') {
+          setPermissionHint(t('update.androidInstallPermissionHint'));
+          setIsInstalling(false);
+          return;
+        }
+        if (res.status === 'fallback_browser') {
+          setIsInstalling(false);
+          const opened = window.open(updateInfo.url, '_blank', 'noopener,noreferrer');
+          if (!opened) {
+            window.location.href = updateInfo.url;
+          }
+          return;
+        }
+        setDownloadProgress({ percent: 100, downloadedBytes: 0, totalBytes: 0 });
+        setIsInstalling(false);
+      }
     } catch (err) {
       setInstallError(
         err instanceof Error ? err.message : t('update.installError')
@@ -189,6 +225,7 @@ export const UpdateBanner: React.FC = () => {
   }
 
   const pct = Math.max(0, Math.min(100, downloadProgress?.percent ?? 0));
+  const canDirectInstall = updateInfo.canDirectInstallExe || updateInfo.canDirectInstallApk;
 
   return (
     <AnimatePresence>
@@ -216,7 +253,7 @@ export const UpdateBanner: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {updateInfo.canDirectInstallExe ? (
+              {canDirectInstall ? (
                 <button
                   type="button"
                   onClick={() => void handleDirectInstall()}
@@ -264,6 +301,12 @@ export const UpdateBanner: React.FC = () => {
                 className="h-full bg-[var(--accent)] transition-[width] duration-150"
                 style={{ width: `${pct}%` }}
               />
+            </div>
+          )}
+
+          {permissionHint && (
+            <div className="text-[11px] text-amber-200 leading-snug">
+              {permissionHint}
             </div>
           )}
 

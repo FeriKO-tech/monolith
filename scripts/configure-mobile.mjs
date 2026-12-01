@@ -630,6 +630,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(MonolithUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
         requestNotificationPermissionIfNeeded();
@@ -689,6 +690,206 @@ public class MainActivity extends BridgeActivity {
 `;
 }
 
+function buildMonolithUpdaterPluginJava(packageName) {
+  return `package ${packageName};
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@CapacitorPlugin(name = "MonolithUpdater")
+public class MonolithUpdaterPlugin extends Plugin {
+    private static final String ALLOWED_PREFIX =
+        "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
+    private static final int MAX_REDIRECTS = 6;
+    private static final ExecutorService DOWNLOAD_EXECUTOR =
+        Executors.newSingleThreadExecutor();
+
+    private void emitProgress(int percent) {
+        JSObject data = new JSObject();
+        data.put("percent", Math.max(0, Math.min(100, percent)));
+        notifyListeners("downloadProgress", data);
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        String rawUrl = call.getString("url");
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            call.reject("Missing APK download URL");
+            return;
+        }
+
+        final String trimmedUrl = rawUrl.trim();
+        if (!trimmedUrl.startsWith(ALLOWED_PREFIX)
+            || !trimmedUrl.toLowerCase(Locale.US).endsWith(".apk")) {
+            call.reject("Blocked: update URL is outside the trusted MONOLITH release host");
+            return;
+        }
+
+        DOWNLOAD_EXECUTOR.execute(() -> {
+            HttpURLConnection connection = null;
+            Context ctx = getContext();
+            File cacheDir = ctx.getCacheDir();
+            File apkFile = new File(cacheDir, "monolith-update.apk");
+            File tmpFile = new File(cacheDir, "monolith-update.apk.part");
+
+            try {
+                if (tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+
+                emitProgress(0);
+
+                String currentUrl = trimmedUrl;
+                for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                    URL target = new URL(currentUrl);
+                    if (!"https".equalsIgnoreCase(target.getProtocol())) {
+                        throw new IOException("Blocked non-HTTPS redirect");
+                    }
+
+                    connection = (HttpURLConnection) target.openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setConnectTimeout(15000);
+                    connection.setReadTimeout(30000);
+                    connection.setRequestProperty("User-Agent", "MONOLITH-Android-Updater/2.0");
+                    connection.connect();
+
+                    int status = connection.getResponseCode();
+                    if (status == HttpURLConnection.HTTP_MOVED_PERM
+                        || status == HttpURLConnection.HTTP_MOVED_TEMP
+                        || status == HttpURLConnection.HTTP_SEE_OTHER
+                        || status == 307
+                        || status == 308) {
+                        String location = connection.getHeaderField("Location");
+                        connection.disconnect();
+                        connection = null;
+                        if (location == null || location.trim().isEmpty()) {
+                            throw new IOException("Redirect response missing Location header");
+                        }
+                        currentUrl = new URL(target, location.trim()).toString();
+                        continue;
+                    }
+
+                    if (status < 200 || status >= 300) {
+                        throw new IOException("Update server returned HTTP " + status);
+                    }
+                    break;
+                }
+
+                if (connection == null) {
+                    throw new IOException("Too many redirects while downloading APK");
+                }
+
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? connection.getContentLengthLong()
+                    : connection.getContentLength();
+
+                try (InputStream in = new BufferedInputStream(connection.getInputStream());
+                     FileOutputStream out = new FileOutputStream(tmpFile)) {
+                    byte[] buffer = new byte[16384];
+                    long downloaded = 0L;
+                    int lastPercent = 0;
+                    long lastEmitMs = System.currentTimeMillis();
+                    int read;
+
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                        downloaded += read;
+
+                        int percent = totalBytes > 0
+                            ? (int) Math.min(100L, (downloaded * 100L) / totalBytes)
+                            : 0;
+                        long now = System.currentTimeMillis();
+                        if (percent != lastPercent || (now - lastEmitMs) >= 200L) {
+                            lastPercent = percent;
+                            lastEmitMs = now;
+                            emitProgress(percent);
+                        }
+                    }
+                    out.flush();
+                }
+
+                if (apkFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    apkFile.delete();
+                }
+                if (!tmpFile.renameTo(apkFile)) {
+                    throw new IOException("Failed to finalize downloaded APK");
+                }
+
+                emitProgress(100);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                    Intent settingsIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + ctx.getPackageName())
+                    );
+                    settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(settingsIntent);
+
+                    JSObject result = new JSObject();
+                    result.put("status", "permission_required");
+                    call.resolve(result);
+                    return;
+                }
+
+                Uri apkUri = FileProvider.getUriForFile(
+                    ctx,
+                    ctx.getPackageName() + ".fileprovider",
+                    apkFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.setFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                );
+                ctx.startActivity(installIntent);
+
+                JSObject result = new JSObject();
+                result.put("status", "installer_launched");
+                call.resolve(result);
+            } catch (Throwable err) {
+                if (tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+                String msg = err.getMessage() != null
+                    ? err.getMessage()
+                    : err.getClass().getSimpleName();
+                call.reject("APK update failed: " + msg);
+            } finally {
+                if (connection != null) {
+                    try {
+                        connection.disconnect();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+}
+`;
+}
+
 function patchAndroidManifest(manifestPath, packageName) {
   let xml = fs.readFileSync(manifestPath, 'utf8');
 
@@ -698,6 +899,7 @@ function patchAndroidManifest(manifestPath, packageName) {
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.REQUEST_INSTALL_PACKAGES',
   ];
 
   const missingPermissions = requiredPermissions.filter(
@@ -755,6 +957,11 @@ function ensureAndroidFilePathsXml(resDir) {
       name: 'my_cache_images',
       tag: 'cache-path',
       line: '    <cache-path name="my_cache_images" path="." />',
+    },
+    {
+      name: 'apk_cache',
+      tag: 'cache-path',
+      line: '    <cache-path name="apk_cache" path="." />',
     },
     {
       name: 'my_files',
@@ -938,7 +1145,9 @@ function configureAndroid() {
   }
 
   const servicePath = path.join(path.dirname(mainActivityPath), 'AudioKeepAliveService.java');
+  const updaterPluginPath = path.join(path.dirname(mainActivityPath), 'MonolithUpdaterPlugin.java');
   fs.writeFileSync(servicePath, buildAudioKeepAliveServiceJava(packageName), 'utf8');
+  fs.writeFileSync(updaterPluginPath, buildMonolithUpdaterPluginJava(packageName), 'utf8');
   fs.writeFileSync(mainActivityPath, buildMainActivityJava(packageName), 'utf8');
 
   patchAndroidManifest(manifestPath, packageName);

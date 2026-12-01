@@ -670,6 +670,8 @@ export const uk: Dictionary = {
     downloadingPct: 'Завантаження оновлення… {{percent}}%',
     installingStatus: 'Запуск інсталятора…',
     installError: 'Не вдалося завантажити оновлення. Спробуйте ще раз.',
+    androidInstallPermissionHint:
+      'Дозвольте встановлення оновлень для MONOLITH у налаштуваннях Android, а потім натисніть «Оновити зараз» ще раз.',
   },
   install: {
     appsBtn: 'Застосунки',
@@ -1271,5 +1273,13 @@ export const uk: Dictionary = {
     offlineStartedToast: 'Офлайн-кеш ({{count}} треків)',
     noTracksToast: 'Немає готових треків',
     noOfflineToast: 'В офлайн-кеші поки немає треків',
+  },
+  miniPlayer: {
+    openTooltip: 'Міні-плеєр поверх вікон',
+    noTrack: 'Нічого не грає',
+    expandMain: 'Розгорнути головне вікно',
+    hideMini: 'Сховати міні-плеєр',
+    toggleLike: 'Подобається',
+    dragHint: 'Потягніть, щоб перемістити міні-плеєр',
   },
 };
