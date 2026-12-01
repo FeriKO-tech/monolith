@@ -362,8 +362,8 @@ pub fn run() {
         }));
 
         let play_pause_sc = Shortcut::new(None, Code::MediaPlayPause);
-        let next_sc = Shortcut::new(None, Code::MediaNextTrack);
-        let prev_sc = Shortcut::new(None, Code::MediaPreviousTrack);
+        let next_sc = Shortcut::new(None, Code::MediaTrackNext);
+        let prev_sc = Shortcut::new(None, Code::MediaTrackPrevious);
         let like_sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyL);
 
         builder = builder.plugin(
@@ -400,10 +400,10 @@ pub fn run() {
                     .register(Shortcut::new(None, Code::MediaPlayPause));
                 let _ = app
                     .global_shortcut()
-                    .register(Shortcut::new(None, Code::MediaNextTrack));
+                    .register(Shortcut::new(None, Code::MediaTrackNext));
                 let _ = app
                     .global_shortcut()
-                    .register(Shortcut::new(None, Code::MediaPreviousTrack));
+                    .register(Shortcut::new(None, Code::MediaTrackPrevious));
                 let _ = app.global_shortcut().register(Shortcut::new(
                     Some(Modifiers::CONTROL | Modifiers::ALT),
                     Code::KeyL,
