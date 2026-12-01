@@ -93,7 +93,7 @@ export const uk: Dictionary = {
     dspShort: 'Ефекти',
     menuLabel: 'Меню та профіль',
     nodePrefix: 'Нода',
-    themeStudio: 'Студія тем',
+    themeStudio: 'Оформлення',
     monolithPulse: 'MONOLITH Пульс',
     monolithJam: 'MONOLITH Джем',
   },
@@ -1117,7 +1117,7 @@ export const uk: Dictionary = {
     playlistSavedToast: 'Плейлист «{{name}}» збережено до вашої колекції!',
   },
   support: {
-    navLabel: 'Підтримати проєкт',
+    navLabel: 'Підтримати',
     commandSubtitle: 'Добровільна підтримка сервера та косметичні бонуси',
     installFooterHint: 'Без реклами та підписок на музику',
     modalEyebrow: 'ДОБРОВІЛЬНА ПІДТРИМКА',
@@ -1178,7 +1178,7 @@ export const uk: Dictionary = {
     adminRevokeTooltip: 'Зняти статус',
   },
   feedback: {
-    navLabel: 'Повідомити про баг / Ідея',
+    navLabel: 'Баг / Ідея',
     commandSubtitle: 'Надіслати повідомлення про помилку або ідею напряму розробнику',
     modalTitle: 'Баг / Ідея',
     typeBug: 'Баг',
@@ -1195,7 +1195,7 @@ export const uk: Dictionary = {
     sendError: 'Не вдалося надіслати повідомлення. Спробуйте пізніше.',
   },
   scrobble: {
-    navLabel: 'Скробблінг (ListenBrainz / Last.fm)',
+    navLabel: 'Скробблінг',
     commandSubtitle: 'Надсилати прослуховування в ListenBrainz та Last.fm',
     modalTitle: 'Скробблінг',
     modalSubtitle: 'ListenBrainz і Last.fm',

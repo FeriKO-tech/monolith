@@ -24,6 +24,8 @@ import {
   ChevronRight,
   Smartphone,
   Users,
+  Heart,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -54,6 +56,9 @@ export const Header: React.FC = () => {
     jamAutoplayBlocked,
     setJamModalOpen,
     setFriendsModalOpen,
+    setScrobbleModalOpen,
+    setSupportModalOpen,
+    setFeedbackModalOpen,
     tapToSyncJamAudio,
   } = useMonolithStore(
     useShallow((s) => ({
@@ -77,6 +82,9 @@ export const Header: React.FC = () => {
       jamAutoplayBlocked: s.jamAutoplayBlocked,
       setJamModalOpen: s.setJamModalOpen,
       setFriendsModalOpen: s.setFriendsModalOpen,
+      setScrobbleModalOpen: s.setScrobbleModalOpen,
+      setSupportModalOpen: s.setSupportModalOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
       tapToSyncJamAudio: s.tapToSyncJamAudio,
     }))
   );
@@ -159,7 +167,7 @@ export const Header: React.FC = () => {
             <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
               M
             </span>
-            <span className="font-display font-black text-sm tracking-tight text-white whitespace-nowrap">
+            <span className="font-display font-black text-xs sm:text-sm tracking-[0.18em] text-white whitespace-nowrap">
               MONOLITH
             </span>
           </button>
@@ -251,8 +259,8 @@ export const Header: React.FC = () => {
             </button>
           )}
 
-          {/* Mobile Connect Devices Button (< md) */}
-          <ConnectDevicesButton variant="header" />
+          {/* Mobile Connect Devices Button (< md, signed-in users only) */}
+          {authUser && <ConnectDevicesButton variant="header" />}
 
           {/* Mobile Quick Search / Command Icon (< md) */}
           <button
@@ -306,88 +314,33 @@ export const Header: React.FC = () => {
             })}
           </div>
 
-          {/* Desktop MONOLITH Pulse Stats Launcher */}
-          <button
-            type="button"
-            onClick={() => setPulseModalOpen(true)}
-            title={t('header.openPulse')}
-            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
-          >
-            <Activity className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
-            <span className="hidden lg:inline text-[11px] font-mono text-white/75">
-              {t('header.pulseLabel')}
-            </span>
-          </button>
-
-          {/* Desktop Theme Studio Launcher */}
-          <button
-            type="button"
-            onClick={() => setThemeStudioOpen(true)}
-            title={t('header.openThemeStudio')}
-            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
-          >
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
-              style={{ backgroundColor: 'var(--accent)', boxShadow: '0 0 6px var(--accent)' }}
-            />
-            <Palette className="w-3.5 h-3.5" strokeWidth={1.5} />
-          </button>
-
-          {/* Desktop Install Apps Launcher (hidden inside native desktop/mobile wrappers) */}
-          {!isNative && (
-            <button
-              type="button"
-              onClick={() => setIsInstallModalOpen(true)}
-              title={t('install.appsTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
-              <span className="hidden lg:inline text-[11px] font-mono text-white/75">
-                {t('install.appsBtn')}
-              </span>
-            </button>
-          )}
-
-          {/* Persistent 1-click Language Switcher (Always visible without opening submenus) */}
-          <div
-            role="group"
-            aria-label={t('sidebar.language')}
-            className="flex items-center p-0.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] gap-0.5 shrink-0"
-          >
-            {SUPPORTED_LOCALES.map((loc) => {
-              const active = locale === loc;
-              return (
-                <button
-                  key={`header-lang-${loc}`}
-                  type="button"
-                  onClick={() => setLocale(loc)}
-                  className={`px-1.5 md:px-2 py-1 rounded-[4px] font-mono text-[9px] md:text-[10px] font-bold transition-all ${
-                    active
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                      : 'text-white/55 hover:text-white'
-                  }`}
-                >
-                  {LOCALE_BUTTON_LABELS[loc]}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Quick DSP Studio Toggle (icon-only h-9 on < md, label on md+) */}
+          {/* Desktop Quick DSP Studio Toggle (mobile accesses FX inside Menu drawer) */}
           <button
             type="button"
             onClick={() => setRightPanel(rightPanel === 'dsp' ? null : 'dsp')}
             title={t('header.dspFx')}
             aria-label={t('header.dspFx')}
-            className={`h-9 w-9 md:h-auto md:w-auto flex items-center justify-center md:gap-1.5 md:px-3 md:py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 ${
+            className={`hidden md:flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 ${
               rightPanel === 'dsp'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                 : 'bg-white/[0.05] text-white/80 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.08]'
             }`}
           >
-            <Sliders className="w-4 h-4 md:w-3.5 md:h-3.5 shrink-0" strokeWidth={1.75} />
-            <span className="hidden md:inline">{t('header.dspFx')}</span>
+            <Sliders className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{t('header.dspFx')}</span>
           </button>
+
+          {/* Desktop Guest Sign In button (only when not signed in) */}
+          {!authUser && (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-opacity shadow-[var(--glow-shadow)] whitespace-nowrap shrink-0"
+            >
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('auth.signInTab')}</span>
+            </button>
+          )}
 
           {/* Mobile Compact Avatar / Menu Popover Trigger (< md) */}
           <button
@@ -430,7 +383,7 @@ export const Header: React.FC = () => {
         {mobileMenuOpen && (
           <div className="md:hidden">
             <div
-              className="fixed inset-0 z-40 bg-black/65"
+              className="fixed inset-0 z-[85] bg-black/70"
               onClick={() => setMobileMenuOpen(false)}
             />
             <motion.div
@@ -438,7 +391,7 @@ export const Header: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
               transition={{ duration: 0.16 }}
-              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-50 w-68 max-w-[calc(100vw-24px)] rounded-[var(--radius-lg)] glass-panel border-[var(--border-active)] shadow-2xl p-2.5 space-y-1.5 text-xs"
+              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-[90] w-68 max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)] overflow-y-auto rounded-[var(--radius-lg)] bg-[#0a0a0e]/[0.98] border border-[var(--border-active)] shadow-2xl p-2.5 space-y-1 text-xs"
             >
               <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08]">
                 <span className="font-mono text-[10px] uppercase tracking-widest text-white/45">
@@ -532,7 +485,7 @@ export const Header: React.FC = () => {
                   setMobileMenuOpen(false);
                   setThemeStudioOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/85"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
               >
                 <span className="flex items-center gap-2.5">
                   <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -548,12 +501,30 @@ export const Header: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
+                  setRightPanel(rightPanel === 'dsp' ? null : 'dsp');
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] transition-colors ${
+                  rightPanel === 'dsp'
+                    ? 'bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)]'
+                    : 'hover:bg-white/[0.07] text-white/90'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{t('header.dspFx')}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
                   setPulseModalOpen(true);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/85"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
               >
                 <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('header.monolithPulse')}</span>
+                <span>{t('header.pulseLabel')}</span>
               </button>
 
               <button
@@ -562,7 +533,7 @@ export const Header: React.FC = () => {
                   setMobileMenuOpen(false);
                   setJamModalOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/85"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
               >
                 <span className="flex items-center gap-2.5">
                   <Radio
@@ -570,13 +541,51 @@ export const Header: React.FC = () => {
                       jamRoom ? 'animate-pulse' : ''
                     }`}
                   />
-                  <span>{t('header.monolithJam')}</span>
+                  <span>{t('header.jamLabel')}</span>
                 </span>
                 {jamRoom && (
                   <span className="text-[10px] font-mono text-[var(--accent)] font-bold">
                     {Object.keys(jamRoom.participants || {}).length}
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setScrobbleModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+              >
+                <Radio className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t('scrobble.navLabel')}</span>
+              </button>
+
+              <div className="my-1 border-t border-white/[0.08]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSupportModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+              >
+                <Heart className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t('support.navLabel')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setFeedbackModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t('feedback.navLabel')}</span>
               </button>
 
               {!isNative && (

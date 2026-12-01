@@ -26,9 +26,12 @@ import {
   Users,
   Heart,
   MessageSquarePlus,
+  Smartphone,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
+import { InstallAppModal } from './InstallAppModal';
+import { isCapacitor, isTauri } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
 import { getPresetById } from '@/lib/themeEngine';
 import { signOutUser } from '@/lib/firebase';
@@ -108,6 +111,12 @@ export const Sidebar: React.FC = () => {
   );
   const { locale, setLocale, t } = useTranslation();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
+  const [isNative, setIsNative] = useState(false);
+
+  useEffect(() => {
+    setIsNative(isTauri() || isCapacitor());
+  }, []);
   const profileContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -299,12 +308,13 @@ export const Sidebar: React.FC = () => {
   const nodeStatusTooltip = `${t('sidebar.nodeLabel')}: ${nodeStatusText}`;
 
   return (
+    <>
     <motion.aside
       initial={false}
       animate={{ width: sidebarCollapsed ? 72 : 240 }}
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
       className={`hidden md:flex relative ${
-        profileMenuOpen ? 'z-40' : 'z-30'
+        profileMenuOpen ? 'z-[60]' : 'z-30'
       } flex-col h-screen glass-panel border-0 border-r border-[var(--border-subtle)] hover:border-[var(--border-subtle)] select-none shrink-0 transition-colors duration-200`}
     >
       {/* Brand Header */}
@@ -430,45 +440,16 @@ export const Sidebar: React.FC = () => {
                     : { opacity: 0, y: 6, scale: 0.97 }
                 }
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                className={`absolute z-50 rounded-[var(--radius-lg)] glass-panel border-[var(--border-active)] shadow-2xl p-1.5 space-y-1 text-xs ${
+                style={{ backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)' }}
+                className={`absolute z-[80] rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 text-xs max-h-[calc(100vh-110px)] overflow-y-auto ${
                   sidebarCollapsed
                     ? 'left-full ml-2 bottom-0 w-64'
                     : 'bottom-full mb-2 left-0 right-0'
                 }`}
               >
-                {/* 1. MONOLITH Jam */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setJamModalOpen(true);
-                  }}
-                  title={t('sidebar.jamTooltip')}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] transition-colors duration-150 ${
-                    jamRoom
-                      ? 'bg-[var(--accent)]/15 text-white border border-[var(--border-active)]'
-                      : 'hover:bg-white/[0.06] text-white/85'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Radio
-                      className={`w-3.5 h-3.5 text-[var(--accent)] shrink-0 ${
-                        jamRoom ? 'animate-pulse' : ''
-                      }`}
-                    />
-                    <span className="truncate font-medium">
-                      {jamRoom ? `${t('header.jamLabel')} · ${jamRoom.roomId}` : t('header.monolithJam')}
-                    </span>
-                  </span>
-                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
-                    {jamRoom
-                      ? `${Object.keys(jamRoom.participants || {}).length} ${t('sidebar.jamLiveBadge')}`
-                      : t('sidebar.jamSyncBadge')}
-                  </span>
-                </button>
+                {/* === BLOCK 1: Account & Features === */}
 
-                {/* 1b. Friends & Blend */}
+                {/* 1. Friends & Blend */}
                 <button
                   type="button"
                   role="menuitem"
@@ -477,18 +458,18 @@ export const Sidebar: React.FC = () => {
                     setFriendsModalOpen(true);
                   }}
                   title={t('friends.modalTitle')}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">{t('friends.navLabel')}</span>
+                    <span className="font-medium whitespace-nowrap">{t('friends.navLabel')}</span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {friendUids.length > 0 ? `${friendUids.length}` : 'BLEND'}
                   </span>
                 </button>
 
-                {/* 2. MONOLITH Pulse */}
+                {/* 2. Pulse */}
                 <button
                   type="button"
                   role="menuitem"
@@ -497,18 +478,18 @@ export const Sidebar: React.FC = () => {
                     setPulseModalOpen(true);
                   }}
                   title={t('sidebar.pulseTooltip')}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">{t('header.monolithPulse')}</span>
+                    <span className="font-medium whitespace-nowrap">{t('header.pulseLabel')}</span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {t('sidebar.pulseStatsBadge')}
                   </span>
                 </button>
 
-                {/* 3. Theme Studio */}
+                {/* 3. Theme Studio / Appearance */}
                 <button
                   type="button"
                   role="menuitem"
@@ -517,60 +498,22 @@ export const Sidebar: React.FC = () => {
                     setThemeStudioOpen(true);
                   }}
                   title={`${t('header.themeStudio')}: ${currentThemeName}`}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0 border border-white/25"
-                      style={{
-                        backgroundColor: 'var(--accent)',
-                        boxShadow: '0 0 6px var(--accent)',
-                      }}
-                    />
-                    <span className="truncate font-medium">{currentThemeName}</span>
+                    <Palette className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium whitespace-nowrap">{t('header.themeStudio')}</span>
                   </span>
-                  <span className="flex items-center gap-1 font-mono text-[9px] uppercase text-white/45 shrink-0 whitespace-nowrap">
-                    <Palette className="w-3 h-3 text-[var(--accent)]" />
-                    <span>{t('sidebar.studioBadge')}</span>
-                  </span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      boxShadow: '0 0 6px var(--accent)',
+                    }}
+                  />
                 </button>
 
-                {/* 3b. Voluntary Support */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setSupportModalOpen(true);
-                  }}
-                  title={t('support.navLabel')}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Heart className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">{t('support.navLabel')}</span>
-                  </span>
-                  {supporterTier !== 'none' && <SupporterBadge tier={supporterTier} compact />}
-                </button>
-
-                {/* 3c. Bug Report / Feature Idea Feedback */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setFeedbackModalOpen(true);
-                  }}
-                  title={t('feedback.navLabel')}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">{t('feedback.navLabel')}</span>
-                  </span>
-                </button>
-
-                {/* 3d. ListenBrainz / Last.fm Scrobbling */}
+                {/* 4. Scrobbling */}
                 <button
                   type="button"
                   role="menuitem"
@@ -578,19 +521,75 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setScrobbleModalOpen(true);
                   }}
-                  title={t('scrobble.navLabel')}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150"
+                  title={t('scrobble.commandSubtitle')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate font-medium">{t('scrobble.navLabel')}</span>
+                    <span className="font-medium whitespace-nowrap">{t('scrobble.navLabel')}</span>
                   </span>
                 </button>
 
-                {/* 4. Divider */}
+                {/* Divider 1 */}
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
 
-                {/* 5. Inline Language Switcher (EN | UA | RU) */}
+                {/* === BLOCK 2: Project & System === */}
+
+                {/* 5. Support */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setSupportModalOpen(true);
+                  }}
+                  title={t('support.commandSubtitle')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Heart className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium whitespace-nowrap">{t('support.navLabel')}</span>
+                  </span>
+                  {supporterTier !== 'none' && <SupporterBadge tier={supporterTier} compact />}
+                </button>
+
+                {/* 6. Install Apps (Web only) */}
+                {!isNative && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setIsInstallModalOpen(true);
+                    }}
+                    title={t('install.appsTooltip')}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Smartphone className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="font-medium whitespace-nowrap">{t('install.appsBtn')}</span>
+                    </span>
+                  </button>
+                )}
+
+                {/* 7. Bug / Idea */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setFeedbackModalOpen(true);
+                  }}
+                  title={t('feedback.commandSubtitle')}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium whitespace-nowrap">{t('feedback.navLabel')}</span>
+                  </span>
+                </button>
+
+                {/* 8. Inline Language Switcher (EN | UA | RU) */}
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.05]">
                   <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/60 min-w-0 truncate">
                     <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -929,6 +928,13 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
     </motion.aside>
+    {!isNative && (
+      <InstallAppModal
+        isOpen={isInstallModalOpen}
+        onClose={() => setIsInstallModalOpen(false)}
+      />
+    )}
+    </>
   );
 };
 

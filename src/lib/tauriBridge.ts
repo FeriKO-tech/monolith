@@ -12,7 +12,9 @@ export interface DesktopUpdateProgress {
 export interface DiscordPresencePayload {
   title: string;
   artist: string;
+  album?: string;
   coverUrl?: string;
+  trackUrl?: string;
   durationSec?: number;
   elapsedSec?: number;
   isPlaying: boolean;
@@ -22,9 +24,11 @@ interface TauriEvent<T> {
   payload: T;
 }
 
+type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
 interface TauriGlobalApi {
   core?: {
-    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    invoke?: TauriInvokeFn;
   };
   event?: {
     listen?: <T = unknown>(
@@ -34,24 +38,55 @@ interface TauriGlobalApi {
   };
 }
 
-function getTauriApi(): TauriGlobalApi | null {
+interface TauriInternalsApi {
+  invoke?: TauriInvokeFn;
+}
+
+function getTauriInvoke(): TauriInvokeFn | null {
   if (typeof window === 'undefined' || !isTauri()) return null;
-  const api = (window as unknown as { __TAURI__?: TauriGlobalApi }).__TAURI__;
-  return api?.core?.invoke ? api : null;
+  const win = window as unknown as {
+    __TAURI__?: TauriGlobalApi;
+    __TAURI_INTERNALS__?: TauriInternalsApi;
+  };
+  if (typeof win.__TAURI__?.core?.invoke === 'function') {
+    return win.__TAURI__.core.invoke.bind(win.__TAURI__.core);
+  }
+  if (typeof win.__TAURI_INTERNALS__?.invoke === 'function') {
+    return win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__);
+  }
+  return null;
+}
+
+function getTauriEventListen() {
+  if (typeof window === 'undefined' || !isTauri()) return null;
+  const win = window as unknown as { __TAURI__?: TauriGlobalApi };
+  return typeof win.__TAURI__?.event?.listen === 'function'
+    ? win.__TAURI__.event.listen.bind(win.__TAURI__.event)
+    : null;
 }
 
 export async function syncDiscordPresence(payload: DiscordPresencePayload): Promise<void> {
-  const api = getTauriApi();
-  if (!api?.core?.invoke) return;
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
 
   try {
-    await api.core.invoke('update_discord_rpc', {
+    const cleanCover =
+      payload.coverUrl &&
+      payload.coverUrl.startsWith('https://') &&
+      !payload.coverUrl.includes('localhost') &&
+      !payload.coverUrl.includes('127.0.0.1') &&
+      !payload.coverUrl.includes('/api/')
+        ? payload.coverUrl
+        : null;
+
+    await invoke('update_discord_rpc', {
       title: payload.title,
       artist: payload.artist,
-      coverUrl:
-        payload.coverUrl && payload.coverUrl.startsWith('https://')
-          ? payload.coverUrl
-          : null,
+      album: payload.album?.trim() || null,
+      coverUrl: cleanCover,
+      trackUrl: payload.trackUrl?.startsWith('https://monolith-audio.web.app')
+        ? payload.trackUrl
+        : 'https://monolith-audio.web.app',
       durationSec:
         typeof payload.durationSec === 'number' &&
         Number.isFinite(payload.durationSec) &&
@@ -72,11 +107,11 @@ export async function syncDiscordPresence(payload: DiscordPresencePayload): Prom
 }
 
 export async function clearDiscordPresence(): Promise<void> {
-  const api = getTauriApi();
-  if (!api?.core?.invoke) return;
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
 
   try {
-    await api.core.invoke('clear_discord_rpc');
+    await invoke('clear_discord_rpc');
   } catch {
     // Silent no-op
   }
@@ -86,15 +121,16 @@ export async function installDesktopUpdate(
   downloadUrl: string,
   onProgress?: (progress: DesktopUpdateProgress) => void
 ): Promise<void> {
-  const api = getTauriApi();
-  if (!api?.core?.invoke) {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
     throw new Error('Desktop updater is only available inside the Tauri app.');
   }
 
   let unlisten: (() => void) | null = null;
-  if (api.event?.listen && onProgress) {
+  const listen = getTauriEventListen();
+  if (listen && onProgress) {
     try {
-      unlisten = await api.event.listen<DesktopUpdateProgress>(
+      unlisten = await listen<DesktopUpdateProgress>(
         'monolith-update-progress',
         (ev) => {
           if (ev?.payload && typeof ev.payload.percent === 'number') {
@@ -108,7 +144,7 @@ export async function installDesktopUpdate(
   }
 
   try {
-    await api.core.invoke('download_and_install_update', { downloadUrl });
+    await invoke('download_and_install_update', { downloadUrl });
   } finally {
     if (unlisten) {
       try {

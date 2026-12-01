@@ -56,6 +56,7 @@ import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
 import { isNativeApp, isTauri } from '@/lib/platform';
 import { syncDiscordPresence, clearDiscordPresence } from '@/lib/tauriBridge';
+import { extractYtVideoId } from '@/lib/tasteEngine';
 import { useUsageTracker } from '@/lib/usageClient';
 
 export default function Home() {
@@ -279,11 +280,17 @@ export default function Home() {
     };
   }, [openFriendProfile]);
 
-  // Windows Desktop Discord Rich Presence (debounced 1.5s on track, play/pause, or seek)
-  const lastRpcSyncTimeRef = useRef<{ trackId: string | null; atSec: number; atWall: number }>({
+  // Windows Desktop Discord Rich Presence (debounced 1.5s on track, duration, play/pause, or seek)
+  const lastRpcSyncTimeRef = useRef<{
+    trackId: string | null;
+    atSec: number;
+    atWall: number;
+    durationSec: number;
+  }>({
     trackId: null,
     atSec: 0,
     atWall: 0,
+    durationSec: 0,
   });
   useEffect(() => {
     if (!isTauri()) return;
@@ -294,6 +301,22 @@ export default function Home() {
       return () => clearTimeout(timer);
     }
 
+    const resolveDiscordCoverUrl = (ct: TrackItem): string | undefined => {
+      const raw = ct.coverUrl?.trim();
+      const isDirectHttps =
+        Boolean(raw) &&
+        raw!.startsWith('https://') &&
+        !raw!.startsWith('blob:') &&
+        !raw!.startsWith('data:') &&
+        !raw!.includes('/api/') &&
+        !raw!.includes('localhost') &&
+        !raw!.includes('127.0.0.1');
+      if (isDirectHttps) return raw;
+      const ytId = extractYtVideoId(ct.id, ct.source);
+      if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+      return undefined;
+    };
+
     const pushRpc = () => {
       const s = useMonolithStore.getState();
       const ct = s.currentTrack;
@@ -302,16 +325,24 @@ export default function Home() {
         return;
       }
       const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+      const durationSec = ct.duration || audioEngine.duration || 0;
       lastRpcSyncTimeRef.current = {
         trackId: ct.id,
         atSec: elapsed,
         atWall: Date.now(),
+        durationSec,
       };
+      const trackUrl =
+        !ct.isLocal && ct.source !== 'local'
+          ? `https://monolith-audio.web.app/?track=${encodeURIComponent(ct.id)}`
+          : 'https://monolith-audio.web.app';
       void syncDiscordPresence({
         title: ct.title,
         artist: ct.artist,
-        coverUrl: ct.coverUrl,
-        durationSec: ct.duration || audioEngine.duration || undefined,
+        album: ct.album,
+        coverUrl: resolveDiscordCoverUrl(ct),
+        trackUrl,
+        durationSec: durationSec > 1 ? durationSec : undefined,
         elapsedSec: elapsed,
         isPlaying: true,
       });
@@ -319,16 +350,18 @@ export default function Home() {
 
     const debounceTimer = setTimeout(pushRpc, 1500);
 
-    // Detect manual seek jumps (> 3s drift) and re-sync Discord timestamps cleanly
+    // Re-sync on manual seek jumps (> 3s drift) or when real audio duration finishes loading
     const seekCheckTimer = setInterval(() => {
       const s = useMonolithStore.getState();
       const ct = s.currentTrack;
       if (!ct || !s.isPlaying) return;
       const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+      const liveDur = ct.duration || audioEngine.duration || 0;
       const last = lastRpcSyncTimeRef.current;
       if (last.trackId === ct.id && last.atWall > 0) {
         const expected = last.atSec + (Date.now() - last.atWall) / 1000;
-        if (Math.abs(elapsed - expected) > 3.5) {
+        const durationJustLoaded = last.durationSec <= 1 && liveDur > 1;
+        if (durationJustLoaded || Math.abs(elapsed - expected) > 3.5) {
           pushRpc();
         }
       }
@@ -338,7 +371,7 @@ export default function Home() {
       clearTimeout(debounceTimer);
       clearInterval(seekCheckTimer);
     };
-  }, [currentTrack?.id, isPlaying]);
+  }, [currentTrack?.id, currentTrack?.duration, isPlaying]);
 
   useEffect(() => {
     return () => {

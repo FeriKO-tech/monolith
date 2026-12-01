@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
+use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use futures_util::StreamExt;
 use serde::Serialize;
 use tauri::{
@@ -35,12 +35,35 @@ enum DiscordRpcCommand {
     Update {
         title: String,
         artist: String,
+        album: Option<String>,
         cover_url: Option<String>,
+        track_url: Option<String>,
         duration_sec: Option<f64>,
         elapsed_sec: Option<f64>,
         is_playing: bool,
     },
     Clear,
+}
+
+fn normalize_rpc_text(raw: &str, fallback: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    let mut clipped: String = trimmed.chars().take(max_chars).collect();
+    if clipped.chars().count() < 2 {
+        clipped.push_str(" —");
+    }
+    clipped
+}
+
+fn is_valid_discord_cover_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://")
+        && !lower.contains("localhost")
+        && !lower.contains("127.0.0.1")
+        && !lower.contains("/api/")
+        && url.len() < 250
 }
 
 struct DiscordRpcState {
@@ -97,7 +120,9 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                 DiscordRpcCommand::Update {
                     title,
                     artist,
+                    album,
                     cover_url,
+                    track_url,
                     duration_sec,
                     elapsed_sec,
                     is_playing,
@@ -117,29 +142,31 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         continue;
                     }
 
-                    let details_text = if title.trim().is_empty() {
-                        "MONOLITH".to_string()
-                    } else {
-                        title.trim().chars().take(120).collect::<String>()
-                    };
-
-                    let artist_clean = artist.trim();
-                    let state_text = if artist_clean.is_empty() {
-                        "MONOLITH // Audio Lab".to_string()
-                    } else {
-                        format!(
-                            "by {}",
-                            artist_clean.chars().take(110).collect::<String>()
-                        )
-                    };
+                    let details_text = normalize_rpc_text(&title, "MONOLITH", 120);
+                    let state_text = normalize_rpc_text(&artist, "MONOLITH // Audio Lab", 120);
 
                     let large_image = match cover_url {
-                        Some(ref u)
-                            if u.starts_with("https://") && u.len() <= 256 =>
-                        {
-                            u.clone()
+                        Some(ref u) if is_valid_discord_cover_url(u.trim()) => {
+                            u.trim().to_string()
                         }
                         _ => "monolith_logo".to_string(),
+                    };
+
+                    let large_text = match album {
+                        Some(ref a) if a.trim().chars().count() >= 2 => {
+                            normalize_rpc_text(a, "MONOLITH // Audio Lab", 120)
+                        }
+                        _ => "MONOLITH // Audio Lab".to_string(),
+                    };
+
+                    let button_url = match track_url {
+                        Some(ref u)
+                            if u.trim().starts_with("https://monolith-audio.web.app")
+                                && u.trim().len() <= 250 =>
+                        {
+                            u.trim().to_string()
+                        }
+                        _ => "https://monolith-audio.web.app".to_string(),
                     };
 
                     let now_unix = SystemTime::now()
@@ -147,52 +174,59 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
 
-                    let elapsed = elapsed_sec
-                        .filter(|v| v.is_finite() && *v >= 0.0)
-                        .unwrap_or(0.0) as i64;
-                    let start_ts = (now_unix - elapsed).max(0);
-                    let end_ts = duration_sec
-                        .filter(|d| d.is_finite() && *d > 1.0)
-                        .map(|d| start_ts + d.round() as i64);
+                    let mut activity_obj = serde_json::json!({
+                        "type": 2,
+                        "details": details_text,
+                        "state": state_text,
+                        "assets": {
+                            "large_image": large_image,
+                            "large_text": large_text,
+                            "small_image": "monolith_logo",
+                            "small_text": "MONOLITH"
+                        },
+                        "buttons": [
+                            {
+                                "label": "Открыть в MONOLITH",
+                                "url": button_url
+                            }
+                        ]
+                    });
 
-                    let assets = activity::Assets::new()
-                        .large_image(&large_image)
-                        .large_text("MONOLITH // Audio Lab");
-
-                    let mut timestamps = activity::Timestamps::new().start(start_ts);
-                    if let Some(end_val) = end_ts {
-                        if end_val > start_ts {
-                            timestamps = timestamps.end(end_val);
+                    if let Some(dur) = duration_sec.filter(|d| d.is_finite() && *d > 1.0) {
+                        let elapsed = elapsed_sec
+                            .filter(|v| v.is_finite() && *v >= 0.0)
+                            .unwrap_or(0.0);
+                        let start_ts = (now_unix - elapsed.round() as i64).max(0);
+                        let end_ts = start_ts + dur.round() as i64;
+                        if end_ts > start_ts {
+                            activity_obj["timestamps"] = serde_json::json!({
+                                "start": start_ts,
+                                "end": end_ts
+                            });
                         }
                     }
 
-                    let payload = activity::Activity::new()
-                        .details(&details_text)
-                        .state(&state_text)
-                        .assets(assets)
-                        .timestamps(timestamps);
+                    let pid = std::process::id();
+                    let packet = serde_json::json!({
+                        "cmd": "SET_ACTIVITY",
+                        "args": {
+                            "pid": pid,
+                            "activity": activity_obj
+                        },
+                        "nonce": format!("monolith-{}-{}", pid, now_unix)
+                    });
 
                     if let Some(c) = client.as_mut() {
-                        if c.set_activity(payload).is_err() {
+                        if c.send(packet.clone(), 1).is_ok() {
+                            let _ = c.recv();
+                        } else {
                             // Try one silent reconnect before giving up until next track
                             connected = false;
                             if c.reconnect().is_ok() {
                                 connected = true;
-                                let retry_assets = activity::Assets::new()
-                                    .large_image(&large_image)
-                                    .large_text("MONOLITH // Audio Lab");
-                                let mut retry_ts = activity::Timestamps::new().start(start_ts);
-                                if let Some(end_val) = end_ts {
-                                    if end_val > start_ts {
-                                        retry_ts = retry_ts.end(end_val);
-                                    }
-                                }
-                                let retry_payload = activity::Activity::new()
-                                    .details(&details_text)
-                                    .state(&state_text)
-                                    .assets(retry_assets)
-                                    .timestamps(retry_ts);
-                                if c.set_activity(retry_payload).is_err() {
+                                if c.send(packet, 1).is_ok() {
+                                    let _ = c.recv();
+                                } else {
                                     connected = false;
                                 }
                             }
@@ -211,7 +245,9 @@ fn update_discord_rpc(
     state: State<'_, DiscordRpcState>,
     title: String,
     artist: String,
+    album: Option<String>,
     cover_url: Option<String>,
+    track_url: Option<String>,
     duration_sec: Option<f64>,
     elapsed_sec: Option<f64>,
     is_playing: bool,
@@ -220,7 +256,9 @@ fn update_discord_rpc(
         let _ = sender.send(DiscordRpcCommand::Update {
             title,
             artist,
+            album,
             cover_url,
+            track_url,
             duration_sec,
             elapsed_sec,
             is_playing,

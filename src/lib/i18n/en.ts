@@ -93,7 +93,7 @@ export const en: Dictionary = {
     dspShort: 'DSP',
     menuLabel: 'Menu & Profile',
     nodePrefix: 'Node',
-    themeStudio: 'Theme Studio',
+    themeStudio: 'Appearance',
     monolithPulse: 'MONOLITH Pulse',
     monolithJam: 'MONOLITH Jam',
   },
@@ -1118,7 +1118,7 @@ export const en: Dictionary = {
     playlistSavedToast: 'Saved "{{name}}" to your playlists!',
   },
   support: {
-    navLabel: 'Support MONOLITH',
+    navLabel: 'Support',
     commandSubtitle: 'Voluntary server support & Supporter cosmetic perks',
     installFooterHint: 'Ad-free & community-supported',
     modalEyebrow: 'VOLUNTARY PROJECT SUPPORT',
@@ -1179,7 +1179,7 @@ export const en: Dictionary = {
     adminRevokeTooltip: 'Revoke status',
   },
   feedback: {
-    navLabel: 'Report Bug / Idea',
+    navLabel: 'Bug / Idea',
     commandSubtitle: 'Send a bug report or feature idea directly to the developer',
     modalTitle: 'Bug Report / Idea',
     typeBug: 'Bug',
@@ -1196,7 +1196,7 @@ export const en: Dictionary = {
     sendError: 'Could not send feedback. Please try again later.',
   },
   scrobble: {
-    navLabel: 'Scrobbling (ListenBrainz / Last.fm)',
+    navLabel: 'Scrobbling',
     commandSubtitle: 'Track your plays in ListenBrainz and Last.fm',
     modalTitle: 'Scrobbling',
     modalSubtitle: 'ListenBrainz & Last.fm play tracking',
