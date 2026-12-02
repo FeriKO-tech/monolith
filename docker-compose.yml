@@ -5,6 +5,8 @@ services:
     restart: unless-stopped
     mem_limit: 220m
     memswap_limit: 512m
+    environment:
+      - NODE_OPTIONS=--max-http-header-size=65536
     logging:
       driver: json-file
       options:
@@ -13,6 +15,7 @@ services:
 
   monolith:
     image: ${MONOLITH_IMAGE:-ghcr.io/feriko-tech/monolith-node:latest}
+    pull_policy: missing
     depends_on:
       - bgutil-provider
     restart: unless-stopped
@@ -22,7 +25,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       - NODE_ENV=production
-      - NODE_OPTIONS=--max-old-space-size=384
+      - NODE_OPTIONS=--max-old-space-size=384 --max-http-header-size=65536
       - PORT=3000
       - YTDLP_POT_BASE_URL=http://bgutil-provider:4416
       - YTDLP_COOKIES_PATH=/app/cookies.txt

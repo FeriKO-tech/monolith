@@ -18,7 +18,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
-    NODE_OPTIONS="--max-old-space-size=384" \
+    NODE_OPTIONS="--max-old-space-size=384 --max-http-header-size=65536" \
     PORT=3000 \
     HOSTNAME="0.0.0.0" \
     PATH="/opt/ytdlp/bin:$PATH"
