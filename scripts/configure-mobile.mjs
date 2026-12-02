@@ -526,12 +526,19 @@ function buildMainActivityJava(packageName) {
   return `package ${packageName};
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.ServiceWorkerController;
+import android.webkit.ServiceWorkerWebSettings;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
@@ -628,8 +635,72 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm =
+                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network activeNetwork = cm.getActiveNetwork();
+                if (activeNetwork == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(activeNetwork);
+                if (caps == null) return false;
+                boolean hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                boolean hasTransport =
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+                return hasInternet && hasTransport;
+            } else {
+                NetworkInfo activeInfo = cm.getActiveNetworkInfo();
+                return activeInfo != null && activeInfo.isConnected();
+            }
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private void applyServiceWorkerCacheMode(int cacheMode) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                ServiceWorkerWebSettings swSettings =
+                    ServiceWorkerController.getInstance().getServiceWorkerWebSettings();
+                if (swSettings != null) {
+                    swSettings.setCacheMode(cacheMode);
+                    swSettings.setAllowContentAccess(true);
+                    swSettings.setAllowFileAccess(true);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void applyWebViewOfflineCacheMode() {
+        int cacheMode = isNetworkAvailable()
+            ? WebSettings.LOAD_DEFAULT
+            : WebSettings.LOAD_CACHE_ELSE_NETWORK;
+
+        applyServiceWorkerCacheMode(cacheMode);
+
+        try {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                WebSettings settings = this.bridge.getWebView().getSettings();
+                settings.setDomStorageEnabled(true);
+                settings.setCacheMode(cacheMode);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Configure ServiceWorker offline cache mode BEFORE BridgeActivity triggers initial remote load
+        int initialCacheMode = isNetworkAvailable()
+            ? WebSettings.LOAD_DEFAULT
+            : WebSettings.LOAD_CACHE_ELSE_NETWORK;
+        applyServiceWorkerCacheMode(initialCacheMode);
+
         registerPlugin(MonolithUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
@@ -648,10 +719,26 @@ public class MainActivity extends BridgeActivity {
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setDomStorageEnabled(true);
                 settings.setJavaScriptEnabled(true);
+                settings.setCacheMode(initialCacheMode);
                 webView.addJavascriptInterface(
                     new MonolithAndroidMediaBridge(),
                     "MonolithAndroidMedia"
                 );
+                if (initialCacheMode == WebSettings.LOAD_CACHE_ELSE_NETWORK) {
+                    // Ensure initial load honors LOAD_CACHE_ELSE_NETWORK if started before WebSettings took effect
+                    webView.post(() -> {
+                        try {
+                            applyWebViewOfflineCacheMode();
+                            String curUrl = webView.getUrl();
+                            if (curUrl == null || curUrl.isEmpty() || "about:blank".equals(curUrl)) {
+                                String serverUrl = bridge != null ? bridge.getServerUrl() : null;
+                                if (serverUrl != null && !serverUrl.isEmpty()) {
+                                    webView.loadUrl(serverUrl);
+                                }
+                            }
+                        } catch (Throwable ignored2) {}
+                    });
+                }
             }
         } catch (Throwable ignored) {}
 
@@ -685,6 +772,12 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        applyWebViewOfflineCacheMode();
     }
 }
 `;
@@ -920,6 +1013,7 @@ function patchAndroidManifest(manifestPath, packageName) {
 
   const requiredPermissions = [
     'android.permission.INTERNET',
+    'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.WAKE_LOCK',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',

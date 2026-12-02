@@ -154,6 +154,20 @@ export function clearLastGoogleRedirectError(): void {
   lastRedirectAuthError = null;
 }
 
+const STARTUP_AUTH_TIMEOUT_MS = 2000;
+
+function withAuthTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 async function runDynamicAccessCheck(
   normalized: string,
   mode: 'interactive' | 'restore'
@@ -163,12 +177,25 @@ async function runDynamicAccessCheck(
     return { allowed: true };
   }
 
+  // Instant offline session restore: never block startup on network access checks when offline
+  if (mode === 'restore' && typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { allowed: true };
+  }
+
   const pendingInvite = getPendingInviteCode();
-  const nodeCheck = await checkEmailAccessWithNode(normalized, pendingInvite);
+  const nodeCheckPromise = checkEmailAccessWithNode(normalized, pendingInvite);
+  const nodeCheck =
+    mode === 'restore'
+      ? await withAuthTimeout(nodeCheckPromise, STARTUP_AUTH_TIMEOUT_MS, {
+          reachable: false,
+          allowed: false,
+          openAccess: false,
+        })
+      : await nodeCheckPromise;
 
   if (!nodeCheck.reachable) {
     if (mode === 'restore') {
-      // Allow offline PWA session restore when node is restarting or offline
+      // Allow offline PWA / APK session restore when node is restarting, slow, or offline
       return { allowed: true };
     }
     return {
@@ -268,6 +295,10 @@ export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
   if (typeof window === 'undefined' || !isFirebaseConfigured || !auth) {
     return Promise.resolve({ user: null, error: null });
   }
+  // Never block startup waiting for OAuth redirect check when device is offline
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return Promise.resolve({ user: null, error: null });
+  }
   if (consumedRedirectPromise) {
     return consumedRedirectPromise;
   }
@@ -275,7 +306,11 @@ export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
   const activeAuth = auth;
   consumedRedirectPromise = (async (): Promise<RedirectAuthOutcome> => {
     try {
-      const result = await getRedirectResult(activeAuth);
+      const result = await withAuthTimeout(
+        getRedirectResult(activeAuth),
+        STARTUP_AUTH_TIMEOUT_MS,
+        null
+      );
       if (!result?.user) {
         return { user: null, error: null };
       }

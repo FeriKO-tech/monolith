@@ -1,8 +1,9 @@
-// MONOLITH — Progressive Web App Service Worker (Production App Shell, Offline Launch & Cover SWR)
-const CACHE_NAME = 'monolith-shell-v8';
-const COVER_CACHE_NAME = 'monolith-covers-v8';
+// MONOLITH — Progressive Web App & Mobile WebView Service Worker
+// Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
+const CACHE_NAME = 'monolith-shell-v9';
+const COVER_CACHE_NAME = 'monolith-covers-v9';
 const MAX_COVER_ENTRIES = 180;
-const NAV_TIMEOUT_MS = 3500;
+const NAV_TIMEOUT_MS = 2500;
 
 const CORE_ASSETS = [
   '/',
@@ -12,21 +13,88 @@ const CORE_ASSETS = [
   '/icons/icon-512.png',
 ];
 
+const STATIC_EXT_RE = /\.(?:js|mjs|css|png|jpe?g|webp|svg|woff2?|ttf|ico|json)$/i;
+
+const OFFLINE_FALLBACK_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#09090d" />
+<title>MONOLITH — Offline</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#09090d;color:#f4f4f6;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .card{width:100%;max-width:360px;padding:24px;border-radius:16px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);text-align:center}
+  h1{margin:0 0 8px;font-size:18px;letter-spacing:.14em}
+  p{margin:0 0 18px;font-size:13px;line-height:1.5;color:rgba(255,255,255,.65)}
+  button{width:100%;padding:12px 16px;border:0;border-radius:10px;background:#ffffff;color:#09090d;font-weight:700;font-size:13px;cursor:pointer}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>MONOLITH</h1>
+    <p>No internet connection. Open once online so offline shell assets finish syncing, then retry.</p>
+    <button type="button" onclick="location.reload()">Retry</button>
+  </div>
+</body>
+</html>`;
+
+/**
+ * Extract same-origin Next.js static assets (<script src> / <link href>) from cached HTML
+ * so even the very first online visit populates all JS/CSS/font chunks for offline launch.
+ */
+async function warmShellAssetsFromHtml(cache, htmlText) {
+  if (!htmlText || typeof htmlText !== 'string') return;
+  const assetUrls = new Set();
+  const attrRe = /["'](\/_next\/static\/[^"'\\#?]+(?:\?[^"'\\#]*)?|\/icons\/[^"'\\#?]+|\/manifest\.json)["']/gi;
+  let match;
+  while ((match = attrRe.exec(htmlText)) !== null) {
+    if (match[1] && STATIC_EXT_RE.test(match[1].split('?')[0])) {
+      assetUrls.add(match[1]);
+      if (assetUrls.size >= 80) break;
+    }
+  }
+  if (assetUrls.size === 0) return;
+
+  await Promise.allSettled(
+    Array.from(assetUrls).map(async (assetPath) => {
+      try {
+        const existing = await cache.match(assetPath);
+        if (existing) return;
+        const res = await fetch(assetPath, { credentials: 'same-origin' });
+        if (res && res.ok) {
+          await cache.put(assetPath, res);
+        }
+      } catch {}
+    })
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then(async (cache) => {
+        let rootHtmlText = '';
         await Promise.allSettled(
           CORE_ASSETS.map(async (asset) => {
             try {
               const res = await fetch(asset, { cache: 'no-cache' });
               if (res && res.ok) {
+                if ((asset === '/' || asset === '/index.html') && !rootHtmlText) {
+                  try {
+                    rootHtmlText = await res.clone().text();
+                  } catch {}
+                }
                 await cache.put(asset, res);
               }
             } catch {}
           })
         );
+        if (rootHtmlText) {
+          await warmShellAssetsFromHtml(cache, rootHtmlText);
+        }
       })
       .then(() => self.skipWaiting())
   );
@@ -69,7 +137,7 @@ function shouldBypassCache(req, url) {
     href.includes('identitytoolkit.googleapis.com') ||
     href.includes('securetoken.googleapis.com') ||
     href.includes('firebase.googleapis.com') ||
-    href.includes('googleapis.com') ||
+    (href.includes('googleapis.com') && url.hostname !== 'fonts.googleapis.com') ||
     href.includes('firebaseio.com') ||
     href.includes('lrclib.net') ||
     href.includes('audius.co') ||
@@ -97,6 +165,14 @@ async function trimCoverCache(cache) {
     const excess = keys.length - MAX_COVER_ENTRIES;
     await Promise.allSettled(keys.slice(0, excess).map((k) => cache.delete(k)));
   } catch {}
+}
+
+function isStaticShellAsset(url) {
+  const pathname = url.pathname;
+  if (pathname.startsWith('/_next/static/')) return true;
+  if (pathname.startsWith('/icons/')) return true;
+  if (pathname === '/manifest.json' || pathname === '/favicon.ico') return true;
+  return STATIC_EXT_RE.test(pathname);
 }
 
 self.addEventListener('fetch', (event) => {
@@ -151,82 +227,86 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. HTML Navigation: Network-First with 3500ms Timeout & Offline App Shell Fallback
+  // 1. HTML Navigation: Network-First with short 2500ms timeout & guaranteed cached shell fallback
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
     event.respondWith(
       fetchWithTimeout(req, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res && res.status === 200) {
-            const copyForRoot = res.clone();
             const copyForReq = res.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => {
-                cache.put(req, copyForReq).catch(() => {});
-                if (url.pathname === '/' || url.pathname === '/index.html') {
-                  cache.put('/', copyForRoot).catch(() => {});
-                }
-              })
-              .catch(() => {});
+            const copyForRoot = res.clone();
+            const copyForIndex = res.clone();
+            const copyForHtmlScan = res.clone();
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then(async (cache) => {
+                  await Promise.allSettled([
+                    cache.put(req, copyForReq),
+                    cache.put('/', copyForRoot),
+                    cache.put('/index.html', copyForIndex),
+                  ]);
+                  try {
+                    const htmlText = await copyForHtmlScan.text();
+                    await warmShellAssetsFromHtml(cache, htmlText);
+                  } catch {}
+                })
+                .catch(() => {})
+            );
           }
           return res;
         })
         .catch(async () => {
-          const exact = await caches.match(req, { ignoreSearch: true });
+          const cache = await caches.open(CACHE_NAME);
+          const exact = await cache.match(req, { ignoreSearch: true });
           if (exact) return exact;
-          const indexHtml = await caches.match('/index.html');
+          const rootShell = await cache.match('/');
+          if (rootShell) return rootShell;
+          const indexHtml = await cache.match('/index.html');
           if (indexHtml) return indexHtml;
-          const rootShell = await caches.match('/');
-          return rootShell || Response.error();
+          const anyFallback = (await caches.match('/')) || (await caches.match('/index.html'));
+          if (anyFallback) return anyFallback;
+          return new Response(OFFLINE_FALLBACK_HTML, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
         })
     );
     return;
   }
 
-  // 2. Next.js Immutable Chunks & Fonts: Cache-First
-  if (url.pathname.startsWith('/_next/static/') || isFontOrigin) {
+  // 2. Same-Origin Static Shell Assets & Fonts: Cache-First with background fill
+  if (isFontOrigin || (url.origin === self.location.origin && isStaticShellAsset(url))) {
+    const isImmutableChunk = url.pathname.startsWith('/_next/static/');
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);
-        if (cached) return cached;
+        if (cached) {
+          // Background refresh for mutable shell assets (manifest, icons, unhashed static files)
+          if (!isImmutableChunk && !isFontOrigin) {
+            event.waitUntil(
+              fetch(req)
+                .then((res) => {
+                  if (res && (res.status === 200 || res.type === 'opaque')) {
+                    return cache.put(req, res.clone());
+                  }
+                })
+                .catch(() => {})
+            );
+          }
+          return cached;
+        }
+
         try {
           const res = await fetch(req);
-          if (res && res.status === 200) {
-            cache.put(req, res.clone()).catch(() => {});
+          if (res && (res.status === 200 || res.type === 'opaque')) {
+            event.waitUntil(cache.put(req, res.clone()).catch(() => {}));
           }
           return res;
         } catch {
-          return Response.error();
+          const loose = await cache.match(req, { ignoreSearch: true });
+          return loose || Response.error();
         }
-      })
-    );
-    return;
-  }
-
-  // 3. Manifest, Icons & Root Shell Static Assets: Stale-While-Revalidate
-  if (
-    url.pathname.startsWith('/icons/') ||
-    url.pathname === '/manifest.json' ||
-    url.pathname === '/favicon.ico' ||
-    url.pathname.endsWith('.svg')
-  ) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(req);
-        const networkPromise = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              cache.put(req, res.clone()).catch(() => {});
-            }
-            return res;
-          })
-          .catch(() => null);
-
-        if (cached) {
-          event.waitUntil(networkPromise);
-          return cached;
-        }
-        return (await networkPromise) || Response.error();
       })
     );
   }

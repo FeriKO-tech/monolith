@@ -4585,6 +4585,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
 
       if (cleanParam.startsWith('audius-')) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          window.history.replaceState({}, '', window.location.pathname);
+          return;
+        }
         const rawAudiusId = cleanParam.replace(/^audius-/, '');
         try {
           const host = await getHealthyAudiusHost();
@@ -5365,8 +5369,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
     }
 
-    // Hydrate Offline Audio Cache status
-    await get().refreshOfflineStatus();
+    // Hydrate initial connectivity immediately before any async IndexedDB / network tasks
+    set({ isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true });
+
+    // Hydrate Offline Audio Cache status with protective 2000ms timeout so boot never hangs
+    await Promise.race([
+      get().refreshOfflineStatus(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]);
 
     // 0. Hydrate saved online tracks into library
     const savedOnline = loadOnlineTracksFromStorage().filter((so) => !isLegacyDemoTrack(so));
@@ -5520,7 +5530,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (!isHydratedSubscriptionsWired) {
       isHydratedSubscriptionsWired = true;
 
-      // Subscribe & start Home Stream Node Router
+      const isOnlineAtBoot = typeof navigator === 'undefined' || navigator.onLine;
+      set({ isOnline: isOnlineAtBoot });
+
+      // Subscribe & start Home Stream Node Router (skips Firestore/fetch automatically when offline)
       subscribeStreamNode((nodeState) => {
         set({
           streamNodeStatus: nodeState.status,
@@ -5530,10 +5543,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
       });
       initStreamNodeRouter();
-      void get().loadSupportConfig();
 
-      // Pre-warm live Audius discovery gateway if online for zero-latency 24/7 fallback
-      if (typeof navigator === 'undefined' || navigator.onLine) {
+      // Defer online-only background probes when starting offline
+      if (isOnlineAtBoot) {
+        void get().loadSupportConfig();
         getHealthyAudiusHost().catch(() => {});
       }
 
@@ -5541,8 +5554,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         scheduleCloudSync();
       });
 
-      set({ isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true });
-      window.addEventListener('online', () => set({ isOnline: true }));
+      window.addEventListener('online', () => {
+        set({ isOnline: true });
+        void get().loadSupportConfig();
+        getHealthyAudiusHost().catch(() => {});
+        const signedUid = get().authUser?.uid;
+        if (signedUid) {
+          startCloudSync(signedUid);
+          subscribeUserCollabPlaylists(
+            signedUid,
+            (docs) => set({ collabPlaylists: docs, collabError: null }),
+            (errMsg) => set({ collabError: errMsg })
+          );
+        }
+      });
       window.addEventListener('offline', () => set({ isOnline: false }));
 
       window.addEventListener('beforeunload', () => {
@@ -5871,13 +5896,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             isAuthModalOpen: false,
             pendingInviteCode: getPendingInviteCode(),
           });
-          startCloudSync(user.uid);
-          void get().loadSupportConfig();
-          subscribeUserCollabPlaylists(
-            user.uid,
-            (docs) => set({ collabPlaylists: docs, collabError: null }),
-            (errMsg) => set({ collabError: errMsg })
-          );
+          const onlineNow = typeof navigator === 'undefined' || navigator.onLine;
+          if (onlineNow) {
+            startCloudSync(user.uid);
+            void get().loadSupportConfig();
+            subscribeUserCollabPlaylists(
+              user.uid,
+              (docs) => set({ collabPlaylists: docs, collabError: null }),
+              (errMsg) => set({ collabError: errMsg })
+            );
+          }
 
           if (
             !hasDirectShareLaunchParam &&
@@ -5892,47 +5920,52 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             get().restoreLastSession();
           }
 
-          const queuedJamCode = get().pendingJamRoomId;
-          if (queuedJamCode) {
-            set({ pendingJamRoomId: null });
-            get().joinJamRoom(queuedJamCode);
-          } else if (!get().jamRoom) {
-            const lastSessionJamId = getLastActiveJamRoomId();
-            if (lastSessionJamId) {
-              checkJamRoomStillActive(lastSessionJamId)
-                .then((info) => {
-                  if (info && !get().jamRoom && get().authUser?.uid === user.uid) {
-                    set({ rejoinableJamRoom: info });
-                  }
-                })
-                .catch(() => {});
+          if (onlineNow) {
+            const queuedJamCode = get().pendingJamRoomId;
+            if (queuedJamCode) {
+              set({ pendingJamRoomId: null });
+              get().joinJamRoom(queuedJamCode);
+            } else if (!get().jamRoom) {
+              const lastSessionJamId = getLastActiveJamRoomId();
+              if (lastSessionJamId) {
+                checkJamRoomStillActive(lastSessionJamId)
+                  .then((info) => {
+                    if (info && !get().jamRoom && get().authUser?.uid === user.uid) {
+                      set({ rejoinableJamRoom: info });
+                    }
+                  })
+                  .catch(() => {});
+              }
             }
-          }
 
-          const queuedCollabId = get().pendingCollabId;
-          if (queuedCollabId && !get().incomingCollabPlaylist) {
-            fetchCollabPlaylistPreview(queuedCollabId)
-              .then((preview) => {
-                if (preview) set({ incomingCollabPlaylist: preview });
-              })
-              .catch((err) => {
-                set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
-              });
+            const queuedCollabId = get().pendingCollabId;
+            if (queuedCollabId && !get().incomingCollabPlaylist) {
+              fetchCollabPlaylistPreview(queuedCollabId)
+                .then((preview) => {
+                  if (preview) set({ incomingCollabPlaylist: preview });
+                })
+                .catch((err) => {
+                  set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+                });
+            }
           }
         };
 
-        consumeGoogleRedirectResult().then((outcome) => {
-          if (outcome.error) {
-            set({
-              authRestrictedError: outcome.error,
-              isAuthModalOpen: true,
-            });
-            return;
-          }
-          if (outcome.user) {
-            applyAuthenticatedUserToStore(outcome.user);
-          }
-        });
+        // Never stall offline startup waiting for OAuth redirect results
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          consumeGoogleRedirectResult().then((outcome) => {
+            if (outcome.error) {
+              set({
+                authRestrictedError: outcome.error,
+                isAuthModalOpen: true,
+              });
+              return;
+            }
+            if (outcome.user) {
+              applyAuthenticatedUserToStore(outcome.user);
+            }
+          });
+        }
 
         subscribeToAuthChanges((user, restrictedError) => {
           const previousUid = get().authUser?.uid || getLastSignedInUid();

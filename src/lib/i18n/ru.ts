@@ -1160,6 +1160,11 @@ export const ru: Dictionary = {
     moduleErrorNamed: 'Сбой модуля: {{name}}',
     moduleErrorGeneric: 'Сбой рендера модуля',
     reloadModuleBtn: 'Перезагрузить модуль',
+    chunkLoadOfflineTitle: 'Модуль недоступен офлайн',
+    chunkLoadOfflineDesc:
+      'Этот раздел не удалось загрузить без интернета. Перезагрузите страницу или откройте сохранённые офлайн-треки.',
+    reloadPageBtn: 'Перезагрузить',
+    goToOfflineTracksBtn: 'К офлайн-трекам',
     followArtistBtn: 'Подписаться',
     followingArtistBtn: 'Вы подписаны',
   },

@@ -1160,6 +1160,11 @@ export const uk: Dictionary = {
     moduleErrorNamed: 'Збій модуля: {{name}}',
     moduleErrorGeneric: 'Збій рендеру модуля',
     reloadModuleBtn: 'Перезавантажити модуль',
+    chunkLoadOfflineTitle: 'Модуль недоступний офлайн',
+    chunkLoadOfflineDesc:
+      'Цей розділ не вдалося завантажити без інтернету. Перезавантажте сторінку або відкрийте збережені офлайн-треки.',
+    reloadPageBtn: 'Перезавантажити',
+    goToOfflineTracksBtn: 'До офлайн-треків',
     followArtistBtn: 'Підписатися',
     followingArtistBtn: 'Ви підписані',
   },

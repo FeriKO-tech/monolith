@@ -19,6 +19,7 @@ import { HandoffBanner } from '@/components/player/HandoffBanner';
 import { CommandPalette } from '@/components/commandPalette/CommandPalette';
 import { HeroSection } from '@/components/discover/HeroSection';
 import { DiscoverSearch } from '@/components/discover/DiscoverSearch';
+import { LibraryView } from '@/components/library/LibraryView';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { RemoteControlBar } from '@/components/player/ConnectDevicesPopover';
 
@@ -33,10 +34,6 @@ const LocalDrop = dynamic(
 );
 const PlaylistsView = dynamic(
   () => import('@/components/playlists/PlaylistsView').then((m) => m.PlaylistsView),
-  { ssr: false }
-);
-const LibraryView = dynamic(
-  () => import('@/components/library/LibraryView').then((m) => m.LibraryView),
   { ssr: false }
 );
 const ArtistView = dynamic(
@@ -134,7 +131,7 @@ import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
-import { isNativeApp, isTauri } from '@/lib/platform';
+import { isTauri } from '@/lib/platform';
 import {
   syncDiscordPresence,
   clearDiscordPresence,
@@ -145,16 +142,38 @@ import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { useUsageTracker } from '@/lib/usageClient';
 
+const BOOT_STEP_TIMEOUT_MS = 2000;
+
+function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export default function Home() {
   const isMiniWindow =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mini') === '1';
 
   if (isMiniWindow) {
-    return <MiniPlayerWindow />;
+    return (
+      <ErrorBoundary fullScreen moduleName="Mini Player">
+        <MiniPlayerWindow />
+      </ErrorBoundary>
+    );
   }
 
-  return <MonolithMainApp />;
+  return (
+    <ErrorBoundary fullScreen moduleName="MONOLITH">
+      <MonolithMainApp />
+    </ErrorBoundary>
+  );
 }
 
 function MonolithMainApp() {
@@ -192,6 +211,7 @@ function MonolithMainApp() {
     isFeedbackModalOpen,
     isScrobbleModalOpen,
     isCarModeOpen,
+    isOnline,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -227,6 +247,7 @@ function MonolithMainApp() {
       isFeedbackModalOpen: s.isFeedbackModalOpen,
       isScrobbleModalOpen: s.isScrobbleModalOpen,
       isCarModeOpen: s.isCarModeOpen,
+      isOnline: s.isOnline,
     }))
   );
 
@@ -238,9 +259,11 @@ function MonolithMainApp() {
   // MONOLITH Connect: Cross-device presence heartbeat & incoming remote command listener
   useEffect(() => {
     const uid = authUser?.uid;
-    if (!uid) {
-      useMonolithStore.getState().setConnectDevices([]);
-      useMonolithStore.getState().setRemoteTargetDeviceId(null);
+    if (!uid || !isOnline) {
+      if (!uid) {
+        useMonolithStore.getState().setConnectDevices([]);
+        useMonolithStore.getState().setRemoteTargetDeviceId(null);
+      }
       return;
     }
 
@@ -351,12 +374,12 @@ function MonolithMainApp() {
       unsubDevices();
       unsubCommands();
     };
-  }, [authUser?.uid]);
+  }, [authUser?.uid, isOnline]);
 
   // Publish presence immediately on track or play/pause changes
   useEffect(() => {
     const uid = authUser?.uid;
-    if (!uid) return;
+    if (!uid || !isOnline) return;
     const s = useMonolithStore.getState();
     const ct = s.currentTrack;
     void publishDevicePresence(uid, {
@@ -643,6 +666,7 @@ function MonolithMainApp() {
   const currentTrackId = currentTrack?.id ?? null;
   const playlistsCount = playlists.length;
   useEffect(() => {
+    if (!isOnline) return;
     if (!authUser) {
       if (lastPublishedUidRef.current) {
         void clearNowPlayingPublicProfile(lastPublishedUidRef.current);
@@ -686,7 +710,7 @@ function MonolithMainApp() {
       clearTimeout(publishTimer);
       if (pauseClearTimer) clearTimeout(pauseClearTimer);
     };
-  }, [authUser, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount, supporterTier]);
+  }, [authUser, isOnline, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount, supporterTier]);
 
   // Adaptive Cover Sync: dynamically extract cover colors when enabled
   useEffect(() => {
@@ -714,25 +738,25 @@ function MonolithMainApp() {
     };
   }, [adaptiveCover, currentCoverUrl, setDynamicCoverColors]);
 
-  // Production Service Worker registration for PWA App Shell & Offline support (disabled in Tauri desktop shell)
+  // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled ONLY in Tauri desktop shell)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (isTauri() || isNativeApp()) {
+    if (isTauri()) {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
           .getRegistrations()
           .then((registrations) =>
             Promise.allSettled(registrations.map((registration) => registration.unregister()))
           )
-          .catch((err) => console.warn('[NATIVE SW UNREGISTER ERROR]', err));
+          .catch((err) => console.warn('[TAURI SW UNREGISTER ERROR]', err));
       }
 
       if (typeof window.caches !== 'undefined') {
         window.caches
           .keys()
           .then((keys) => Promise.allSettled(keys.map((key) => window.caches.delete(key))))
-          .catch((err) => console.warn('[NATIVE CACHE CLEAR ERROR]', err));
+          .catch((err) => console.warn('[TAURI CACHE CLEAR ERROR]', err));
       }
       return;
     }
@@ -744,16 +768,16 @@ function MonolithMainApp() {
     }
   }, []);
 
-  // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup
+  // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup (bounded by 2000ms timeouts)
   useEffect(() => {
     let isCancelled = false;
 
     async function initVault() {
       try {
-        await useMonolithStore.getState().hydrateStorage();
+        await withBootTimeout(useMonolithStore.getState().hydrateStorage(), undefined);
         if (isCancelled) return;
 
-        const storedLocal = await getAllLocalTracks();
+        const storedLocal = await withBootTimeout(getAllLocalTracks(), []);
         if (isCancelled) return;
 
         const hydratedLocal: TrackItem[] = storedLocal
@@ -792,8 +816,13 @@ function MonolithMainApp() {
         setTracksLoaded(true);
 
         if (!isCancelled) {
-          await useMonolithStore.getState().handleUrlShareParams();
           useMonolithStore.getState().restoreLastSession();
+          const hasShareParams =
+            typeof window !== 'undefined' &&
+            (Boolean(window.location.search) || Boolean(window.location.hash));
+          if (hasShareParams) {
+            await withBootTimeout(useMonolithStore.getState().handleUrlShareParams(), undefined);
+          }
         }
       } catch (err) {
         console.error('Vault hydration failed:', err);

@@ -1140,6 +1140,10 @@ export interface Dictionary {
     moduleErrorNamed: string;
     moduleErrorGeneric: string;
     reloadModuleBtn: string;
+    chunkLoadOfflineTitle: string;
+    chunkLoadOfflineDesc: string;
+    reloadPageBtn: string;
+    goToOfflineTracksBtn: string;
     followArtistBtn: string;
     followingArtistBtn: string;
   };

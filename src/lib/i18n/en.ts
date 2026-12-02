@@ -1161,6 +1161,11 @@ export const en: Dictionary = {
     moduleErrorNamed: 'Module error: {{name}}',
     moduleErrorGeneric: 'Module render failure',
     reloadModuleBtn: 'Reload module',
+    chunkLoadOfflineTitle: 'Module unavailable offline',
+    chunkLoadOfflineDesc:
+      'This screen could not be loaded without internet. Reload or jump to your saved offline tracks.',
+    reloadPageBtn: 'Reload',
+    goToOfflineTracksBtn: 'Offline tracks',
     followArtistBtn: 'Follow',
     followingArtistBtn: 'Following',
   },
