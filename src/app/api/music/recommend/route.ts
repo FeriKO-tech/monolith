@@ -2,12 +2,21 @@ import { NextRequest } from 'next/server';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
-import { extractCleanVideoId, getRelatedTracks } from '@/lib/yt-recommend';
-import { isAcceptableYtAudioTrack } from '@/lib/yt-music-helpers';
+import {
+  extractCleanVideoId,
+  getRelatedTracks,
+  searchRecommendedTracksFast,
+} from '@/lib/yt-recommend';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
+import {
+  DEFAULT_MIN_ARTIST_GAP,
+  isJunkRecommendationTrack,
+  normalizePrimaryArtistKey,
+  normalizeTrackDedupeKey,
+  spaceTracksByArtist,
+} from '@/lib/trackFilterUtils';
 
 function parseIdFilterParam(raw: string | null): Set<string> {
   const out = new Set<string>();
@@ -42,6 +51,35 @@ function parseIdFilterParam(raw: string | null): Set<string> {
   return out;
 }
 
+function parseNormalizedStringParam(
+  raw: string | null,
+  maxItems = 80,
+  normalizer?: (s: string) => string
+): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  const pushVal = (val: string) => {
+    if (out.size >= maxItems) return;
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    const norm = normalizer ? normalizer(trimmed) : trimmed.toLowerCase();
+    if (norm) out.add(norm);
+  };
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string') pushVal(item);
+      }
+      return out;
+    }
+  } catch {}
+  for (const part of raw.split(',')) {
+    pushVal(part);
+  }
+  return out;
+}
+
 const AUDIUS_HOSTS = [
   'https://discoveryprovider.audius.co',
   'https://discoveryprovider2.audius.co',
@@ -63,144 +101,6 @@ async function fetchAudius(endpoint: string) {
   return null;
 }
 
-// 1. Fetch YouTube Mix using native list=RD algorithm via bounded yt-dlp semaphore
-async function fetchYouTubeMix(rawVideoId: string, limit = 16) {
-  if (!isValidYtVideoId(rawVideoId)) {
-    return [];
-  }
-  const watchUrl = `https://www.youtube.com/watch?v=${rawVideoId}&list=RD${rawVideoId}`;
-
-  try {
-    const { stdout } = await runYtDlp(
-      [
-        '--force-ipv4',
-        '--flat-playlist',
-        '--dump-json',
-        '--playlist-end',
-        limit.toString(),
-        '--no-warnings',
-        watchUrl,
-      ],
-      { timeoutMs: getDefaultYtDlpTimeoutMs() }
-    );
-    const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-    const results: any[] = [];
-
-    for (const line of lines) {
-      try {
-        const item = JSON.parse(line);
-        if (!item.id || item.id === rawVideoId) continue;
-
-        const duration =
-          typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
-            ? Math.round(item.duration)
-            : 0;
-        if (!isAcceptableYtAudioTrack(duration, item.title || '', item)) {
-          continue;
-        }
-
-        const mainCover = item.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
-        const fallbacks = [
-          `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-          `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`,
-          `https://img.youtube.com/vi/${item.id}/0.jpg`,
-        ].filter((u) => u !== mainCover);
-
-        results.push({
-          id: `yt-${item.id}`,
-          title: item.title || 'YouTube Audio',
-          artist: item.uploader || item.channel || 'YouTube Artist',
-          album: 'YouTube Radio Mix',
-          genre: 'Radio Stream',
-          bpm: 0,
-          duration,
-          mood: { x: 0.1, y: 0.1 },
-          tags: ['youtube', 'mix', 'radio'],
-          coverSeed: Math.abs(item.id.split('').reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0)),
-          coverUrl: mainCover,
-          coverFallbacks: fallbacks,
-          waveform: generateSyntheticWaveform(item.id, 100),
-          streamUrl: `/api/music/stream?provider=youtube&id=${item.id}`,
-          source: 'youtube',
-          bitrate: '256 kbps',
-          sampleRate: '48.0 kHz',
-        });
-      } catch {}
-    }
-
-    return results;
-  } catch (err) {
-    console.warn('[RECOMMEND] yt-dlp list=RD failed:', err);
-    return [];
-  }
-}
-
-// 2. Fetch YouTube search fallback via bounded yt-dlp semaphore
-async function fetchYouTubeSearch(query: string, limit = 12) {
-  try {
-    const { stdout } = await runYtDlp(
-      [
-        '--force-ipv4',
-        `ytsearch${limit}:${query}`,
-        '--dump-json',
-        '--flat-playlist',
-        '--no-warnings',
-      ],
-      { timeoutMs: getDefaultYtDlpTimeoutMs() }
-    );
-    const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-    const results: any[] = [];
-
-    for (const line of lines) {
-      try {
-        const item = JSON.parse(line);
-        if (!item.id) continue;
-
-        const duration =
-          typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
-            ? Math.round(item.duration)
-            : 0;
-        if (!isAcceptableYtAudioTrack(duration, item.title || '', item)) {
-          continue;
-        }
-
-        const mainCover = item.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
-        const fallbacks = [
-          `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-          `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`,
-          `https://img.youtube.com/vi/${item.id}/0.jpg`,
-        ].filter((u) => u !== mainCover);
-
-        results.push({
-          id: `yt-${item.id}`,
-          title: item.title || 'YouTube Audio',
-          artist: item.uploader || item.channel || 'YouTube Artist',
-          album: 'Recommended Single',
-          genre: 'Stream Audio',
-          bpm: 0,
-          duration,
-          mood: { x: 0.1, y: 0 },
-          tags: ['youtube', 'recommendation'],
-          coverSeed: Math.abs(item.id.split('').reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0)),
-          coverUrl: mainCover,
-          coverFallbacks: fallbacks,
-          waveform: generateSyntheticWaveform(item.id, 100),
-          streamUrl: `/api/music/stream?provider=youtube&id=${item.id}`,
-          source: 'youtube',
-          bitrate: '256 kbps',
-          sampleRate: '48.0 kHz',
-        });
-      } catch {}
-    }
-
-    return results;
-  } catch (err) {
-    console.warn('[RECOMMEND] yt-dlp fallback search failed:', err);
-    return [];
-  }
-}
-
-// 3. Normalize Audius track
 function normalizeAudiusTrack(t: any, reason?: string) {
   const coverUrl =
     t.artwork?.['480x480'] ||
@@ -255,7 +155,7 @@ export async function GET(req: NextRequest) {
 
   try {
     /* ===================================================================== */
-    /* 1. MODE: RELATED (Infinite Track Radio)                               */
+    /* 1. MODE: RELATED (Infinite Track Radio — 100% Innertube, ZERO yt-dlp) */
     /* ===================================================================== */
     if (mode === 'related') {
       const provider = (searchParams.get('provider') || 'youtube').toLowerCase();
@@ -263,6 +163,7 @@ export async function GET(req: NextRequest) {
       const artist = searchParams.get('artist') || '';
       const title = searchParams.get('title') || '';
       const genre = searchParams.get('genre') || '';
+
       const filterSet = new Set<string>([
         ...parseIdFilterParam(searchParams.get('excludeIds')),
         ...parseIdFilterParam(searchParams.get('dislikedIds')),
@@ -272,6 +173,16 @@ export async function GET(req: NextRequest) {
         filterSet.add(`yt-${rawId}`);
         filterSet.add(`audius-${rawId}`);
       }
+
+      const dislikedArtistSet = parseNormalizedStringParam(
+        searchParams.get('dislikedArtists'),
+        80,
+        (a) => normalizePrimaryArtistKey(a) || a.toLowerCase()
+      );
+      const excludeKeySet = parseNormalizedStringParam(searchParams.get('excludeKeys'), 80);
+      const seedKey = normalizeTrackDedupeKey(artist, title);
+      if (seedKey) excludeKeySet.add(seedKey);
+      const seedTitles = title ? [title] : [];
 
       if (!rawId && !artist && !title) {
         return corsJson({ error: 'Missing track parameters' }, { status: 400 }, req);
@@ -284,6 +195,8 @@ export async function GET(req: NextRequest) {
         title: title.toLowerCase(),
         genre: genre.toLowerCase(),
         filter: [...filterSet].sort(),
+        dislikedArtists: [...dislikedArtistSet].sort(),
+        excludeKeys: [...excludeKeySet].sort().slice(0, 40),
       })}`;
 
       const { data: payload, cacheStatus } = await getCachedOrCoalesce(
@@ -292,14 +205,32 @@ export async function GET(req: NextRequest) {
         async () => {
           let tracks: any[] = [];
           const seenTrackIds = new Set<string>();
+          const seenDedupeKeys = new Set<string>(excludeKeySet);
+
           const pushUniqueFiltered = (candidates: any[]) => {
             for (const item of candidates) {
               if (!item?.id) continue;
-              const clean = item.id.replace(/^(yt-|audius-)/, '');
+              const clean = String(item.id).replace(/^(yt-|audius-)/, '');
               if (filterSet.has(item.id) || filterSet.has(clean) || seenTrackIds.has(item.id)) {
                 continue;
               }
+              const artistNorm = normalizePrimaryArtistKey(item.artist);
+              const artistLower = (item.artist || '').trim().toLowerCase();
+              if (
+                (artistNorm && dislikedArtistSet.has(artistNorm)) ||
+                (artistLower && dislikedArtistSet.has(artistLower))
+              ) {
+                continue;
+              }
+              if (isJunkRecommendationTrack(item.title, item.duration, seedTitles)) {
+                continue;
+              }
+              const dedupeKey = normalizeTrackDedupeKey(item.artist, item.title);
+              if (dedupeKey && seenDedupeKeys.has(dedupeKey)) {
+                continue;
+              }
               seenTrackIds.add(item.id);
+              if (dedupeKey) seenDedupeKeys.add(dedupeKey);
               tracks.push(item);
             }
           };
@@ -308,38 +239,48 @@ export async function GET(req: NextRequest) {
             if (isValidYtVideoId(rawId)) {
               const fastRelated = await getRelatedTracks(rawId);
               pushUniqueFiltered(fastRelated);
-
-              if (tracks.length < 4) {
-                const dlpMix = await fetchYouTubeMix(rawId, 18);
-                pushUniqueFiltered(dlpMix);
-              }
             }
 
-            if (tracks.length < 4) {
+            if (tracks.length < 6) {
               const fallbackQuery = artist
-                ? `${artist} official audio`
-                : `${title} ${genre} official audio`;
+                ? `${artist} ${genre ? genre : 'music'} songs`
+                : `${title} ${genre} songs`;
               if (fallbackQuery.trim()) {
-                const fallbackTracks = await fetchYouTubeSearch(fallbackQuery, 12);
-                pushUniqueFiltered(fallbackTracks);
+                const fastSearchTracks = await searchRecommendedTracksFast(fallbackQuery.trim(), 16, {
+                  album: 'YouTube Radio Mix',
+                  tags: ['youtube', 'radio'],
+                  seedTitles,
+                });
+                pushUniqueFiltered(fastSearchTracks);
               }
             }
 
-            tracks = tracks.map((t) => ({
+            tracks = spaceTracksByArtist(tracks, {
+              minGap: DEFAULT_MIN_ARTIST_GAP,
+              maxPerArtist: 2,
+              recentTailArtists: artist ? [artist] : [],
+              limit: 18,
+            }).map((t) => ({
               ...t,
-              recommendReason: title ? `Mix based on ${title}` : `Similar to ${artist || 'your music'}`,
+              recommendReason: title
+                ? `Mix based on ${title}`
+                : `Similar to ${artist || 'your music'}`,
             }));
           } else if (provider === 'audius') {
             const audiusData = await fetchAudius(
               `/v1/tracks/search?query=${encodeURIComponent(genre || artist || 'electronic')}&app_name=MONOLITH`
             );
             if (audiusData?.data && Array.isArray(audiusData.data)) {
-              tracks = audiusData.data
-                .filter((t: any) => !filterSet.has(t.id.toString()) && !filterSet.has(`audius-${t.id}`))
-                .slice(0, 15)
-                .map((t: any) =>
-                  normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
-                );
+              const mapped = audiusData.data.map((t: any) =>
+                normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
+              );
+              pushUniqueFiltered(mapped);
+              tracks = spaceTracksByArtist(tracks, {
+                minGap: DEFAULT_MIN_ARTIST_GAP,
+                maxPerArtist: 2,
+                recentTailArtists: artist ? [artist] : [],
+                limit: 15,
+              });
             }
           }
 
@@ -371,7 +312,7 @@ export async function GET(req: NextRequest) {
     }
 
     /* ===================================================================== */
-    /* 2. MODE: FOR YOU (Personalized Smart Wave)                            */
+    /* 2. MODE: FOR YOU (Legacy GET Wave — 100% Innertube, ZERO yt-dlp)      */
     /* ===================================================================== */
     if (mode === 'foryou') {
       let seeds: { id?: string; artist?: string; genre?: string; title?: string }[] = [];
@@ -396,6 +337,9 @@ export async function GET(req: NextRequest) {
       }
 
       const selectedSeeds = seeds.slice(0, 3);
+      const seedTitles = selectedSeeds
+        .map((s) => s.title)
+        .filter((v): v is string => Boolean(v));
       const cacheKey = `rec:foryou:${hashCacheKey({
         selectedSeeds,
         excludeIds: [...excludeIds].sort(),
@@ -414,14 +358,15 @@ export async function GET(req: NextRequest) {
 
               if (isValidYtVideoId(cleanId) && !seed.id?.startsWith('audius-')) {
                 list = await getRelatedTracks(cleanId);
-                if (list.length < 3) {
-                  list = await fetchYouTubeMix(cleanId, 8);
-                }
               }
 
               if (list.length < 3) {
-                const query = `${seed.artist || ''} ${seed.genre || 'electronic'} official audio`.trim();
-                list = await fetchYouTubeSearch(query, 6);
+                const query = `${seed.artist || ''} ${seed.genre || 'electronic'}`.trim();
+                list = await searchRecommendedTracksFast(query, 10, {
+                  album: 'Recommended Single',
+                  tags: ['youtube', 'recommendation'],
+                  seedTitles,
+                });
               }
 
               const reason = seed.title
@@ -451,21 +396,33 @@ export async function GET(req: NextRequest) {
 
           const interleaved: any[] = [];
           const seenIds = new Set<string>(excludeIds);
+          const seenKeys = new Set<string>();
+          for (const seed of selectedSeeds) {
+            const sk = normalizeTrackDedupeKey(seed.artist, seed.title);
+            if (sk) seenKeys.add(sk);
+          }
 
           const maxLen = Math.max(...seedResults.map((r) => r.length), 0);
           for (let i = 0; i < maxLen; i++) {
             for (const bucket of seedResults) {
               if (bucket[i]) {
                 const track = bucket[i];
-                if (!seenIds.has(track.id)) {
-                  seenIds.add(track.id);
-                  interleaved.push(track);
-                }
+                if (seenIds.has(track.id)) continue;
+                if (isJunkRecommendationTrack(track.title, track.duration, seedTitles)) continue;
+                const key = normalizeTrackDedupeKey(track.artist, track.title);
+                if (key && seenKeys.has(key)) continue;
+                seenIds.add(track.id);
+                if (key) seenKeys.add(key);
+                interleaved.push(track);
               }
             }
           }
 
-          const finalTracks = interleaved.slice(0, 20);
+          const finalTracks = spaceTracksByArtist(interleaved, {
+            minGap: DEFAULT_MIN_ARTIST_GAP,
+            maxPerArtist: 2,
+            limit: 20,
+          });
 
           return {
             mode: 'foryou',
@@ -495,7 +452,7 @@ export async function GET(req: NextRequest) {
     }
 
     /* ===================================================================== */
-    /* 3. MODE: MOOD (Sonic Radar Online Explorer)                           */
+    /* 3. MODE: MOOD (Sonic Radar Online Explorer — ZERO yt-dlp)             */
     /* ===================================================================== */
     if (mode === 'mood') {
       const x = parseFloat(searchParams.get('x') || '0');
@@ -546,8 +503,16 @@ export async function GET(req: NextRequest) {
         'recommend',
         cacheKey,
         async () => {
-          const ytTracks = await fetchYouTubeSearch(searchKeywords, 14);
-          const mappedTracks = ytTracks.map((t, idx) => {
+          const ytTracks = await searchRecommendedTracksFast(searchKeywords, 18, {
+            album: `Radar: ${moodLabel}`,
+            tags: ['youtube', 'radar'],
+          });
+          const spacedTracks = spaceTracksByArtist(ytTracks, {
+            minGap: DEFAULT_MIN_ARTIST_GAP,
+            maxPerArtist: 2,
+            limit: 14,
+          });
+          const mappedTracks = spacedTracks.map((t, idx) => {
             const scatterX = Math.sin(idx * 1.7) * 0.18;
             const scatterY = Math.cos(idx * 2.3) * 0.18;
             const finalX = Math.max(-1, Math.min(1, x + scatterX));
@@ -593,13 +558,6 @@ export async function GET(req: NextRequest) {
 
     return corsJson({ error: `Unsupported mode: ${mode}` }, { status: 400 }, req);
   } catch (err: any) {
-    if (isYtDlpBusyError(err)) {
-      return corsJson(
-        { error: 'Server busy: yt-dlp worker queue is full' },
-        { status: 503, headers: { 'Retry-After': '5' } },
-        req
-      );
-    }
     console.error('[RECOMMEND API ERROR]', err);
     return corsJson({ error: 'Internal Recommendation Engine Error' }, { status: 500 }, req);
   }

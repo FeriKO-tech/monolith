@@ -2,6 +2,16 @@ import { Innertube, Log } from 'youtubei.js';
 import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { getInnertube, isValidYtVideoId } from './yt-stream-resolver';
+import {
+  DEFAULT_MIN_ARTIST_GAP,
+  MAX_RECOMMEND_DURATION_SEC,
+  MIN_RECOMMEND_DURATION_SEC,
+  isHardNonMusicTrack,
+  isJunkRecommendationTrack,
+  normalizePrimaryArtistKey,
+  normalizeTrackDedupeKey,
+  spaceTracksByArtist,
+} from './trackFilterUtils';
 
 export interface RecommendedTrack {
   id: string;
@@ -37,6 +47,7 @@ export type ForYouMixMode = 'wave' | 'discover' | 'night' | 'energy';
 export interface BuildForYouParams {
   seeds?: ForYouSeedInput[];
   excludeIds?: string[];
+  excludeKeys?: string[];
   libraryIds?: string[];
   dislikedIds?: string[];
   dislikedArtists?: string[];
@@ -67,10 +78,8 @@ interface MonolithYtRecommendState {
 const RECOMMEND_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAX_RECOMMEND_CACHE_ENTRIES = 500;
 const SEED_TIMEOUT_MS = 6000;
-const MIN_DURATION_SEC = 35;
-const MAX_DURATION_SEC = 720;
-const NON_MUSIC_TITLE_RE =
-  /\b(?:[1-9]\d*\s*hours?|full\s*album|live\s*stream|10\s*hours|podcast\s*episode)\b/i;
+const MIN_DURATION_SEC = MIN_RECOMMEND_DURATION_SEC; // 60s
+const MAX_DURATION_SEC = MAX_RECOMMEND_DURATION_SEC; // 600s (10 min)
 
 const COLD_START_QUERIES = [
   'top music hits',
@@ -166,7 +175,7 @@ function buildRecommendedTrack(params: {
   if (duration < MIN_DURATION_SEC || duration > MAX_DURATION_SEC) return null;
 
   const cleanTitle = (params.title || '').replace(/\s+/g, ' ').trim();
-  if (!cleanTitle || NON_MUSIC_TITLE_RE.test(cleanTitle)) return null;
+  if (!cleanTitle || isHardNonMusicTrack(cleanTitle, duration)) return null;
 
   const artist = cleanArtistName(params.artist);
   const hqThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -488,26 +497,48 @@ export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedT
   }
 }
 
-async function fetchNeutralColdStartTracks(
-  refresh: boolean,
-  excludeSet: Set<string>,
-  dislikedSet: Set<string>,
-  dislikedArtistSet: Set<string>,
-  limit: number
+/**
+ * Fast, cookie-free YouTube music search via anonymous Innertube + yt-search fallback (ZERO yt-dlp).
+ * Used by both cold-start discovery and `/api/music/recommend` fallback tiers.
+ */
+export async function searchRecommendedTracksFast(
+  query: string,
+  limit = 14,
+  options?: {
+    album?: string;
+    tags?: string[];
+    recommendReason?: string;
+    seedTitles?: string[];
+  }
 ): Promise<RecommendedTrack[]> {
-  const queryIdx = refresh
-    ? Math.floor(Math.random() * COLD_START_QUERIES.length)
-    : 0;
-  const query = COLD_START_QUERIES[queryIdx];
+  const cleanQuery = (query || '').trim();
+  if (!cleanQuery) return [];
 
-  let rawCandidates: RecommendedTrack[] = [];
-  const seenColdIds = new Set<string>();
+  const targetCount = Math.max(4, Math.min(30, limit));
+  const rawCandidates: RecommendedTrack[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const seedTitles = options?.seedTitles;
 
-  // 1. Primary neutral discovery: anonymous YTMusic song search (pure individual tracks, zero cookies)
+  const pushCandidate = (track: RecommendedTrack | null) => {
+    if (!track) return;
+    if (seenIds.has(track.videoId)) return;
+    if (isJunkRecommendationTrack(track.title, track.duration, seedTitles)) return;
+    const dedupeKey = normalizeTrackDedupeKey(track.artist, track.title);
+    if (dedupeKey && seenKeys.has(dedupeKey)) return;
+    seenIds.add(track.videoId);
+    if (dedupeKey) seenKeys.add(dedupeKey);
+    if (options?.recommendReason) {
+      track.recommendReason = options.recommendReason;
+    }
+    rawCandidates.push(track);
+  };
+
+  // 1. Primary: anonymous YTMusic song search (zero cookies, zero yt-dlp)
   try {
     const anonYt = await getAnonymousInnertube();
     const musicSearch = await withTimeout(
-      anonYt.music.search(query, { type: 'song' }),
+      anonYt.music.search(cleanQuery, { type: 'song' }),
       4500,
       null as Awaited<ReturnType<typeof anonYt.music.search>> | null
     );
@@ -525,7 +556,7 @@ async function fetchNeutralColdStartTracks(
         thumbnails?: { url?: string }[];
       };
       const videoId = item.id;
-      if (!videoId || seenColdIds.has(videoId) || !isValidYtVideoId(videoId)) continue;
+      if (!videoId || seenIds.has(videoId) || !isValidYtVideoId(videoId)) continue;
       const artistName =
         item.artists?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
         item.authors?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
@@ -537,30 +568,33 @@ async function fetchNeutralColdStartTracks(
         artist: artistName,
         duration: extractNodeDurationSeconds(item as unknown as Record<string, unknown>),
         thumbnailUrl: item.thumbnails?.[0]?.url || null,
-        album: item.album?.name || 'Discovery Mix',
-        tags: ['youtube', 'discovery'],
+        album: item.album?.name || options?.album || 'Recommended Single',
+        tags: options?.tags || ['youtube', 'recommendation'],
       });
-      if (built) {
-        built.recommendReason = 'Discovery Mix • Popular Audio';
-        seenColdIds.add(videoId);
-        rawCandidates.push(built);
-      }
+      pushCandidate(built);
+      if (rawCandidates.length >= targetCount * 2) break;
     }
   } catch (err) {
-    console.warn('[YT RECOMMEND] Cold-start YTMusic search fallback:', err instanceof Error ? err.message : err);
+    console.warn(
+      '[YT RECOMMEND] Fast YTMusic search fallback:',
+      err instanceof Error ? err.message : err
+    );
   }
 
-  // 2. Fallback / supplement with yt-search if YTMusic returned fewer than target limit
-  if (rawCandidates.length < limit) {
+  // 2. Fallback / supplement with lightweight yt-search (pure HTTP HTML parse, zero subprocesses)
+  if (rawCandidates.length < targetCount) {
     try {
+      const ytQuery = /\bofficial\s+audio\b/i.test(cleanQuery)
+        ? cleanQuery
+        : `${cleanQuery} official audio`;
       const searchRes = await withTimeout<ytSearch.SearchResult | null>(
-        ytSearch(`${query} official audio`),
+        ytSearch(ytQuery),
         4500,
         null
       );
       const videos = searchRes?.videos || [];
       for (const v of videos) {
-        if (!v?.videoId || seenColdIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
+        if (!v?.videoId || seenIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
         const vExt = v as unknown as {
           live?: boolean;
           isLive?: boolean;
@@ -598,19 +632,38 @@ async function fetchNeutralColdStartTracks(
           artist: v.author?.name,
           duration,
           thumbnailUrl: v.thumbnail || v.image,
-          album: 'Discovery Mix',
-          tags: ['youtube', 'discovery'],
+          album: options?.album || 'Recommended Single',
+          tags: options?.tags || ['youtube', 'recommendation'],
         });
-        if (built) {
-          built.recommendReason = 'Discovery Mix • Popular Audio';
-          seenColdIds.add(v.videoId);
-          rawCandidates.push(built);
-        }
+        pushCandidate(built);
+        if (rawCandidates.length >= targetCount * 2) break;
       }
     } catch (err) {
-      console.warn('[YT RECOMMEND] Cold-start yt-search error:', err);
+      console.warn('[YT RECOMMEND] Fast yt-search error:', err);
     }
   }
+
+  return rawCandidates.slice(0, targetCount);
+}
+
+async function fetchNeutralColdStartTracks(
+  refresh: boolean,
+  excludeSet: Set<string>,
+  excludeKeySet: Set<string>,
+  dislikedSet: Set<string>,
+  dislikedArtistSet: Set<string>,
+  limit: number
+): Promise<RecommendedTrack[]> {
+  const queryIdx = refresh
+    ? Math.floor(Math.random() * COLD_START_QUERIES.length)
+    : 0;
+  const query = COLD_START_QUERIES[queryIdx];
+
+  let rawCandidates = await searchRecommendedTracksFast(query, Math.max(limit * 2, 24), {
+    album: 'Discovery Mix',
+    tags: ['youtube', 'discovery'],
+    recommendReason: 'Discovery Mix • Popular Audio',
+  });
 
   if (refresh && rawCandidates.length > 1) {
     rawCandidates = [...rawCandidates].sort(() => Math.random() - 0.5);
@@ -623,8 +676,10 @@ async function fetchNeutralColdStartTracks(
     })),
     new Set<string>(),
     excludeSet,
+    excludeKeySet,
     dislikedSet,
     dislikedArtistSet,
+    [],
     limit
   );
 }
@@ -638,25 +693,44 @@ function selectDiverseTracks(
   candidates: ScoredCandidate[],
   seedIdSet: Set<string>,
   excludeSet: Set<string>,
+  excludeKeySet: Set<string>,
   dislikedSet: Set<string>,
   dislikedArtistSet: Set<string>,
+  seedTitles: string[],
   limit: number
 ): RecommendedTrack[] {
-  const hardAllowed = candidates.filter(({ track }) => {
-    if (seedIdSet.has(track.videoId)) return false;
-    if (dislikedSet.has(track.videoId)) return false;
+  const hardAllowed: ScoredCandidate[] = [];
+  for (const item of candidates) {
+    const { track } = item;
+    if (seedIdSet.has(track.videoId)) continue;
+    if (dislikedSet.has(track.videoId)) continue;
     const artistKey = normalizeArtistKey(track.artist);
-    if (artistKey && dislikedArtistSet.has(artistKey)) return false;
-    return true;
-  });
+    const primaryArtistKey = normalizePrimaryArtistKey(track.artist);
+    if (
+      (artistKey && dislikedArtistSet.has(artistKey)) ||
+      (primaryArtistKey && dislikedArtistSet.has(primaryArtistKey))
+    ) {
+      continue;
+    }
+    if (isJunkRecommendationTrack(track.title, track.duration, seedTitles)) {
+      continue;
+    }
+    hardAllowed.push(item);
+  }
 
-  const nonExcluded = hardAllowed.filter(({ track }) => !excludeSet.has(track.videoId));
+  const isRecentlyExcluded = (track: RecommendedTrack): boolean => {
+    if (excludeSet.has(track.videoId)) return true;
+    const dedupeKey = normalizeTrackDedupeKey(track.artist, track.title);
+    return Boolean(dedupeKey && excludeKeySet.has(dedupeKey));
+  };
+
+  const nonExcluded = hardAllowed.filter(({ track }) => !isRecentlyExcluded(track));
   let pool: ScoredCandidate[];
 
-  // Soft relaxation for recently played excludeIds ONLY if < 6 candidates remain
+  // Soft relaxation for recently played exclusions ONLY if < 6 candidates remain
   if (nonExcluded.length < 6 && hardAllowed.length > nonExcluded.length) {
     const excludedRemainder = hardAllowed
-      .filter(({ track }) => excludeSet.has(track.videoId))
+      .filter(({ track }) => isRecentlyExcluded(track))
       .map((item) => ({ ...item, score: item.score * 0.45 }));
     pool = [...nonExcluded, ...excludedRemainder];
   } else {
@@ -665,30 +739,25 @@ function selectDiverseTracks(
 
   pool.sort((a, b) => b.score - a.score);
 
-  const selected: RecommendedTrack[] = [];
-  const artistCounts = new Map<string, number>();
-  let lastArtistKey = '';
-  const remaining = [...pool];
-
-  while (selected.length < limit && remaining.length > 0) {
-    const pickIdx = remaining.findIndex(({ track }) => {
-      const aKey = normalizeArtistKey(track.artist);
-      const count = artistCounts.get(aKey) || 0;
-      if (count >= 2) return false;
-      if (aKey && aKey === lastArtistKey) return false;
-      return true;
-    });
-
-    if (pickIdx === -1) break;
-
-    const [{ track }] = remaining.splice(pickIdx, 1);
-    const aKey = normalizeArtistKey(track.artist);
-    selected.push(track);
-    artistCounts.set(aKey, (artistCounts.get(aKey) || 0) + 1);
-    lastArtistKey = aKey;
+  // Dedupe by both videoId and canonical (artist + title) key, keeping highest-scoring variant
+  const dedupedTracks: RecommendedTrack[] = [];
+  const seenVideoIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const { track } of pool) {
+    if (seenVideoIds.has(track.videoId)) continue;
+    const key = normalizeTrackDedupeKey(track.artist, track.title);
+    if (key && seenKeys.has(key)) continue;
+    seenVideoIds.add(track.videoId);
+    if (key) seenKeys.add(key);
+    dedupedTracks.push(track);
   }
 
-  return selected;
+  // Never place the same artist closer than 3 other tracks when enough candidates exist
+  return spaceTracksByArtist(dedupedTracks, {
+    minGap: DEFAULT_MIN_ARTIST_GAP,
+    maxPerArtist: 2,
+    limit,
+  });
 }
 
 /**
@@ -720,6 +789,15 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
   for (const artist of params.dislikedArtists || []) {
     const norm = normalizeArtistKey(artist);
     if (norm) dislikedArtistSet.add(norm);
+    const primary = normalizePrimaryArtistKey(artist);
+    if (primary) dislikedArtistSet.add(primary);
+  }
+
+  const excludeKeySet = new Set<string>();
+  for (const rawKey of params.excludeKeys || []) {
+    if (typeof rawKey !== 'string') continue;
+    const trimmed = rawKey.trim().toLowerCase();
+    if (trimmed) excludeKeySet.add(trimmed);
   }
 
   const favoriteArtistSet = new Set<string>();
@@ -746,14 +824,21 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
       title: seed.title?.trim(),
       artist: seed.artist?.trim(),
     });
+    const seedDedupeKey = normalizeTrackDedupeKey(seed.artist, seed.title);
+    if (seedDedupeKey) excludeKeySet.add(seedDedupeKey);
     if (uniqueSeeds.length >= 5) break;
   }
+
+  const seedTitles = uniqueSeeds
+    .map((s) => s.title)
+    .filter((v): v is string => Boolean(v));
 
   // Cold-start neutral popular feed when user has no valid listening seeds yet
   if (uniqueSeeds.length === 0) {
     const coldTracks = await fetchNeutralColdStartTracks(
       refresh,
       excludeSet,
+      excludeKeySet,
       dislikedSet,
       dislikedArtistSet,
       limit
@@ -819,6 +904,7 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     const fallbackTracks = await fetchNeutralColdStartTracks(
       refresh,
       excludeSet,
+      excludeKeySet,
       dislikedSet,
       dislikedArtistSet,
       limit
@@ -860,8 +946,10 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     scoredCandidates,
     seenSeedIds,
     excludeSet,
+    excludeKeySet,
     dislikedSet,
     dislikedArtistSet,
+    seedTitles,
     limit
   );
 

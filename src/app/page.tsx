@@ -12,6 +12,7 @@ import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
+import { OfflineBanner } from '@/components/layout/OfflineBanner';
 import { RightPanel } from '@/components/layout/RightPanel';
 import { DockPlayer } from '@/components/player/DockPlayer';
 import { HandoffBanner } from '@/components/player/HandoffBanner';
@@ -717,7 +718,7 @@ function MonolithMainApp() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (isNativeApp()) {
+    if (isTauri() || isNativeApp()) {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
           .getRegistrations()
@@ -873,6 +874,9 @@ function MonolithMainApp() {
 
         {/* Native App Release Update Notification (Tauri / Capacitor only) */}
         <UpdateBanner />
+
+        {/* Global Offline Mode Banner (mobile & desktop) with quick jump to Offline Vault */}
+        <OfflineBanner />
 
         {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
         <main

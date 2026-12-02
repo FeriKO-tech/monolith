@@ -61,7 +61,9 @@ function shouldBypassCache(req, url) {
   // Strictly exclude all API routes (local or external streamNodeUrl), Firebase Auth/Firestore, LRCLIB, and raw audio streams
   if (
     pathname.startsWith('/api/') ||
+    pathname.startsWith('/api/music/stream') ||
     pathname.includes('/api/') ||
+    href.includes('/api/music/stream') ||
     href.includes('/api/') ||
     href.includes('firestore.googleapis.com') ||
     href.includes('identitytoolkit.googleapis.com') ||
@@ -71,6 +73,7 @@ function shouldBypassCache(req, url) {
     href.includes('firebaseio.com') ||
     href.includes('lrclib.net') ||
     href.includes('audius.co') ||
+    url.hostname.endsWith('googlevideo.com') ||
     href.includes('googlevideo.com') ||
     href.includes('trycloudflare.com') ||
     href.includes('/stream')

@@ -731,7 +731,7 @@ export const DockPlayer: React.FC = () => {
           transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
           transition: swipeOffsetX ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2.5 z-[38] h-14 rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-3 flex items-center justify-between gap-2.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >
@@ -749,21 +749,21 @@ export const DockPlayer: React.FC = () => {
             seed={currentTrack.coverSeed}
             coverUrl={currentTrack.coverUrl}
             coverFallbacks={currentTrack.coverFallbacks}
-            size={38}
+            size={40}
             className="rounded-lg shrink-0"
           />
           <div className="min-w-0 flex-1">
             <div className="font-display font-semibold text-xs text-white truncate">
               {currentTrack.title}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-white/50 truncate">
+            <div className="flex items-center gap-1.5 text-[11px] text-white/55 min-w-0">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   openArtistPage({ name: currentTrack.artist });
                 }}
-                className="truncate text-left hover:text-white hover:underline"
+                className="truncate text-left hover:text-white hover:underline min-w-0"
               >
                 {currentTrack.artist}
               </button>
@@ -776,8 +776,8 @@ export const DockPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Dislike (YT), Play/Pause & Next */}
-        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+        {/* Right: Dislike (YT), Play/Pause & Next (comfortable >= 36-40px mobile tap targets) */}
+        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
           {(isYoutubeTrack || !currentTrack.isLocal) && (
             <button
               type="button"
@@ -785,25 +785,25 @@ export const DockPlayer: React.FC = () => {
                 e.stopPropagation();
                 dislikeTrack(currentTrack);
               }}
-              className="p-2 text-white/55 hover:text-rose-400 active:scale-90 transition-transform"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-white/55 hover:text-rose-400 active:scale-90 transition-transform shrink-0"
               aria-label={t('player.dislikeTooltip')}
             >
-              <ThumbsDown className="w-3.5 h-3.5" />
+              <ThumbsDown className="w-4 h-4" />
             </button>
           )}
           <button
             type="button"
             onClick={handleTogglePlay}
             disabled={isBuffering}
-            className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] active:scale-90 transition-transform"
+            className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] active:scale-90 transition-transform shrink-0"
             aria-label={isPlaying ? t('player.pause') : t('player.play')}
           >
             {isBuffering ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-foreground)]" />
             ) : isPlaying ? (
-              <Pause className="w-3.5 h-3.5 fill-current" />
+              <Pause className="w-4 h-4 fill-current" />
             ) : (
-              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              <Play className="w-4 h-4 fill-current ml-0.5" />
             )}
           </button>
 
@@ -813,7 +813,7 @@ export const DockPlayer: React.FC = () => {
               e.stopPropagation();
               playNext(false);
             }}
-            className="p-2 text-white/75 hover:text-white active:scale-90 transition-transform"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-90 transition-transform shrink-0"
             aria-label={t('player.next')}
           >
             <SkipForward className="w-4 h-4" />

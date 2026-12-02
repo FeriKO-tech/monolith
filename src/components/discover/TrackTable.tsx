@@ -370,7 +370,7 @@ const TrackRow = React.memo<TrackRowProps>(
                   : {
                       contain: 'layout style paint',
                       contentVisibility: 'auto',
-                      containIntrinsicSize: compactMode ? '0 52px' : '0 64px',
+                      containIntrinsicSize: compactMode ? 'auto 52px' : 'auto 64px',
                       transition: 'transform 160ms ease-out',
                     }),
               }

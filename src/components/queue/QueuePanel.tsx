@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -16,18 +16,179 @@ import {
   GripVertical,
   Sparkles,
 } from 'lucide-react';
-import { useMonolithStore } from '@/lib/store';
+import { useMonolithStore, TrackItem } from '@/lib/store';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+
+interface QueueRowProps {
+  track: TrackItem;
+  idx: number;
+  isFirst: boolean;
+  isLast: boolean;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  isDropTarget: boolean;
+  dragToReorderTitle: string;
+  moveUpTitle: string;
+  moveDownTitle: string;
+  removeTitle: string;
+  onPlay: (track: TrackItem, idx: number) => void;
+  onMove: (from: number, to: number) => void;
+  onRemove: (idx: number) => void;
+  onDragStartRow: (idx: number, e: React.DragEvent<HTMLDivElement>) => void;
+  onDragOverRow: (idx: number, e: React.DragEvent<HTMLDivElement>) => void;
+  onDropRow: (idx: number, e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEndRow: () => void;
+}
+
+const QUEUE_ROW_STYLE: React.CSSProperties = {
+  contain: 'layout style paint',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 58px',
+};
+
+const QueueRow = React.memo<QueueRowProps>(
+  ({
+    track,
+    idx,
+    isFirst,
+    isLast,
+    isCurrent,
+    isPlaying,
+    isDropTarget,
+    dragToReorderTitle,
+    moveUpTitle,
+    moveDownTitle,
+    removeTitle,
+    onPlay,
+    onMove,
+    onRemove,
+    onDragStartRow,
+    onDragOverRow,
+    onDropRow,
+    onDragEndRow,
+  }) => {
+    return (
+      <div
+        draggable
+        style={QUEUE_ROW_STYLE}
+        onDragStart={(e) => onDragStartRow(idx, e)}
+        onDragOver={(e) => onDragOverRow(idx, e)}
+        onDrop={(e) => onDropRow(idx, e)}
+        onDragEnd={onDragEndRow}
+        onClick={() => onPlay(track, idx)}
+        className={`group flex items-center gap-2 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-colors duration-150 ${
+          isDropTarget
+            ? 'border-[var(--accent)] bg-[var(--accent)]/10 scale-[1.01]'
+            : isCurrent
+            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
+            : 'bg-white/[0.02] border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)] text-white'
+        }`}
+      >
+        {/* Drag Handle */}
+        <span
+          className={`cursor-grab active:cursor-grabbing shrink-0 ${
+            isCurrent ? 'opacity-65' : 'text-white/25 group-hover:text-white/60'
+          }`}
+          onClick={(e) => e.stopPropagation()}
+          title={dragToReorderTitle}
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </span>
+
+        {/* Cover */}
+        <div className="relative shrink-0">
+          <CoverArt
+            seed={track.coverSeed}
+            coverUrl={track.coverUrl}
+            coverFallbacks={track.coverFallbacks}
+            size={36}
+            className="rounded-[var(--radius-sm)]"
+          />
+          {isCurrent && (
+            <div className="absolute inset-0 bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center">
+              <MiniEqualizer isPlaying={isPlaying} />
+            </div>
+          )}
+        </div>
+
+        {/* Title & Artist */}
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold truncate">{track.title}</div>
+          <div
+            className={`text-[10px] truncate flex items-center gap-1.5 ${
+              isCurrent ? 'opacity-75' : 'text-white/45'
+            }`}
+          >
+            <span className="truncate">{track.artist}</span>
+            {track.duration > 0 && (
+              <span className="font-mono shrink-0">• {formatTime(track.duration)}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Accessible Up / Down / Remove Controls */}
+        <div
+          className="flex items-center gap-0.5 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            disabled={isFirst}
+            onClick={() => onMove(idx, idx - 1)}
+            className={`p-1 rounded transition-colors disabled:opacity-20 ${
+              isCurrent
+                ? 'hover:bg-black/15'
+                : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+            }`}
+            title={moveUpTitle}
+            aria-label={moveUpTitle}
+          >
+            <ArrowUp className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            disabled={isLast}
+            onClick={() => onMove(idx, idx + 1)}
+            className={`p-1 rounded transition-colors disabled:opacity-20 ${
+              isCurrent
+                ? 'hover:bg-black/15'
+                : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+            }`}
+            title={moveDownTitle}
+            aria-label={moveDownTitle}
+          >
+            <ArrowDown className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onRemove(idx)}
+            className={`p-1 rounded transition-colors ${
+              isCurrent
+                ? 'hover:bg-black/15'
+                : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
+            }`}
+            title={removeTitle}
+            aria-label={removeTitle}
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+);
+
+QueueRow.displayName = 'QueueRow';
 
 export const QueuePanel: React.FC = () => {
   const {
     queue,
     queueIndex,
     history,
-    currentTrack,
+    currentTrackId,
     isPlaying,
     playTrack,
     removeFromQueue,
@@ -43,7 +204,7 @@ export const QueuePanel: React.FC = () => {
       queue: s.queue,
       queueIndex: s.queueIndex,
       history: s.history,
-      currentTrack: s.currentTrack,
+      currentTrackId: s.currentTrack?.id ?? null,
       isPlaying: s.isPlaying,
       playTrack: s.playTrack,
       removeFromQueue: s.removeFromQueue,
@@ -63,8 +224,8 @@ export const QueuePanel: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
-  // Drag-and-drop state
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  // Drag-and-drop state (kept in ref + minimal drop-target state so memoized rows stay hot)
+  const dragIndexRef = useRef<number | null>(null);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
 
   const handleSaveSubmit = (e: React.FormEvent) => {
@@ -89,6 +250,64 @@ export const QueuePanel: React.FC = () => {
       showPlaylistToast(t('queue.bpmFlowNoData'));
     }
   };
+
+  const handlePlayRow = useCallback(
+    (track: TrackItem, idx: number) => {
+      void playTrack(track, idx);
+    },
+    [playTrack]
+  );
+
+  const handleMoveRow = useCallback(
+    (from: number, to: number) => {
+      moveInQueue(from, to);
+    },
+    [moveInQueue]
+  );
+
+  const handleRemoveRow = useCallback(
+    (idx: number) => {
+      removeFromQueue(idx);
+    },
+    [removeFromQueue]
+  );
+
+  const handleDragStartRow = useCallback((idx: number, e: React.DragEvent<HTMLDivElement>) => {
+    dragIndexRef.current = idx;
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', String(idx));
+    } catch {}
+  }, []);
+
+  const handleDragOverRow = useCallback((idx: number, e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTargetIndex((prev) => (prev === idx ? prev : idx));
+  }, []);
+
+  const handleDropRow = useCallback(
+    (idx: number, e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const from = dragIndexRef.current;
+      if (from !== null && from !== idx) {
+        moveInQueue(from, idx);
+      }
+      dragIndexRef.current = null;
+      setDropTargetIndex(null);
+    },
+    [moveInQueue]
+  );
+
+  const handleDragEndRow = useCallback(() => {
+    dragIndexRef.current = null;
+    setDropTargetIndex(null);
+  }, []);
+
+  const dragToReorderTitle = t('queue.dragToReorder');
+  const moveUpTitle = t('queue.moveUp');
+  const moveDownTitle = t('queue.moveDown');
+  const removeTitle = t('queue.removeFromQueue');
 
   return (
     <div className="flex flex-col h-full select-none">
@@ -184,13 +403,15 @@ export const QueuePanel: React.FC = () => {
 
         {/* Infinite Auto-Radio Toggle */}
         <div className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Radio
-              className={`w-3.5 h-3.5 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/40'}`}
+              className={`w-3.5 h-3.5 shrink-0 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/40'}`}
             />
-            <div>
-              <div className="text-[11px] font-semibold text-white">{t('queue.autoRadioTitle')}</div>
-              <div className="text-[9px] font-mono text-white/40">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-white truncate">
+                {t('queue.autoRadioTitle')}
+              </div>
+              <div className="text-[9px] font-mono text-white/40 truncate">
                 {t('queue.autoRadioDesc')}
               </div>
             </div>
@@ -199,7 +420,7 @@ export const QueuePanel: React.FC = () => {
           <button
             type="button"
             onClick={toggleAutoRadio}
-            className={`w-9 h-5 rounded-full transition-colors p-0.5 ${
+            className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
               autoRadio ? 'bg-[var(--accent)]' : 'bg-white/15'
             }`}
             aria-label={t('queue.autoRadioTitle')}
@@ -227,139 +448,33 @@ export const QueuePanel: React.FC = () => {
         ) : (
           queue.map((track, idx) => {
             const isCurrent = Boolean(
-              currentTrack && idx === queueIndex && track.id === currentTrack.id
+              currentTrackId && idx === queueIndex && track.id === currentTrackId
             );
-            const isDropTarget = dropTargetIndex === idx && dragIndex !== null && dragIndex !== idx;
+            const isDropTarget =
+              dropTargetIndex === idx && dragIndexRef.current !== null && dragIndexRef.current !== idx;
 
             return (
-              <div
+              <QueueRow
                 key={`${track.id}-${idx}`}
-                draggable
-                onDragStart={(e) => {
-                  setDragIndex(idx);
-                  e.dataTransfer.effectAllowed = 'move';
-                  try {
-                    e.dataTransfer.setData('text/plain', String(idx));
-                  } catch {}
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (dropTargetIndex !== idx) {
-                    setDropTargetIndex(idx);
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (dragIndex !== null && dragIndex !== idx) {
-                    moveInQueue(dragIndex, idx);
-                  }
-                  setDragIndex(null);
-                  setDropTargetIndex(null);
-                }}
-                onDragEnd={() => {
-                  setDragIndex(null);
-                  setDropTargetIndex(null);
-                }}
-                onClick={() => playTrack(track, idx)}
-                className={`group flex items-center gap-2 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all ${
-                  isDropTarget
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/10 scale-[1.01]'
-                    : isCurrent
-                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                    : 'bg-white/[0.02] border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)] text-white'
-                }`}
-              >
-                {/* Drag Handle */}
-                <span
-                  className={`cursor-grab active:cursor-grabbing shrink-0 ${
-                    isCurrent ? 'opacity-65' : 'text-white/25 group-hover:text-white/60'
-                  }`}
-                  onClick={(e) => e.stopPropagation()}
-                  title={t('queue.dragToReorder')}
-                >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </span>
-
-                {/* Cover */}
-                <div className="relative shrink-0">
-                  <CoverArt
-                    seed={track.coverSeed}
-                    coverUrl={track.coverUrl}
-                    coverFallbacks={track.coverFallbacks}
-                    size={36}
-                    className="rounded-[var(--radius-sm)]"
-                  />
-                  {isCurrent && (
-                    <div className="absolute inset-0 bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center">
-                      <MiniEqualizer isPlaying={isPlaying} />
-                    </div>
-                  )}
-                </div>
-
-                {/* Title & Artist */}
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold truncate">{track.title}</div>
-                  <div
-                    className={`text-[10px] truncate flex items-center gap-1.5 ${
-                      isCurrent ? 'opacity-75' : 'text-white/45'
-                    }`}
-                  >
-                    <span className="truncate">{track.artist}</span>
-                    {track.duration > 0 && (
-                      <span className="font-mono shrink-0">• {formatTime(track.duration)}</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Accessible Up / Down / Remove Controls (Always visible on mobile, subtle on desktop) */}
-                <div
-                  className="flex items-center gap-0.5 shrink-0"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => moveInQueue(idx, idx - 1)}
-                    className={`p-1 rounded transition-colors disabled:opacity-20 ${
-                      isCurrent
-                        ? 'hover:bg-black/15'
-                        : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
-                    }`}
-                    title={t('queue.moveUp')}
-                    aria-label={t('queue.moveUp')}
-                  >
-                    <ArrowUp className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === queue.length - 1}
-                    onClick={() => moveInQueue(idx, idx + 1)}
-                    className={`p-1 rounded transition-colors disabled:opacity-20 ${
-                      isCurrent
-                        ? 'hover:bg-black/15'
-                        : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
-                    }`}
-                    title={t('queue.moveDown')}
-                    aria-label={t('queue.moveDown')}
-                  >
-                    <ArrowDown className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeFromQueue(idx)}
-                    className={`p-1 rounded transition-colors ${
-                      isCurrent
-                        ? 'hover:bg-black/15'
-                        : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
-                    }`}
-                    title={t('queue.removeFromQueue')}
-                    aria-label={t('queue.removeFromQueue')}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
+                track={track}
+                idx={idx}
+                isFirst={idx === 0}
+                isLast={idx === queue.length - 1}
+                isCurrent={isCurrent}
+                isPlaying={isCurrent ? isPlaying : false}
+                isDropTarget={isDropTarget}
+                dragToReorderTitle={dragToReorderTitle}
+                moveUpTitle={moveUpTitle}
+                moveDownTitle={moveDownTitle}
+                removeTitle={removeTitle}
+                onPlay={handlePlayRow}
+                onMove={handleMoveRow}
+                onRemove={handleRemoveRow}
+                onDragStartRow={handleDragStartRow}
+                onDragOverRow={handleDragOverRow}
+                onDropRow={handleDropRow}
+                onDragEndRow={handleDragEndRow}
+              />
             );
           })
         )}

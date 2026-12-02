@@ -17,6 +17,7 @@ export interface AudioEngineState {
 export type VisualizerMode = 'wave' | 'bars' | 'particles' | 'mesh' | 'monolith3d';
 export type DSPPreset = 'original' | 'slowed-reverb' | 'sped-up' | 'bass-boosted' | '8d-spatial' | 'custom';
 export type StreamSourceType = 'YT STREAM' | 'OFFLINE VAULT' | 'LOCAL FILE' | 'AUDIUS';
+export const MAX_WAV_CLIP_SECONDS = 90;
 
 export interface StreamTelemetrySnapshot {
   sampleRate: number;
@@ -1203,6 +1204,8 @@ class AudioEngine {
       await this.ctx.resume();
     }
 
+    this.clearAbLoop();
+    this.cancelAutoDjTempoRamp(true);
     this.clearFadeTimers();
     this.clearStallTimer();
     this._stallRecoverAttempts = 0;
@@ -1463,7 +1466,10 @@ class AudioEngine {
 
     const reqId = ++this._playRequestId;
 
-    // Cancel any active crossfade and silence stream decks
+    // Cancel any active crossfade, Auto-DJ tempo ramp, and clear A-B loop on track switch
+    if (this._isUsingElement || this._currentBuffer !== buffer) {
+      this.clearAbLoop();
+    }
     this.cancelActiveTransition(true);
     if (this._isUsingElement) {
       try {
@@ -1555,6 +1561,7 @@ class AudioEngine {
   }
 
   pause() {
+    this.cancelAutoDjTempoRamp(true);
     this.cancelActiveTransition(false);
     this.clearStallTimer();
     if (this._pauseFadeTimer) {
@@ -2306,7 +2313,7 @@ class AudioEngine {
     return wavBlob;
   }
 
-  // Render an A-B clip [startSec..endSec] (max 60s) with the FULL active DSP chain to 16-bit WAV
+  // Render an A-B clip [startSec..endSec] (max MAX_WAV_CLIP_SECONDS = 90s) with the FULL active DSP chain to 16-bit WAV
   async renderProcessedClipWAV(
     sourceBuffer: AudioBuffer,
     startSec: number,
@@ -2317,7 +2324,7 @@ class AudioEngine {
     const safeStart = Math.max(0, Math.min(Math.max(0, sourceBuffer.duration - 0.5), startSec));
     const safeEnd = Math.max(
       safeStart + 0.5,
-      Math.min(sourceBuffer.duration, safeStart + 60, endSec)
+      Math.min(sourceBuffer.duration, safeStart + MAX_WAV_CLIP_SECONDS, endSec)
     );
     const clipDurationSec = safeEnd - safeStart;
     // Extra 1.5s tail when reverb is wet so decay doesn't hard-clip

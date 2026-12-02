@@ -84,12 +84,72 @@ export const JAM_CLIENT_ID =
     : 'jam-server';
 
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-const HEARTBEAT_INTERVAL_MS = 120_000;
+const HEARTBEAT_INTERVAL_MS = 45_000;
+export const JAM_ACTIVE_THRESHOLD_MS = 90_000;
+const JAM_LAST_ROOM_STORAGE_KEY = 'monolith_last_jam_room_id';
 const SEEK_DEBOUNCE_MS = 600;
 const CHAT_SPAM_COOLDOWN_MS = 1000;
 const REACTION_COOLDOWN_MS = 600;
 const MAX_CHAT_MESSAGES = 40;
 const MAX_CHAT_TEXT_LEN = 240;
+
+export interface RejoinableJamRoomInfo {
+  roomId: string;
+  hostName: string;
+  participantCount: number;
+}
+
+export function saveLastActiveJamRoomId(roomId: string): void {
+  if (typeof window === 'undefined' || !roomId) return;
+  try {
+    window.sessionStorage.setItem(JAM_LAST_ROOM_STORAGE_KEY, roomId);
+  } catch {}
+}
+
+export function getLastActiveJamRoomId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(JAM_LAST_ROOM_STORAGE_KEY);
+    const cleaned = raw ? normalizeJamRoomCode(raw) : '';
+    return cleaned || null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastActiveJamRoomId(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(JAM_LAST_ROOM_STORAGE_KEY);
+  } catch {}
+}
+
+export async function checkJamRoomStillActive(
+  roomId: string
+): Promise<RejoinableJamRoomInfo | null> {
+  if (!isFirebaseConfigured || !db || !roomId) return null;
+  const normalized = normalizeJamRoomCode(roomId);
+  if (!normalized) return null;
+  try {
+    const snap = await getDoc(doc(db, 'jamRooms', normalized));
+    if (!snap.exists()) {
+      clearLastActiveJamRoomId();
+      return null;
+    }
+    const data = snap.data() as JamRoomDoc;
+    if (!data?.active) {
+      clearLastActiveJamRoomId();
+      return null;
+    }
+    return {
+      roomId: data.roomId || normalized,
+      hostName: data.hostName || 'Host',
+      participantCount: Object.keys(data.participants || {}).length,
+    };
+  } catch {
+    return null;
+  }
+}
 
 let activeRoomUnsub: Unsubscribe | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -169,7 +229,11 @@ function captureRoomDiffSnapshot(room: JamRoomDoc): BroadcastDiffSnapshot {
   };
 }
 
-function startHeartbeat(roomId: string, uid: string): void {
+function startHeartbeat(
+  roomId: string,
+  uid: string,
+  onResumeFromBackground?: () => void
+): void {
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -210,9 +274,9 @@ function startHeartbeat(roomId: string, uid: string): void {
           heartbeatTimer = null;
         }
       } else {
-        if (Date.now() - lastHeartbeatSentAt >= HEARTBEAT_INTERVAL_MS) {
-          sendPing();
-        }
+        // Immediately refresh participant presence & re-sync playback position on wake/foreground
+        sendPing();
+        onResumeFromBackground?.();
         armTimer();
       }
     };
@@ -227,11 +291,12 @@ function subscribeToJamDoc(
   roomId: string,
   uid: string,
   onRoomUpdate: (room: JamRoomDoc | null, closedMessage?: string) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onResumeFromBackground?: () => void
 ): void {
   if (!db) return;
   stopJamRoomListeners();
-  startHeartbeat(roomId, uid);
+  startHeartbeat(roomId, uid, onResumeFromBackground);
 
   activeRoomUnsub = onSnapshot(
     doc(db, 'jamRooms', roomId),
@@ -280,6 +345,7 @@ export async function createJamRoomSession(params: {
   allowGuestControl?: boolean;
   onRoomUpdate: (room: JamRoomDoc | null, closedMessage?: string) => void;
   onError: (message: string) => void;
+  onResumeFromBackground?: () => void;
 }): Promise<JamRoomDoc> {
   if (!isFirebaseConfigured || !db) {
     throw new Error('Firebase is not configured');
@@ -335,7 +401,13 @@ export async function createJamRoomSession(params: {
   });
 
   await setDoc(doc(db, 'jamRooms', roomId), docData);
-  subscribeToJamDoc(roomId, params.host.uid, params.onRoomUpdate, params.onError);
+  subscribeToJamDoc(
+    roomId,
+    params.host.uid,
+    params.onRoomUpdate,
+    params.onError,
+    params.onResumeFromBackground
+  );
   return docData;
 }
 
@@ -344,6 +416,7 @@ export async function joinJamRoomSession(params: {
   participant: { uid: string; name: string; photoURL?: string; supporterTier?: SupporterTier };
   onRoomUpdate: (room: JamRoomDoc | null, closedMessage?: string) => void;
   onError: (message: string) => void;
+  onResumeFromBackground?: () => void;
 }): Promise<JamRoomDoc> {
   if (!isFirebaseConfigured || !db) {
     throw new Error('Firebase is not configured');
@@ -378,7 +451,13 @@ export async function joinJamRoomSession(params: {
     }),
   });
 
-  subscribeToJamDoc(roomId, params.participant.uid, params.onRoomUpdate, params.onError);
+  subscribeToJamDoc(
+    roomId,
+    params.participant.uid,
+    params.onRoomUpdate,
+    params.onError,
+    params.onResumeFromBackground
+  );
   return data;
 }
 

@@ -28,7 +28,7 @@ import {
   TrainFront,
   Volume2,
 } from 'lucide-react';
-import audioEngine, { DSPPreset } from '@/lib/audioEngine';
+import audioEngine, { DSPPreset, MAX_WAV_CLIP_SECONDS } from '@/lib/audioEngine';
 import ambienceEngine, {
   AmbienceLayerId,
   AmbienceStateSnapshot,
@@ -400,8 +400,8 @@ export const DSPPanel: React.FC = () => {
       showPlaylistToast(t('dsp.exportMemoryGuard'));
       return;
     }
-    if (loopB - loopA > 60) {
-      showPlaylistToast(t('dsp.clipMaxDurationGuard'));
+    if (loopB - loopA > MAX_WAV_CLIP_SECONDS) {
+      showPlaylistToast(t('dsp.clipMaxDurationGuard', { maxSec: MAX_WAV_CLIP_SECONDS }));
       return;
     }
     setIsExportingClip(true);
@@ -412,7 +412,7 @@ export const DSPPanel: React.FC = () => {
         throw new Error('No audio source available for clip export.');
       }
       const startSec = Math.max(0, loopA);
-      const endSec = Math.min(buffer.duration, startSec + 60, loopB);
+      const endSec = Math.min(buffer.duration, startSec + MAX_WAV_CLIP_SECONDS, loopB);
       const wavBlob = await audioEngine.renderProcessedClipWAV(
         buffer,
         startSec,
@@ -1172,37 +1172,52 @@ export const DSPPanel: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          disabled={
-            !currentTrack ||
-            isExportingClip ||
-            loopA === null ||
-            loopB === null ||
-            loopB <= loopA + 0.5
-          }
-          onClick={() => void handleExportClipWAV()}
-          className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-white font-semibold text-[11px] disabled:opacity-40 transition-all"
-        >
-          {isExportingClip ? (
+        {(() => {
+          const clipSec =
+            loopA !== null && loopB !== null && loopB > loopA + 0.5 ? loopB - loopA : 0;
+          const exceedsClipCap = clipSec > MAX_WAV_CLIP_SECONDS;
+          return (
             <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              <span>
-                {t('dsp.renderingChain', { pct: Math.round(clipExportProgress * 100) })}
-              </span>
+              <button
+                type="button"
+                disabled={
+                  !currentTrack ||
+                  isExportingClip ||
+                  loopA === null ||
+                  loopB === null ||
+                  loopB <= loopA + 0.5 ||
+                  exceedsClipCap
+                }
+                onClick={() => void handleExportClipWAV()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-white font-semibold text-[11px] disabled:opacity-40 transition-all"
+              >
+                {isExportingClip ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>
+                      {t('dsp.renderingChain', { pct: Math.round(clipExportProgress * 100) })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {t('dsp.exportClipWavBtn')}
+                      {clipSec > 0
+                        ? ` (${Math.min(MAX_WAV_CLIP_SECONDS, Math.round(clipSec))}${t('dsp.secShort')})`
+                        : ''}
+                    </span>
+                  </>
+                )}
+              </button>
+              {exceedsClipCap && (
+                <p className="text-[10px] font-mono text-amber-300 leading-snug">
+                  {t('dsp.clipMaxDurationGuard', { maxSec: MAX_WAV_CLIP_SECONDS })}
+                </p>
+              )}
             </>
-          ) : (
-            <>
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {t('dsp.exportClipWavBtn')}
-                {loopA !== null && loopB !== null && loopB > loopA + 0.5
-                  ? ` (${Math.min(60, Math.round(loopB - loopA))}${t('dsp.secShort')})`
-                  : ''}
-              </span>
-            </>
-          )}
-        </button>
+          );
+        })()}
       </div>
 
       {/* 6. Offline Master DSP Render & Export */}

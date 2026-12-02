@@ -96,6 +96,13 @@ import {
   extractYtVideoId,
 } from './tasteEngine';
 import {
+  DEFAULT_MIN_ARTIST_GAP,
+  isJunkRecommendationTrack,
+  normalizePrimaryArtistKey,
+  normalizeTrackDedupeKey,
+  spaceTracksByArtist,
+} from './trackFilterUtils';
+import {
   UserThemeConfig,
   ThemePresetId,
   DynamicColorOverride,
@@ -165,13 +172,18 @@ import {
   JamRoomDoc,
   JamTrackItem,
   JamReactionEmoji,
+  RejoinableJamRoomInfo,
   JAM_CLIENT_ID,
   appendTrackToJamRoom,
+  checkJamRoomStillActive,
+  clearLastActiveJamRoomId,
   createJamRoomSession,
   endJamRoomSession,
+  getLastActiveJamRoomId,
   joinJamRoomSession,
   leaveJamRoomSession,
   pushJamPlaybackState,
+  saveLastActiveJamRoomId,
   scheduleJamSeekBroadcast,
   removeTrackFromJamRoom,
   sendJamChatMessage,
@@ -429,6 +441,7 @@ interface MonolithState {
   jamError: string | null;
   jamAutoplayBlocked: boolean;
   pendingJamRoomId: string | null;
+  rejoinableJamRoom: RejoinableJamRoomInfo | null;
   collabPlaylists: CollabPlaylistDoc[];
   collabError: string | null;
   incomingCollabPlaylist: CollabPlaylistDoc | null;
@@ -637,6 +650,8 @@ interface MonolithState {
   setJamModalOpen: (open: boolean) => void;
   clearJamError: () => void;
   clearPendingJamRoom: () => void;
+  rejoinLastJamRoom: () => Promise<void>;
+  dismissRejoinJam: () => void;
   startJamSession: () => Promise<void>;
   joinJamRoom: (roomCode: string) => Promise<void>;
   leaveJamRoom: () => Promise<void>;
@@ -1290,16 +1305,141 @@ function buildRelatedRecommendUrl(track: TrackItem, likedIds: Record<string, boo
   const provider =
     track.source ||
     (track.id.startsWith('yt-') ? 'youtube' : track.id.startsWith('audius-') ? 'audius' : 'youtube');
-  const taste = getRecommendationPayload(likedIds);
-  const excludeParam = encodeURIComponent(JSON.stringify(taste.excludeIds.slice(0, 15)));
-  const dislikedParam = encodeURIComponent(JSON.stringify(taste.dislikedIds.slice(0, 50)));
+  const s = useMonolithStore.getState();
+  const taste = getRecommendationPayload(likedIds, {
+    history: s.history,
+    currentTrack: s.currentTrack,
+  });
+  const excludeIdSet = new Set<string>(taste.excludeIds.slice(0, 15));
+  for (const qt of s.queue.slice(-10)) {
+    const vid = extractYtVideoId(qt.id, qt.source);
+    if (vid) excludeIdSet.add(vid);
+  }
+  const excludeKeySet = new Set<string>(taste.excludeKeys.slice(0, 15));
+  for (const qt of s.queue.slice(-10)) {
+    const key = normalizeTrackDedupeKey(qt.artist, qt.title);
+    if (key) excludeKeySet.add(key);
+  }
+  const excludeParam = encodeURIComponent(JSON.stringify(Array.from(excludeIdSet).slice(0, 20)));
+  const dislikedParam = encodeURIComponent(JSON.stringify(taste.dislikedIds.slice(0, 40)));
+  const dislikedArtistsParam = encodeURIComponent(
+    JSON.stringify(taste.dislikedArtists.slice(0, 30))
+  );
+  const excludeKeysParam = encodeURIComponent(
+    JSON.stringify(Array.from(excludeKeySet).slice(0, 18))
+  );
   return resolveApiUrl(
     `/api/music/recommend?mode=related&provider=${provider}&id=${cleanId}&artist=${encodeURIComponent(
       track.artist
     )}&title=${encodeURIComponent(track.title)}&genre=${encodeURIComponent(
       track.genre
-    )}&excludeIds=${excludeParam}&dislikedIds=${dislikedParam}`
+    )}&excludeIds=${excludeParam}&dislikedIds=${dislikedParam}&dislikedArtists=${dislikedArtistsParam}&excludeKeys=${excludeKeysParam}`
   );
+}
+
+function filterAndSpaceRadioCandidates(
+  incoming: TrackItem[],
+  seedTrack: TrackItem | null,
+  limit: number,
+  options?: { baseQueue?: TrackItem[]; includeHistory?: boolean }
+): TrackItem[] {
+  if (!Array.isArray(incoming) || incoming.length === 0) return [];
+  const s = useMonolithStore.getState();
+  const profile = loadTasteProfile();
+  const baseQueue = options?.baseQueue ?? s.queue;
+  const includeHistory = options?.includeHistory ?? true;
+
+  const excludedIds = new Set<string>();
+  const excludedKeys = new Set<string>();
+  const addExcludedTrack = (tr?: { id?: string; artist?: string; title?: string; source?: string } | null) => {
+    if (!tr) return;
+    if (tr.id) {
+      excludedIds.add(tr.id);
+      const vid = extractYtVideoId(tr.id, tr.source);
+      if (vid) {
+        excludedIds.add(vid);
+        excludedIds.add(`yt-${vid}`);
+      }
+    }
+    const key = normalizeTrackDedupeKey(tr.artist, tr.title);
+    if (key) excludedKeys.add(key);
+  };
+
+  for (const qt of baseQueue) addExcludedTrack(qt);
+  if (includeHistory) {
+    for (const ht of s.history.slice(0, 30)) addExcludedTrack(ht);
+    for (const rp of profile.recentPlays.slice(0, 25)) {
+      excludedIds.add(rp.videoId);
+      excludedIds.add(`yt-${rp.videoId}`);
+      const k = normalizeTrackDedupeKey(rp.artist, rp.title);
+      if (k) excludedKeys.add(k);
+    }
+  }
+  addExcludedTrack(s.currentTrack);
+  addExcludedTrack(seedTrack);
+
+  const dislikedIdSet = new Set<string>();
+  for (const id of profile.dislikedIds) {
+    dislikedIdSet.add(id);
+    dislikedIdSet.add(`yt-${id}`);
+  }
+  const dislikedArtistSet = new Set<string>();
+  for (const a of profile.dislikedArtists) {
+    const low = a.trim().toLowerCase();
+    if (low) dislikedArtistSet.add(low);
+    const prim = normalizePrimaryArtistKey(a);
+    if (prim) dislikedArtistSet.add(prim);
+  }
+
+  const seedTitles = [seedTrack?.title, s.currentTrack?.title].filter((v): v is string => Boolean(v));
+
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const cleanPool: TrackItem[] = [];
+
+  for (const raw of incoming) {
+    if (!raw?.id) continue;
+    const vid = extractYtVideoId(raw.id, raw.source);
+    if (
+      dislikedIdSet.has(raw.id) ||
+      (vid && dislikedIdSet.has(vid)) ||
+      excludedIds.has(raw.id) ||
+      (vid && excludedIds.has(vid)) ||
+      seenIds.has(raw.id)
+    ) {
+      continue;
+    }
+    const aLower = (raw.artist || '').trim().toLowerCase();
+    const aPrim = normalizePrimaryArtistKey(raw.artist);
+    if ((aLower && dislikedArtistSet.has(aLower)) || (aPrim && dislikedArtistSet.has(aPrim))) {
+      continue;
+    }
+    if (isJunkRecommendationTrack(raw.title, raw.duration, seedTitles)) {
+      continue;
+    }
+    const dedupeKey = normalizeTrackDedupeKey(raw.artist, raw.title);
+    if (dedupeKey && (excludedKeys.has(dedupeKey) || seenKeys.has(dedupeKey))) {
+      continue;
+    }
+    seenIds.add(raw.id);
+    if (dedupeKey) seenKeys.add(dedupeKey);
+    cleanPool.push(hydrateTrackWithCachedBpm(raw));
+  }
+
+  const recentTailArtists = baseQueue
+    .slice(-DEFAULT_MIN_ARTIST_GAP)
+    .map((t) => t.artist)
+    .filter(Boolean);
+  if (recentTailArtists.length === 0 && seedTrack?.artist) {
+    recentTailArtists.push(seedTrack.artist);
+  }
+
+  return spaceTracksByArtist(cleanPool, {
+    minGap: DEFAULT_MIN_ARTIST_GAP,
+    maxPerArtist: 2,
+    recentTailArtists,
+    limit,
+  });
 }
 
 function prefetchNextInQueue(queue: TrackItem[], queueIndex: number): void {
@@ -1318,6 +1458,86 @@ let autoRadioRequestToken = 0;
 let standbyPreloadToken = 0;
 let pendingJamBroadcastTrackId: string | null = null;
 let pendingJamBroadcastAt = 0;
+let offlineSkipVisitedIds = new Set<string>();
+
+function isTrackLocallyAvailable(track: TrackItem, offlineTrackIds: string[]): boolean {
+  return Boolean(
+    track.isLocal ||
+      track.source === 'local' ||
+      track.hasStoredAudio ||
+      track.buffer ||
+      offlineTrackIds.includes(track.id)
+  );
+}
+
+function findNearestOfflineTrackInQueue(
+  queue: TrackItem[],
+  fromIndex: number,
+  offlineTrackIds: string[],
+  visitedIds: Set<string>
+): { track: TrackItem; index: number } | null {
+  if (!Array.isArray(queue) || queue.length === 0) return null;
+  const len = queue.length;
+  const start = fromIndex >= 0 ? fromIndex : 0;
+  for (let offset = 1; offset < len; offset++) {
+    const idx = (start + offset) % len;
+    const candidate = queue[idx];
+    if (
+      candidate &&
+      !visitedIds.has(candidate.id) &&
+      isTrackLocallyAvailable(candidate, offlineTrackIds)
+    ) {
+      return { track: candidate, index: idx };
+    }
+  }
+  return null;
+}
+
+function handleOfflineUncachedFallback(
+  activeTrack: TrackItem | null,
+  resolvedQueue: TrackItem[],
+  targetIndex: number,
+  allowAutoJump: boolean
+): void {
+  const s = useMonolithStore.getState();
+  const locale = s.locale;
+  useMonolithStore.setState({
+    ...(activeTrack ? { currentTrack: activeTrack } : {}),
+    ...(targetIndex >= 0 ? { queueIndex: targetIndex } : {}),
+    isPlaying: false,
+    isBuffering: false,
+  });
+
+  if (
+    allowAutoJump &&
+    activeTrack &&
+    !isApplyingRemoteJamUpdate &&
+    resolvedQueue.length > 1 &&
+    offlineSkipVisitedIds.size < resolvedQueue.length
+  ) {
+    offlineSkipVisitedIds.add(activeTrack.id);
+    const nextOffline = findNearestOfflineTrackInQueue(
+      resolvedQueue,
+      targetIndex,
+      s.offlineTrackIds,
+      offlineSkipVisitedIds
+    );
+    if (nextOffline) {
+      s.setPlaybackError(
+        t(locale, 'player.offlineJumpingToSaved', { title: nextOffline.track.title })
+      );
+      isAutoAdvancingOnError = true;
+      void s.playTrack(nextOffline.track, nextOffline.index);
+      return;
+    }
+    offlineSkipVisitedIds.clear();
+    s.setPlaybackError(t(locale, 'player.offlineNoSavedInQueue'));
+    return;
+  }
+
+  offlineSkipVisitedIds.clear();
+  s.setPlaybackError(t(locale, 'player.offlineNotCachedError'));
+}
 
 function cancelStandbyAndPendingRadio(): void {
   standbyPreloadToken++;
@@ -1417,16 +1637,79 @@ function broadcastJamTrackChange(track: TrackItem, updatedQueue: TrackItem[]): v
   });
 }
 
+const JAM_DRIFT_SEEK_THRESHOLD_SEC = 2.5;
+const JAM_AUTO_SEEK_COOLDOWN_MS = 3000;
+let lastJamAutoSeekAt = 0;
+
+function computeJamTargetPositionSec(room: JamRoomDoc, fallbackDurationSec = 0): number {
+  const basePos = Math.max(0, Number(room.positionSec) || 0);
+  const rawTarget = room.isPlaying
+    ? basePos + Math.max(0, Date.now() - (room.positionUpdatedAt || Date.now())) / 1000
+    : basePos;
+  const knownDuration =
+    (room.currentTrack?.duration && Number.isFinite(room.currentTrack.duration) && room.currentTrack.duration > 0
+      ? room.currentTrack.duration
+      : 0) ||
+    (Number.isFinite(fallbackDurationSec) && fallbackDurationSec > 0 ? fallbackDurationSec : 0) ||
+    (Number.isFinite(audioEngine.duration) && audioEngine.duration > 0 ? audioEngine.duration : 0);
+
+  if (knownDuration > 0) {
+    return Math.max(0, Math.min(rawTarget, Math.max(0, knownDuration - 0.25)));
+  }
+  return Math.max(0, rawTarget);
+}
+
+function applyJamAutoSeekIfAllowed(
+  targetSec: number,
+  buffer?: AudioBuffer,
+  force = false
+): boolean {
+  const now = Date.now();
+  if (!force && now - lastJamAutoSeekAt < JAM_AUTO_SEEK_COOLDOWN_MS) {
+    return false;
+  }
+  lastJamAutoSeekAt = now;
+  audioEngine.seek(targetSec, buffer, true);
+  useMonolithStore.setState({ currentTime: targetSec });
+  return true;
+}
+
+function resyncActiveJamOnForeground(): void {
+  const s = useMonolithStore.getState();
+  const room = s.jamRoom;
+  if (!room || !room.currentTrack || isApplyingRemoteJamUpdate) return;
+  if (s.currentTrack?.id !== room.currentTrack.id) {
+    void applyRemoteJamRoomUpdate(room);
+    return;
+  }
+  const targetSec = computeJamTargetPositionSec(room, s.currentTrack?.duration || 0);
+  const localPos = audioEngine.isPlaying
+    ? audioEngine.getCurrentTime()
+    : s.currentTime || 0;
+  const drift = Math.abs(localPos - targetSec);
+  if (drift > JAM_DRIFT_SEEK_THRESHOLD_SEC) {
+    isApplyingRemoteJamUpdate = true;
+    try {
+      applyJamAutoSeekIfAllowed(targetSec, s.currentTrack?.buffer, true);
+    } finally {
+      isApplyingRemoteJamUpdate = false;
+    }
+  }
+}
+
 async function applyRemoteJamRoomUpdate(
   room: JamRoomDoc | null,
   closedMessage?: string
 ): Promise<void> {
   if (!room) {
     pendingJamBroadcastTrackId = null;
+    lastJamAutoSeekAt = 0;
+    clearLastActiveJamRoomId();
     useMonolithStore.setState({
       jamRoom: null,
       jamAutoplayBlocked: false,
       pendingJamRoomId: null,
+      rejoinableJamRoom: null,
       ...(closedMessage ? { jamError: closedMessage } : {}),
     });
     return;
@@ -1476,9 +1759,7 @@ async function applyRemoteJamRoomUpdate(
   }
 
   const hydratedQueue = (room.queue || []).map(hydrateSocialTrack);
-  const targetSec = room.isPlaying
-    ? Math.max(0, (room.positionSec || 0) + Math.max(0, Date.now() - (room.positionUpdatedAt || Date.now())) / 1000)
-    : Math.max(0, room.positionSec || 0);
+  const targetSec = computeJamTargetPositionSec(room, stateBefore.currentTrack?.duration || 0);
 
   isApplyingRemoteJamUpdate = true;
   try {
@@ -1516,28 +1797,29 @@ async function applyRemoteJamRoomUpdate(
           el.addEventListener(
             'loadedmetadata',
             () => {
-              if (!useMonolithStore.getState().jamRoom) return;
-              const liveTarget = room.isPlaying
-                ? Math.max(
-                    0,
-                    (room.positionSec || 0) +
-                      Math.max(0, Date.now() - (room.positionUpdatedAt || Date.now())) / 1000
-                  )
-                : targetSec;
-              audioEngine.seek(liveTarget, postStart.currentTrack?.buffer, true);
-              useMonolithStore.setState({ currentTime: liveTarget });
+              const latestRoom = useMonolithStore.getState().jamRoom;
+              if (!latestRoom || latestRoom.currentTrack?.id !== remoteTrack.id) return;
+              const liveTarget = computeJamTargetPositionSec(
+                latestRoom,
+                el.duration || postStart.currentTrack?.duration || 0
+              );
+              isApplyingRemoteJamUpdate = true;
+              try {
+                applyJamAutoSeekIfAllowed(liveTarget, postStart.currentTrack?.buffer, true);
+              } finally {
+                isApplyingRemoteJamUpdate = false;
+              }
             },
             { once: true }
           );
         } else {
-          audioEngine.seek(targetSec, postStart.currentTrack?.buffer, true);
-          useMonolithStore.setState({ currentTime: targetSec });
+          applyJamAutoSeekIfAllowed(targetSec, postStart.currentTrack?.buffer, true);
         }
       }
       return;
     }
 
-    // Same track: update shared queue cleanly and synchronize play/pause & >1.8s drift
+    // Same track: update shared queue cleanly and synchronize play/pause & >2.5s drift with 3s cooldown
     useMonolithStore.setState({
       queue: queueWithTrack,
       queueIndex: resolvedIdx,
@@ -1547,9 +1829,8 @@ async function applyRemoteJamRoomUpdate(
     const drift = Math.abs(curAudioTime - targetSec);
 
     if (room.isPlaying && !stateBefore.isPlaying) {
-      if (drift > 1.8) {
-        audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
-        useMonolithStore.setState({ currentTime: targetSec });
+      if (drift > JAM_DRIFT_SEEK_THRESHOLD_SEC) {
+        applyJamAutoSeekIfAllowed(targetSec, stateBefore.currentTrack?.buffer, true);
       }
       await audioEngine.resume(stateBefore.currentTrack?.buffer, targetSec);
       if (audioEngine.isPlaying) {
@@ -1558,13 +1839,11 @@ async function applyRemoteJamRoomUpdate(
     } else if (!room.isPlaying && stateBefore.isPlaying) {
       audioEngine.pause();
       useMonolithStore.setState({ isPlaying: false });
-      if (drift > 1.8) {
-        audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
-        useMonolithStore.setState({ currentTime: targetSec });
+      if (drift > JAM_DRIFT_SEEK_THRESHOLD_SEC) {
+        applyJamAutoSeekIfAllowed(targetSec, stateBefore.currentTrack?.buffer, false);
       }
-    } else if (room.isPlaying && drift > 1.8) {
-      audioEngine.seek(targetSec, stateBefore.currentTrack?.buffer, true);
-      useMonolithStore.setState({ currentTime: targetSec });
+    } else if (room.isPlaying && drift > JAM_DRIFT_SEEK_THRESHOLD_SEC) {
+      applyJamAutoSeekIfAllowed(targetSec, stateBefore.currentTrack?.buffer, false);
     }
   } finally {
     isApplyingRemoteJamUpdate = false;
@@ -1812,8 +2091,25 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   const failedTrack = state.currentTrack;
   const capturedToken = playbackRequestToken;
 
+  const isOfflineNow =
+    (typeof navigator !== 'undefined' && !navigator.onLine) || !state.isOnline;
+  const lowerMsg = (rawMessage || '').toLowerCase();
+  const isNetworkOrTimeoutFailure =
+    isOfflineNow ||
+    lowerMsg.includes('offline') ||
+    lowerMsg.includes('timeout') ||
+    lowerMsg.includes('timed out') ||
+    lowerMsg.includes('network');
+
+  // Instant offline fallback: never hang spinner or attempt online mirror search when offline
+  if (isOfflineNow) {
+    handleOfflineUncachedFallback(failedTrack, state.queue, state.queueIndex, true);
+    return;
+  }
+
   const isEligibleForMirror = Boolean(
     failedTrack &&
+      !isOfflineNow &&
       !failedTrack.isLocal &&
       failedTrack.source !== 'local' &&
       !failedTrack.hasStoredAudio &&
@@ -1828,7 +2124,16 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
     useMonolithStore.setState({ isPlaying: false, isBuffering: true });
     void tryAutomaticYouTubeMirrorFallback(failedTrack, capturedToken).then((switched) => {
       if (!switched) {
-        finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack);
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const latest = useMonolithStore.getState();
+          handleOfflineUncachedFallback(failedTrack, latest.queue, latest.queueIndex, true);
+          return;
+        }
+        finalizeAudioPlaybackFailure(
+          isNetworkOrTimeoutFailure ? rawMessage : rawMessage,
+          capturedToken,
+          failedTrack
+        );
       }
     });
     return;
@@ -2034,6 +2339,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   jamError: null,
   jamAutoplayBlocked: false,
   pendingJamRoomId: null,
+  rejoinableJamRoom: null,
   collabPlaylists: [],
   collabError: null,
   incomingCollabPlaylist: null,
@@ -2224,6 +2530,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     isAutoAdvancingOnError = false;
     if (!autoAdvancing) {
       cancelErrorAutoSkip(true);
+      offlineSkipVisitedIds.clear();
     }
     pendingShufflePick = null;
     cancelStandbyAndPendingRadio();
@@ -2298,8 +2605,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     };
 
-    // Proactively fill Up Next radio queue if playing an isolated track (only when online)
-    if (get().autoRadio && resolvedQueue.length <= 1 && (typeof navigator === 'undefined' || navigator.onLine)) {
+    // Proactively fill Up Next radio queue when <= 2 tracks remain (only when online, strict in-flight guard)
+    if (
+      get().autoRadio &&
+      resolvedQueue.length - (targetIndex + 1) <= 2 &&
+      !isAutoRadioFetching &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
       get().autoFillRadioQueue(activeTrack);
     }
 
@@ -2330,6 +2642,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
           await audioEngine.playURL(offlineDetails.url, false);
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+          offlineSkipVisitedIds.clear();
           applyStreamStartSeek();
           lastSessionSaveAt = Date.now();
           persistCurrentPlaybackSessionNow();
@@ -2353,13 +2666,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (activeTrack.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
-        set({
-          currentTrack: activeTrack,
-          queueIndex: targetIndex,
-          isPlaying: false,
-          isBuffering: false,
-        });
-        get().setPlaybackError(t(get().locale, 'player.offlineNotCachedError'));
+        handleOfflineUncachedFallback(activeTrack, resolvedQueue, targetIndex, autoAdvancing);
         return;
       }
 
@@ -2511,6 +2818,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     isAutoAdvancingOnError = false;
     if (!autoAdvancing) {
       cancelErrorAutoSkip(true);
+      offlineSkipVisitedIds.clear();
     }
     pendingShufflePick = null;
     standbyPreloadToken++;
@@ -2607,13 +2915,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (activeTrack.streamUrl) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
-        set({
-          currentTrack: activeTrack,
-          queueIndex: targetIndex,
-          isPlaying: false,
-          isBuffering: false,
-        });
-        get().setPlaybackError(t(get().locale, 'player.offlineNotCachedError'));
+        handleOfflineUncachedFallback(activeTrack, resolvedQueue, targetIndex, true);
         return;
       }
 
@@ -2711,16 +3013,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       isAutoRadioFetching = true;
       const expandPromise =
         streamNodeStatus === 'offline'
-          ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 8).then((list) => ({ tracks: list }))
-          : fetch(buildRelatedRecommendUrl(track, get().likedIds)).then((r) => r.json());
+          ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 10).then((list) => ({ tracks: list }))
+          : fetch(buildRelatedRecommendUrl(activeTrack, get().likedIds)).then((r) => r.json());
 
       expandPromise
         .then((data) => {
           if (radioGen !== autoRadioRequestToken) return;
           if (data?.tracks && Array.isArray(data.tracks)) {
             const currentQ = get().queue;
-            const existingIds = new Set(currentQ.map((t) => t.id));
-            const fresh = data.tracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 8);
+            const fresh = filterAndSpaceRadioCandidates(data.tracks, activeTrack, 8, {
+              baseQueue: currentQ,
+            });
             if (fresh.length > 0) {
               const updatedQueue = [...currentQ, ...fresh];
               set({ queue: updatedQueue });
@@ -3505,14 +3808,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               if (radioGen !== autoRadioRequestToken) return;
               if (data?.tracks && Array.isArray(data.tracks)) {
                 const currentQ = get().queue;
-                const existingIds = new Set([
-                  ...currentQ.map((t) => t.id),
-                  ...get().history.map((t) => t.id),
-                  ...(currentTrack ? [currentTrack.id] : []),
-                ]);
-                const newTracks: TrackItem[] = data.tracks
-                  .filter((t: TrackItem) => !existingIds.has(t.id))
-                  .slice(0, 6);
+                const newTracks = filterAndSpaceRadioCandidates(data.tracks, currentTrack, 6, {
+                  baseQueue: currentQ,
+                });
 
                 if (newTracks.length > 0) {
                   const updatedQueue = [...currentQ, ...newTracks];
@@ -3552,6 +3850,32 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     }
     const nextTrack = queue[nextIndex];
+    if (
+      typeof navigator !== 'undefined' &&
+      !navigator.onLine &&
+      nextTrack &&
+      !isTrackLocallyAvailable(nextTrack, get().offlineTrackIds)
+    ) {
+      const visited = new Set<string>([nextTrack.id]);
+      if (currentTrack?.id) visited.add(currentTrack.id);
+      const nearestOffline = findNearestOfflineTrackInQueue(
+        queue,
+        nextIndex,
+        get().offlineTrackIds,
+        visited
+      );
+      if (nearestOffline) {
+        get().setPlaybackError(
+          t(get().locale, 'player.offlineJumpingToSaved', { title: nearestOffline.track.title })
+        );
+        get().playTrack(nearestOffline.track, nearestOffline.index);
+      } else {
+        audioEngine.pause();
+        set({ isPlaying: false, isBuffering: false });
+        get().setPlaybackError(t(get().locale, 'player.offlineNoSavedInQueue'));
+      }
+      return;
+    }
     if (crossfadeDuration > 0) {
       get().crossfadeToTrack(nextTrack, nextIndex, 'crossfade');
     } else if (fromNaturalEnd && audioEngine.isStandbyReady()) {
@@ -3581,8 +3905,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           if (radioGen !== autoRadioRequestToken) return;
           if (data?.tracks && Array.isArray(data.tracks)) {
             const currentQ = get().queue;
-            const existingIds = new Set(currentQ.map((t) => t.id));
-            const fresh = data.tracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 8);
+            const fresh = filterAndSpaceRadioCandidates(data.tracks, nextTrack, 8, {
+              baseQueue: currentQ,
+            });
             if (fresh.length > 0) {
               const updatedQueue = [...currentQ, ...fresh];
               set({ queue: updatedQueue });
@@ -3649,7 +3974,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       if (playbackRequestToken !== startReqToken) return;
 
       if (Array.isArray(relatedTracks) && relatedTracks.length > 0) {
-        const radioQueue = [track, ...relatedTracks.filter((t: TrackItem) => t.id !== track.id)];
+        const cleanedRelated = filterAndSpaceRadioCandidates(relatedTracks, track, 14, {
+          baseQueue: [track],
+          includeHistory: true,
+        });
+        const radioQueue = [track, ...cleanedRelated];
         await get().playTrack(track, 0, radioQueue);
       } else {
         await get().playTrack(track, 0, [track]);
@@ -3741,8 +4070,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         if (currentTrack && currentTrack.id !== track.id && !queue.some((t) => t.id === track.id)) {
           return;
         }
-        const existingIds = new Set([...queue.map((t) => t.id), track.id]);
-        const additional = candidateTracks.filter((t: TrackItem) => !existingIds.has(t.id)).slice(0, 12);
+        const additional = filterAndSpaceRadioCandidates(candidateTracks, track, 10, {
+          baseQueue: queue,
+        });
         if (additional.length > 0) {
           const updatedQueue = [...queue, ...additional];
           set({ queue: updatedQueue });
@@ -5487,6 +5817,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           jamError: null,
           jamAutoplayBlocked: false,
           pendingJamRoomId: null,
+          rejoinableJamRoom: null,
           collabPlaylists: [],
           collabError: null,
           incomingCollabPlaylist: null,
@@ -5565,6 +5896,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           if (queuedJamCode) {
             set({ pendingJamRoomId: null });
             get().joinJamRoom(queuedJamCode);
+          } else if (!get().jamRoom) {
+            const lastSessionJamId = getLastActiveJamRoomId();
+            if (lastSessionJamId) {
+              checkJamRoomStillActive(lastSessionJamId)
+                .then((info) => {
+                  if (info && !get().jamRoom && get().authUser?.uid === user.uid) {
+                    set({ rejoinableJamRoom: info });
+                  }
+                })
+                .catch(() => {});
+            }
           }
 
           const queuedCollabId = get().pendingCollabId;
@@ -5930,6 +6272,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
   clearJamError: () => set({ jamError: null }),
   clearPendingJamRoom: () => set({ pendingJamRoomId: null }),
+  dismissRejoinJam: () => {
+    clearLastActiveJamRoomId();
+    set({ rejoinableJamRoom: null });
+  },
+  rejoinLastJamRoom: async () => {
+    const info = get().rejoinableJamRoom;
+    const roomId = info?.roomId || getLastActiveJamRoomId();
+    if (!roomId) {
+      set({ rejoinableJamRoom: null });
+      return;
+    }
+    set({ rejoinableJamRoom: null });
+    await get().joinJamRoom(roomId);
+  },
 
   startJamSession: async () => {
     const { authUser, currentTrack, isPlaying, currentTime, queue } = get();
@@ -5956,8 +6312,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           applyRemoteJamRoomUpdate(updatedRoom, closedMsg);
         },
         onError: (errMsg) => set({ jamError: errMsg }),
+        onResumeFromBackground: () => {
+          resyncActiveJamOnForeground();
+        },
       });
-      set({ jamRoom: room, jamError: null, pendingJamRoomId: null });
+      saveLastActiveJamRoomId(room.roomId);
+      set({ jamRoom: room, jamError: null, pendingJamRoomId: null, rejoinableJamRoom: null });
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
     }
@@ -5988,8 +6348,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           applyRemoteJamRoomUpdate(updatedRoom, closedMsg);
         },
         onError: (errMsg) => set({ jamError: errMsg }),
+        onResumeFromBackground: () => {
+          resyncActiveJamOnForeground();
+        },
       });
-      set({ jamRoom: room, pendingJamRoomId: null });
+      saveLastActiveJamRoomId(room.roomId);
+      set({ jamRoom: room, pendingJamRoomId: null, rejoinableJamRoom: null });
       await applyRemoteJamRoomUpdate(room);
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
@@ -5998,6 +6362,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   leaveJamRoom: async () => {
     const { jamRoom, authUser } = get();
+    clearLastActiveJamRoomId();
     if (jamRoom && authUser) {
       await leaveJamRoomSession(jamRoom.roomId, authUser.uid);
     } else {
@@ -6008,6 +6373,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       jamError: null,
       jamAutoplayBlocked: false,
       pendingJamRoomId: null,
+      rejoinableJamRoom: null,
     });
   },
 
@@ -6015,11 +6381,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser || jamRoom.hostUid !== authUser.uid) return;
     try {
+      clearLastActiveJamRoomId();
       await endJamRoomSession(jamRoom.roomId);
       set({
         jamRoom: null,
         jamError: null,
         jamAutoplayBlocked: false,
+        rejoinableJamRoom: null,
       });
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
@@ -6130,13 +6498,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       await audioEngine.init();
     }
 
-    const targetSec = jamRoom.isPlaying
-      ? Math.max(
-          0,
-          (jamRoom.positionSec || 0) +
-            Math.max(0, Date.now() - (jamRoom.positionUpdatedAt || Date.now())) / 1000
-        )
-      : Math.max(0, jamRoom.positionSec || 0);
+    const targetSec = computeJamTargetPositionSec(jamRoom, currentTrack?.duration || 0);
 
     isApplyingRemoteJamUpdate = true;
     try {
@@ -6154,8 +6516,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
 
       if (targetSec > 0.5) {
-        audioEngine.seek(targetSec, get().currentTrack?.buffer, true);
-        set({ currentTime: targetSec });
+        applyJamAutoSeekIfAllowed(targetSec, get().currentTrack?.buffer, true);
       }
       if (!jamRoom.isPlaying) {
         audioEngine.pause();

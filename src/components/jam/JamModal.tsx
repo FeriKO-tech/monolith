@@ -31,6 +31,7 @@ import { isFirebaseConfigured } from '@/lib/firebase';
 import {
   buildJamInviteUrl,
   getJamSkipThreshold,
+  JAM_ACTIVE_THRESHOLD_MS,
   JAM_REACTION_EMOJIS,
   JamReactionEmoji,
 } from '@/lib/jamEngine';
@@ -51,6 +52,9 @@ export const JamModal: React.FC = () => {
     clearJamError,
     jamAutoplayBlocked,
     pendingJamRoomId,
+    rejoinableJamRoom,
+    rejoinLastJamRoom,
+    dismissRejoinJam,
     authUser,
     setAuthModalOpen,
     currentTrack,
@@ -76,6 +80,9 @@ export const JamModal: React.FC = () => {
       clearJamError: s.clearJamError,
       jamAutoplayBlocked: s.jamAutoplayBlocked,
       pendingJamRoomId: s.pendingJamRoomId,
+      rejoinableJamRoom: s.rejoinableJamRoom,
+      rejoinLastJamRoom: s.rejoinLastJamRoom,
+      dismissRejoinJam: s.dismissRejoinJam,
       authUser: s.authUser,
       setAuthModalOpen: s.setAuthModalOpen,
       currentTrack: s.currentTrack,
@@ -241,21 +248,57 @@ export const JamModal: React.FC = () => {
     }
   };
 
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!isJamModalOpen || !jamRoom) return;
+    setPresenceNowMs(Date.now());
+    const timer = setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [isJamModalOpen, jamRoom?.roomId]);
+
   const isHost = Boolean(authUser?.uid && jamRoom?.hostUid === authUser.uid);
   const canControl = Boolean(isHost || jamRoom?.allowGuestControl);
   const participantsList = jamRoom
-    ? Object.entries(jamRoom.participants || {}).map(([uid, info]) => ({
-        uid,
-        ...info,
-      }))
+    ? Object.entries(jamRoom.participants || {})
+        .map(([uid, info]) => {
+          const lastBeat = info.lastSeenAt || info.joinedAt || 0;
+          const isOnlineActive =
+            uid === authUser?.uid ||
+            (lastBeat > 0 && presenceNowMs - lastBeat < JAM_ACTIVE_THRESHOLD_MS);
+          return {
+            uid,
+            ...info,
+            isOnlineActive,
+          };
+        })
+        .sort((a, b) => {
+          const aHost = a.uid === jamRoom.hostUid ? 1 : 0;
+          const bHost = b.uid === jamRoom.hostUid ? 1 : 0;
+          if (aHost !== bHost) return bHost - aHost;
+          if (a.isOnlineActive !== b.isOnlineActive) return a.isOnlineActive ? -1 : 1;
+          return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+        })
     : [];
+  const activeParticipantsCount = participantsList.filter((p) => p.isOnlineActive).length;
   const activeSkipTrackId = jamRoom?.currentTrack?.id || null;
   const activeSkipUids =
     activeSkipTrackId && jamRoom?.skipVotes?.trackId === activeSkipTrackId
       ? jamRoom.skipVotes.uids || []
       : [];
-  const skipThreshold = getJamSkipThreshold(participantsList.length);
+  const skipThreshold = getJamSkipThreshold(Math.max(activeParticipantsCount, participantsList.length));
   const hasVotedSkip = Boolean(authUser?.uid && activeSkipUids.includes(authUser.uid));
+
+  const handleRejoinLastRoom = async () => {
+    setIsBusy(true);
+    try {
+      await rejoinLastJamRoom();
+    } finally {
+      setIsBusy(false);
+    }
+  };
 
   const handleStartSession = async () => {
     setIsBusy(true);
@@ -339,24 +382,24 @@ export const JamModal: React.FC = () => {
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-5 sm:p-6 space-y-5"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-4 sm:p-6 space-y-4 sm:space-y-5"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
+            <div className="flex items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)] shrink-0">
                   <Radio className="w-4 h-4" />
                 </div>
-                <div>
-                  <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-                    <span>{t('jam.title')}</span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-base font-bold text-white flex items-center gap-2 flex-wrap">
+                    <span className="truncate">{t('jam.title')}</span>
                     {jamRoom && (
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-mono uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold">
-                        {t('jam.liveCount', { count: participantsList.length })}
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-mono uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
+                        {t('jam.liveCount', { count: activeParticipantsCount })}
                       </span>
                     )}
                   </h2>
-                  <p className="text-[10px] font-mono text-white/50">
+                  <p className="text-[10px] font-mono text-white/50 truncate">
                     {t('jam.subtitle')}
                   </p>
                 </div>
@@ -365,7 +408,7 @@ export const JamModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setJamModalOpen(false)}
-                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                className="w-9 h-9 flex items-center justify-center rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                 aria-label={t('jam.closeAria')}
               >
                 <X className="w-4 h-4" />
@@ -433,7 +476,50 @@ export const JamModal: React.FC = () => {
               </div>
             ) : !jamRoom ? (
               /* NOT IN ROOM STATE */
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-4">
+                {rejoinableJamRoom && (
+                  <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--accent)]/12 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-display font-bold text-white truncate">
+                          {t('jam.rejoinCardTitle', { roomId: rejoinableJamRoom.roomId })}
+                        </div>
+                        <div className="text-[10px] font-mono text-white/60 truncate">
+                          {t('jam.rejoinCardDesc', {
+                            host: rejoinableJamRoom.hostName,
+                            count: rejoinableJamRoom.participantCount,
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={handleRejoinLastRoom}
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Radio className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t('jam.returnToJamBtn')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={dismissRejoinJam}
+                        className="p-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] text-white/60 hover:text-white transition-colors"
+                        aria-label={t('common.close')}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Host New Jam */}
                 <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col justify-between gap-4">
                   <div className="space-y-1.5">
@@ -492,6 +578,7 @@ export const JamModal: React.FC = () => {
                     <span>{t('jam.joinRoomBtn')}</span>
                   </button>
                 </form>
+                </div>
               </div>
             ) : (
               /* INSIDE ACTIVE JAM ROOM */
@@ -609,11 +696,24 @@ export const JamModal: React.FC = () => {
                   )}
                 </div>
 
-                {/* Participants */}
+                {/* Participants (Active < 90s vs Away/Offline) */}
                 <div className="space-y-2">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-white/45 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>{t('jam.listenersCount', { count: participantsList.length })}</span>
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest text-white/45">
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">
+                        {t('jam.listenersCount', { count: participantsList.length })}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-emerald-300/90 shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+                      <span>
+                        {t('jam.activeStatusCount', {
+                          active: activeParticipantsCount,
+                          total: participantsList.length,
+                        })}
+                      </span>
+                    </span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {participantsList.map((p) => {
@@ -621,28 +721,47 @@ export const JamModal: React.FC = () => {
                       return (
                         <div
                           key={p.uid}
-                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-black/45 border border-[var(--border-subtle)] text-xs"
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-full border text-xs transition-opacity ${
+                            p.isOnlineActive
+                              ? 'bg-black/45 border-[var(--border-subtle)] opacity-100'
+                              : 'bg-black/25 border-white/[0.06] opacity-55'
+                          }`}
                         >
-                          {p.photoURL ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={p.photoURL}
-                              alt={p.name}
-                              className="w-5 h-5 rounded-full object-cover"
+                          <span className="relative shrink-0">
+                            {p.photoURL ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={p.photoURL}
+                                alt={p.name}
+                                className="w-5 h-5 rounded-full object-cover"
+                              />
+                            ) : (
+                              <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-[10px] flex items-center justify-center">
+                                {p.name.charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                            <span
+                              title={p.isOnlineActive ? t('jam.activeBadge') : t('jam.awayBadge')}
+                              className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-[#0b0c12] ${
+                                p.isOnlineActive
+                                  ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.95)]'
+                                  : 'bg-white/35'
+                              }`}
                             />
-                          ) : (
-                            <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-[10px] flex items-center justify-center">
-                              {p.name.charAt(0).toUpperCase()}
-                            </span>
-                          )}
-                          <span className="text-white font-medium max-w-[140px] truncate">
+                          </span>
+                          <span className="text-white font-medium max-w-[125px] sm:max-w-[140px] truncate">
                             {p.name}
                           </span>
                           <SupporterBadge tier={p.supporterTier} compact />
                           {pIsHost && (
-                            <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-[9px] font-mono font-bold">
+                            <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-[9px] font-mono font-bold shrink-0">
                               <Crown className="w-2.5 h-2.5" />
                               {t('jam.hostBadge')}
+                            </span>
+                          )}
+                          {!p.isOnlineActive && (
+                            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55 text-[9px] font-mono shrink-0">
+                              {t('jam.awayBadge')}
                             </span>
                           )}
                         </div>
@@ -860,11 +979,11 @@ export const JamModal: React.FC = () => {
                                     <div className="font-semibold text-white truncate">
                                       {item.title}
                                     </div>
-                                    <div className="flex items-center gap-2 text-[10px] font-mono text-white/50 truncate">
-                                      <span className="truncate">{item.artist}</span>
-                                      <span>•</span>
-                                      <span className="text-[var(--accent)] shrink-0">
-                                        {t('jam.addedBy', { name: item.addedByName })}
+                                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/50 min-w-0">
+                                      <span className="truncate min-w-0">{item.artist}</span>
+                                      <span className="shrink-0">•</span>
+                                      <span className="text-[var(--accent)] truncate max-w-[120px] sm:max-w-[160px] shrink-0">
+                                        {t('jam.addedBy', { name: item.addedByName || 'Guest' })}
                                       </span>
                                     </div>
                                   </div>

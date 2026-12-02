@@ -1,6 +1,8 @@
 // MONOLITH — Multi-User Client Taste Profile Engine
 // Stores per-user listening behavior in browser localStorage (synced to users/{uid} when signed in)
 
+import { normalizeTrackDedupeKey } from './trackFilterUtils';
+
 export interface TasteSeed {
   id: string;
   title: string;
@@ -94,6 +96,7 @@ export interface RecommendationSourceContext {
 export interface RecommendationPayload {
   seeds: { id: string; weight: number; title?: string; artist?: string }[];
   excludeIds: string[];
+  excludeKeys: string[];
   dislikedIds: string[];
   dislikedArtists: string[];
   favoriteArtists: string[];
@@ -1006,8 +1009,23 @@ export function getRecommendationPayload(
     .map(([artist]) => artist);
 
   const excludeIds = profile.recentPlays
-    .slice(0, 15)
+    .slice(0, 20)
     .map((p) => p.videoId);
+
+  const excludeKeySet = new Set<string>();
+  for (const p of profile.recentPlays.slice(0, 30)) {
+    const key = normalizeTrackDedupeKey(p.artist, p.title);
+    if (key) excludeKeySet.add(key);
+  }
+  for (const tr of (context.history || []).slice(0, 20)) {
+    const key = normalizeTrackDedupeKey(tr.artist, tr.title);
+    if (key) excludeKeySet.add(key);
+  }
+  if (context.currentTrack) {
+    const curKey = normalizeTrackDedupeKey(context.currentTrack.artist, context.currentTrack.title);
+    if (curKey) excludeKeySet.add(curKey);
+  }
+  const excludeKeys = Array.from(excludeKeySet).slice(0, 40);
 
   return {
     seeds: picked.map((s) => ({
@@ -1017,6 +1035,7 @@ export function getRecommendationPayload(
       artist: s.artist,
     })),
     excludeIds,
+    excludeKeys,
     dislikedIds: profile.dislikedIds.slice(0, MAX_DISLIKED_IDS),
     dislikedArtists: profile.dislikedArtists.slice(0, MAX_DISLIKED_ARTISTS),
     favoriteArtists,

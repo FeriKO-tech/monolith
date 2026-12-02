@@ -15,6 +15,7 @@ import {
 } from '@/lib/yt-recommend';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
+import { DEFAULT_MIN_ARTIST_GAP, spaceTracksByArtist } from '@/lib/trackFilterUtils';
 
 function sanitizeIdArray(raw: unknown, maxItems: number): string[] {
   if (!Array.isArray(raw)) return [];
@@ -104,6 +105,7 @@ export async function POST(req: NextRequest) {
   const payload = body as Record<string, unknown>;
   const seeds = sanitizeSeeds(payload.seeds);
   const excludeIds = sanitizeIdArray(payload.excludeIds, 200);
+  const excludeKeys = sanitizeStringArray(payload.excludeKeys, 120);
   const libraryIds = sanitizeIdArray(payload.libraryIds, 300);
   const dislikedIds = sanitizeIdArray(payload.dislikedIds, 200);
   const dislikedArtists = sanitizeStringArray(payload.dislikedArtists, 100);
@@ -124,6 +126,7 @@ export async function POST(req: NextRequest) {
       mode,
       seeds: seeds.map((s) => `${s.id}:${Math.round(s.weight || 1)}`),
       excludeIds: [...excludeIds].sort(),
+      excludeKeys: [...excludeKeys].map((k) => k.toLowerCase()).sort().slice(0, 60),
       libraryIds: mode === 'discover' ? [...libraryIds].sort().slice(0, 120) : [],
       dislikedIds: [...dislikedIds].sort(),
       dislikedArtists: [...dislikedArtists].map((a) => a.toLowerCase()).sort(),
@@ -138,6 +141,7 @@ export async function POST(req: NextRequest) {
         buildForYouFeed({
           seeds,
           excludeIds,
+          excludeKeys,
           libraryIds,
           dislikedIds,
           dislikedArtists,
@@ -163,7 +167,10 @@ export async function POST(req: NextRequest) {
         if (bpm === 0) return 45 + calmBonus;
         return 10 - (bpm - 112) * 0.1 + calmBonus;
       };
-      enrichedTracks = [...enrichedTracks].sort((a, b) => scoreNight(b) - scoreNight(a));
+      enrichedTracks = spaceTracksByArtist(
+        [...enrichedTracks].sort((a, b) => scoreNight(b) - scoreNight(a)),
+        { minGap: DEFAULT_MIN_ARTIST_GAP }
+      );
     } else if (mode === 'energy' && enrichedTracks.length > 1) {
       const scoreEnergy = (tr: (typeof enrichedTracks)[number]) => {
         const bpm = Number(tr.bpm) || 0;
@@ -173,7 +180,10 @@ export async function POST(req: NextRequest) {
         if (bpm === 0) return 45 + energyBonus;
         return 10 + bpm * 0.1 + energyBonus;
       };
-      enrichedTracks = [...enrichedTracks].sort((a, b) => scoreEnergy(b) - scoreEnergy(a));
+      enrichedTracks = spaceTracksByArtist(
+        [...enrichedTracks].sort((a, b) => scoreEnergy(b) - scoreEnergy(a)),
+        { minGap: DEFAULT_MIN_ARTIST_GAP }
+      );
     }
 
     const enrichedResult = result?.tracks

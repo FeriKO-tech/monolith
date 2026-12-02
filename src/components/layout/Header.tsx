@@ -55,6 +55,9 @@ export const Header: React.FC = () => {
     setLibraryFilterTab,
     jamRoom,
     jamAutoplayBlocked,
+    rejoinableJamRoom,
+    rejoinLastJamRoom,
+    dismissRejoinJam,
     setJamModalOpen,
     setFriendsModalOpen,
     setScrobbleModalOpen,
@@ -82,6 +85,9 @@ export const Header: React.FC = () => {
       setLibraryFilterTab: s.setLibraryFilterTab,
       jamRoom: s.jamRoom,
       jamAutoplayBlocked: s.jamAutoplayBlocked,
+      rejoinableJamRoom: s.rejoinableJamRoom,
+      rejoinLastJamRoom: s.rejoinLastJamRoom,
+      dismissRejoinJam: s.dismissRejoinJam,
       setJamModalOpen: s.setJamModalOpen,
       setFriendsModalOpen: s.setFriendsModalOpen,
       setScrobbleModalOpen: s.setScrobbleModalOpen,
@@ -160,17 +166,17 @@ export const Header: React.FC = () => {
         className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
       >
         {/* LEFT: Mobile (M + MONOLITH + Status Dot) / Desktop (Page Title) */}
-        <div className="flex items-center gap-2 min-w-0 shrink-0 md:flex-1">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setActivePage('discover')}
-            className="md:hidden flex items-center gap-2 min-w-0 shrink-0"
+            className="md:hidden flex items-center gap-2 min-w-0"
             title="MONOLITH"
           >
             <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
               M
             </span>
-            <span className="font-display font-black text-xs sm:text-sm tracking-[0.18em] text-white whitespace-nowrap">
+            <span className="font-display font-black text-xs sm:text-sm tracking-[0.16em] text-white truncate">
               MONOLITH
             </span>
           </button>
@@ -181,7 +187,7 @@ export const Header: React.FC = () => {
             onClick={() => setNodeModalOpen(true)}
             title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
             aria-label={t('sidebar.nodeTooltip', { status: nodeStatusText })}
-            className="md:hidden w-5 h-5 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0"
+            className="md:hidden w-7 h-7 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
@@ -246,6 +252,27 @@ export const Header: React.FC = () => {
                     count: Object.keys(jamRoom.participants || {}).length,
                   })}
                 </span>
+              </button>
+            </div>
+          ) : rejoinableJamRoom && authUser ? (
+            <div className="hidden md:flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/12 border border-[var(--border-active)] pl-2.5 pr-1 py-1">
+              <button
+                type="button"
+                onClick={() => void rejoinLastJamRoom()}
+                title={t('jam.rejoinCardTitle', { roomId: rejoinableJamRoom.roomId })}
+                className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[var(--accent)] hover:text-white transition-colors whitespace-nowrap"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span>{t('jam.returnToJamBtn')}</span>
+                <span className="hidden xl:inline text-white/60">({rejoinableJamRoom.roomId})</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissRejoinJam}
+                className="p-1 rounded-full text-white/45 hover:text-white transition-colors"
+                aria-label={t('common.close')}
+              >
+                <X className="w-3 h-3" />
               </button>
             </div>
           ) : (
@@ -370,10 +397,14 @@ export const Header: React.FC = () => {
                 mobileMenuOpen ? 'rotate-180 opacity-100' : 'opacity-65'
               }`}
             />
-            {(!isOnline || jamRoom) && (
+            {(!isOnline || jamRoom || Boolean(rejoinableJamRoom && authUser)) && (
               <span
                 className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-[#0a0b10] ${
-                  !isOnline ? 'bg-amber-400' : 'bg-[var(--accent)] animate-pulse'
+                  !isOnline
+                    ? 'bg-amber-400'
+                    : jamRoom
+                    ? 'bg-[var(--accent)] animate-pulse'
+                    : 'bg-emerald-400 animate-pulse'
                 }`}
               />
             )}
@@ -425,6 +456,32 @@ export const Header: React.FC = () => {
                     {t('header.offlineMode')} {t('header.offlineVaultShort')}
                   </span>
                 </button>
+              )}
+
+              {!jamRoom && rejoinableJamRoom && authUser && (
+                <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void rejoinLastJamRoom();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex-1 flex items-center gap-2 min-w-0 text-left text-[11px] font-mono font-bold text-[var(--accent)]"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                    <span className="truncate">
+                      {t('jam.returnToJamBtn')} ({rejoinableJamRoom.roomId})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissRejoinJam}
+                    className="p-1 text-white/50 hover:text-white shrink-0"
+                    aria-label={t('common.close')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               )}
 
               {jamAutoplayBlocked && jamRoom && (

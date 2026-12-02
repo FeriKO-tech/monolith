@@ -80,6 +80,10 @@ export interface Dictionary {
     offlineMode: string;
     offlineVaultShort: string;
     offlineModeTooltip: string;
+    offlineBannerTitle: string;
+    offlineAvailableCount: string;
+    offlineBannerDesc: string;
+    openSavedOfflineBtn: string;
     tapToSyncAudio: string;
     listeningCount: string;
     jamTooltip: string;
@@ -467,6 +471,8 @@ export interface Dictionary {
     streamUnavailableSkipping: string;
     playbackStoppedErrors: string;
     offlineNotCachedError: string;
+    offlineJumpingToSaved: string;
+    offlineNoSavedInQueue: string;
     nodeOfflineError: string;
   };
   theater: {
@@ -901,6 +907,12 @@ export interface Dictionary {
     sendReactionTooltip: string;
     voteSkipBtn: string;
     voteSkipTooltip: string;
+    returnToJamBtn: string;
+    rejoinCardTitle: string;
+    rejoinCardDesc: string;
+    activeStatusCount: string;
+    activeBadge: string;
+    awayBadge: string;
   };
   streamNode: {
     title: string;

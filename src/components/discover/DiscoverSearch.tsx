@@ -1194,7 +1194,19 @@ export const DiscoverSearch: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setLyricSearchMode((prev) => !prev);
+              setLyricSearchMode((prev) => {
+                const next = !prev;
+                if (next) {
+                  if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                  if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+                  searchAbortRef.current?.abort();
+                  suggestAbortRef.current?.abort();
+                  activeRequestKeyRef.current = null;
+                  setIsLoading(false);
+                  setSuggestions([]);
+                }
+                return next;
+              });
               setIsDropdownOpen(false);
               setLyricStatusNotice(null);
             }}
@@ -1262,7 +1274,7 @@ export const DiscoverSearch: React.FC = () => {
         )}
 
         {/* Personal Wave Panel + 4 Auto-Mix Cards (visible on FOR YOU tab) */}
-        {activeTab === 'foryou' && !searchQuery && (
+        {!lyricSearchMode && activeTab === 'foryou' && !searchQuery && (
           <div className="pt-2.5 border-t border-white/[0.06] space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <span className="text-[10px] font-mono tracking-widest text-white/70 uppercase flex items-center gap-1.5 min-w-0">
@@ -1401,7 +1413,19 @@ export const DiscoverSearch: React.FC = () => {
         {/* Status Line */}
         <div className="flex items-center justify-between text-[10px] font-mono text-white/40 px-1 pt-1 border-t border-white/[0.04]">
           <div className="flex items-center gap-2 min-w-0 truncate">
-            {isLoading ? (
+            {lyricSearchMode ? (
+              isLyricLoading ? (
+                <span className="flex items-center gap-1.5 text-white/80">
+                  <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0" />
+                  <span className="truncate">{t('discover.byLyricsSearching')}</span>
+                </span>
+              ) : (
+                <span className="truncate">
+                  <strong className="text-white/75">{t('discover.byLyricsHeading')}</strong>
+                  {lyricResults.length > 0 ? ` // ${formatTracksCount(lyricResults.length)}` : ''}
+                </span>
+              )
+            ) : isLoading ? (
               <span className="flex items-center gap-1.5 text-white/80">
                 <Loader2 className="w-3 h-3 animate-spin text-white shrink-0" />
                 <span>{t('discover.computingStreams')}</span>

@@ -111,23 +111,95 @@ export function useMediaSession() {
     []
   );
 
+  const syncBrowserPositionState = useCallback(
+    (forcePositionSec?: number) => {
+      if (
+        typeof navigator === 'undefined' ||
+        !('mediaSession' in navigator) ||
+        typeof navigator.mediaSession.setPositionState !== 'function'
+      ) {
+        return;
+      }
+
+      const state = useMonolithStore.getState();
+      const track = state.currentTrack;
+      if (!track) {
+        try {
+          navigator.mediaSession.setPositionState();
+        } catch {}
+        return;
+      }
+
+      const engineDur = audioEngine.duration;
+      const trackDur = track.duration;
+      const duration =
+        Number.isFinite(engineDur) && engineDur > 0
+          ? engineDur
+          : Number.isFinite(trackDur) && trackDur > 0
+          ? trackDur
+          : 0;
+
+      if (!Number.isFinite(duration) || duration <= 0) return;
+
+      // MediaSession spec requires playbackRate strictly > 0; playbackState conveys paused vs playing
+      const safeRate =
+        Number.isFinite(state.playbackRate) && state.playbackRate > 0
+          ? Math.max(0.25, Math.min(4, state.playbackRate))
+          : 1;
+
+      const enginePos = audioEngine.isPlaying ? audioEngine.getCurrentTime() : NaN;
+      const rawPos =
+        typeof forcePositionSec === 'number' && Number.isFinite(forcePositionSec)
+          ? forcePositionSec
+          : Number.isFinite(enginePos) && enginePos >= 0
+          ? enginePos
+          : state.currentTime;
+
+      if (!Number.isFinite(rawPos)) return;
+      const safePos = Math.max(0, Math.min(duration, rawPos));
+
+      if (
+        Number.isFinite(duration) &&
+        duration > 0 &&
+        Number.isFinite(safePos) &&
+        safePos >= 0 &&
+        safePos <= duration &&
+        Number.isFinite(safeRate) &&
+        safeRate > 0
+      ) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration,
+            playbackRate: safeRate,
+            position: safePos,
+          });
+          lastPositionUpdateRef.current = Date.now();
+        } catch {}
+      }
+    },
+    []
+  );
+
   // 1. Synchronize Track Metadata & Lockscreen Artwork (Web MediaSession + Native Android)
   useEffect(() => {
+    const resolvedDuration =
+      currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
+        ? currentTrack.duration
+        : Number.isFinite(audioEngine.duration) && audioEngine.duration > 0
+        ? audioEngine.duration
+        : 0;
+
     if (typeof window !== 'undefined' && window.MonolithAndroidMedia) {
       try {
         if (!currentTrack) {
           window.MonolithAndroidMedia.updateMetadata('MONOLITH', 'Ready', 'MONOLITH Audio Lab', '', 0);
         } else {
-          const safeDuration =
-            Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
-              ? currentTrack.duration
-              : 0;
           window.MonolithAndroidMedia.updateMetadata(
             currentTrack.title || 'Untitled Track',
             currentTrack.artist || 'MONOLITH Artist',
             currentTrack.album || 'MONOLITH Audio Lab',
             resolveCoverForNative(currentTrack.coverUrl),
-            safeDuration
+            resolvedDuration
           );
         }
       } catch {}
@@ -137,6 +209,9 @@ export function useMediaSession() {
 
     if (!currentTrack) {
       navigator.mediaSession.metadata = null;
+      try {
+        navigator.mediaSession.setPositionState?.();
+      } catch {}
       return;
     }
 
@@ -162,6 +237,8 @@ export function useMediaSession() {
         artwork,
       });
     } catch {}
+
+    syncBrowserPositionState(currentTrack.id !== androidAnchorRef.current.trackId ? 0 : undefined);
   }, [
     currentTrack?.id,
     currentTrack?.title,
@@ -169,11 +246,13 @@ export function useMediaSession() {
     currentTrack?.album,
     currentTrack?.coverUrl,
     currentTrack?.duration,
+    syncBrowserPositionState,
   ]);
 
   // 2. Synchronize OS Playback State (browser/iOS + native Android state/rate/track switches)
   useEffect(() => {
-    syncAndroidPlaybackState(currentTrack?.id !== androidAnchorRef.current.trackId ? 0 : undefined);
+    const isTrackSwitch = currentTrack?.id !== androidAnchorRef.current.trackId;
+    syncAndroidPlaybackState(isTrackSwitch ? 0 : undefined);
 
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
@@ -183,13 +262,22 @@ export function useMediaSession() {
           : 'paused'
         : 'none';
     } catch {}
-  }, [currentTrack?.id, currentTrack?.duration, isPlaying, playbackRate, syncAndroidPlaybackState]);
+
+    syncBrowserPositionState(isTrackSwitch ? 0 : undefined);
+  }, [
+    currentTrack?.id,
+    currentTrack?.duration,
+    isPlaying,
+    playbackRate,
+    syncAndroidPlaybackState,
+    syncBrowserPositionState,
+  ]);
 
   // 3. Register Hardware / Notification / Native Android Action Handlers
   useEffect(() => {
     const getBoundedDuration = () => {
       const store = useMonolithStore.getState();
-      const raw = store.currentTrack?.duration || audioEngine.duration || 0;
+      const raw = audioEngine.duration || store.currentTrack?.duration || 0;
       return Number.isFinite(raw) && raw > 0 ? raw : Infinity;
     };
 
@@ -197,13 +285,24 @@ export function useMediaSession() {
       const state = useMonolithStore.getState();
       if (!state.currentTrack) return;
       if (!audioEngine.isInitialized) await audioEngine.init();
+      if (!audioEngine.hasActiveSource()) {
+        await state.playTrack(
+          state.currentTrack,
+          state.queueIndex >= 0 ? state.queueIndex : undefined,
+          state.queue.length > 0 ? state.queue : undefined,
+          { startAtSec: state.currentTime }
+        );
+        return;
+      }
       await audioEngine.resume(state.currentTrack.buffer, state.currentTime);
       setIsPlaying(true);
+      syncBrowserPositionState();
     };
 
     const handlePauseAction = () => {
       audioEngine.pause();
       setIsPlaying(false);
+      syncBrowserPositionState();
     };
 
     const handleSeekToAction = (seekTime: number) => {
@@ -213,6 +312,7 @@ export function useMediaSession() {
       audioEngine.seek(target, state.currentTrack.buffer);
       state.setCurrentTime(target);
       syncAndroidPlaybackState(target);
+      syncBrowserPositionState(target);
     };
 
     const handleNativeMediaEvent = (event: Event) => {
@@ -305,17 +405,34 @@ export function useMediaSession() {
       safeHandler('seekforward', null);
       safeHandler('seekto', null);
     };
-  }, [playNext, playPrevious, setIsPlaying, syncAndroidPlaybackState]);
+  }, [playNext, playPrevious, setIsPlaying, syncAndroidPlaybackState, syncBrowserPositionState]);
 
   // 4. Sync OS Scrubber Progress (Browser every ~900ms; Native Android only on real seek jump)
   useEffect(() => {
-    if (!currentTrack || !Number.isFinite(currentTrack.duration) || currentTrack.duration <= 0) {
+    if (!currentTrack) {
+      return;
+    }
+
+    const engineDur = audioEngine.duration;
+    const resolvedDuration =
+      Number.isFinite(engineDur) && engineDur > 0
+        ? engineDur
+        : Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
+        ? currentTrack.duration
+        : 0;
+
+    if (!Number.isFinite(resolvedDuration) || resolvedDuration <= 0) {
       return;
     }
 
     const now = Date.now();
-    const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
-    const safePos = Math.max(0, Math.min(currentTime, currentTrack.duration));
+    const safeRate =
+      Number.isFinite(playbackRate) && playbackRate > 0
+        ? Math.max(0.25, Math.min(4, playbackRate))
+        : 1;
+    const safePos = Number.isFinite(currentTime)
+      ? Math.max(0, Math.min(currentTime, resolvedDuration))
+      : 0;
 
     // Re-anchor Android PlaybackState only when timeline jumps by >1.8s (or >0.25s while paused)
     const anchor = androidAnchorRef.current;
@@ -328,23 +445,14 @@ export function useMediaSession() {
       }
     }
 
-    if (
-      typeof navigator === 'undefined' ||
-      !('mediaSession' in navigator) ||
-      typeof navigator.mediaSession.setPositionState !== 'function'
-    ) {
-      return;
-    }
-
     if (now - lastPositionUpdateRef.current < 900 && isPlaying) return;
-    lastPositionUpdateRef.current = now;
-
-    try {
-      navigator.mediaSession.setPositionState({
-        duration: currentTrack.duration,
-        playbackRate: isPlaying ? safeRate : 0,
-        position: safePos,
-      });
-    } catch {}
-  }, [currentTrack, isPlaying, currentTime, playbackRate, syncAndroidPlaybackState]);
+    syncBrowserPositionState(safePos);
+  }, [
+    currentTrack,
+    isPlaying,
+    currentTime,
+    playbackRate,
+    syncAndroidPlaybackState,
+    syncBrowserPositionState,
+  ]);
 }
