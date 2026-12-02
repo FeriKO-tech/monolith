@@ -718,9 +718,24 @@ class AudioEngine {
     }
   }
 
+  private emitDeckSwitchedEvent() {
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('monolith-deck-switched'));
+      } catch {}
+    }
+  }
+
   private armStallGuard(deck: DeckInstance) {
     if (this._stallTimer || this._isRecoveringStall || this._stallRecoverAttempts >= 2) return;
     if (!this.buildCacheBustedUrl(this._baseStreamUrl || deck.streamUrl || '')) return;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this._isPlaying = false;
+      this._onBufferingChange?.(false);
+      this._onError?.('NETWORK_OFFLINE');
+      return;
+    }
 
     const anchorTime = deck.audio.currentTime;
     const expectedReqId = this._playRequestId;
@@ -793,6 +808,12 @@ class AudioEngine {
 
   private async attemptDeckRecovery(deck: DeckInstance): Promise<void> {
     if (this._isRecoveringStall) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this._isPlaying = false;
+      this._onBufferingChange?.(false);
+      this._onError?.('NETWORK_OFFLINE');
+      return;
+    }
     const sourceUrl = this._baseStreamUrl || deck.streamUrl;
     if (!sourceUrl || this._stallRecoverAttempts >= 2) {
       this._isPlaying = false;
@@ -807,6 +828,12 @@ class AudioEngine {
 
     try {
       while (this._stallRecoverAttempts < 2) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          this._isPlaying = false;
+          this._onBufferingChange?.(false);
+          this._onError?.('NETWORK_OFFLINE');
+          return;
+        }
         if (
           capturedReqId !== this._playRequestId ||
           !this._isUsingElement ||
@@ -1306,6 +1333,7 @@ class AudioEngine {
           this._isPlaying = true;
           this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
+          this.emitDeckSwitchedEvent();
         }
       } catch (err: any) {
         if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
@@ -1339,6 +1367,7 @@ class AudioEngine {
           this.revokeBlobUrl(deadUrl);
         } catch {}
         this._onTelemetryChange?.();
+        this.emitDeckSwitchedEvent();
       }, fadeDuration * 1000 + 90);
 
       return;
@@ -1402,6 +1431,7 @@ class AudioEngine {
           this._isPlaying = true;
           this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
+          this.emitDeckSwitchedEvent();
         }
       } catch (err: any) {
         if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;

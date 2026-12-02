@@ -342,14 +342,49 @@ export function useMediaSession() {
       }
     };
 
+    const handleDeckSwitched = () => {
+      const state = useMonolithStore.getState();
+      const track = state.currentTrack;
+      syncAndroidPlaybackState();
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      try {
+        if (track) {
+          const artwork: MediaImage[] = track.coverUrl
+            ? [
+                { src: track.coverUrl, sizes: '96x96', type: 'image/jpeg' },
+                { src: track.coverUrl, sizes: '256x256', type: 'image/jpeg' },
+                { src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' },
+              ]
+            : [
+                { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+                { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+              ];
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: track.title || 'Untitled Track',
+            artist: track.artist || 'MONOLITH Artist',
+            album: track.album || 'MONOLITH Audio Lab',
+            artwork,
+          });
+        }
+        navigator.mediaSession.playbackState = track
+          ? state.isPlaying
+            ? 'playing'
+            : 'paused'
+          : 'none';
+      } catch {}
+      syncBrowserPositionState();
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('monolith-native-media', handleNativeMediaEvent);
+      window.addEventListener('monolith-deck-switched', handleDeckSwitched);
     }
 
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return () => {
         if (typeof window !== 'undefined') {
           window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
+          window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
         }
       };
     }
@@ -395,6 +430,7 @@ export function useMediaSession() {
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
+        window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
       }
       safeHandler('play', null);
       safeHandler('pause', null);

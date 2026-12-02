@@ -474,7 +474,7 @@ export const DockPlayer: React.FC = () => {
               whileTap={{ scale: 0.92 }}
               onClick={() => handleTogglePlay()}
               disabled={isBuffering}
-              className="w-9 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform disabled:opacity-80"
+              className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform disabled:opacity-80"
               title={
                 isBuffering
                   ? t('player.bufferingStream')
@@ -776,8 +776,8 @@ export const DockPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Dislike (YT), Play/Pause & Next (comfortable >= 36-40px mobile tap targets) */}
-        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+        {/* Right: Dislike (YT), Play/Pause & Next (comfortable >= 40px mobile tap targets) */}
+        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
           {(isYoutubeTrack || !currentTrack.isLocal) && (
             <button
               type="button"
@@ -785,7 +785,7 @@ export const DockPlayer: React.FC = () => {
                 e.stopPropagation();
                 dislikeTrack(currentTrack);
               }}
-              className="w-9 h-9 rounded-full flex items-center justify-center text-white/55 hover:text-rose-400 active:scale-90 transition-transform shrink-0"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-white/55 hover:text-rose-400 active:scale-90 transition-transform shrink-0"
               aria-label={t('player.dislikeTooltip')}
             >
               <ThumbsDown className="w-4 h-4" />
@@ -813,7 +813,7 @@ export const DockPlayer: React.FC = () => {
               e.stopPropagation();
               playNext(false);
             }}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-90 transition-transform shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-90 transition-transform shrink-0"
             aria-label={t('player.next')}
           >
             <SkipForward className="w-4 h-4" />

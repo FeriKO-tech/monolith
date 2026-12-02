@@ -65,6 +65,18 @@ interface TrackTableProps {
 }
 
 const EMPTY_PLAYLISTS: Playlist[] = [];
+const TRACK_ROW_STYLE_DEFAULT: React.CSSProperties = {
+  contain: 'layout style paint',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 64px',
+  transition: 'transform 160ms ease-out',
+};
+const TRACK_ROW_STYLE_COMPACT: React.CSSProperties = {
+  contain: 'layout style paint',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 52px',
+  transition: 'transform 160ms ease-out',
+};
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 
 const PROVIDER_ONLY_LABELS = new Set([
@@ -364,16 +376,11 @@ const TrackRow = React.memo<TrackRowProps>(
         style={
           isMenuOpen
             ? undefined
-            : {
-                ...(swipeX > 0
-                  ? { transform: `translate3d(${swipeX}px, 0, 0)`, transition: 'none' }
-                  : {
-                      contain: 'layout style paint',
-                      contentVisibility: 'auto',
-                      containIntrinsicSize: compactMode ? 'auto 52px' : 'auto 64px',
-                      transition: 'transform 160ms ease-out',
-                    }),
-              }
+            : swipeX > 0
+            ? { transform: `translate3d(${swipeX}px, 0, 0)`, transition: 'none' }
+            : compactMode
+            ? TRACK_ROW_STYLE_COMPACT
+            : TRACK_ROW_STYLE_DEFAULT
         }
         className={`flex items-center gap-2.5 sm:gap-3 rounded-[var(--radius-md)] cursor-pointer transition-colors duration-150 border group relative touch-pan-y ${
           isMenuOpen ? 'z-40' : ''
@@ -1312,30 +1319,30 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     <div className="space-y-4 select-none">
       {/* Title & Optional Smart Filter Bar */}
       {!hideHeader && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-3">
-            <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[var(--border-subtle)] min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight truncate min-w-0">
               {resolvedTitle}
             </h2>
-            <span className="font-mono text-xs text-white/40">
+            <span className="font-mono text-xs text-white/40 shrink-0">
               ({displayedTracks.length})
             </span>
           </div>
 
           {showFilters && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
               <input
                 type="text"
                 placeholder={t('table.filterPlaceholder')}
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
+                className="min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
               />
 
               <select
                 value={selectedGenre}
                 onChange={(e) => setSelectedGenre(e.target.value)}
-                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white/80 focus:outline-none font-mono max-w-[130px]"
+                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white/80 focus:outline-none font-mono max-w-[125px] shrink-0"
               >
                 {allGenres.map((g) => (
                   <option key={g} value={g} className="bg-[#111111] text-white">

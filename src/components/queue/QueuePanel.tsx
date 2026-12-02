@@ -138,7 +138,7 @@ const QueueRow = React.memo<QueueRowProps>(
             type="button"
             disabled={isFirst}
             onClick={() => onMove(idx, idx - 1)}
-            className={`p-1 rounded transition-colors disabled:opacity-20 ${
+            className={`p-1.5 rounded transition-colors disabled:opacity-20 ${
               isCurrent
                 ? 'hover:bg-black/15'
                 : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
@@ -146,13 +146,13 @@ const QueueRow = React.memo<QueueRowProps>(
             title={moveUpTitle}
             aria-label={moveUpTitle}
           >
-            <ArrowUp className="w-3 h-3" />
+            <ArrowUp className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             disabled={isLast}
             onClick={() => onMove(idx, idx + 1)}
-            className={`p-1 rounded transition-colors disabled:opacity-20 ${
+            className={`p-1.5 rounded transition-colors disabled:opacity-20 ${
               isCurrent
                 ? 'hover:bg-black/15'
                 : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
@@ -160,12 +160,12 @@ const QueueRow = React.memo<QueueRowProps>(
             title={moveDownTitle}
             aria-label={moveDownTitle}
           >
-            <ArrowDown className="w-3 h-3" />
+            <ArrowDown className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => onRemove(idx)}
-            className={`p-1 rounded transition-colors ${
+            className={`p-1.5 rounded transition-colors ${
               isCurrent
                 ? 'hover:bg-black/15'
                 : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
@@ -173,7 +173,7 @@ const QueueRow = React.memo<QueueRowProps>(
             title={removeTitle}
             aria-label={removeTitle}
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -312,8 +312,8 @@ export const QueuePanel: React.FC = () => {
   return (
     <div className="flex flex-col h-full select-none">
       {/* Header Toolbar */}
-      <div className="p-4 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
-        <div className="flex items-center justify-between gap-2">
+      <div className="p-3.5 sm:p-4 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <h3 className="font-display font-bold text-sm text-white truncate">
@@ -324,12 +324,12 @@ export const QueuePanel: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {upcomingCount >= 3 && (
               <button
                 type="button"
                 onClick={handleArrangeBpmFlow}
-                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[10px] font-mono font-semibold transition-colors"
+                className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[10px] font-mono font-semibold transition-colors shrink-0"
                 title={t('queue.bpmFlowTooltip')}
               >
                 <Sparkles className="w-3 h-3 shrink-0" />
@@ -341,7 +341,7 @@ export const QueuePanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowSaveForm((v) => !v)}
-                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors"
+                className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors shrink-0"
                 title={t('queue.saveTooltip')}
               >
                 {savedNotice ? (
@@ -362,7 +362,7 @@ export const QueuePanel: React.FC = () => {
               <button
                 type="button"
                 onClick={clearQueue}
-                className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors"
+                className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors shrink-0"
                 title={t('queue.clearTooltip')}
               >
                 <Trash2 className="w-3 h-3" />
@@ -380,7 +380,7 @@ export const QueuePanel: React.FC = () => {
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               onSubmit={handleSaveSubmit}
-              className="flex items-center gap-2 overflow-hidden"
+              className="flex items-center gap-2 overflow-hidden min-w-0"
             >
               <input
                 type="text"
@@ -388,12 +388,12 @@ export const QueuePanel: React.FC = () => {
                 onChange={(e) => setSaveName(e.target.value)}
                 placeholder={t('queue.playlistNamePlaceholder')}
                 autoFocus
-                className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                className="min-w-0 flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
               />
               <button
                 type="submit"
                 disabled={!saveName.trim()}
-                className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-40"
+                className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-40 shrink-0"
               >
                 {t('common.save')}
               </button>

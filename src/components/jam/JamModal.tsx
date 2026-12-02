@@ -609,21 +609,21 @@ export const JamModal: React.FC = () => {
                 </div>
 
                 {/* Room Identity & Actions Bar */}
-                <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
+                <div className="p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)] truncate">
                       {t('jam.activeRoomCode')}
                     </div>
-                    <div className="font-mono text-2xl font-black tracking-widest text-white mt-0.5">
+                    <div className="font-mono text-xl sm:text-2xl font-black tracking-widest text-white mt-0.5 truncate">
                       {jamRoom.roomId}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={handleCopyInvite}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)]"
+                      className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)]"
                     >
                       {copiedInvite ? (
                         <>
@@ -642,7 +642,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={tapToSyncJamAudio}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white"
+                        className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white"
                       >
                         <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" />
                         <span>{t('jam.syncBtn')}</span>
@@ -653,7 +653,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={endJamSession}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200"
+                        className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200"
                       >
                         <Power className="w-3.5 h-3.5" />
                         <span>{t('jam.endSessionBtn')}</span>
@@ -662,7 +662,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={leaveJamRoom}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-mono text-white/75 hover:text-rose-200"
+                        className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-xs font-mono text-white/75 hover:text-rose-200"
                       >
                         <LogOut className="w-3.5 h-3.5" />
                         <span>{t('jam.leaveBtn')}</span>
@@ -672,16 +672,16 @@ export const JamModal: React.FC = () => {
                 </div>
 
                 {/* Host Playback Permissions Toggle */}
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)]">
-                  <div className="flex items-center gap-2 text-xs font-mono text-white/75">
-                    <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>{t('jam.guestsControlPlayback')}</span>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)] min-w-0">
+                  <div className="flex items-center gap-2 text-xs font-mono text-white/75 min-w-0">
+                    <Sliders className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate">{t('jam.guestsControlPlayback')}</span>
                   </div>
                   {isHost ? (
                     <button
                       type="button"
                       onClick={toggleJamAllowGuestControl}
-                      className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold border transition-all ${
+                      className={`px-3 py-1.5 rounded-full text-[10px] font-mono font-bold border transition-all shrink-0 ${
                         jamRoom.allowGuestControl
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                           : 'bg-white/[0.05] text-white/55 border-[var(--border-subtle)]'
@@ -690,7 +690,7 @@ export const JamModal: React.FC = () => {
                       {jamRoom.allowGuestControl ? t('jam.enabledBadge') : t('jam.hostOnlyBadge')}
                     </button>
                   ) : (
-                    <span className="text-[10px] font-mono uppercase text-white/50">
+                    <span className="text-[10px] font-mono uppercase text-white/50 shrink-0">
                       {jamRoom.allowGuestControl ? t('jam.enabledStatus') : t('jam.hostOnlyStatus')}
                     </span>
                   )}
@@ -820,11 +820,11 @@ export const JamModal: React.FC = () => {
                   )}
 
                   {/* Quick Reactions Bar */}
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-white/45">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] min-w-0">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-white/45 shrink-0">
                       {t('jam.reactionsLabel')}
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {JAM_REACTION_EMOJIS.map((emoji) => (
                         <motion.button
                           key={emoji}
@@ -832,7 +832,7 @@ export const JamModal: React.FC = () => {
                           whileTap={{ scale: 0.82 }}
                           onClick={() => handleSendReaction(emoji)}
                           title={t('jam.sendReactionTooltip', { emoji })}
-                          className="w-8 h-7 rounded-[var(--radius-pill)] bg-white/[0.05] hover:bg-[var(--accent)]/20 border border-[var(--border-subtle)] hover:border-[var(--border-active)] flex items-center justify-center text-sm transition-colors cursor-pointer"
+                          className="min-w-[36px] h-8 px-2 rounded-[var(--radius-pill)] bg-white/[0.05] hover:bg-[var(--accent)]/20 border border-[var(--border-subtle)] hover:border-[var(--border-active)] flex items-center justify-center text-sm transition-colors cursor-pointer"
                         >
                           {emoji}
                         </motion.button>
@@ -893,21 +893,21 @@ export const JamModal: React.FC = () => {
                   {activeRoomTab === 'queue' ? (
                     <>
                       {/* Quick Search to Queue inside Jam */}
-                      <form onSubmit={handleSearchTracks} className="flex gap-2">
-                        <div className="relative flex-1">
-                          <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <form onSubmit={handleSearchTracks} className="flex gap-2 min-w-0">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder={t('jam.searchPlaceholder')}
-                            className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
+                            className="w-full min-w-0 pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
                           />
                         </div>
                         <button
                           type="submit"
                           disabled={isSearching || !searchQuery.trim()}
-                          className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50"
+                          className="px-3.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-subtle)] text-xs font-mono text-white disabled:opacity-50 shrink-0"
                         >
                           {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t('jam.searchBtn')}
                         </button>
@@ -1000,20 +1000,20 @@ export const JamModal: React.FC = () => {
                                           jamRoom.queue.map(hydrateSocialTrack)
                                         )
                                       }
-                                      className="p-1.5 rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
+                                      className="w-8 h-8 flex items-center justify-center rounded bg-white/[0.06] hover:bg-[var(--accent)] text-white/75 hover:text-[var(--accent-foreground)] transition-colors"
                                       title={t('jam.playInJamTooltip')}
                                     >
-                                      <Play className="w-3 h-3 fill-current" />
+                                      <Play className="w-3.5 h-3.5 fill-current" />
                                     </button>
                                   )}
                                   {canRemove && (
                                     <button
                                       type="button"
                                       onClick={() => removeTrackFromJam(idx)}
-                                      className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
+                                      className="w-8 h-8 flex items-center justify-center rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
                                       title={t('jam.removeFromJamTooltip')}
                                     >
-                                      <Trash2 className="w-3 h-3" />
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </div>
@@ -1062,14 +1062,14 @@ export const JamModal: React.FC = () => {
                         <div ref={chatBottomRef} />
                       </div>
 
-                      <form onSubmit={handleSendChat} className="flex items-center gap-2">
+                      <form onSubmit={handleSendChat} className="flex items-center gap-2 min-w-0">
                         <input
                           type="text"
                           value={chatInput}
                           onChange={(e) => setChatInput(e.target.value)}
                           maxLength={240}
                           placeholder={t('jam.chatPlaceholder')}
-                          className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs text-white placeholder-white/35 focus:outline-none"
+                          className="min-w-0 flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs text-white placeholder-white/35 focus:outline-none"
                         />
                         <button
                           type="submit"

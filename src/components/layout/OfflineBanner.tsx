@@ -11,6 +11,7 @@ export const OfflineBanner: React.FC = () => {
   const {
     isOnline,
     offlineTrackIds,
+    autoOfflineIds,
     library,
     activePage,
     libraryFilterTab,
@@ -20,6 +21,7 @@ export const OfflineBanner: React.FC = () => {
     useShallow((s) => ({
       isOnline: s.isOnline,
       offlineTrackIds: s.offlineTrackIds,
+      autoOfflineIds: s.autoOfflineIds,
       library: s.library,
       activePage: s.activePage,
       libraryFilterTab: s.libraryFilterTab,
@@ -29,14 +31,14 @@ export const OfflineBanner: React.FC = () => {
   );
 
   const availableCount = useMemo(() => {
-    const idSet = new Set<string>(offlineTrackIds);
+    const idSet = new Set<string>([...offlineTrackIds, ...autoOfflineIds]);
     for (const tr of library) {
       if (tr.isLocal || tr.source === 'local' || tr.hasStoredAudio || Boolean(tr.buffer)) {
         idSet.add(tr.id);
       }
     }
     return idSet.size;
-  }, [offlineTrackIds, library]);
+  }, [offlineTrackIds, autoOfflineIds, library]);
 
   if (isOnline) return null;
 

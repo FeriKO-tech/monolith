@@ -1460,13 +1460,18 @@ let pendingJamBroadcastTrackId: string | null = null;
 let pendingJamBroadcastAt = 0;
 let offlineSkipVisitedIds = new Set<string>();
 
-function isTrackLocallyAvailable(track: TrackItem, offlineTrackIds: string[]): boolean {
+function isTrackLocallyAvailable(
+  track: TrackItem,
+  offlineTrackIds: string[],
+  autoOfflineIds: string[] = []
+): boolean {
   return Boolean(
     track.isLocal ||
       track.source === 'local' ||
       track.hasStoredAudio ||
       track.buffer ||
-      offlineTrackIds.includes(track.id)
+      offlineTrackIds.includes(track.id) ||
+      autoOfflineIds.includes(track.id)
   );
 }
 
@@ -1474,7 +1479,8 @@ function findNearestOfflineTrackInQueue(
   queue: TrackItem[],
   fromIndex: number,
   offlineTrackIds: string[],
-  visitedIds: Set<string>
+  visitedIds: Set<string>,
+  autoOfflineIds: string[] = []
 ): { track: TrackItem; index: number } | null {
   if (!Array.isArray(queue) || queue.length === 0) return null;
   const len = queue.length;
@@ -1485,7 +1491,7 @@ function findNearestOfflineTrackInQueue(
     if (
       candidate &&
       !visitedIds.has(candidate.id) &&
-      isTrackLocallyAvailable(candidate, offlineTrackIds)
+      isTrackLocallyAvailable(candidate, offlineTrackIds, autoOfflineIds)
     ) {
       return { track: candidate, index: idx };
     }
@@ -1520,7 +1526,8 @@ function handleOfflineUncachedFallback(
       resolvedQueue,
       targetIndex,
       s.offlineTrackIds,
-      offlineSkipVisitedIds
+      offlineSkipVisitedIds,
+      s.autoOfflineIds
     );
     if (nextOffline) {
       s.setPlaybackError(
@@ -2092,7 +2099,9 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   const capturedToken = playbackRequestToken;
 
   const isOfflineNow =
-    (typeof navigator !== 'undefined' && !navigator.onLine) || !state.isOnline;
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    !state.isOnline ||
+    (rawMessage || '').toLowerCase().includes('network_offline');
   const lowerMsg = (rawMessage || '').toLowerCase();
   const isNetworkOrTimeoutFailure =
     isOfflineNow ||
@@ -2974,7 +2983,33 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         console.error('Dual-Deck transition playback error:', err);
         handleAudioPlaybackFailure(err?.message || '', reqId);
       }
-    } else if (activeTrack.buffer) {
+    } else if (activeTrack.buffer || activeTrack.hasStoredAudio) {
+      let localBuffer = activeTrack.buffer;
+      if (!localBuffer && activeTrack.hasStoredAudio) {
+        set({ isBuffering: true });
+        try {
+          const fileBlob = await getLocalTrackBlob(activeTrack.id);
+          if (reqId !== playbackRequestToken) return;
+          if (fileBlob) {
+            localBuffer = await audioEngine.decodeFile(fileBlob);
+            if (reqId !== playbackRequestToken) return;
+            activeTrack.buffer = localBuffer;
+          }
+        } catch (err) {
+          if (reqId !== playbackRequestToken) return;
+          console.error('Error lazily decoding local track on transition:', err);
+        } finally {
+          if (reqId === playbackRequestToken) {
+            set({ isBuffering: false });
+          }
+        }
+      }
+      if (!localBuffer) {
+        if (reqId === playbackRequestToken) {
+          handleAudioPlaybackFailure('Local audio source unavailable', reqId);
+        }
+        return;
+      }
       audioEngine.setSourceType('LOCAL FILE');
       set({
         currentTrack: activeTrack,
@@ -2985,7 +3020,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
       audioEngine.setBpmDetectionActive(false, false);
       if (shouldDetectTrackBpm(activeTrack)) {
-        void detectBpmFromAudioBuffer(activeTrack.buffer)
+        void detectBpmFromAudioBuffer(localBuffer)
           .then((bpm) => {
             if (bpm && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
               get().updateCurrentTrackBpm(bpm, activeTrack.id);
@@ -2993,7 +3028,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           })
           .catch(() => {});
       }
-      await audioEngine.playBuffer(activeTrack.buffer, 0);
+      await audioEngine.playBuffer(localBuffer, 0);
+      if (reqId !== playbackRequestToken) return;
+      offlineSkipVisitedIds.clear();
       lastSessionSaveAt = Date.now();
       persistCurrentPlaybackSessionNow();
       broadcastJamTrackChange(activeTrack, get().queue);
@@ -3854,7 +3891,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       typeof navigator !== 'undefined' &&
       !navigator.onLine &&
       nextTrack &&
-      !isTrackLocallyAvailable(nextTrack, get().offlineTrackIds)
+      !isTrackLocallyAvailable(nextTrack, get().offlineTrackIds, get().autoOfflineIds)
     ) {
       const visited = new Set<string>([nextTrack.id]);
       if (currentTrack?.id) visited.add(currentTrack.id);
@@ -3862,7 +3899,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         queue,
         nextIndex,
         get().offlineTrackIds,
-        visited
+        visited,
+        get().autoOfflineIds
       );
       if (nearestOffline) {
         get().setPlaybackError(
@@ -4046,7 +4084,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         audioEngine.cancelActiveTransition(true);
         audioEngine.clearStandbyDeck();
         audioEngine.stop();
-        set({ currentTrack: null, isPlaying: false, currentTime: 0 });
+        set({
+          currentTrack: null,
+          isPlaying: false,
+          currentTime: 0,
+          loopA: null,
+          loopB: null,
+          isAbLoopActive: false,
+        });
       }
     }
   },
@@ -5188,6 +5233,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             isTheaterMode: false,
             currentTime: 0,
             activeAudioMeta: null,
+            loopA: null,
+            loopB: null,
+            isAbLoopActive: false,
           }
         : {}),
     });
@@ -5365,7 +5413,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         history: cleanedHistory,
         playlists: cleanedPlaylists,
         likedIds: cleanedLiked,
-        ...(isCurrentLegacy ? { currentTrack: null, isPlaying: false, currentTime: 0, queueIndex: -1 } : {}),
+        ...(isCurrentLegacy
+          ? {
+              currentTrack: null,
+              isPlaying: false,
+              currentTime: 0,
+              queueIndex: -1,
+              loopA: null,
+              loopB: null,
+              isAbLoopActive: false,
+            }
+          : {}),
       });
     }
 
