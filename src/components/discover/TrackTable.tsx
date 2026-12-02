@@ -1120,19 +1120,12 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     }, ms);
   }, []);
 
-  const handleTrackMouseEnter = useCallback((track: TrackItem) => {
+  // Disabled hover prefetching to avoid parallel prefetch bursts on low-CPU VPS
+  const handleTrackMouseEnter = useCallback((_track: TrackItem) => {
     if (hoverPrefetchTimerRef.current) {
       clearTimeout(hoverPrefetchTimerRef.current);
       hoverPrefetchTimerRef.current = null;
     }
-
-    const ytId = extractYoutubeId(track);
-    if (!ytId || isYoutubePrefetched(ytId)) return;
-
-    hoverPrefetchTimerRef.current = setTimeout(() => {
-      prefetchYoutubeTrack(track);
-      hoverPrefetchTimerRef.current = null;
-    }, 300);
   }, []);
 
   const handleTrackMouseLeave = useCallback(() => {

@@ -27,7 +27,14 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const resolved = await resolveYtStream(id, { title, artist, quality, signal: req.signal });
+    // Background prefetch strictly uses Innertube only — never spawns yt-dlp on weak VPS
+    const resolved = await resolveYtStream(id, {
+      title,
+      artist,
+      quality,
+      signal: req.signal,
+      allowYtDlp: false,
+    });
     return corsJson(
       {
         ok: Boolean(resolved?.url),

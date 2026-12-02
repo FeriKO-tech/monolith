@@ -106,6 +106,17 @@ export function isYoutubePrefetched(idOrVideoId: string): boolean {
   return prefetchedYtIds.has(`${cleanId}:${quality}`);
 }
 
+const PREFETCH_DELAY_MS = 2500;
+let pendingPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+let activePrefetchController: AbortController | null = null;
+
+export function cancelPendingYoutubePrefetch(): void {
+  if (pendingPrefetchTimer) {
+    clearTimeout(pendingPrefetchTimer);
+    pendingPrefetchTimer = null;
+  }
+}
+
 export function prefetchYoutubeTrack(
   track?: { id?: string; source?: string; title?: string; artist?: string } | null
 ): void {
@@ -120,17 +131,53 @@ export function prefetchYoutubeTrack(
   const prefetchKey = `${videoId}:${quality}`;
   if (prefetchedYtIds.has(prefetchKey)) return;
 
-  prefetchedYtIds.add(prefetchKey);
-  if (prefetchedYtIds.size > 300) {
-    const oldest = prefetchedYtIds.values().next().value;
-    if (oldest) prefetchedYtIds.delete(oldest);
+  // Single-slot debounced prefetch: max 1 upcoming track at a time after a 2500ms delay
+  if (pendingPrefetchTimer) {
+    clearTimeout(pendingPrefetchTimer);
+    pendingPrefetchTimer = null;
   }
 
-  const params = new URLSearchParams({ id: videoId, quality });
-  appendYoutubeMetaParams(params, track?.title, track?.artist);
+  const title = track?.title;
+  const artist = track?.artist;
 
-  const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
-  fetch(prefetchUrl, { method: 'GET', keepalive: true }).catch(() => {});
+  pendingPrefetchTimer = setTimeout(() => {
+    pendingPrefetchTimer = null;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!isLocalOrigin() && nodeState.status !== 'online') return;
+    if (prefetchedYtIds.has(prefetchKey)) return;
+
+    // Abort any older in-flight background prefetch so at most 1 request is ever active
+    if (activePrefetchController) {
+      activePrefetchController.abort();
+      activePrefetchController = null;
+    }
+
+    prefetchedYtIds.add(prefetchKey);
+    if (prefetchedYtIds.size > 300) {
+      const oldest = prefetchedYtIds.values().next().value;
+      if (oldest) prefetchedYtIds.delete(oldest);
+    }
+
+    const params = new URLSearchParams({ id: videoId, quality });
+    appendYoutubeMetaParams(params, title, artist);
+
+    const controller = new AbortController();
+    activePrefetchController = controller;
+    const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
+
+    fetch(prefetchUrl, { method: 'GET', signal: controller.signal })
+      .catch(() => {
+        // Allow retry later if canceled or failed before warming
+        if (controller.signal.aborted) {
+          prefetchedYtIds.delete(prefetchKey);
+        }
+      })
+      .finally(() => {
+        if (activePrefetchController === controller) {
+          activePrefetchController = null;
+        }
+      });
+  }, PREFETCH_DELAY_MS);
 }
 
 let nodeState: StreamNodeState = {

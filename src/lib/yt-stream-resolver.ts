@@ -39,6 +39,7 @@ export interface ResolveYtOptions {
   artist?: string;
   quality?: YtStreamQuality;
   signal?: AbortSignal;
+  allowYtDlp?: boolean;
 }
 
 export interface ResolvedYtStream {
@@ -83,6 +84,16 @@ interface DirectResolveOutcome {
   transientNetwork?: boolean;
 }
 
+interface PoTokenCacheEntry {
+  token: string;
+  expiresAt: number;
+}
+
+interface PotSemaphoreWaiter {
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
 interface MonolithYtState {
   cache: Map<string, ResolvedYtStream>;
   unavailableCache: Map<string, number>;
@@ -92,6 +103,11 @@ interface MonolithYtState {
   inflight: Map<string, Promise<DirectResolveOutcome>>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
+  poTokenCache: Map<string, PoTokenCacheEntry>;
+  poTokenInflight: Map<string, Promise<string | null>>;
+  potActiveCount: number;
+  potQueue: PotSemaphoreWaiter[];
+  consecutiveBgutilFailures: number;
 }
 
 export interface MonolithResolverStats {
@@ -123,7 +139,12 @@ const MIRROR_SEARCH_TIMEOUT_MS = 5000;
 const MIN_MIRROR_DURATION_SEC = 25;
 const MAX_MIRROR_DURATION_SEC = 12 * 60;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
-const POT_TIMEOUT_MS = 4000;
+const POT_TIMEOUT_MS = 15_000;
+const POT_CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
+const MAX_POT_CACHE_ENTRIES = 300;
+const MAX_CONCURRENT_POT_REQUESTS = 2;
+const POT_RETRY_DELAY_MS = 800;
+const BGUTIL_ALERT_CONSECUTIVE_THRESHOLD = 3;
 const YTDLP_MAX_BUFFER = 4 * 1024 * 1024;
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -200,6 +221,11 @@ function getYtState(): MonolithYtState {
       inflight: new Map<string, Promise<DirectResolveOutcome>>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
+      poTokenCache: new Map<string, PoTokenCacheEntry>(),
+      poTokenInflight: new Map<string, Promise<string | null>>(),
+      potActiveCount: 0,
+      potQueue: [],
+      consecutiveBgutilFailures: 0,
     };
   } else {
     if (!globalStore.__monolithYt.unavailableCache) {
@@ -219,6 +245,21 @@ function getYtState(): MonolithYtState {
         string,
         Promise<ResolveYtStreamResult | null>
       >();
+    }
+    if (!globalStore.__monolithYt.poTokenCache) {
+      globalStore.__monolithYt.poTokenCache = new Map<string, PoTokenCacheEntry>();
+    }
+    if (!globalStore.__monolithYt.poTokenInflight) {
+      globalStore.__monolithYt.poTokenInflight = new Map<string, Promise<string | null>>();
+    }
+    if (typeof globalStore.__monolithYt.potActiveCount !== 'number') {
+      globalStore.__monolithYt.potActiveCount = 0;
+    }
+    if (!Array.isArray(globalStore.__monolithYt.potQueue)) {
+      globalStore.__monolithYt.potQueue = [];
+    }
+    if (typeof globalStore.__monolithYt.consecutiveBgutilFailures !== 'number') {
+      globalStore.__monolithYt.consecutiveBgutilFailures = 0;
     }
   }
   return globalStore.__monolithYt;
@@ -473,16 +514,7 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
   return creationPromise;
 }
 
-const BGUTIL_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
-
-function notifyBgutilFailure(potBaseUrl: string, detail: string): void {
-  const msg =
-    `⚠️ MONOLITH Node: bgutil-provider недоступен (${potBaseUrl})\n` +
-    `Причина: ${detail.slice(0, 180)}\n` +
-    `PO-токены временно не выдаются, возможна деградация стримов YouTube.`;
-  void notifyTelegramAlert('bgutil_down', msg, BGUTIL_ALERT_COOLDOWN_MS);
-}
-
+const BGUTIL_ALERT_COOLDOWN_MS = 20 * 60 * 1000;
 const TRANSIENT_RETRY_DELAY_MS = 350;
 const YTDLP_TRANSIENT_RETRY_DELAY_MS = 450;
 
@@ -559,9 +591,123 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
   });
 }
 
-async function fetchPoToken(videoId: string, potBaseUrl: string): Promise<string | null> {
+function recordBgutilFailureAndMaybeAlert(potBaseUrl: string, detail: string): void {
+  const state = getYtState();
+  state.consecutiveBgutilFailures += 1;
+  if (state.consecutiveBgutilFailures < BGUTIL_ALERT_CONSECUTIVE_THRESHOLD) {
+    return;
+  }
+  const msg =
+    `⚠️ MONOLITH Node: bgutil-provider недоступен (${potBaseUrl})\n` +
+    `Подряд неудачных попыток: ${state.consecutiveBgutilFailures}\n` +
+    `Причина: ${detail.slice(0, 180)}\n` +
+    `PO-токены временно не выдаются, возможна деградация стримов YouTube.`;
+  void notifyTelegramAlert('bgutil_down', msg, BGUTIL_ALERT_COOLDOWN_MS);
+}
+
+function getCachedPoToken(videoId: string): string | null {
+  const { poTokenCache } = getYtState();
+  const entry = poTokenCache.get(videoId);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    poTokenCache.delete(videoId);
+    return null;
+  }
+  // Refresh LRU recency
+  poTokenCache.delete(videoId);
+  poTokenCache.set(videoId, entry);
+  return entry.token;
+}
+
+function setCachedPoToken(videoId: string, token: string): void {
+  const { poTokenCache } = getYtState();
+  if (poTokenCache.has(videoId)) {
+    poTokenCache.delete(videoId);
+  }
+  evictIfNeeded(poTokenCache, MAX_POT_CACHE_ENTRIES);
+  poTokenCache.set(videoId, {
+    token,
+    expiresAt: Date.now() + POT_CACHE_TTL_MS,
+  });
+}
+
+async function acquirePotSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new Error('Request aborted before PO-token semaphore');
+  }
+  const state = getYtState();
+  if (state.potActiveCount < MAX_CONCURRENT_POT_REQUESTS) {
+    state.potActiveCount += 1;
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const waiter: PotSemaphoreWaiter = {
+      resolve: () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      reject: (err: Error) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    };
+    const onAbort = () => {
+      const idx = state.potQueue.indexOf(waiter);
+      if (idx !== -1) state.potQueue.splice(idx, 1);
+      reject(new Error('Request aborted while waiting for PO-token slot'));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    state.potQueue.push(waiter);
+  });
+}
+
+function releasePotSlot(): void {
+  const state = getYtState();
+  const next = state.potQueue.shift();
+  if (next) {
+    next.resolve();
+    return;
+  }
+  state.potActiveCount = Math.max(0, state.potActiveCount - 1);
+}
+
+function isRetryablePotError(detail: string): boolean {
+  const lower = detail.toLowerCase();
+  return (
+    lower.includes('econnrefused') ||
+    lower.includes('und_err_socket') ||
+    lower.includes('other side closed') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('fetch failed') ||
+    lower.includes('socket hang up')
+  );
+}
+
+async function fetchPoTokenOnce(
+  videoId: string,
+  potBaseUrl: string,
+  signal?: AbortSignal
+): Promise<{ token: string | null; retryable: boolean; aborted: boolean; detail: string }> {
+  if (signal?.aborted) {
+    return { token: null, retryable: false, aborted: true, detail: 'aborted' };
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), POT_TIMEOUT_MS);
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, POT_TIMEOUT_MS);
 
   try {
     const res = await fetch(`${potBaseUrl}/get_pot`, {
@@ -571,19 +717,103 @@ async function fetchPoToken(videoId: string, potBaseUrl: string): Promise<string
       signal: controller.signal,
     });
     if (!res.ok) {
-      notifyBgutilFailure(potBaseUrl, `HTTP ${res.status}`);
-      return null;
+      return {
+        token: null,
+        retryable: res.status >= 500 || res.status === 429,
+        aborted: false,
+        detail: `HTTP ${res.status}`,
+      };
     }
 
     const data = (await res.json()) as { poToken?: string; po_token?: string };
     const token = data?.poToken || data?.po_token;
-    return typeof token === 'string' && token.length > 0 ? token : null;
+    if (typeof token === 'string' && token.length > 0) {
+      return { token, retryable: false, aborted: false, detail: '' };
+    }
+    return { token: null, retryable: false, aborted: false, detail: 'Empty poToken payload' };
   } catch (err) {
-    const detail = extractErrorMessage(err);
-    notifyBgutilFailure(potBaseUrl, detail || 'Connection failed / timed out');
-    return null;
+    if (signal?.aborted && !timedOut) {
+      return { token: null, retryable: false, aborted: true, detail: 'aborted' };
+    }
+    const detail = timedOut
+      ? `Timeout after ${Math.round(POT_TIMEOUT_MS / 1000)}s`
+      : extractErrorMessage(err) || 'Connection failed';
+    return {
+      token: null,
+      retryable: timedOut || isRetryablePotError(detail),
+      aborted: false,
+      detail,
+    };
   } finally {
     clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}
+
+async function fetchPoToken(
+  videoId: string,
+  potBaseUrl: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (signal?.aborted) return null;
+
+  // 1. In-memory PO-token cache (25-minute TTL)
+  const cached = getCachedPoToken(videoId);
+  if (cached) return cached;
+
+  // 2. In-flight deduplication per videoId
+  const state = getYtState();
+  const existing = state.poTokenInflight.get(videoId);
+  if (existing) {
+    return existing;
+  }
+
+  const job = (async (): Promise<string | null> => {
+    try {
+      await acquirePotSlot(signal);
+    } catch {
+      return null;
+    }
+
+    try {
+      let lastDetail = 'Connection failed';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetchPoTokenOnce(videoId, potBaseUrl, signal);
+        if (res.aborted || signal?.aborted) {
+          return null;
+        }
+        if (res.token) {
+          state.consecutiveBgutilFailures = 0;
+          setCachedPoToken(videoId, res.token);
+          return res.token;
+        }
+        lastDetail = res.detail;
+        if (attempt === 0 && res.retryable) {
+          const ok = await sleepWithAbort(POT_RETRY_DELAY_MS, signal);
+          if (!ok) return null;
+          continue;
+        }
+        break;
+      }
+
+      if (!signal?.aborted) {
+        recordBgutilFailureAndMaybeAlert(potBaseUrl, lastDetail);
+      }
+      return null;
+    } finally {
+      releasePotSlot();
+    }
+  })();
+
+  state.poTokenInflight.set(videoId, job);
+  try {
+    return await job;
+  } finally {
+    if (state.poTokenInflight.get(videoId) === job) {
+      state.poTokenInflight.delete(videoId);
+    }
   }
 }
 
@@ -650,7 +880,7 @@ async function resolveViaInnertube(
   const potBaseUrl = getPotBaseUrl();
   const maxSlotAttempts = Math.min(5, Math.max(1, getAvailableCookieSlotCount()));
   const triedSlots = new Set<string>();
-  const poTokenPromise = fetchPoToken(videoId, potBaseUrl);
+  const poTokenPromise = fetchPoToken(videoId, potBaseUrl, signal);
 
   for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
     if (signal?.aborted) {
@@ -1025,7 +1255,8 @@ async function resolveViaYtDlp(
 async function resolveDirectYtStream(
   videoId: string,
   quality: YtStreamQuality = 'high',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  allowYtDlp = true
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cacheKey = `${videoId}:${quality}`;
@@ -1047,9 +1278,18 @@ async function resolveDirectYtStream(
     return { stream: null, unavailable: false };
   }
 
-  const existingJob = inflight.get(cacheKey);
-  if (existingJob) {
-    return existingJob;
+  // Coalesce onto an already-running full playback resolve if one exists
+  const existingFullJob = inflight.get(cacheKey);
+  if (existingFullJob) {
+    return existingFullJob;
+  }
+
+  const inflightKey = allowYtDlp ? cacheKey : `${cacheKey}:no-ytdlp`;
+  if (!allowYtDlp) {
+    const existingPrefetchJob = inflight.get(inflightKey);
+    if (existingPrefetchJob) {
+      return existingPrefetchJob;
+    }
   }
 
   const job = (async (): Promise<DirectResolveOutcome> => {
@@ -1085,6 +1325,11 @@ async function resolveDirectYtStream(
       return { stream: null, unavailable: false };
     }
 
+    // Background prefetch mode: never spawn yt-dlp on weak 1/8 OCPU VPS
+    if (!allowYtDlp) {
+      return { stream: null, unavailable: false, transientNetwork: primary.transientNetwork };
+    }
+
     const fallback = await resolveViaYtDlp(videoId, quality, signal);
     if (signal?.aborted) {
       return { stream: null, unavailable: false };
@@ -1112,13 +1357,13 @@ async function resolveDirectYtStream(
     return { stream: null, unavailable: false };
   })();
 
-  inflight.set(cacheKey, job);
+  inflight.set(inflightKey, job);
   try {
     checkMemoryThresholdAndAlert();
     return await job;
   } finally {
-    if (inflight.get(cacheKey) === job) {
-      inflight.delete(cacheKey);
+    if (inflight.get(inflightKey) === job) {
+      inflight.delete(inflightKey);
     }
   }
 }
@@ -1144,9 +1389,11 @@ async function resolveMirrorForUnavailableVideo(
 ): Promise<ResolveYtStreamResult> {
   const { mirrorMap, mirrorInflight } = getYtState();
 
+  const allowYtDlp = meta?.allowYtDlp !== false;
+  const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
   const cachedTargetId = getMirrorVideoId(originalVideoId);
   if (cachedTargetId) {
-    const cachedHit = await resolveDirectYtStream(cachedTargetId);
+    const cachedHit = await resolveDirectYtStream(cachedTargetId, quality, meta?.signal, allowYtDlp);
     if (cachedHit.stream) {
       return {
         ...cachedHit.stream,
@@ -1195,7 +1442,12 @@ async function resolveMirrorForUnavailableVideo(
     }
 
     for (const candidateId of candidates) {
-      const candidateOutcome = await resolveDirectYtStream(candidateId);
+      const candidateOutcome = await resolveDirectYtStream(
+        candidateId,
+        quality,
+        meta?.signal,
+        allowYtDlp
+      );
       if (candidateOutcome.stream) {
         setMirrorVideoId(originalVideoId, candidateId);
         console.log(
@@ -1236,7 +1488,8 @@ export async function resolveYtStream(
   }
 
   const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
-  const directOutcome = await resolveDirectYtStream(videoId, quality, meta?.signal);
+  const allowYtDlp = meta?.allowYtDlp !== false;
+  const directOutcome = await resolveDirectYtStream(videoId, quality, meta?.signal, allowYtDlp);
   if (directOutcome.isLive) {
     return { isLive: true };
   }

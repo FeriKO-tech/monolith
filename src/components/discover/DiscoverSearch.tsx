@@ -788,9 +788,6 @@ export const DiscoverSearch: React.FC = () => {
                   basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
                   coldStart: Boolean(data.coldStart),
                 });
-                if (data.tracks.length > 0) {
-                  prefetchYoutubeTrack(data.tracks[0]);
-                }
               }
             }
           }

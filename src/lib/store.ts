@@ -1888,7 +1888,6 @@ async function preloadStandbyDeckForNextTrack(): Promise<void> {
 
     if (!target || preloadGen !== standbyPreloadToken) return;
 
-    prefetchYoutubeTrack(target.track);
     const url = await resolvePlayableUrlForPreload(target.track);
     if (preloadGen !== standbyPreloadToken) return;
     if (url) {
