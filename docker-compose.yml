@@ -39,11 +39,11 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 25s
+      test: ["CMD", "bash", "-c", 'if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 10 http://127.0.0.1:3000/api/health >/dev/null; elif command -v wget >/dev/null 2>&1; then wget -q -T 10 -O /dev/null http://127.0.0.1:3000/api/health; else exec 3<>/dev/tcp/127.0.0.1/3000 && printf "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3 && IFS= read -r -t 10 line <&3 && exec 3>&- 3<&- && case "$$line" in *" 200 "*) exit 0;; esac; exit 1; fi']
+      interval: 45s
+      timeout: 15s
+      retries: 4
+      start_period: 30s
     volumes:
       - ./cookies.txt:/app/cookies.txt
       - ./data:/app/data

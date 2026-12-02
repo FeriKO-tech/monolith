@@ -30,15 +30,19 @@ export interface SelectedCookieSlot {
   isLegacy: boolean;
 }
 
-export type CookieFailureSeverity = 'auth_or_ratelimit' | 'dead';
+export type CookieFailureSeverity = 'auth_or_ratelimit' | 'dead' | 'transient_network';
 
 interface CookiePoolRuntimeState {
   loaded: boolean;
   slots: CookieSlotMeta[];
   cursor: number;
+  transientFailuresBySlot: Map<string, number[]>;
 }
 
-const COOLDOWN_DURATION_MS = 20 * 60_000; // 20 minutes
+const COOLDOWN_DURATION_MS = 20 * 60_000; // 20 minutes for real auth/rate-limit errors
+const TRANSIENT_COOLDOWN_DURATION_MS = 3 * 60_000; // 3 minutes only after sustained repeated socket failures
+const TRANSIENT_FAILURE_WINDOW_MS = 3 * 60_000; // 3-minute rolling window
+const TRANSIENT_FAILURES_BEFORE_COOLDOWN = 4;
 const FAILURES_BEFORE_COOLDOWN = 2;
 
 const globalCookiePool = globalThis as typeof globalThis & {
@@ -152,10 +156,14 @@ function loadPoolState(): CookiePoolRuntimeState {
       loaded: false,
       slots: [],
       cursor: 0,
+      transientFailuresBySlot: new Map<string, number[]>(),
     };
   }
 
   const state = globalCookiePool.__monolithCookiePool;
+  if (!state.transientFailuresBySlot) {
+    state.transientFailuresBySlot = new Map<string, number[]>();
+  }
   if (state.loaded) {
     recoverExpiredCooldowns(state);
     return state;
@@ -260,6 +268,59 @@ export function classifyCookieError(message: string): CookieFailureSeverity | nu
   return null;
 }
 
+/**
+ * Detect client-side cancellation / abort errors that must never penalize cookie slots.
+ */
+export function isAbortLikeError(message: string): boolean {
+  const msg = (message || '').toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.includes('aborterror') ||
+    msg.includes('aborted') ||
+    msg.includes('request aborted') ||
+    msg.includes('operation was aborted') ||
+    msg.includes('canceled') ||
+    msg.includes('cancelled')
+  );
+}
+
+/**
+ * Detect transient transport / socket / DNS errors (e.g. UND_ERR_SOCKET, other side closed,
+ * ECONNRESET, ETIMEDOUT, bare fetch failed without any auth/ban/rate-limit signals).
+ */
+export function isTransientNetworkError(message: string): boolean {
+  const msg = (message || '').toLowerCase();
+  if (!msg) return false;
+  if (isAbortLikeError(msg)) return false;
+  if (classifyCookieError(msg) !== null) return false;
+
+  return (
+    msg.includes('und_err_socket') ||
+    msg.includes('und_err_connect_timeout') ||
+    msg.includes('und_err_headers_timeout') ||
+    msg.includes('und_err_body_timeout') ||
+    msg.includes('other side closed') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('etimedout') ||
+    msg.includes('epipe') ||
+    msg.includes('eai_again') ||
+    msg.includes('enotfound') ||
+    msg.includes('ehostunreach') ||
+    msg.includes('enetunreach') ||
+    msg.includes('socket hang up') ||
+    msg.includes('connection reset') ||
+    msg.includes('remote end closed connection') ||
+    msg.includes('closed prematurely') ||
+    msg.includes('unexpected eof') ||
+    msg.includes('unexpected_eof_while_reading') ||
+    msg.includes('tls handshake') ||
+    msg.includes('network timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('fetch failed')
+  );
+}
+
 export function getCookiePoolSlots(): CookieSlotMeta[] {
   const state = loadPoolState();
   return state.slots.map((s) => ({ ...s }));
@@ -348,6 +409,7 @@ export function selectNextCookieSlot(excludeIds?: Set<string>): SelectedCookieSl
 export function reportCookieSlotSuccess(slotId?: string | null): void {
   if (!slotId || slotId === 'legacy') return;
   const state = loadPoolState();
+  state.transientFailuresBySlot.delete(slotId);
   const slot = state.slots.find((s) => s.id === slotId);
   if (!slot) return;
 
@@ -366,14 +428,47 @@ export function reportCookieSlotFailure(
   severity: CookieFailureSeverity = 'auth_or_ratelimit'
 ): void {
   if (!slotId || slotId === 'legacy') return;
+  if (isAbortLikeError(reason)) return;
+
   const state = loadPoolState();
   const slot = state.slots.find((s) => s.id === slotId);
   if (!slot) return;
 
+  // Never long-penalize a healthy cookie slot for isolated socket drops or brief network blips
+  const effectiveSeverity: CookieFailureSeverity =
+    severity === 'transient_network' ||
+    (severity === 'auth_or_ratelimit' &&
+      classifyCookieError(reason) === null &&
+      isTransientNetworkError(reason))
+      ? 'transient_network'
+      : severity;
+
+  if (effectiveSeverity === 'transient_network') {
+    const now = Date.now();
+    const cutoff = now - TRANSIENT_FAILURE_WINDOW_MS;
+    const recent = (state.transientFailuresBySlot.get(slotId) || []).filter((ts) => ts >= cutoff);
+    recent.push(now);
+    state.transientFailuresBySlot.set(slotId, recent);
+
+    // Only apply a brief 3-minute cooldown if the same slot hits a sustained burst of repeated failures
+    if (recent.length < TRANSIENT_FAILURES_BEFORE_COOLDOWN) {
+      return;
+    }
+
+    state.transientFailuresBySlot.delete(slotId);
+    slot.lastError = (reason || 'Repeated transient network/socket errors').slice(0, 300);
+    if (slot.status === 'active') {
+      slot.status = 'cooldown';
+      slot.cooldownUntil = now + TRANSIENT_COOLDOWN_DURATION_MS;
+      persistPoolIndex(state.slots);
+    }
+    return;
+  }
+
   slot.failCount += 1;
   slot.lastError = (reason || 'YouTube auth or rate-limit rejection').slice(0, 300);
 
-  if (severity === 'dead') {
+  if (effectiveSeverity === 'dead') {
     slot.status = 'dead';
     slot.cooldownUntil = null;
   } else if (slot.failCount >= FAILURES_BEFORE_COOLDOWN) {
@@ -426,6 +521,7 @@ export function addCookiePoolSlot(label: string, cookiesText: string): CookieSlo
 
 export function resetCookiePoolSlot(slotId: string): CookieSlotMeta | null {
   const state = loadPoolState();
+  state.transientFailuresBySlot.delete(slotId);
   const slot = state.slots.find((s) => s.id === slotId);
   if (!slot) return null;
 
