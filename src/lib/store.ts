@@ -144,6 +144,8 @@ import {
   initStreamNodeRouter,
   subscribeStreamNode,
   awaitStreamNodeResolution,
+  maybeRecheckStreamNodeOnResume,
+  notifyBrowserOffline,
   resolveApiUrl,
   resolveStreamUrl,
   isLocalOrigin,
@@ -697,6 +699,7 @@ let startedPlayingCurrentSession = false;
 let hasRecordedPlayStart = false;
 let hasRecordedCompletionForSession = false;
 let hasTriggeredAutoCacheForSession = false;
+let isStreamNodeLifecycleWired = false;
 let isHydratedSubscriptionsWired = false;
 let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let sleepTimerFadeTriggered = false;
@@ -5293,6 +5296,62 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   hydrateStorage: async () => {
     if (typeof window === 'undefined') return;
 
+    // 0a. Wire Stream Node Router & self-recovery listeners synchronously at boot (t = 0ms)
+    // before any async IndexedDB hydration, so UI boot timeouts never delay or cancel /api/health checks.
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+    set({ isOnline: isOnlineNow });
+
+    if (!isStreamNodeLifecycleWired) {
+      isStreamNodeLifecycleWired = true;
+
+      subscribeStreamNode((nodeState) => {
+        const prevStatus = get().streamNodeStatus;
+        const recoveredOnline = prevStatus === 'offline' && nodeState.status === 'online';
+        const staleOfflineErr =
+          recoveredOnline &&
+          get().playbackError === t(get().locale, 'player.nodeOfflineError');
+
+        set({
+          streamNodeStatus: nodeState.status,
+          streamNodeUrl: nodeState.activeUrl,
+          firestoreNodeUrl: nodeState.firestoreUrl,
+          customNodeUrl: nodeState.customUrl,
+          ...(staleOfflineErr ? { playbackError: null } : {}),
+        });
+
+        if (recoveredOnline && !get().supportConfig) {
+          void get().loadSupportConfig();
+        }
+      });
+
+      initStreamNodeRouter();
+
+      window.addEventListener('online', () => {
+        set({ isOnline: true });
+        void maybeRecheckStreamNodeOnResume('online');
+      });
+
+      window.addEventListener('offline', () => {
+        set({ isOnline: false });
+        notifyBrowserOffline();
+      });
+
+      window.addEventListener('focus', () => {
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          void maybeRecheckStreamNodeOnResume('focus');
+        }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (
+          document.visibilityState === 'visible' &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          void maybeRecheckStreamNodeOnResume('visible');
+        }
+      });
+    }
+
     // Wire AudioEngine Error, Autoplay Blocked, Telemetry, Buffering, User Seek, Pre-buffering, Gapless & Equal-Power Crossfade Triggers
     const initialTelemetry = audioEngine.getStreamTelemetry();
     set({
@@ -5584,23 +5643,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({ tasteOnboardingDone: false });
     }
 
-    // 4. Wire Firebase Auth, Stream Node Router & Firestore Cloud Sync Subscriptions (once)
+    // 4. Wire Firebase Auth & Firestore Cloud Sync Subscriptions (once)
     if (!isHydratedSubscriptionsWired) {
       isHydratedSubscriptionsWired = true;
 
       const isOnlineAtBoot = typeof navigator === 'undefined' || navigator.onLine;
       set({ isOnline: isOnlineAtBoot });
-
-      // Subscribe & start Home Stream Node Router (skips Firestore/fetch automatically when offline)
-      subscribeStreamNode((nodeState) => {
-        set({
-          streamNodeStatus: nodeState.status,
-          streamNodeUrl: nodeState.activeUrl,
-          firestoreNodeUrl: nodeState.firestoreUrl,
-          customNodeUrl: nodeState.customUrl,
-        });
-      });
-      initStreamNodeRouter();
 
       // Defer online-only background probes when starting offline
       if (isOnlineAtBoot) {
@@ -5626,7 +5674,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           );
         }
       });
-      window.addEventListener('offline', () => set({ isOnline: false }));
 
       window.addEventListener('beforeunload', () => {
         flushPulseListenBuffer(get().currentTrack);

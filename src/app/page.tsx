@@ -141,9 +141,14 @@ import {
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { useUsageTracker } from '@/lib/usageClient';
+import { initStreamNodeRouter } from '@/lib/streamNode';
 
 const BOOT_STEP_TIMEOUT_MS = 2000;
 
+/**
+ * Unblocks initial UI rendering after `ms` (default 2000ms) without cancelling
+ * background work (such as Stream Node /api/health checks or cloud sync).
+ */
 function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   return Promise.race([
@@ -768,9 +773,14 @@ function MonolithMainApp() {
     }
   }, []);
 
-  // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup (bounded by 2000ms timeouts)
+  // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup (UI unblock bounded by 2000ms)
   useEffect(() => {
     let isCancelled = false;
+
+    // Launch Stream Node router asynchronously outside BOOT_STEP_TIMEOUT_MS:
+    // instant offline fast-path when navigator.onLine === false; when online, background
+    // checkStreamNodeHealth continues uninterrupted even if UI unblocks at 2000ms.
+    initStreamNodeRouter();
 
     async function initVault() {
       try {

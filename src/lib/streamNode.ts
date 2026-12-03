@@ -1,7 +1,7 @@
 // MONOLITH — Dynamic Home Stream Node Router (Localhost vs Remote Cloudflare Tunnel)
 'use client';
 
-import { doc, onSnapshot, Unsubscribe } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, Unsubscribe } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { isNativeApp } from './platform';
 import type { TrackItem } from './store';
@@ -14,6 +14,7 @@ export interface StreamNodeState {
   firestoreUrl: string;
   customUrl: string;
   lastCheckedAt: number | null;
+  lastSuccessAt?: number | null;
 }
 
 const CUSTOM_NODE_KEY = 'monolith_custom_node_url';
@@ -180,18 +181,121 @@ export function prefetchYoutubeTrack(
   }, PREFETCH_DELAY_MS);
 }
 
+const HEALTH_ATTEMPT_1_TIMEOUT_MS = 6_000;
+const HEALTH_RETRY_DELAY_MS = 1_500;
+const HEALTH_ATTEMPT_2_TIMEOUT_MS = 8_000;
+const POSITIVE_HEALTH_CACHE_TTL_MS = 5_000;
+const NEGATIVE_HEALTH_CACHE_TTL_MS = 3_000;
+const STALE_HEALTH_RECHECK_MS = 60_000;
+const FIRESTORE_SETTLE_TIMEOUT_MS = 6_000;
+const RECONNECT_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
+
 let nodeState: StreamNodeState = {
   status: 'local',
   activeUrl: '',
   firestoreUrl: '',
   customUrl: '',
   lastCheckedAt: null,
+  lastSuccessAt: null,
 };
 
 let firestoreUnsub: Unsubscribe | null = null;
+let firestoreSettleTimer: ReturnType<typeof setTimeout> | null = null;
 let listeners = new Set<(state: StreamNodeState) => void>();
 let activeAudiusHostCache = AUDIUS_FALLBACK_HOST;
 let firestoreInitialResolved = false;
+let firestoreDocConfirmedOffline = false;
+let routerInitialized = false;
+
+let lastSuccessfulHealthCheckAt: number | null = null;
+const healthResultCache = new Map<string, { ok: boolean; checkedAt: number }>();
+const healthCheckInFlight = new Map<string, Promise<boolean>>();
+
+let evalGeneration = 0;
+let activeEvaluatePromise: Promise<void> | null = null;
+let activeEvaluateUrl = '';
+
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttemptIndex = 0;
+
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 520 ||
+    status === 521 ||
+    status === 522 ||
+    status === 524
+  );
+}
+
+export function getLastStreamNodeSuccessAt(): number | null {
+  return lastSuccessfulHealthCheckAt;
+}
+
+export function isStreamNodeCheckInFlight(): boolean {
+  return Boolean(activeEvaluatePromise) || healthCheckInFlight.size > 0;
+}
+
+function stopAutoReconnect(resetBackoff = true): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (resetBackoff) {
+    reconnectAttemptIndex = 0;
+  }
+}
+
+function scheduleAutoReconnect(): void {
+  if (typeof window === 'undefined' || isLocalOrigin()) {
+    stopAutoReconnect(true);
+    return;
+  }
+  if (!isBrowserOnline()) {
+    stopAutoReconnect(false);
+    return;
+  }
+  if (nodeState.status === 'online' || nodeState.status === 'local') {
+    stopAutoReconnect(true);
+    return;
+  }
+  if (reconnectTimer) {
+    return;
+  }
+
+  const delayMs =
+    RECONNECT_BACKOFF_MS[Math.min(reconnectAttemptIndex, RECONNECT_BACKOFF_MS.length - 1)];
+  reconnectAttemptIndex = Math.min(reconnectAttemptIndex + 1, RECONNECT_BACKOFF_MS.length - 1);
+
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!isBrowserOnline()) {
+      stopAutoReconnect(false);
+      return;
+    }
+    if (nodeState.status === 'online' || nodeState.status === 'local') {
+      stopAutoReconnect(true);
+      return;
+    }
+    if (!firestoreUnsub && isFirebaseConfigured && db) {
+      firestoreInitialResolved = false;
+      firestoreDocConfirmedOffline = false;
+      startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
+      return;
+    }
+    void evaluateAndUpdateNode({ background: true, bypassCache: true });
+  }, delayMs);
+}
 
 export function setActiveAudiusHost(host: string) {
   if (host && host.startsWith('http')) {
@@ -235,12 +339,13 @@ export function getStreamNodeSnapshot(): StreamNodeState {
 /**
  * Wait briefly for the initial Stream Node URL resolution (Firestore + /api/health)
  * so remote auth checks know whether a Stream Node backend is reachable.
+ * Never aborts or cancels the underlying background health check when timeoutMs elapses.
  */
 export function awaitStreamNodeResolution(timeoutMs = 2000): Promise<StreamNodeState> {
   if (typeof window === 'undefined' || isLocalOrigin()) {
     return Promise.resolve({ ...nodeState });
   }
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!isBrowserOnline()) {
     return Promise.resolve({ ...nodeState, status: 'offline' });
   }
   const hasKnownCandidate = Boolean(getCustomNodeUrl() || nodeState.firestoreUrl);
@@ -280,13 +385,16 @@ export function awaitStreamNodeResolution(timeoutMs = 2000): Promise<StreamNodeS
   });
 }
 
-export async function checkNodeHealth(url: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
-  const cleanUrl = (url || '').trim().replace(/\/+$/, '');
-  if (!cleanUrl) return false;
+async function probeHealthOnce(
+  cleanUrl: string,
+  timeoutMs: number
+): Promise<{ ok: boolean; retryable: boolean }> {
+  if (!isBrowserOnline()) {
+    return { ok: false, retryable: false };
+  }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(`${cleanUrl}/api/health`, {
@@ -294,51 +402,206 @@ export async function checkNodeHealth(url: string): Promise<boolean> {
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (!res.ok) return false;
-    const data = await res.json();
-    return Boolean(data?.ok && data?.service === 'monolith-node');
+    if (!res.ok) {
+      return { ok: false, retryable: isRetryableHttpStatus(res.status) };
+    }
+    const data = await res.json().catch(() => null);
+    if (!data) {
+      return { ok: false, retryable: isBrowserOnline() };
+    }
+    return {
+      ok: Boolean(data?.ok && data?.service === 'monolith-node'),
+      retryable: false,
+    };
   } catch {
-    return false;
+    return { ok: false, retryable: isBrowserOnline() };
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function evaluateAndUpdateNode(options?: { background?: boolean }) {
+/**
+ * Resilient Stream Node /api/health probe:
+ * - Attempt 1: 6000ms timeout, cache: 'no-store'
+ * - Retry on network/timeout/502/503/504 (when online): 1500ms pause + Attempt 2 (8000ms timeout)
+ * - Reports offline (false) only when both consecutive attempts fail
+ * - Negative result cached for at most 3000ms; in-flight deduplicated per URL
+ */
+export async function checkStreamNodeHealth(
+  url: string,
+  options?: { bypassCache?: boolean }
+): Promise<boolean> {
+  if (!isBrowserOnline()) return false;
+  const cleanUrl = (url || '').trim().replace(/\/+$/, '');
+  if (!cleanUrl) return false;
+
+  const now = Date.now();
+  if (!options?.bypassCache) {
+    const cached = healthResultCache.get(cleanUrl);
+    if (cached) {
+      const ttl = cached.ok ? POSITIVE_HEALTH_CACHE_TTL_MS : NEGATIVE_HEALTH_CACHE_TTL_MS;
+      if (now - cached.checkedAt < ttl) {
+        return cached.ok;
+      }
+      healthResultCache.delete(cleanUrl);
+    }
+  }
+
+  const existing = healthCheckInFlight.get(cleanUrl);
+  if (existing) {
+    return existing;
+  }
+
+  const probePromise = (async (): Promise<boolean> => {
+    const attempt1 = await probeHealthOnce(cleanUrl, HEALTH_ATTEMPT_1_TIMEOUT_MS);
+    if (attempt1.ok) {
+      const ts = Date.now();
+      lastSuccessfulHealthCheckAt = ts;
+      healthResultCache.set(cleanUrl, { ok: true, checkedAt: ts });
+      return true;
+    }
+
+    if (attempt1.retryable && isBrowserOnline()) {
+      await sleep(HEALTH_RETRY_DELAY_MS);
+      if (isBrowserOnline()) {
+        const attempt2 = await probeHealthOnce(cleanUrl, HEALTH_ATTEMPT_2_TIMEOUT_MS);
+        if (attempt2.ok) {
+          const ts = Date.now();
+          lastSuccessfulHealthCheckAt = ts;
+          healthResultCache.set(cleanUrl, { ok: true, checkedAt: ts });
+          return true;
+        }
+      }
+    }
+
+    healthResultCache.set(cleanUrl, { ok: false, checkedAt: Date.now() });
+    return false;
+  })().finally(() => {
+    if (healthCheckInFlight.get(cleanUrl) === probePromise) {
+      healthCheckInFlight.delete(cleanUrl);
+    }
+  });
+
+  healthCheckInFlight.set(cleanUrl, probePromise);
+  return probePromise;
+}
+
+export async function checkNodeHealth(
+  url: string,
+  options?: { bypassCache?: boolean }
+): Promise<boolean> {
+  return checkStreamNodeHealth(url, options);
+}
+
+async function evaluateAndUpdateNode(options?: {
+  background?: boolean;
+  bypassCache?: boolean;
+}): Promise<void> {
   if (isLocalOrigin()) {
+    const now = Date.now();
+    lastSuccessfulHealthCheckAt = now;
+    stopAutoReconnect(true);
     nodeState = {
       status: 'local',
       activeUrl: '',
       firestoreUrl: '',
       customUrl: '',
-      lastCheckedAt: Date.now(),
+      lastCheckedAt: now,
+      lastSuccessAt: now,
     };
     notify();
     return;
   }
 
   const customUrl = getCustomNodeUrl();
-  const cachedLastUrl = firestoreInitialResolved ? '' : getLastWorkingNodeUrl();
-  const candidateUrl = customUrl || nodeState.firestoreUrl || cachedLastUrl;
+  const cachedLastUrl = firestoreDocConfirmedOffline ? '' : getLastWorkingNodeUrl();
+  let candidateUrl = customUrl || nodeState.firestoreUrl || cachedLastUrl;
 
-  if (!candidateUrl) {
+  if (!isBrowserOnline()) {
+    stopAutoReconnect(false);
     nodeState = {
       ...nodeState,
       customUrl,
-      activeUrl: '',
-      status: firestoreInitialResolved ? 'offline' : 'checking',
-      ...(firestoreInitialResolved ? { lastCheckedAt: Date.now() } : {}),
+      activeUrl: candidateUrl,
+      status: 'offline',
+      lastCheckedAt: Date.now(),
     };
     notify();
     return;
   }
 
-  const keepOptimisticOnline =
-    Boolean(options?.background) &&
-    nodeState.status === 'online' &&
-    nodeState.activeUrl === candidateUrl;
+  if (
+    !candidateUrl &&
+    isFirebaseConfigured &&
+    db &&
+    !firestoreDocConfirmedOffline &&
+    options?.bypassCache
+  ) {
+    try {
+      const snap = await Promise.race([
+        getDoc(doc(db, 'system', 'streamNode')),
+        sleep(4000).then(() => null),
+      ]);
+      if (snap && snap.exists()) {
+        firestoreInitialResolved = true;
+        const data = snap.data() as { url?: string; status?: string } | undefined;
+        const remoteUrl = (data?.url || '').trim().replace(/\/+$/, '');
+        const explicitlyOffline = data?.status === 'offline';
+        firestoreDocConfirmedOffline = explicitlyOffline;
+        const nextFirestoreUrl = explicitlyOffline ? '' : remoteUrl;
+        nodeState = {
+          ...nodeState,
+          firestoreUrl: nextFirestoreUrl,
+        };
+        if (nextFirestoreUrl) {
+          saveLastWorkingNodeUrl(nextFirestoreUrl);
+          candidateUrl = customUrl || nextFirestoreUrl;
+        }
+      }
+    } catch {
+      // Non-fatal; auto-reconnect backoff will retry
+    }
+  }
 
-  if (!keepOptimisticOnline) {
+  if (!candidateUrl) {
+    const nextStatus: StreamNodeStatus = firestoreInitialResolved ? 'offline' : 'checking';
+    nodeState = {
+      ...nodeState,
+      customUrl,
+      activeUrl: '',
+      status: nextStatus,
+      ...(firestoreInitialResolved ? { lastCheckedAt: Date.now() } : {}),
+    };
+    notify();
+    if (nextStatus === 'offline') {
+      scheduleAutoReconnect();
+    }
+    return;
+  }
+
+  // Deduplicate parallel evaluations targeting the exact same node URL
+  if (activeEvaluatePromise && activeEvaluateUrl === candidateUrl) {
+    if (!options?.background && nodeState.status !== 'online' && nodeState.status !== 'checking') {
+      nodeState = {
+        ...nodeState,
+        customUrl,
+        activeUrl: candidateUrl,
+        status: 'checking',
+      };
+      notify();
+    }
+    return activeEvaluatePromise;
+  }
+
+  const myGen = ++evalGeneration;
+
+  // During quiet background checks, keep current status to prevent UI flicker
+  const keepCurrentStatus =
+    Boolean(options?.background) &&
+    ((nodeState.status === 'online' && nodeState.activeUrl === candidateUrl) ||
+      nodeState.status === 'offline');
+
+  if (!keepCurrentStatus) {
     nodeState = {
       ...nodeState,
       customUrl,
@@ -348,18 +611,51 @@ async function evaluateAndUpdateNode(options?: { background?: boolean }) {
     notify();
   }
 
-  const healthy = await checkNodeHealth(candidateUrl);
-  if (healthy) {
-    saveLastWorkingNodeUrl(candidateUrl);
-  }
-  nodeState = {
-    ...nodeState,
-    customUrl,
-    activeUrl: candidateUrl,
-    status: healthy ? 'online' : 'offline',
-    lastCheckedAt: Date.now(),
-  };
-  notify();
+  const run = (async () => {
+    const healthy = await checkStreamNodeHealth(candidateUrl, {
+      bypassCache: options?.bypassCache,
+    });
+
+    // Discard stale probe if a newer URL/evaluation superseded this one
+    if (myGen !== evalGeneration) {
+      return;
+    }
+
+    const checkedAt = Date.now();
+    if (healthy) {
+      saveLastWorkingNodeUrl(candidateUrl);
+      lastSuccessfulHealthCheckAt = checkedAt;
+      stopAutoReconnect(true);
+      nodeState = {
+        ...nodeState,
+        customUrl,
+        activeUrl: candidateUrl,
+        status: 'online',
+        lastCheckedAt: checkedAt,
+        lastSuccessAt: checkedAt,
+      };
+      notify();
+    } else {
+      nodeState = {
+        ...nodeState,
+        customUrl,
+        activeUrl: candidateUrl,
+        status: 'offline',
+        lastCheckedAt: checkedAt,
+      };
+      notify();
+      scheduleAutoReconnect();
+    }
+  })().finally(() => {
+    if (activeEvaluatePromise === run) {
+      activeEvaluatePromise = null;
+      activeEvaluateUrl = '';
+    }
+  });
+
+  activeEvaluatePromise = run;
+  activeEvaluateUrl = candidateUrl;
+  return run;
 }
 
 export async function setCustomNodeUrl(url: string): Promise<void> {
@@ -372,7 +668,9 @@ export async function setCustomNodeUrl(url: string): Promise<void> {
       localStorage.removeItem(CUSTOM_NODE_KEY);
     }
   } catch {}
-  await evaluateAndUpdateNode();
+  healthResultCache.clear();
+  stopAutoReconnect(true);
+  await evaluateAndUpdateNode({ background: false, bypassCache: true });
 }
 
 export async function clearCustomNodeUrl(): Promise<void> {
@@ -380,7 +678,59 @@ export async function clearCustomNodeUrl(): Promise<void> {
 }
 
 export async function recheckStreamNodeHealth(): Promise<void> {
-  await evaluateAndUpdateNode();
+  stopAutoReconnect(true);
+  await evaluateAndUpdateNode({ background: false, bypassCache: true });
+}
+
+export function notifyBrowserOffline(): void {
+  if (typeof window === 'undefined' || isLocalOrigin()) return;
+  healthResultCache.clear();
+  stopAutoReconnect(false);
+  nodeState = {
+    ...nodeState,
+    status: 'offline',
+    lastCheckedAt: Date.now(),
+  };
+  notify();
+}
+
+/**
+ * Trigger a quiet background health check on connectivity/focus/visibility resume.
+ * Protected against parallel in-flight checks; runs when node is offline or last success > 60s ago.
+ */
+export async function maybeRecheckStreamNodeOnResume(
+  reason: 'online' | 'focus' | 'visible'
+): Promise<void> {
+  if (typeof window === 'undefined' || isLocalOrigin()) return;
+  if (!isBrowserOnline()) return;
+
+  if (reason === 'online') {
+    healthResultCache.clear();
+    stopAutoReconnect(true);
+  }
+
+  if (!firestoreUnsub && isFirebaseConfigured && db) {
+    firestoreInitialResolved = false;
+    firestoreDocConfirmedOffline = false;
+    startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
+    return;
+  }
+
+  if (activeEvaluatePromise || healthCheckInFlight.size > 0) {
+    await (activeEvaluatePromise ?? Promise.resolve());
+    return;
+  }
+
+  const isStale =
+    lastSuccessfulHealthCheckAt === null ||
+    Date.now() - lastSuccessfulHealthCheckAt > STALE_HEALTH_RECHECK_MS;
+  const shouldRecheck = reason === 'online' || nodeState.status === 'offline' || isStale;
+  if (!shouldRecheck) return;
+
+  await evaluateAndUpdateNode({
+    background: true,
+    bypassCache: reason === 'online',
+  });
 }
 
 let deferredOnlineInitListenerAttached = false;
@@ -393,9 +743,15 @@ function startOnlineStreamNodeSync(optimisticUrl: string): void {
       nodeRef,
       (snap) => {
         firestoreInitialResolved = true;
+        if (firestoreSettleTimer) {
+          clearTimeout(firestoreSettleTimer);
+          firestoreSettleTimer = null;
+        }
         const data = snap.data() as { url?: string; status?: string } | undefined;
         const remoteUrl = (data?.url || '').trim().replace(/\/+$/, '');
-        const nextFirestoreUrl = data?.status === 'offline' ? '' : remoteUrl;
+        const explicitlyOffline = data?.status === 'offline';
+        firestoreDocConfirmedOffline = explicitlyOffline;
+        const nextFirestoreUrl = explicitlyOffline ? '' : remoteUrl;
         const sameActiveUrl =
           Boolean(nextFirestoreUrl) &&
           !getCustomNodeUrl() &&
@@ -409,22 +765,37 @@ function startOnlineStreamNodeSync(optimisticUrl: string): void {
         if (nextFirestoreUrl) {
           saveLastWorkingNodeUrl(nextFirestoreUrl);
         }
-        void evaluateAndUpdateNode({ background: sameActiveUrl });
+        void evaluateAndUpdateNode({ background: sameActiveUrl || nodeState.status === 'offline' });
       },
       (err) => {
         firestoreInitialResolved = true;
+        if (firestoreSettleTimer) {
+          clearTimeout(firestoreSettleTimer);
+          firestoreSettleTimer = null;
+        }
+        if (firestoreUnsub) {
+          try {
+            firestoreUnsub();
+          } catch {}
+          firestoreUnsub = null;
+        }
         console.warn('[STREAM NODE] Firestore node listener error:', err);
         void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
       }
     );
 
-    // Safety net: if Firestore never responds within 2000ms (offline / blocked), settle status
-    setTimeout(() => {
+    // Safety net separated from UI boot timeout: if Firestore has not responded within 6000ms,
+    // evaluate using any known candidate without discarding cached last-working URL.
+    if (firestoreSettleTimer) clearTimeout(firestoreSettleTimer);
+    firestoreSettleTimer = setTimeout(() => {
+      firestoreSettleTimer = null;
       if (!firestoreInitialResolved) {
         firestoreInitialResolved = true;
-        void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
+        if (!activeEvaluatePromise) {
+          void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
+        }
       }
-    }, 2000);
+    }, FIRESTORE_SETTLE_TIMEOUT_MS);
   } else {
     firestoreInitialResolved = true;
   }
@@ -434,14 +805,19 @@ function startOnlineStreamNodeSync(optimisticUrl: string): void {
 
 export function initStreamNodeRouter(): void {
   if (typeof window === 'undefined') return;
+  if (routerInitialized) return;
+  routerInitialized = true;
 
   if (isLocalOrigin()) {
+    const now = Date.now();
+    lastSuccessfulHealthCheckAt = now;
     nodeState = {
       status: 'local',
       activeUrl: '',
       firestoreUrl: '',
       customUrl: '',
-      lastCheckedAt: Date.now(),
+      lastCheckedAt: now,
+      lastSuccessAt: now,
     };
     notify();
     return;
@@ -452,7 +828,7 @@ export function initStreamNodeRouter(): void {
   const optimisticUrl = customUrl || cachedNodeUrl;
 
   // Offline fast-path: skip Firestore system/streamNode & /api/health fetch until connectivity returns
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!isBrowserOnline()) {
     firestoreInitialResolved = true;
     nodeState = {
       ...nodeState,
@@ -470,8 +846,7 @@ export function initStreamNodeRouter(): void {
         'online',
         () => {
           deferredOnlineInitListenerAttached = false;
-          firestoreInitialResolved = false;
-          startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
+          void maybeRecheckStreamNodeOnResume('online');
         },
         { once: true }
       );
@@ -487,6 +862,14 @@ export function initStreamNodeRouter(): void {
       firestoreUrl: nodeState.firestoreUrl || cachedNodeUrl,
       activeUrl: optimisticUrl,
       status: 'online',
+    };
+    notify();
+  } else {
+    nodeState = {
+      ...nodeState,
+      customUrl,
+      activeUrl: '',
+      status: 'checking',
     };
     notify();
   }
