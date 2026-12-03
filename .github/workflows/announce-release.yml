@@ -1,0 +1,169 @@
+name: Announce Release (Telegram)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.3.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Publish Telegram release post
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          bot_token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+          channel_id = (os.environ.get("TELEGRAM_CHANNEL_ID") or "").strip()
+
+          if not bot_token or not channel_id:
+              print("TELEGRAM_BOT_TOKEN or TELEGRAM_CHANNEL_ID is not set. Skipping announcement.")
+              sys.exit(0)
+
+          tag = (os.environ.get("INPUT_TAG") or "").strip()
+          if not tag:
+              ref_name = (os.environ.get("REF_NAME") or "").strip()
+              if ref_name.startswith("v"):
+                  tag = ref_name
+              else:
+                  tags = subprocess.check_output(
+                      ["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True
+                  ).splitlines()
+                  tag = tags[0].strip() if tags else ""
+
+          if not tag:
+              print("No release tag found.")
+              sys.exit(1)
+
+          release_page = f"https://github.com/FeriKO-tech/monolith-releases/releases/tag/{tag}"
+          api_url = f"https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/tags/{tag}"
+          gh_token = (os.environ.get("GH_TOKEN") or "").strip()
+
+          def fetch_assets():
+              headers = {"Accept": "application/vnd.github+json", "User-Agent": "monolith-ci"}
+              if gh_token:
+                  headers["Authorization"] = f"Bearer {gh_token}"
+              req = urllib.request.Request(api_url, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      return data.get("assets", [])
+              except urllib.error.HTTPError as e:
+                  if e.code in (401, 403) and "Authorization" in headers:
+                      headers.pop("Authorization", None)
+                      req2 = urllib.request.Request(api_url, headers=headers)
+                      try:
+                          with urllib.request.urlopen(req2, timeout=15) as resp:
+                              data = json.loads(resp.read().decode("utf-8"))
+                              return data.get("assets", [])
+                      except Exception:
+                          return []
+                  return []
+              except Exception:
+                  return []
+
+          exe_url = ""
+          apk_url = ""
+
+          for attempt in range(36):
+              assets = fetch_assets()
+              for asset in assets:
+                  name = (asset.get("name") or "").lower()
+                  url = asset.get("browser_download_url") or ""
+                  if name.endswith(".exe") and url:
+                      exe_url = url
+                  elif name.endswith(".apk") and url:
+                      apk_url = url
+              if exe_url and apk_url:
+                  print(f"Found both .exe and .apk on attempt {attempt + 1}")
+                  break
+              if attempt < 35:
+                  print(f"Waiting for assets ({attempt + 1}/36)... exe={bool(exe_url)} apk={bool(apk_url)}")
+                  time.sleep(25)
+
+          exe_url = exe_url or release_page
+          apk_url = apk_url or release_page
+
+          def git_out(args):
+              try:
+                  return subprocess.check_output(["git"] + args, text=True, stderr=subprocess.DEVNULL).strip()
+              except Exception:
+                  return ""
+
+          prev_tag = git_out(["describe", "--tags", "--abbrev=0", f"{tag}^"])
+          log_range = f"{prev_tag}..{tag}" if prev_tag else tag
+          raw_commits = git_out(["log", "--no-merges", "--pretty=format:%s", "-n", "8", log_range])
+          if not raw_commits:
+              raw_commits = git_out(["log", "--no-merges", "--pretty=format:%s", "-n", "6"])
+
+          lines = [c.strip() for c in raw_commits.splitlines() if c.strip()]
+          changelog = "\n".join(f" {html.escape(c)}" for c in lines) if lines else " Улучшения стабильности и производительности"
+
+          text = (
+              f"<b>MONOLITH {html.escape(tag)}</b>\n\n"
+              f"<b>Что нового:</b>\n{changelog}"
+          )
+
+          payload = {
+              "chat_id": channel_id,
+              "text": text,
+              "parse_mode": "HTML",
+              "disable_web_page_preview": True,
+              "reply_markup": {
+                  "inline_keyboard": [
+                      [{"text": " Открыть Web", "url": "https://monolith-audio.web.app"}],
+                      [
+                          {"text": " Windows (.exe)", "url": exe_url},
+                          {"text": " Android (.apk)", "url": apk_url},
+                      ],
+                      [{"text": " Все файлы релиза", "url": release_page}],
+                  ]
+              },
+          }
+
+          tg_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+          req = urllib.request.Request(
+              tg_url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  body = json.loads(resp.read().decode("utf-8"))
+                  if not body.get("ok"):
+                      print("Telegram API error:", body)
+                      sys.exit(1)
+                  print("Announcement published! message_id:", body["result"]["message_id"])
+          except urllib.error.HTTPError as e:
+              print("Telegram HTTP error:", e.code, e.read().decode("utf-8", errors="ignore"))
+              sys.exit(1)
+          PY
