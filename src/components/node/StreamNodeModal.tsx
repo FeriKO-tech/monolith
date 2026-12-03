@@ -9,6 +9,7 @@ import {
   setCustomNodeUrl,
   clearCustomNodeUrl,
   recheckStreamNodeHealth,
+  maybeRecheckStreamNodeOnResume,
   isLocalOrigin,
 } from '@/lib/streamNode';
 import { useTranslation } from '@/lib/i18n';
@@ -36,11 +37,27 @@ export const StreamNodeModal: React.FC = () => {
   const [inputUrl, setInputUrl] = useState(customNodeUrl || '');
   const [isTesting, setIsTesting] = useState(false);
 
+  const localMode =
+    streamNodeStatus === 'local' || (typeof window !== 'undefined' && isLocalOrigin());
+  const isChecking = isTesting || streamNodeStatus === 'checking';
+
   useEffect(() => {
     if (isNodeModalOpen) {
       setInputUrl(customNodeUrl || '');
     }
   }, [isNodeModalOpen, customNodeUrl]);
+
+  useEffect(() => {
+    if (!isNodeModalOpen) return;
+    const s = useMonolithStore.getState();
+    if (
+      s.streamNodeStatus === 'offline' &&
+      !isLocalOrigin() &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      void maybeRecheckStreamNodeOnResume('focus');
+    }
+  }, [isNodeModalOpen]);
 
   const handleSaveAndTest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,13 +82,11 @@ export const StreamNodeModal: React.FC = () => {
   const handleRecheck = async () => {
     setIsTesting(true);
     try {
-      await recheckStreamNodeHealth();
+      await recheckStreamNodeHealth({ force: true });
     } finally {
       setIsTesting(false);
     }
   };
-
-  const localMode = typeof window !== 'undefined' ? isLocalOrigin() : true;
 
   return (
     <AnimatePresence>
@@ -119,10 +134,10 @@ export const StreamNodeModal: React.FC = () => {
                   <span
                     className={`w-2 h-2 rounded-full ${
                       streamNodeStatus === 'local' || streamNodeStatus === 'online'
-                        ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
-                        : streamNodeStatus === 'checking'
-                        ? 'bg-white/60 animate-ping'
-                        : 'bg-white/25'
+                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                        : isChecking
+                        ? 'bg-amber-300 animate-pulse'
+                        : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]'
                     }`}
                   />
                   <span className="uppercase text-white">
@@ -130,7 +145,7 @@ export const StreamNodeModal: React.FC = () => {
                       ? t('streamNode.statusLocal')
                       : streamNodeStatus === 'online'
                       ? t('streamNode.statusOnline')
-                      : streamNodeStatus === 'checking'
+                      : isChecking
                       ? t('streamNode.statusChecking')
                       : t('streamNode.statusOffline')}
                   </span>
@@ -144,15 +159,25 @@ export const StreamNodeModal: React.FC = () => {
               ) : streamNodeStatus === 'online' ? (
                 <div className="text-[11px] font-mono text-white/70 space-y-1">
                   <div className="flex items-center gap-1.5 text-white">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span>{t('streamNode.connectedDesc')}</span>
                   </div>
                   <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
                 </div>
+              ) : isChecking ? (
+                <div className="text-[11px] font-mono text-white/65 space-y-1">
+                  <div className="flex items-center gap-1.5 text-amber-200">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>{t('streamNode.statusChecking')}</span>
+                  </div>
+                  {streamNodeUrl && (
+                    <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
+                  )}
+                </div>
               ) : (
                 <div className="text-[11px] font-mono text-white/60 space-y-1">
                   <div className="flex items-center gap-1.5 text-white/80">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     <span>{t('streamNode.offlineModeTitle')}</span>
                   </div>
                   <p className="text-[10px] text-white/40">
@@ -190,10 +215,10 @@ export const StreamNodeModal: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <button
                       type="submit"
-                      disabled={isTesting}
+                      disabled={isChecking}
                       className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all disabled:opacity-50"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
+                      <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
                       <span>{t('streamNode.saveAndCheck')}</span>
                     </button>
 
@@ -201,7 +226,7 @@ export const StreamNodeModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleClearOverride}
-                        disabled={isTesting}
+                        disabled={isChecking}
                         className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/60 hover:text-white transition-colors"
                         title={t('streamNode.resetAutoTooltip')}
                       >
@@ -217,10 +242,10 @@ export const StreamNodeModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleRecheck}
-                disabled={isTesting}
-                className="flex items-center gap-1.5 text-[11px] font-mono text-white/60 hover:text-white transition-colors"
+                disabled={isChecking}
+                className="flex items-center gap-1.5 text-[11px] font-mono text-white/60 hover:text-white transition-colors disabled:opacity-50"
               >
-                <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
                 <span>{t('streamNode.pingHealth')}</span>
               </button>
 

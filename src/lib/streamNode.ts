@@ -182,10 +182,10 @@ export function prefetchYoutubeTrack(
 }
 
 const HEALTH_ATTEMPT_1_TIMEOUT_MS = 6_000;
-const HEALTH_RETRY_DELAY_MS = 1_500;
+const HEALTH_RETRY_DELAY_MS = 1_200;
 const HEALTH_ATTEMPT_2_TIMEOUT_MS = 8_000;
 const POSITIVE_HEALTH_CACHE_TTL_MS = 5_000;
-const NEGATIVE_HEALTH_CACHE_TTL_MS = 3_000;
+const NEGATIVE_HEALTH_CACHE_TTL_MS = 2_000;
 const STALE_HEALTH_RECHECK_MS = 60_000;
 const FIRESTORE_SETTLE_TIMEOUT_MS = 6_000;
 const RECONNECT_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
@@ -423,20 +423,24 @@ async function probeHealthOnce(
 /**
  * Resilient Stream Node /api/health probe:
  * - Attempt 1: 6000ms timeout, cache: 'no-store'
- * - Retry on network/timeout/502/503/504 (when online): 1500ms pause + Attempt 2 (8000ms timeout)
+ * - Retry on network/timeout/502/503/504 (when online): 1200ms pause + Attempt 2 (8000ms timeout)
  * - Reports offline (false) only when both consecutive attempts fail
- * - Negative result cached for at most 3000ms; in-flight deduplicated per URL
+ * - Negative result cached for at most 2000ms (completely bypassed on force/manual checks)
+ * - In-flight deduplicated per URL
  */
 export async function checkStreamNodeHealth(
   url: string,
-  options?: { bypassCache?: boolean }
+  options?: { bypassCache?: boolean; force?: boolean }
 ): Promise<boolean> {
   if (!isBrowserOnline()) return false;
   const cleanUrl = (url || '').trim().replace(/\/+$/, '');
   if (!cleanUrl) return false;
 
+  const ignoreCache = Boolean(options?.bypassCache || options?.force);
   const now = Date.now();
-  if (!options?.bypassCache) {
+  if (ignoreCache) {
+    healthResultCache.delete(cleanUrl);
+  } else {
     const cached = healthResultCache.get(cleanUrl);
     if (cached) {
       const ttl = cached.ok ? POSITIVE_HEALTH_CACHE_TTL_MS : NEGATIVE_HEALTH_CACHE_TTL_MS;
@@ -488,7 +492,7 @@ export async function checkStreamNodeHealth(
 
 export async function checkNodeHealth(
   url: string,
-  options?: { bypassCache?: boolean }
+  options?: { bypassCache?: boolean; force?: boolean }
 ): Promise<boolean> {
   return checkStreamNodeHealth(url, options);
 }
@@ -677,9 +681,24 @@ export async function clearCustomNodeUrl(): Promise<void> {
   await setCustomNodeUrl('');
 }
 
-export async function recheckStreamNodeHealth(): Promise<void> {
-  stopAutoReconnect(true);
-  await evaluateAndUpdateNode({ background: false, bypassCache: true });
+export async function recheckStreamNodeHealth(options?: {
+  force?: boolean;
+  background?: boolean;
+}): Promise<void> {
+  const force = options?.force ?? true;
+  if (force) {
+    healthResultCache.clear();
+    stopAutoReconnect(true);
+  }
+  if (!firestoreUnsub && isFirebaseConfigured && db && isBrowserOnline()) {
+    firestoreInitialResolved = false;
+    firestoreDocConfirmedOffline = false;
+    startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
+  }
+  await evaluateAndUpdateNode({
+    background: Boolean(options?.background),
+    bypassCache: force,
+  });
 }
 
 export function notifyBrowserOffline(): void {
