@@ -6,18 +6,21 @@ import os from 'os';
 import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
-import { getDefaultYtDlpTimeoutMs, isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import {
+  getDefaultYtDlpTimeoutMs,
+  isYtDlpAbortError,
+  isYtDlpBusyError,
+  runYtDlp,
+} from '@/lib/ytdlp';
 import {
   classifyCookieError,
   getAvailableCookieSlotCount,
-  reportCookieSlotFailure,
   reportCookieSlotSuccess,
-  selectNextCookieSlot,
 } from '@/lib/cookiePool';
 import {
   checkYtVideoIsLive,
   getMirrorVideoId,
-  invalidateInnertubeSlot,
+  getStickyCookieSlot,
   invalidateYtStream,
   isFatalVideoUnavailableError,
   isValidYtVideoId,
@@ -27,6 +30,7 @@ import {
   recordStreamError,
   recordYtdlpFallback,
   resolveYtStream,
+  rotateStickyCookieSlot,
 } from '@/lib/yt-stream-resolver';
 
 class VideoUnavailableError extends Error {
@@ -215,16 +219,14 @@ async function downloadAndCacheYtAudio(
       watchUrl,
     ];
 
-    const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
-    const triedSlots = new Set<string>();
+    const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
     let lastError: unknown = null;
 
     for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
       if (sharedController.signal.aborted) {
         throw new Error('Request aborted during download');
       }
-      const slot = selectNextCookieSlot(triedSlots);
-      if (slot) triedSlots.add(slot.id);
+      const slot = getStickyCookieSlot();
 
       try {
         await runYtDlp(baseArgs, {
@@ -235,7 +237,7 @@ async function downloadAndCacheYtAudio(
         reportCookieSlotSuccess(slot?.id);
         break;
       } catch (err) {
-        if (sharedController.signal.aborted) {
+        if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
           throw err;
         }
         if (isYtDlpBusyError(err)) {
@@ -249,8 +251,7 @@ async function downloadAndCacheYtAudio(
         }
         const severity = classifyCookieError(msg);
         if (severity && slot && !slot.isLegacy) {
-          reportCookieSlotFailure(slot.id, msg, severity);
-          invalidateInnertubeSlot(slot.id);
+          rotateStickyCookieSlot(slot, msg, severity);
           continue;
         }
         throw err;
@@ -268,17 +269,22 @@ async function downloadAndCacheYtAudio(
     return downloaded;
   })();
 
+  // Prevent unhandledRejection if all waiters abort and sharedController kills yt-dlp
+  jobPromise.catch(() => {});
+
   const sharedJob: SharedDownloadJob = {
     promise: jobPromise,
     controller: sharedController,
     waiters: 0,
   };
   downloadJobs.set(id, sharedJob);
-  jobPromise.finally(() => {
-    if (downloadJobs.get(id) === sharedJob) {
-      downloadJobs.delete(id);
-    }
-  });
+  jobPromise
+    .finally(() => {
+      if (downloadJobs.get(id) === sharedJob) {
+        downloadJobs.delete(id);
+      }
+    })
+    .catch(() => {});
   return attachWaiter(sharedJob);
 }
 
@@ -765,9 +771,10 @@ export async function GET(req: NextRequest) {
         req
       );
     }
-    if (!req.signal?.aborted) {
-      recordStreamError(err?.message || 'Internal stream proxy error');
+    if (req.signal?.aborted || isYtDlpAbortError(err)) {
+      return new Response(null, { status: 499, headers: corsHeaders });
     }
+    recordStreamError(err?.message || 'Internal stream proxy error');
     console.error('[STREAM ERROR] Internal proxy error:', err?.message || err);
     return corsJson({ error: 'Audio stream unavailable from YouTube upstream' }, { status: 503 }, req);
   }

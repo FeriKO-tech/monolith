@@ -104,6 +104,16 @@ export function getYtDlpPoolTelemetry(): {
   };
 }
 
+export function isYtDlpAbortError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('aborted') ||
+    msg.includes('aborterror') ||
+    (typeof err === 'object' && (err as { name?: string }).name === 'AbortError')
+  );
+}
+
 async function acquireYtDlpSlot(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     throw new Error('Aborted before yt-dlp queue acquire');
@@ -123,18 +133,34 @@ async function acquireYtDlpSlot(signal?: AbortSignal): Promise<void> {
   }
 
   await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanupListener = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
     const waiter: SemaphoreWaiter = {
       resolve: () => {
-        if (signal) signal.removeEventListener('abort', onAbort);
+        if (settled) {
+          // Waiter already aborted right as slot was transferred — hand it back cleanly
+          releaseYtDlpSlot();
+          return;
+        }
+        settled = true;
+        cleanupListener();
         resolve();
       },
       reject: (err: Error) => {
-        if (signal) signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        cleanupListener();
         reject(err);
       },
     };
 
     const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListener();
       const idx = state.queue.indexOf(waiter);
       if (idx !== -1) {
         state.queue.splice(idx, 1);

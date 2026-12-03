@@ -48,6 +48,7 @@ export interface ResolveYtOptions {
   quality?: YtStreamQuality;
   signal?: AbortSignal;
   allowYtDlp?: boolean;
+  onlyIfInnertubeReady?: boolean;
 }
 
 export interface ResolvedYtStream {
@@ -112,6 +113,11 @@ interface MonolithYtState {
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
   lightInnertubePromise: Promise<Innertube> | null;
+  innertubeInitLock: Promise<Innertube> | null;
+  innertubeInitCooldownUntil: number;
+  innertubeReadySlotKey: string | null;
+  activeSlotIndex: number;
+  stickySlot: SelectedCookieSlot | null;
   poTokenCache: Map<string, PoTokenCacheEntry>;
   poTokenInflight: Map<string, Promise<string | null>>;
   potActiveCount: number;
@@ -142,7 +148,8 @@ const MAX_UNAVAILABLE_ENTRIES = 500;
 const MAX_MIRROR_ENTRIES = 500;
 const MAX_INNERTUBE_INSTANCES = 2;
 const INNERTUBE_LIGHT_INIT_TIMEOUT_MS = 5000;
-const INNERTUBE_PLAYER_INIT_TIMEOUT_MS = 8000;
+const INNERTUBE_PLAYER_INIT_TIMEOUT_MS = 25_000;
+const INNERTUBE_INIT_FAILURE_COOLDOWN_MS = 30_000;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -233,6 +240,11 @@ function getYtState(): MonolithYtState {
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
       lightInnertubePromise: null,
+      innertubeInitLock: null,
+      innertubeInitCooldownUntil: 0,
+      innertubeReadySlotKey: null,
+      activeSlotIndex: 0,
+      stickySlot: null,
       poTokenCache: new Map<string, PoTokenCacheEntry>(),
       poTokenInflight: new Map<string, Promise<string | null>>(),
       potActiveCount: 0,
@@ -263,6 +275,21 @@ function getYtState(): MonolithYtState {
     }
     if (globalStore.__monolithYt.lightInnertubePromise === undefined) {
       globalStore.__monolithYt.lightInnertubePromise = null;
+    }
+    if (globalStore.__monolithYt.innertubeInitLock === undefined) {
+      globalStore.__monolithYt.innertubeInitLock = null;
+    }
+    if (typeof globalStore.__monolithYt.innertubeInitCooldownUntil !== 'number') {
+      globalStore.__monolithYt.innertubeInitCooldownUntil = 0;
+    }
+    if (globalStore.__monolithYt.innertubeReadySlotKey === undefined) {
+      globalStore.__monolithYt.innertubeReadySlotKey = null;
+    }
+    if (typeof globalStore.__monolithYt.activeSlotIndex !== 'number') {
+      globalStore.__monolithYt.activeSlotIndex = 0;
+    }
+    if (globalStore.__monolithYt.stickySlot === undefined) {
+      globalStore.__monolithYt.stickySlot = null;
     }
     if (!globalStore.__monolithYt.poTokenInflight) {
       globalStore.__monolithYt.poTokenInflight = new Map<string, Promise<string | null>>();
@@ -503,6 +530,69 @@ function withInitTimeout<T>(promise: Promise<T>, ms: number, label: string): Pro
   });
 }
 
+export function hasCachedYtStream(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): boolean {
+  if (!isValidYtVideoId(videoId)) return false;
+  const { cache } = getYtState();
+  const key = `${videoId}:${quality}`;
+  const entry = cache.get(key);
+  if (!entry) return false;
+  if (Date.now() >= entry.expiresAt) {
+    cache.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export function isInnertubeReady(): boolean {
+  const state = getYtState();
+  if (state.innertubeInitCooldownUntil > Date.now()) {
+    return false;
+  }
+  return Boolean(
+    state.innertubeReadySlotKey && state.innertubeBySlot.has(state.innertubeReadySlotKey)
+  );
+}
+
+/**
+ * Sticky active cookie slot: pins a single working slot (`activeSlotIndex`) across all requests
+ * so Innertube does not carousel across slot1..slot4 and evict/re-parse base.js on every track.
+ */
+export function getStickyCookieSlot(): SelectedCookieSlot | null {
+  const state = getYtState();
+  if (state.stickySlot) {
+    return state.stickySlot;
+  }
+  const picked = selectNextCookieSlot();
+  state.stickySlot = picked;
+  return picked;
+}
+
+/**
+ * Switch away from the sticky slot ONLY on genuine auth/bot/403/429 cookie failures.
+ */
+export function rotateStickyCookieSlot(
+  failedSlot: SelectedCookieSlot | null,
+  reason: string,
+  severity: NonNullable<ReturnType<typeof classifyCookieError>>
+): SelectedCookieSlot | null {
+  const state = getYtState();
+  const excluded = new Set<string>();
+  if (failedSlot) {
+    excluded.add(failedSlot.id);
+    if (!failedSlot.isLegacy) {
+      reportCookieSlotFailure(failedSlot.id, reason, severity);
+    }
+    invalidateInnertubeSlot(failedSlot.id);
+  }
+  state.activeSlotIndex += 1;
+  const nextSlot = selectNextCookieSlot(excluded) ?? selectNextCookieSlot();
+  state.stickySlot = nextSlot;
+  return nextSlot;
+}
+
 export function invalidateLightInnertube(): void {
   getYtState().lightInnertubePromise = null;
 }
@@ -528,6 +618,8 @@ export async function getLightInnertube(): Promise<Innertube> {
     throw err;
   });
 
+  // Prevent unhandledRejection if promise rejects with no active awaiting caller
+  creationPromise.catch(() => {});
   state.lightInnertubePromise = creationPromise;
   return creationPromise;
 }
@@ -536,23 +628,39 @@ export function invalidateInnertubeSlot(slotId?: string): void {
   const state = getYtState();
   if (slotId) {
     state.innertubeBySlot.delete(slotId);
+    if (state.innertubeReadySlotKey === slotId) {
+      state.innertubeReadySlotKey = null;
+    }
+    if (state.stickySlot?.id === slotId) {
+      state.stickySlot = null;
+    }
     return;
   }
   state.innertubeBySlot.clear();
   state.lightInnertubePromise = null;
+  state.innertubeReadySlotKey = null;
+  state.stickySlot = null;
 }
 
 export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Promise<Innertube> {
   const state = getYtState();
-  const slot = slotOverride !== undefined ? slotOverride : selectNextCookieSlot();
+  const slot = slotOverride !== undefined ? slotOverride : getStickyCookieSlot();
   const slotKey = slot?.id || 'anonymous';
 
   const existing = state.innertubeBySlot.get(slotKey);
   if (existing) {
-    // Refresh LRU order
-    state.innertubeBySlot.delete(slotKey);
-    state.innertubeBySlot.set(slotKey, existing);
     return existing;
+  }
+
+  // Global init lock: never run more than 1 Innertube.create concurrently on 1/8 OCPU
+  if (state.innertubeInitLock) {
+    return state.innertubeInitLock;
+  }
+
+  const now = Date.now();
+  if (state.innertubeInitCooldownUntil > now) {
+    const remSec = Math.max(1, Math.ceil((state.innertubeInitCooldownUntil - now) / 1000));
+    throw new Error(`Innertube init cooldown active (${remSec}s remaining)`);
   }
 
   Log.setLevel(Log.Level.ERROR);
@@ -567,20 +675,54 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
     }),
     INNERTUBE_PLAYER_INIT_TIMEOUT_MS,
     'Innertube init'
-  ).catch((err) => {
-    if (state.innertubeBySlot.get(slotKey) === creationPromise) {
-      state.innertubeBySlot.delete(slotKey);
+  ).then(
+    (yt) => {
+      state.innertubeReadySlotKey = slotKey;
+      state.innertubeInitCooldownUntil = 0;
+      return yt;
+    },
+    (err) => {
+      if (state.innertubeBySlot.get(slotKey) === creationPromise) {
+        state.innertubeBySlot.delete(slotKey);
+      }
+      if (state.innertubeReadySlotKey === slotKey) {
+        state.innertubeReadySlotKey = null;
+      }
+      const errMsg = extractErrorMessage(err);
+      const lower = errMsg.toLowerCase();
+      if (
+        isTransientNetworkError(errMsg) ||
+        lower.includes('timed out') ||
+        lower.includes('timeout')
+      ) {
+        state.innertubeInitCooldownUntil = Date.now() + INNERTUBE_INIT_FAILURE_COOLDOWN_MS;
+      }
+      throw err;
     }
-    throw err;
-  });
+  );
+
+  // Attach silent handler before caching to prevent unhandledRejection when callers abort/detach
+  creationPromise.catch(() => {});
 
   while (state.innertubeBySlot.size >= MAX_INNERTUBE_INSTANCES) {
     const oldestKey = state.innertubeBySlot.keys().next().value;
     if (!oldestKey) break;
     state.innertubeBySlot.delete(oldestKey);
+    if (state.innertubeReadySlotKey === oldestKey) {
+      state.innertubeReadySlotKey = null;
+    }
   }
 
   state.innertubeBySlot.set(slotKey, creationPromise);
+  state.innertubeInitLock = creationPromise;
+  creationPromise
+    .finally(() => {
+      if (state.innertubeInitLock === creationPromise) {
+        state.innertubeInitLock = null;
+      }
+    })
+    .catch(() => {});
+
   return creationPromise;
 }
 
@@ -822,6 +964,38 @@ async function fetchPoTokenOnce(
   }
 }
 
+function waitForNullableWithAbort<T>(
+  job: Promise<T | null>,
+  signal?: AbortSignal
+): Promise<T | null> {
+  if (!signal) return job;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(null);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    job.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(null);
+      }
+    );
+  });
+}
+
 async function fetchPoToken(
   videoId: string,
   potBaseUrl: string,
@@ -833,16 +1007,16 @@ async function fetchPoToken(
   const cached = getCachedPoToken(videoId);
   if (cached) return cached;
 
-  // 2. In-flight deduplication per videoId
+  // 2. In-flight deduplication per videoId (decoupled from any single caller's AbortSignal)
   const state = getYtState();
   const existing = state.poTokenInflight.get(videoId);
   if (existing) {
-    return existing;
+    return waitForNullableWithAbort(existing, signal);
   }
 
   const job = (async (): Promise<string | null> => {
     try {
-      await acquirePotSlot(signal);
+      await acquirePotSlot();
     } catch {
       return null;
     }
@@ -850,8 +1024,8 @@ async function fetchPoToken(
     try {
       let lastDetail = 'Connection failed';
       for (let attempt = 0; attempt < 2; attempt++) {
-        const res = await fetchPoTokenOnce(videoId, potBaseUrl, signal);
-        if (res.aborted || signal?.aborted) {
+        const res = await fetchPoTokenOnce(videoId, potBaseUrl);
+        if (res.aborted) {
           return null;
         }
         if (res.token) {
@@ -861,30 +1035,31 @@ async function fetchPoToken(
         }
         lastDetail = res.detail;
         if (attempt === 0 && res.retryable) {
-          const ok = await sleepWithAbort(POT_RETRY_DELAY_MS, signal);
+          const ok = await sleepWithAbort(POT_RETRY_DELAY_MS);
           if (!ok) return null;
           continue;
         }
         break;
       }
 
-      if (!signal?.aborted) {
-        recordBgutilFailureAndMaybeAlert(potBaseUrl, lastDetail);
-      }
+      recordBgutilFailureAndMaybeAlert(potBaseUrl, lastDetail);
       return null;
     } finally {
       releasePotSlot();
     }
   })();
 
+  job.catch(() => {});
   state.poTokenInflight.set(videoId, job);
-  try {
-    return await job;
-  } finally {
-    if (state.poTokenInflight.get(videoId) === job) {
-      state.poTokenInflight.delete(videoId);
-    }
-  }
+  job
+    .finally(() => {
+      if (state.poTokenInflight.get(videoId) === job) {
+        state.poTokenInflight.delete(videoId);
+      }
+    })
+    .catch(() => {});
+
+  return waitForNullableWithAbort(job, signal);
 }
 
 function inferMimeAndExt(rawMime?: string, extHint?: string): { mimeType: string; ext: string } {
@@ -918,213 +1093,49 @@ function appendPoTokenIfMissing(rawUrl: string, poToken: string | null): string 
   }
 }
 
-async function getInnertubeWithTransientRetry(
-  slot: SelectedCookieSlot | null,
-  signal?: AbortSignal
-): Promise<Innertube> {
-  try {
-    return await getInnertube(slot);
-  } catch (err) {
-    const errMsg = extractErrorMessage(err);
-    if (signal?.aborted || isAbortLikeError(errMsg) || !isTransientNetworkError(errMsg)) {
-      throw err;
-    }
-    invalidateInnertubeSlot(slot?.id || 'anonymous');
-    const canContinue = await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, signal);
-    if (!canContinue) {
-      throw new Error('Request aborted during Innertube retry backoff');
-    }
-    return getInnertube(slot);
-  }
-}
-
 async function resolveViaInnertube(
   videoId: string,
   quality: YtStreamQuality = 'high',
-  signal?: AbortSignal
+  onlyIfReady = false
 ): Promise<DirectResolveOutcome> {
-  if (signal?.aborted) {
+  if (onlyIfReady && !isInnertubeReady()) {
     return { stream: null, unavailable: false };
   }
 
   const potBaseUrl = getPotBaseUrl();
-  const maxSlotAttempts = Math.min(5, Math.max(1, getAvailableCookieSlotCount()));
-  const triedSlots = new Set<string>();
-  const poTokenPromise = fetchPoToken(videoId, potBaseUrl, signal);
+  const slot = getStickyCookieSlot();
+  const poTokenPromise = fetchPoToken(videoId, potBaseUrl);
 
-  for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-    if (signal?.aborted) {
-      return { stream: null, unavailable: false };
-    }
+  let lastClientErr = '';
+  let playabilityReason = '';
+  let sawSoftUnavailable = false;
+  let sawTransientNetwork = false;
 
-    const slot = selectNextCookieSlot(triedSlots);
-    if (slot) {
-      triedSlots.add(slot.id);
-    }
+  try {
+    const [yt, poToken] = await Promise.all([getInnertube(slot), poTokenPromise]);
 
-    let lastClientErr = '';
-    let playabilityReason = '';
-    let sawSoftUnavailable = false;
-    let sawTransientNetwork = false;
-
-    try {
-      let [yt, poToken] = await Promise.all([
-        getInnertubeWithTransientRetry(slot, signal),
-        poTokenPromise,
-      ]);
-
-      for (const client of INNERTUBE_CLIENT_CANDIDATES) {
-        if (signal?.aborted) {
-          return { stream: null, unavailable: false };
-        }
-
-        let info: Awaited<ReturnType<Innertube['getBasicInfo']>> | null = null;
-        for (let netTry = 0; netTry < 2; netTry++) {
-          if (signal?.aborted) {
+    for (const client of INNERTUBE_CLIENT_CANDIDATES) {
+      let info: Awaited<ReturnType<Innertube['getBasicInfo']>> | null = null;
+      for (let netTry = 0; netTry < 2; netTry++) {
+        try {
+          info = await yt.getBasicInfo(videoId, {
+            client,
+            ...(poToken ? { po_token: poToken } : {}),
+          });
+          break;
+        } catch (clientErr) {
+          const msg = extractErrorMessage(clientErr);
+          if (isAbortLikeError(msg)) {
             return { stream: null, unavailable: false };
           }
-          try {
-            info = await yt.getBasicInfo(videoId, {
-              client,
-              ...(poToken ? { po_token: poToken } : {}),
-            });
-            break;
-          } catch (clientErr) {
-            const msg = extractErrorMessage(clientErr);
-            if (signal?.aborted || isAbortLikeError(msg)) {
-              return { stream: null, unavailable: false };
-            }
 
-            // Reset cached Innertube instance & perform 1 fast retry on UND_ERR_SOCKET / fetch failed
-            if (netTry === 0 && isTransientNetworkError(msg)) {
-              sawTransientNetwork = true;
-              invalidateInnertubeSlot(slot?.id || 'anonymous');
-              const ok = await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, signal);
-              if (!ok) {
-                return { stream: null, unavailable: false };
-              }
-              try {
-                yt = await getInnertube(slot);
-              } catch (recreateErr) {
-                lastClientErr = extractErrorMessage(recreateErr);
-                break;
-              }
-              continue;
-            }
-
-            lastClientErr = msg;
-            if (isTransientNetworkError(msg)) {
-              sawTransientNetwork = true;
-              invalidateInnertubeSlot(slot?.id || 'anonymous');
-            } else if (!classifyCookieError(msg)) {
-              if (
-                isHardFatalUnavailableError(msg) ||
-                (client !== 'YTMUSIC' && isFatalVideoUnavailableError(msg))
-              ) {
-                return { stream: null, unavailable: true };
-              }
-              if (isFatalVideoUnavailableError(msg)) {
-                sawSoftUnavailable = true;
-              }
-            }
-            break;
-          }
-        }
-
-        if (!info) continue;
-
-        try {
-          if (isLiveInnertubeInfo(info)) {
-            markYtVideoLive(videoId);
-            return { stream: null, unavailable: false, isLive: true };
-          }
-          markYtVideoNonLive(videoId);
-
-          const statusReason =
-            (info.playability_status as { status?: string; reason?: string } | undefined)?.reason ||
-            '';
-          if (statusReason) {
-            playabilityReason = statusReason;
-            if (!classifyCookieError(statusReason)) {
-              if (
-                isHardFatalUnavailableError(statusReason) ||
-                (client !== 'YTMUSIC' && isFatalVideoUnavailableError(statusReason))
-              ) {
-                return { stream: null, unavailable: true };
-              }
-              if (isFatalVideoUnavailableError(statusReason)) {
-                sawSoftUnavailable = true;
-              }
-            }
-          }
-
-          const adaptiveAudio = info.streaming_data?.adaptive_formats?.some((f) => f.has_audio);
-          const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
-          if (!adaptiveAudio && !mixedAudio) continue;
-
-          // Prefer widely supported containers: m4a (audio/mp4) first, then webm, then best/lowest audio
-          const formatCandidates = ['mp4', 'webm', undefined] as const;
-          const targetQuality = quality === 'low' ? 'lowest' : 'best';
-          let format: ReturnType<typeof info.chooseFormat> | null = null;
-          let deciphered = '';
-
-          for (const preferredFmt of formatCandidates) {
-            try {
-              const candidate = preferredFmt
-                ? info.chooseFormat({ type: 'audio', quality: targetQuality, format: preferredFmt })
-                : info.chooseFormat({ type: 'audio', quality: targetQuality });
-              if (!candidate || (!candidate.url && !candidate.signature_cipher && !candidate.cipher)) {
-                continue;
-              }
-              const candidateUrl = await candidate.decipher(yt.session.player);
-              if (
-                !candidateUrl ||
-                !candidateUrl.startsWith('http') ||
-                candidateUrl.includes('.m3u8') ||
-                candidateUrl.includes('/manifest/hls')
-              ) {
-                continue;
-              }
-              format = candidate;
-              deciphered = candidateUrl;
-              break;
-            } catch {
-              continue;
-            }
-          }
-
-          if (!format || !deciphered) {
+          // 1 fast retry on transient socket drop WITHOUT destroying the parsed player instance
+          if (netTry === 0 && isTransientNetworkError(msg)) {
+            sawTransientNetwork = true;
+            await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS);
             continue;
           }
 
-          const finalUrl = appendPoTokenIfMissing(deciphered, poToken);
-          const { mimeType, ext } = inferMimeAndExt(format.mime_type);
-          const userAgent =
-            client === 'IOS'
-              ? IOS_USER_AGENT
-              : yt.session.context?.client?.userAgent || DEFAULT_USER_AGENT;
-
-          reportCookieSlotSuccess(slot?.id);
-          return {
-            stream: {
-              url: finalUrl,
-              ext,
-              mimeType,
-              headers: {
-                'User-Agent': userAgent,
-                Accept: '*/*',
-                'Accept-Language': 'en-US,en;q=0.9',
-              },
-              expiresAt: computeExpiresAt(finalUrl),
-              source: 'innertube',
-            },
-            unavailable: false,
-          };
-        } catch (clientErr) {
-          const msg = extractErrorMessage(clientErr);
-          if (signal?.aborted || isAbortLikeError(msg)) {
-            return { stream: null, unavailable: false };
-          }
           lastClientErr = msg;
           if (isTransientNetworkError(msg)) {
             sawTransientNetwork = true;
@@ -1139,191 +1150,266 @@ async function resolveViaInnertube(
               sawSoftUnavailable = true;
             }
           }
+          break;
         }
       }
 
-      const combinedErr = [playabilityReason, lastClientErr].filter(Boolean).join(' | ');
-      const severity = classifyCookieError(combinedErr);
-      if (!severity && (sawSoftUnavailable || isFatalVideoUnavailableError(combinedErr))) {
-        return { stream: null, unavailable: true };
-      }
+      if (!info) continue;
 
-      if (severity && slot && !slot.isLegacy) {
-        reportCookieSlotFailure(slot.id, combinedErr, severity);
-        invalidateInnertubeSlot(slot.id);
-        continue; // Instantly retry next healthy slot in pool
-      }
+      try {
+        if (isLiveInnertubeInfo(info)) {
+          markYtVideoLive(videoId);
+          return { stream: null, unavailable: false, isLive: true };
+        }
+        markYtVideoNonLive(videoId);
 
-      if (severity && slot?.isLegacy) {
-        recordYtDegradationEvent(`Innertube failure on ${videoId}: ${combinedErr}`);
-      }
+        const statusReason =
+          (info.playability_status as { status?: string; reason?: string } | undefined)?.reason ||
+          '';
+        if (statusReason) {
+          playabilityReason = statusReason;
+          if (!classifyCookieError(statusReason)) {
+            if (
+              isHardFatalUnavailableError(statusReason) ||
+              (client !== 'YTMUSIC' && isFatalVideoUnavailableError(statusReason))
+            ) {
+              return { stream: null, unavailable: true };
+            }
+            if (isFatalVideoUnavailableError(statusReason)) {
+              sawSoftUnavailable = true;
+            }
+          }
+        }
 
-      const transientOnly = !severity && (sawTransientNetwork || isTransientNetworkError(combinedErr));
-      if (transientOnly && slot && !slot.isLegacy) {
-        reportCookieSlotFailure(slot.id, combinedErr || 'Transient socket error', 'transient_network');
-      }
+        const adaptiveAudio = info.streaming_data?.adaptive_formats?.some((f) => f.has_audio);
+        const mixedAudio = info.streaming_data?.formats?.some((f) => f.has_audio);
+        if (!adaptiveAudio && !mixedAudio) continue;
 
-      return { stream: null, unavailable: false, transientNetwork: transientOnly };
-    } catch (err) {
-      const errMsg = extractErrorMessage(err);
-      if (signal?.aborted || isAbortLikeError(errMsg)) {
-        return { stream: null, unavailable: false };
-      }
-      if (!classifyCookieError(errMsg) && isFatalVideoUnavailableError(errMsg)) {
-        return { stream: null, unavailable: true };
-      }
+        // Prefer widely supported containers: m4a (audio/mp4) first, then webm, then best/lowest audio
+        const formatCandidates = ['mp4', 'webm', undefined] as const;
+        const targetQuality = quality === 'low' ? 'lowest' : 'best';
+        let format: ReturnType<typeof info.chooseFormat> | null = null;
+        let deciphered = '';
 
-      const severity = classifyCookieError(errMsg);
-      const isTransient = !severity && isTransientNetworkError(errMsg);
-      console.warn(
-        `[YT RESOLVER] Innertube ${isTransient ? 'network' : 'error'} on slot ${slot?.label || 'anon'} for ${videoId}:`,
-        errMsg
-      );
+        for (const preferredFmt of formatCandidates) {
+          try {
+            const candidate = preferredFmt
+              ? info.chooseFormat({ type: 'audio', quality: targetQuality, format: preferredFmt })
+              : info.chooseFormat({ type: 'audio', quality: targetQuality });
+            if (!candidate || (!candidate.url && !candidate.signature_cipher && !candidate.cipher)) {
+              continue;
+            }
+            const candidateUrl = await candidate.decipher(yt.session.player);
+            if (
+              !candidateUrl ||
+              !candidateUrl.startsWith('http') ||
+              candidateUrl.includes('.m3u8') ||
+              candidateUrl.includes('/manifest/hls')
+            ) {
+              continue;
+            }
+            format = candidate;
+            deciphered = candidateUrl;
+            break;
+          } catch {
+            continue;
+          }
+        }
 
-      if (severity) {
-        if (slot && !slot.isLegacy) {
-          reportCookieSlotFailure(slot.id, errMsg, severity);
-          invalidateInnertubeSlot(slot.id);
+        if (!format || !deciphered) {
           continue;
         }
-        recordYtDegradationEvent(`Innertube failure on ${videoId}: ${errMsg}`);
-        return { stream: null, unavailable: false };
-      }
 
-      if (isTransient) {
-        if (slot && !slot.isLegacy) {
-          reportCookieSlotFailure(slot.id, errMsg, 'transient_network');
-        }
-        return { stream: null, unavailable: false, transientNetwork: true };
-      }
-
-      return { stream: null, unavailable: false };
-    }
-  }
-
-  return { stream: null, unavailable: false };
-}
-
-async function resolveViaYtDlp(
-  videoId: string,
-  quality: YtStreamQuality = 'high',
-  signal?: AbortSignal
-): Promise<DirectResolveOutcome> {
-  if (signal?.aborted) {
-    return { stream: null, unavailable: false };
-  }
-  const maxSlotAttempts = Math.min(3, Math.max(1, getAvailableCookieSlotCount()));
-  const triedSlots = new Set<string>();
-  const formatSelector =
-    quality === 'low'
-      ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
-      : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
-
-  for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-    if (signal?.aborted) {
-      return { stream: null, unavailable: false };
-    }
-    const slot = selectNextCookieSlot(triedSlots);
-    if (slot) {
-      triedSlots.add(slot.id);
-    }
-
-    const baseArgs: string[] = [
-      '--js-runtimes',
-      'node',
-      '--cache-dir',
-      process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache',
-      '--force-ipv4',
-      '--no-playlist',
-      '--no-warnings',
-      '--extractor-args',
-      'youtube:player_client=web_creator,mweb,web',
-      '-f',
-      formatSelector,
-      '--print',
-      '%(url)s\t%(ext)s',
-      `https://www.youtube.com/watch?v=${videoId}`,
-    ];
-
-    for (let netTry = 0; netTry < 2; netTry++) {
-      if (signal?.aborted) {
-        return { stream: null, unavailable: false };
-      }
-      try {
-        const { stdout } = await runYtDlp(baseArgs, {
-          timeoutMs: getDefaultYtDlpTimeoutMs(),
-          maxBuffer: YTDLP_MAX_BUFFER,
-          slotOverride: slot,
-          signal,
-        });
-
-        const firstLine = stdout
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .find((l) => l.startsWith('http'));
-        if (!firstLine) {
-          return { stream: null, unavailable: false };
-        }
-
-        const [rawUrl, extRaw] = firstLine.split('\t');
-        const finalUrl = rawUrl?.trim();
-        if (!finalUrl || !finalUrl.startsWith('http')) {
-          return { stream: null, unavailable: false };
-        }
+        const finalUrl = appendPoTokenIfMissing(deciphered, poToken);
+        const { mimeType, ext } = inferMimeAndExt(format.mime_type);
+        const userAgent =
+          client === 'IOS'
+            ? IOS_USER_AGENT
+            : yt.session.context?.client?.userAgent || DEFAULT_USER_AGENT;
 
         reportCookieSlotSuccess(slot?.id);
-        const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
-
         return {
           stream: {
             url: finalUrl,
             ext,
             mimeType,
             headers: {
-              'User-Agent': DEFAULT_USER_AGENT,
+              'User-Agent': userAgent,
               Accept: '*/*',
               'Accept-Language': 'en-US,en;q=0.9',
             },
             expiresAt: computeExpiresAt(finalUrl),
-            source: 'yt-dlp',
+            source: 'innertube',
           },
           unavailable: false,
         };
-      } catch (err) {
-        const errMsg = extractErrorMessage(err);
-        if (signal?.aborted || isAbortLikeError(errMsg)) {
+      } catch (clientErr) {
+        const msg = extractErrorMessage(clientErr);
+        if (isAbortLikeError(msg)) {
           return { stream: null, unavailable: false };
         }
-        if (isYtDlpBusyError(err)) {
-          throw err;
-        }
-        if (netTry === 0 && isTransientNetworkError(errMsg)) {
-          const ok = await sleepWithAbort(YTDLP_TRANSIENT_RETRY_DELAY_MS, signal);
-          if (!ok) {
-            return { stream: null, unavailable: false };
+        lastClientErr = msg;
+        if (isTransientNetworkError(msg)) {
+          sawTransientNetwork = true;
+        } else if (!classifyCookieError(msg)) {
+          if (
+            isHardFatalUnavailableError(msg) ||
+            (client !== 'YTMUSIC' && isFatalVideoUnavailableError(msg))
+          ) {
+            return { stream: null, unavailable: true };
           }
-          continue;
+          if (isFatalVideoUnavailableError(msg)) {
+            sawSoftUnavailable = true;
+          }
         }
-        if (isFatalVideoUnavailableError(errMsg)) {
-          console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
-          return { stream: null, unavailable: true };
-        }
-        console.warn(`[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`, errMsg);
+      }
+    }
 
-        const severity = classifyCookieError(errMsg);
-        if (severity && slot && !slot.isLegacy) {
-          reportCookieSlotFailure(slot.id, errMsg, severity);
-          invalidateInnertubeSlot(slot.id);
-          break; // Retry immediately on next healthy slot
-        }
-        if (isTransientNetworkError(errMsg)) {
-          if (slot && !slot.isLegacy) {
-            reportCookieSlotFailure(slot.id, errMsg, 'transient_network');
-          }
-          return { stream: null, unavailable: false, transientNetwork: true };
-        }
+    const combinedErr = [playabilityReason, lastClientErr].filter(Boolean).join(' | ');
+    const severity = classifyCookieError(combinedErr);
+    if (!severity && (sawSoftUnavailable || isFatalVideoUnavailableError(combinedErr))) {
+      return { stream: null, unavailable: true };
+    }
+
+    // Rotate sticky slot ONLY on explicit auth/bot/403/429 cookie failure (max 1 Innertube attempt per request)
+    if (severity) {
+      if (slot && !slot.isLegacy) {
+        rotateStickyCookieSlot(slot, combinedErr, severity);
+      } else if (slot?.isLegacy) {
+        recordYtDegradationEvent(`Innertube failure on ${videoId}: ${combinedErr}`);
+      }
+      return { stream: null, unavailable: false };
+    }
+
+    const transientOnly = sawTransientNetwork || isTransientNetworkError(combinedErr);
+    return { stream: null, unavailable: false, transientNetwork: transientOnly };
+  } catch (err) {
+    const errMsg = extractErrorMessage(err);
+    if (isAbortLikeError(errMsg)) {
+      return { stream: null, unavailable: false };
+    }
+    if (!classifyCookieError(errMsg) && isFatalVideoUnavailableError(errMsg)) {
+      return { stream: null, unavailable: true };
+    }
+
+    const severity = classifyCookieError(errMsg);
+    const isTransient = !severity && isTransientNetworkError(errMsg);
+    const isCooldown = errMsg.toLowerCase().includes('cooldown');
+    if (!isCooldown) {
+      console.warn(
+        `[YT RESOLVER] Innertube ${isTransient ? 'network' : 'error'} on slot ${slot?.label || 'anon'} for ${videoId}:`,
+        errMsg
+      );
+    }
+
+    if (severity) {
+      if (slot && !slot.isLegacy) {
+        rotateStickyCookieSlot(slot, errMsg, severity);
+      } else {
+        recordYtDegradationEvent(`Innertube failure on ${videoId}: ${errMsg}`);
+      }
+      return { stream: null, unavailable: false };
+    }
+
+    return { stream: null, unavailable: false, transientNetwork: isTransient || isCooldown };
+  }
+}
+
+async function resolveViaYtDlp(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): Promise<DirectResolveOutcome> {
+  const formatSelector =
+    quality === 'low'
+      ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
+      : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
+
+  const baseArgs: string[] = [
+    '--js-runtimes',
+    'node',
+    '--cache-dir',
+    process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache',
+    '--force-ipv4',
+    '--no-playlist',
+    '--no-warnings',
+    '--extractor-args',
+    'youtube:player_client=web_creator,mweb,web',
+    '-f',
+    formatSelector,
+    '--print',
+    '%(url)s\t%(ext)s',
+    `https://www.youtube.com/watch?v=${videoId}`,
+  ];
+
+  // Try active sticky slot first (1 attempt); only switch to next slot on explicit cookie/bot error
+  const maxAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const slot = getStickyCookieSlot();
+    try {
+      const { stdout } = await runYtDlp(baseArgs, {
+        timeoutMs: getDefaultYtDlpTimeoutMs(),
+        maxBuffer: YTDLP_MAX_BUFFER,
+        slotOverride: slot,
+      });
+
+      const firstLine = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('http'));
+      if (!firstLine) {
         return { stream: null, unavailable: false };
       }
+
+      const [rawUrl, extRaw] = firstLine.split('\t');
+      const finalUrl = rawUrl?.trim();
+      if (!finalUrl || !finalUrl.startsWith('http')) {
+        return { stream: null, unavailable: false };
+      }
+
+      reportCookieSlotSuccess(slot?.id);
+      const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
+
+      return {
+        stream: {
+          url: finalUrl,
+          ext,
+          mimeType,
+          headers: {
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: '*/*',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          expiresAt: computeExpiresAt(finalUrl),
+          source: 'yt-dlp',
+        },
+        unavailable: false,
+      };
+    } catch (err) {
+      const errMsg = extractErrorMessage(err);
+      if (isAbortLikeError(errMsg)) {
+        return { stream: null, unavailable: false };
+      }
+      if (isYtDlpBusyError(err)) {
+        throw err;
+      }
+      if (isFatalVideoUnavailableError(errMsg)) {
+        console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
+        return { stream: null, unavailable: true };
+      }
+      console.warn(
+        `[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`,
+        errMsg
+      );
+
+      const severity = classifyCookieError(errMsg);
+      if (severity && slot && !slot.isLegacy) {
+        rotateStickyCookieSlot(slot, errMsg, severity);
+        continue; // Retry once on the newly promoted sticky slot
+      }
+      if (isTransientNetworkError(errMsg)) {
+        return { stream: null, unavailable: false, transientNetwork: true };
+      }
+      return { stream: null, unavailable: false };
     }
   }
 
@@ -1339,16 +1425,24 @@ function waitForOutcomeWithAbort(
     return Promise.resolve({ stream: null, unavailable: false });
   }
   return new Promise<DirectResolveOutcome>((resolve, reject) => {
+    let settled = false;
     const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
       resolve({ stream: null, unavailable: false });
     };
     signal.addEventListener('abort', onAbort, { once: true });
     job.then(
       (val) => {
+        if (settled) return;
+        settled = true;
         signal.removeEventListener('abort', onAbort);
         resolve(val);
       },
       (err) => {
+        if (settled) return;
+        settled = true;
         signal.removeEventListener('abort', onAbort);
         reject(err);
       }
@@ -1360,7 +1454,8 @@ async function resolveDirectYtStream(
   videoId: string,
   quality: YtStreamQuality = 'high',
   signal?: AbortSignal,
-  allowYtDlp = true
+  allowYtDlp = true,
+  onlyIfInnertubeReady = false
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cacheKey = `${videoId}:${quality}`;
@@ -1395,23 +1490,26 @@ async function resolveDirectYtStream(
     if (!allowYtDlp || signal?.aborted || preResult.stream || preResult.unavailable || preResult.isLive) {
       return preResult;
     }
-    // Prefetch missed Innertube; re-check if another caller already started a full resolve
     const joinedFull = inflight.get(cacheKey);
     if (joinedFull) {
       return waitForOutcomeWithAbort(joinedFull, signal);
     }
   }
 
+  // Background prefetch strictly skips if Innertube is not already warmed & ready
+  if (onlyIfInnertubeReady && !isInnertubeReady()) {
+    return { stream: null, unavailable: false };
+  }
+
   const inflightKey = allowYtDlp ? cacheKey : prefetchKey;
 
-  // Decouple shared in-flight resolution from any single Range request's abort signal so
-  // browser probe cancellations never abort shared Innertube/yt-dlp resolution for sibling requests.
+  // Decouple shared in-flight resolution from any single Range request's abort signal
   const job = (async (): Promise<DirectResolveOutcome> => {
     const stats = getStatsState();
     if (isYtVideoLive(videoId)) {
       return { stream: null, unavailable: false, isLive: true };
     }
-    const primary = await resolveViaInnertube(videoId, quality);
+    const primary = await resolveViaInnertube(videoId, quality, onlyIfInnertubeReady);
     if (primary.isLive) {
       markYtVideoLive(videoId);
       stats.streamErrors += 1;
@@ -1461,12 +1559,16 @@ async function resolveDirectYtStream(
     return { stream: null, unavailable: false };
   })();
 
+  // Always attach a silent rejection handler before storing in Map & on cleanup chain
+  job.catch(() => {});
   inflight.set(inflightKey, job);
-  job.finally(() => {
-    if (inflight.get(inflightKey) === job) {
-      inflight.delete(inflightKey);
-    }
-  });
+  job
+    .finally(() => {
+      if (inflight.get(inflightKey) === job) {
+        inflight.delete(inflightKey);
+      }
+    })
+    .catch(() => {});
 
   checkMemoryThresholdAndAlert();
   return waitForOutcomeWithAbort(job, signal);
@@ -1522,7 +1624,7 @@ async function resolveMirrorForUnavailableVideo(
 
   const existingMirrorJob = mirrorInflight.get(originalVideoId);
   if (existingMirrorJob) {
-    const res = await existingMirrorJob;
+    const res = await waitForNullableWithAbort(existingMirrorJob, meta?.signal);
     if (res) return res;
   }
 
@@ -1549,8 +1651,9 @@ async function resolveMirrorForUnavailableVideo(
       const candidateOutcome = await resolveDirectYtStream(
         candidateId,
         quality,
-        meta?.signal,
-        allowYtDlp
+        undefined,
+        allowYtDlp,
+        Boolean(meta?.onlyIfInnertubeReady)
       );
       if (candidateOutcome.stream) {
         setMirrorVideoId(originalVideoId, candidateId);
@@ -1568,14 +1671,18 @@ async function resolveMirrorForUnavailableVideo(
     return { unavailable: true };
   })();
 
+  mirrorJob.catch(() => {});
   mirrorInflight.set(originalVideoId, mirrorJob);
-  try {
-    return await mirrorJob;
-  } finally {
-    if (mirrorInflight.get(originalVideoId) === mirrorJob) {
-      mirrorInflight.delete(originalVideoId);
-    }
-  }
+  mirrorJob
+    .finally(() => {
+      if (mirrorInflight.get(originalVideoId) === mirrorJob) {
+        mirrorInflight.delete(originalVideoId);
+      }
+    })
+    .catch(() => {});
+
+  const resolvedMirror = await waitForNullableWithAbort(mirrorJob, meta?.signal);
+  return resolvedMirror ?? { unavailable: true };
 }
 
 /**
@@ -1593,7 +1700,14 @@ export async function resolveYtStream(
 
   const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
   const allowYtDlp = meta?.allowYtDlp !== false;
-  const directOutcome = await resolveDirectYtStream(videoId, quality, meta?.signal, allowYtDlp);
+  const onlyIfInnertubeReady = Boolean(meta?.onlyIfInnertubeReady);
+  const directOutcome = await resolveDirectYtStream(
+    videoId,
+    quality,
+    meta?.signal,
+    allowYtDlp,
+    onlyIfInnertubeReady
+  );
   if (directOutcome.isLive) {
     return { isLive: true };
   }
@@ -1604,7 +1718,7 @@ export async function resolveYtStream(
     };
   }
 
-  if (directOutcome.unavailable) {
+  if (directOutcome.unavailable && !onlyIfInnertubeReady) {
     return resolveMirrorForUnavailableVideo(videoId, meta);
   }
 
@@ -1640,10 +1754,16 @@ export function recordStreamError(message: string): void {
 export function resetInnertubeAndStreamCache(slotId?: string): void {
   const state = getYtState();
   if (slotId) {
-    state.innertubeBySlot.delete(slotId);
+    invalidateInnertubeSlot(slotId);
     return;
   }
   state.innertubeBySlot.clear();
+  state.lightInnertubePromise = null;
+  state.innertubeInitLock = null;
+  state.innertubeInitCooldownUntil = 0;
+  state.innertubeReadySlotKey = null;
+  state.stickySlot = null;
+  state.activeSlotIndex = 0;
   state.cache.clear();
   state.unavailableCache.clear();
   state.mirrorMap.clear();

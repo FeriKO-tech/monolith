@@ -31,8 +31,6 @@ import {
   useMonolithStore,
   TrackItem,
   buildForYouPayloadFromStore,
-  getPlaybackStartPriorityRemainingMs,
-  isPlaybackStartingOrRecent,
 } from '@/lib/store';
 import { getTopSeeds, loadTasteProfile } from '@/lib/tasteEngine';
 import {
@@ -45,9 +43,6 @@ import {
 } from '@/lib/spotifyMatch';
 import { formatTime } from '@/lib/utils';
 import {
-  extractYoutubeId,
-  isYoutubePrefetched,
-  prefetchYoutubeTrackNow,
   resolveApiUrl,
   awaitStreamNodeResolution,
   isLocalOrigin,
@@ -75,7 +70,6 @@ export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' |
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
 
 const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const FOR_YOU_PREFETCH_PAUSE_MS = 1500;
 
 interface CachedForYouFeed {
   tracks: TrackItem[];
@@ -1112,77 +1106,6 @@ export const DiscoverSearch: React.FC = () => {
       setDiscoverFeedTracks(displayedTracks);
     }
   }, [activeTab, displayedTracks, setDiscoverFeedTracks]);
-
-  // Gently pre-warm the first 2 rendered For You YouTube tracks strictly sequentially (1500ms gap,
-  // only when nothing is currently starting/buffering) so clicks play near-instantly.
-  const forYouWarmKey =
-    activeTab === 'foryou' && !debouncedQuery && activeMixMode === 'wave'
-      ? forYouTracks
-          .filter((tr) => Boolean(extractYoutubeId(tr)))
-          .slice(0, 2)
-          .map((tr) => tr.id)
-          .join(',')
-      : '';
-
-  useEffect(() => {
-    if (!forYouWarmKey) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (!isLocalOrigin() && streamNodeStatus !== 'online') return;
-
-    const candidates = forYouTracks
-      .filter((tr) => Boolean(extractYoutubeId(tr)))
-      .slice(0, 2);
-    if (candidates.length === 0) return;
-
-    let cancelled = false;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const waitMs = (ms: number) =>
-      new Promise<boolean>((resolve) => {
-        if (cancelled) {
-          resolve(false);
-          return;
-        }
-        timer = setTimeout(() => {
-          timer = null;
-          resolve(!cancelled);
-        }, ms);
-      });
-
-    const warmSequentially = async () => {
-      // Wait briefly after render (and after any active playback startup priority window)
-      const initialWait = Math.max(900, getPlaybackStartPriorityRemainingMs() + 400);
-      if (!(await waitMs(initialWait))) return;
-
-      for (let idx = 0; idx < candidates.length; idx++) {
-        if (cancelled) return;
-        const target = candidates[idx];
-        if (isYoutubePrefetched(target.id)) continue;
-
-        // Yield if a track is currently starting/buffering
-        if (isPlaybackStartingOrRecent()) {
-          const deferMs = Math.max(1500, getPlaybackStartPriorityRemainingMs() + 500);
-          if (!(await waitMs(deferMs))) return;
-          if (isPlaybackStartingOrRecent()) continue;
-        }
-
-        await prefetchYoutubeTrackNow(target, controller.signal);
-
-        if (idx < candidates.length - 1) {
-          if (!(await waitMs(FOR_YOU_PREFETCH_PAUSE_MS))) return;
-        }
-      }
-    };
-
-    void warmSequentially();
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      controller.abort();
-    };
-  }, [forYouWarmKey, streamNodeStatus, streamNodeUrl]);
 
   const filterChips: {
     id: SearchResultFilter;

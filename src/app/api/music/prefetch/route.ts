@@ -1,8 +1,12 @@
 import { NextRequest } from 'next/server';
-import { corsJson, corsOptionsResponse } from '@/lib/cors';
+import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { isYtDlpBusyError } from '@/lib/ytdlp';
-import { isValidYtVideoId, resolveYtStream } from '@/lib/yt-stream-resolver';
+import {
+  hasCachedYtStream,
+  isInnertubeReady,
+  isValidYtVideoId,
+  resolveYtStream,
+} from '@/lib/yt-stream-resolver';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -26,33 +30,40 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const corsHeaders = getCorsHeaders(req);
+
+  // Instant hit if stream URL is already cached
+  if (hasCachedYtStream(id, quality)) {
+    return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
+  }
+
+  // Never trigger cold Innertube.create or yt-dlp from background prefetch on 1/8 OCPU VPS
+  if (!isInnertubeReady()) {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
   try {
-    // Background prefetch strictly uses Innertube only — never spawns yt-dlp on weak VPS
     const resolved = await resolveYtStream(id, {
       title,
       artist,
       quality,
       signal: req.signal,
       allowYtDlp: false,
+      onlyIfInnertubeReady: true,
     });
+    if (!resolved?.url) {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
     return corsJson(
       {
-        ok: Boolean(resolved?.url),
-        source: resolved?.source ?? null,
-        ...(resolved?.mirrorId ? { mirrorId: resolved.mirrorId } : {}),
-        ...(resolved?.unavailable ? { unavailable: true } : {}),
+        ok: true,
+        source: resolved.source ?? 'innertube',
+        ...(resolved.mirrorId ? { mirrorId: resolved.mirrorId } : {}),
       },
       { status: 200 },
       req
     );
-  } catch (err) {
-    if (isYtDlpBusyError(err)) {
-      return corsJson(
-        { ok: false, source: null, error: 'Server busy: yt-dlp worker queue is full' },
-        { status: 503, headers: { 'Retry-After': '5' } },
-        req
-      );
-    }
-    return corsJson({ ok: false, source: null }, { status: 200 }, req);
+  } catch {
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
 }

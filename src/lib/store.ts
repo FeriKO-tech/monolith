@@ -149,7 +149,8 @@ import {
   resolveApiUrl,
   resolveStreamUrl,
   isLocalOrigin,
-  prefetchYoutubeTrack,
+  cancelPendingYoutubePrefetch,
+  prefetchYoutubeTrackNow,
 } from './streamNode';
 import {
   PublicSupportConfig,
@@ -1478,12 +1479,50 @@ function filterAndSpaceRadioCandidates(
   });
 }
 
-function prefetchNextInQueue(queue: TrackItem[], queueIndex: number): void {
-  if (!Array.isArray(queue) || queue.length === 0) return;
-  const nextIndex = queueIndex >= 0 ? queueIndex + 1 : 0;
-  if (nextIndex >= 0 && nextIndex < queue.length) {
-    prefetchYoutubeTrack(queue[nextIndex]);
+const NEXT_TRACK_PREFETCH_STABLE_DELAY_MS = 8_000;
+let nextTrackPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPrefetchedForPlaybackToken = -1;
+
+function cancelScheduledNextTrackPrefetch(): void {
+  if (nextTrackPrefetchTimer) {
+    clearTimeout(nextTrackPrefetchTimer);
+    nextTrackPrefetchTimer = null;
   }
+  cancelPendingYoutubePrefetch();
+}
+
+/**
+ * Gently warm ONLY the single next track in the active queue, strictly 8000ms after the
+ * current track is stably playing (isPlaying === true && !isBuffering), and at most once per track change.
+ */
+function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
+  const activeToken = playbackRequestToken;
+  if (lastPrefetchedForPlaybackToken === activeToken) {
+    return;
+  }
+  if (nextTrackPrefetchTimer) {
+    clearTimeout(nextTrackPrefetchTimer);
+    nextTrackPrefetchTimer = null;
+  }
+
+  nextTrackPrefetchTimer = setTimeout(() => {
+    nextTrackPrefetchTimer = null;
+    if (activeToken !== playbackRequestToken) return;
+    if (lastPrefetchedForPlaybackToken === activeToken) return;
+
+    const s = useMonolithStore.getState();
+    if (!s.isPlaying || s.isBuffering || !audioEngine.isPlaying) return;
+    if (!Array.isArray(s.queue) || s.queue.length === 0) return;
+
+    const nextIndex = s.queueIndex >= 0 ? s.queueIndex + 1 : 0;
+    if (nextIndex < 0 || nextIndex >= s.queue.length) return;
+
+    const nextTrack = s.queue[nextIndex];
+    if (!nextTrack || nextTrack.id === s.currentTrack?.id) return;
+
+    lastPrefetchedForPlaybackToken = activeToken;
+    void prefetchYoutubeTrackNow(nextTrack);
+  }, NEXT_TRACK_PREFETCH_STABLE_DELAY_MS);
 }
 
 let pendingShufflePick: { fromIndex: number; targetIndex: number; trackId: string } | null = null;
@@ -1583,6 +1622,7 @@ function handleOfflineUncachedFallback(
 }
 
 function cancelStandbyAndPendingRadio(): void {
+  cancelScheduledNextTrackPrefetch();
   standbyPreloadToken++;
   isStandbyPreloading = false;
   autoRadioRequestToken++;
@@ -2660,9 +2700,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       get().autoFillRadioQueue(activeTrack);
     }
 
-    // Warm next YouTube track in queue asynchronously
-    prefetchNextInQueue(resolvedQueue, targetIndex);
-
     // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
     try {
       const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
@@ -2693,6 +2730,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           persistCurrentPlaybackSessionNow();
           flushHandoffPlaybackNow();
           broadcastJamTrackChange(activeTrack, get().queue);
+          prefetchNextInQueue(get().queue, get().queueIndex);
           return;
         } catch (err) {
           if (reqId !== playbackRequestToken) return;
@@ -2762,6 +2800,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(activeTrack, get().queue);
+        prefetchNextInQueue(get().queue, get().queueIndex);
       } catch (err: any) {
         if (reqId !== playbackRequestToken) return;
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
@@ -2868,6 +2907,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
+    cancelScheduledNextTrackPrefetch();
 
     const { queue, currentTrack, jamRoom, authUser } = get();
     const {
@@ -2918,7 +2958,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       playbackError: null,
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
     });
-    prefetchNextInQueue(resolvedQueue, targetIndex);
 
     // 0. Check Offline Cache first
     try {
@@ -2949,6 +2988,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(activeTrack, get().queue);
+        prefetchNextInQueue(get().queue, get().queueIndex);
         return;
       }
     } catch {
@@ -3013,6 +3053,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         persistCurrentPlaybackSessionNow();
         flushHandoffPlaybackNow();
         broadcastJamTrackChange(activeTrack, get().queue);
+        prefetchNextInQueue(get().queue, get().queueIndex);
       } catch (err: any) {
         if (reqId !== playbackRequestToken) return;
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
@@ -3145,12 +3186,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
   setCurrentTrack: (track) => {
     set({ currentTrack: track });
-    if (track) {
-      prefetchNextInQueue(get().queue, get().queueIndex);
-    }
   },
   setIsPlaying: (playing) => {
     if (!playing) {
+      cancelScheduledNextTrackPrefetch();
       flushPulseListenBuffer(get().currentTrack);
       lastListenTickAt = 0;
       set({ isPlaying: false });
@@ -3638,6 +3677,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
+    cancelScheduledNextTrackPrefetch();
     audioEngine.clearStandbyDeck();
     set((s) => {
       const q = [...s.queue];
@@ -3649,7 +3689,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
       const insertAt = nextIdx >= 0 ? Math.min(q.length, nextIdx + 1) : 0;
       q.splice(insertAt, 0, track);
-      prefetchYoutubeTrack(track);
       return { queue: q, queueIndex: nextIdx };
     });
   },
@@ -3671,6 +3710,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
+    cancelScheduledNextTrackPrefetch();
     audioEngine.clearStandbyDeck();
     set((s) => {
       const nextQueue = s.queue.filter((_, i) => i !== index);
@@ -3687,6 +3727,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
+    cancelScheduledNextTrackPrefetch();
     audioEngine.clearStandbyDeck();
     set((s) => {
       const q = [...s.queue];
@@ -3804,6 +3845,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     pendingShufflePick = null;
     standbyPreloadToken++;
     isStandbyPreloading = false;
+    cancelScheduledNextTrackPrefetch();
     audioEngine.clearStandbyDeck();
 
     set({ queue: nextQueue });
