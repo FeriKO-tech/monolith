@@ -56,7 +56,13 @@ try {
   console.warn('[YT CACHE] Could not initialize cache directory:', e);
 }
 
-const downloadJobs = new Map<string, Promise<string>>();
+interface SharedDownloadJob {
+  promise: Promise<string>;
+  controller: AbortController;
+  waiters: number;
+}
+
+const downloadJobs = new Map<string, SharedDownloadJob>();
 
 function findCachedFile(id: string): string | null {
   const supportedExts = ['.m4a', '.webm', '.mp3', '.opus'];
@@ -144,10 +150,57 @@ async function downloadAndCacheYtAudio(
     throw new Error('Request aborted before download');
   }
 
-  const inflight = downloadJobs.get(id);
-  if (inflight) return inflight;
+  const attachWaiter = (shared: SharedDownloadJob): Promise<string> => {
+    shared.waiters += 1;
+    if (!signal) {
+      return shared.promise.finally(() => {
+        shared.waiters = Math.max(0, shared.waiters - 1);
+      });
+    }
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort);
+        shared.waiters = Math.max(0, shared.waiters - 1);
+        if (shared.waiters <= 0 && !shared.controller.signal.aborted) {
+          shared.controller.abort();
+        }
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Request aborted during download'));
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      shared.promise.then(
+        (val) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          shared.waiters = Math.max(0, shared.waiters - 1);
+          resolve(val);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          shared.waiters = Math.max(0, shared.waiters - 1);
+          reject(err);
+        }
+      );
+    });
+  };
 
-  const job = (async () => {
+  const inflight = downloadJobs.get(id);
+  if (inflight) return attachWaiter(inflight);
+
+  const sharedController = new AbortController();
+  const jobPromise = (async () => {
     const outTemplate = path.join(CACHE_DIR, `${id}.%(ext)s`);
     const baseArgs = [
       '--force-ipv4',
@@ -167,7 +220,7 @@ async function downloadAndCacheYtAudio(
     let lastError: unknown = null;
 
     for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-      if (signal?.aborted) {
+      if (sharedController.signal.aborted) {
         throw new Error('Request aborted during download');
       }
       const slot = selectNextCookieSlot(triedSlots);
@@ -177,12 +230,12 @@ async function downloadAndCacheYtAudio(
         await runYtDlp(baseArgs, {
           timeoutMs: getDefaultYtDlpTimeoutMs(),
           slotOverride: slot,
-          signal,
+          signal: sharedController.signal,
         });
         reportCookieSlotSuccess(slot?.id);
         break;
       } catch (err) {
-        if (signal?.aborted) {
+        if (sharedController.signal.aborted) {
           throw err;
         }
         if (isYtDlpBusyError(err)) {
@@ -215,12 +268,18 @@ async function downloadAndCacheYtAudio(
     return downloaded;
   })();
 
-  downloadJobs.set(id, job);
-  try {
-    return await job;
-  } finally {
-    downloadJobs.delete(id);
-  }
+  const sharedJob: SharedDownloadJob = {
+    promise: jobPromise,
+    controller: sharedController,
+    waiters: 0,
+  };
+  downloadJobs.set(id, sharedJob);
+  jobPromise.finally(() => {
+    if (downloadJobs.get(id) === sharedJob) {
+      downloadJobs.delete(id);
+    }
+  });
+  return attachWaiter(sharedJob);
 }
 
 function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): void {

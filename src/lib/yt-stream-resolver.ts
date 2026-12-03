@@ -1,9 +1,17 @@
+import dns from 'node:dns';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { Innertube, Log, Platform, Types } from 'youtubei.js';
 import ytSearch from 'yt-search';
+
+try {
+  // Prefer IPv4 on Oracle/cloud VPS to avoid IPv6 socket stalls & UND_ERR_SOCKET resets
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {
+  // Ignore on runtimes without setDefaultResultOrder
+}
 import {
   getDefaultYtDlpTimeoutMs,
   isYtDlpBusyError,
@@ -103,6 +111,7 @@ interface MonolithYtState {
   inflight: Map<string, Promise<DirectResolveOutcome>>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
+  lightInnertubePromise: Promise<Innertube> | null;
   poTokenCache: Map<string, PoTokenCacheEntry>;
   poTokenInflight: Map<string, Promise<string | null>>;
   potActiveCount: number;
@@ -131,7 +140,9 @@ export interface MonolithResolverTelemetry extends MonolithResolverStats {
 const MAX_CACHE_ENTRIES = 300;
 const MAX_UNAVAILABLE_ENTRIES = 500;
 const MAX_MIRROR_ENTRIES = 500;
-const MAX_INNERTUBE_INSTANCES = 3;
+const MAX_INNERTUBE_INSTANCES = 2;
+const INNERTUBE_LIGHT_INIT_TIMEOUT_MS = 5000;
+const INNERTUBE_PLAYER_INIT_TIMEOUT_MS = 8000;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -221,6 +232,7 @@ function getYtState(): MonolithYtState {
       inflight: new Map<string, Promise<DirectResolveOutcome>>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
+      lightInnertubePromise: null,
       poTokenCache: new Map<string, PoTokenCacheEntry>(),
       poTokenInflight: new Map<string, Promise<string | null>>(),
       potActiveCount: 0,
@@ -248,6 +260,9 @@ function getYtState(): MonolithYtState {
     }
     if (!globalStore.__monolithYt.poTokenCache) {
       globalStore.__monolithYt.poTokenCache = new Map<string, PoTokenCacheEntry>();
+    }
+    if (globalStore.__monolithYt.lightInnertubePromise === undefined) {
+      globalStore.__monolithYt.lightInnertubePromise = null;
     }
     if (!globalStore.__monolithYt.poTokenInflight) {
       globalStore.__monolithYt.poTokenInflight = new Map<string, Promise<string | null>>();
@@ -333,9 +348,8 @@ export async function checkYtVideoIsLive(videoId: string): Promise<boolean> {
     return false;
   }
 
-  const slot = selectNextCookieSlot();
   try {
-    const yt = await getInnertube(slot);
+    const yt = await getLightInnertube();
     for (const client of ['WEB', 'IOS'] as Types.InnerTubeClient[]) {
       try {
         const info = await yt.getBasicInfo(videoId, { client });
@@ -345,7 +359,11 @@ export async function checkYtVideoIsLive(videoId: string): Promise<boolean> {
         }
         markYtVideoNonLive(videoId);
         return false;
-      } catch {
+      } catch (err) {
+        const msg = extractErrorMessage(err);
+        if (isTransientNetworkError(msg)) {
+          invalidateLightInnertube();
+        }
         // Try next lightweight client
       }
     }
@@ -469,6 +487,51 @@ function setMirrorVideoId(originalVideoId: string, targetId: string): void {
   });
 }
 
+function withInitTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+export function invalidateLightInnertube(): void {
+  getYtState().lightInnertubePromise = null;
+}
+
+export async function getLightInnertube(): Promise<Innertube> {
+  const state = getYtState();
+  if (state.lightInnertubePromise) {
+    return state.lightInnertubePromise;
+  }
+
+  Log.setLevel(Log.Level.ERROR);
+  const creationPromise = withInitTimeout(
+    Innertube.create({
+      retrieve_player: false,
+      generate_session_locally: true,
+    }),
+    INNERTUBE_LIGHT_INIT_TIMEOUT_MS,
+    'Light Innertube init'
+  ).catch((err) => {
+    if (state.lightInnertubePromise === creationPromise) {
+      state.lightInnertubePromise = null;
+    }
+    throw err;
+  });
+
+  state.lightInnertubePromise = creationPromise;
+  return creationPromise;
+}
+
 export function invalidateInnertubeSlot(slotId?: string): void {
   const state = getYtState();
   if (slotId) {
@@ -476,6 +539,7 @@ export function invalidateInnertubeSlot(slotId?: string): void {
     return;
   }
   state.innertubeBySlot.clear();
+  state.lightInnertubePromise = null;
 }
 
 export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Promise<Innertube> {
@@ -495,12 +559,18 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
   ensureYoutubeJsEvaluator();
 
   const cookieHeader = slot?.cookieHeader || undefined;
-  const creationPromise = Innertube.create({
-    cookie: cookieHeader,
-    retrieve_player: true,
-    generate_session_locally: true,
-  }).catch((err) => {
-    state.innertubeBySlot.delete(slotKey);
+  const creationPromise = withInitTimeout(
+    Innertube.create({
+      cookie: cookieHeader,
+      retrieve_player: true,
+      generate_session_locally: true,
+    }),
+    INNERTUBE_PLAYER_INIT_TIMEOUT_MS,
+    'Innertube init'
+  ).catch((err) => {
+    if (state.innertubeBySlot.get(slotKey) === creationPromise) {
+      state.innertubeBySlot.delete(slotKey);
+    }
     throw err;
   });
 
@@ -898,7 +968,7 @@ async function resolveViaInnertube(
     let sawTransientNetwork = false;
 
     try {
-      const [yt, poToken] = await Promise.all([
+      let [yt, poToken] = await Promise.all([
         getInnertubeWithTransientRetry(slot, signal),
         poTokenPromise,
       ]);
@@ -925,12 +995,19 @@ async function resolveViaInnertube(
               return { stream: null, unavailable: false };
             }
 
-            // 1 fast retry with short pause on transient socket/transport blips (UND_ERR_SOCKET, ECONNRESET, fetch failed)
+            // Reset cached Innertube instance & perform 1 fast retry on UND_ERR_SOCKET / fetch failed
             if (netTry === 0 && isTransientNetworkError(msg)) {
               sawTransientNetwork = true;
+              invalidateInnertubeSlot(slot?.id || 'anonymous');
               const ok = await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, signal);
               if (!ok) {
                 return { stream: null, unavailable: false };
+              }
+              try {
+                yt = await getInnertube(slot);
+              } catch (recreateErr) {
+                lastClientErr = extractErrorMessage(recreateErr);
+                break;
               }
               continue;
             }
@@ -938,6 +1015,7 @@ async function resolveViaInnertube(
             lastClientErr = msg;
             if (isTransientNetworkError(msg)) {
               sawTransientNetwork = true;
+              invalidateInnertubeSlot(slot?.id || 'anonymous');
             } else if (!classifyCookieError(msg)) {
               if (
                 isHardFatalUnavailableError(msg) ||
@@ -1252,6 +1330,32 @@ async function resolveViaYtDlp(
   return { stream: null, unavailable: false };
 }
 
+function waitForOutcomeWithAbort(
+  job: Promise<DirectResolveOutcome>,
+  signal?: AbortSignal
+): Promise<DirectResolveOutcome> {
+  if (!signal) return job;
+  if (signal.aborted) {
+    return Promise.resolve({ stream: null, unavailable: false });
+  }
+  return new Promise<DirectResolveOutcome>((resolve, reject) => {
+    const onAbort = () => {
+      resolve({ stream: null, unavailable: false });
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    job.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function resolveDirectYtStream(
   videoId: string,
   quality: YtStreamQuality = 'high',
@@ -1278,29 +1382,36 @@ async function resolveDirectYtStream(
     return { stream: null, unavailable: false };
   }
 
-  // Coalesce onto an already-running full playback resolve if one exists
+  // Coalesce onto an already-running full playback resolve (prevents duplicate yt-dlp across Range requests)
   const existingFullJob = inflight.get(cacheKey);
   if (existingFullJob) {
-    return existingFullJob;
+    return waitForOutcomeWithAbort(existingFullJob, signal);
   }
 
-  const inflightKey = allowYtDlp ? cacheKey : `${cacheKey}:no-ytdlp`;
-  if (!allowYtDlp) {
-    const existingPrefetchJob = inflight.get(inflightKey);
-    if (existingPrefetchJob) {
-      return existingPrefetchJob;
+  const prefetchKey = `${cacheKey}:no-ytdlp`;
+  const existingPrefetchJob = inflight.get(prefetchKey);
+  if (existingPrefetchJob) {
+    const preResult = await waitForOutcomeWithAbort(existingPrefetchJob, signal);
+    if (!allowYtDlp || signal?.aborted || preResult.stream || preResult.unavailable || preResult.isLive) {
+      return preResult;
+    }
+    // Prefetch missed Innertube; re-check if another caller already started a full resolve
+    const joinedFull = inflight.get(cacheKey);
+    if (joinedFull) {
+      return waitForOutcomeWithAbort(joinedFull, signal);
     }
   }
 
+  const inflightKey = allowYtDlp ? cacheKey : prefetchKey;
+
+  // Decouple shared in-flight resolution from any single Range request's abort signal so
+  // browser probe cancellations never abort shared Innertube/yt-dlp resolution for sibling requests.
   const job = (async (): Promise<DirectResolveOutcome> => {
     const stats = getStatsState();
     if (isYtVideoLive(videoId)) {
       return { stream: null, unavailable: false, isLive: true };
     }
-    const primary = await resolveViaInnertube(videoId, quality, signal);
-    if (signal?.aborted) {
-      return { stream: null, unavailable: false };
-    }
+    const primary = await resolveViaInnertube(videoId, quality);
     if (primary.isLive) {
       markYtVideoLive(videoId);
       stats.streamErrors += 1;
@@ -1321,19 +1432,12 @@ async function resolveDirectYtStream(
       return { stream: null, unavailable: true };
     }
 
-    if (signal?.aborted) {
-      return { stream: null, unavailable: false };
-    }
-
     // Background prefetch mode: never spawn yt-dlp on weak 1/8 OCPU VPS
     if (!allowYtDlp) {
       return { stream: null, unavailable: false, transientNetwork: primary.transientNetwork };
     }
 
-    const fallback = await resolveViaYtDlp(videoId, quality, signal);
-    if (signal?.aborted) {
-      return { stream: null, unavailable: false };
-    }
+    const fallback = await resolveViaYtDlp(videoId, quality);
     if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       if (!primary.transientNetwork) {
@@ -1358,14 +1462,14 @@ async function resolveDirectYtStream(
   })();
 
   inflight.set(inflightKey, job);
-  try {
-    checkMemoryThresholdAndAlert();
-    return await job;
-  } finally {
+  job.finally(() => {
     if (inflight.get(inflightKey) === job) {
       inflight.delete(inflightKey);
     }
-  }
+  });
+
+  checkMemoryThresholdAndAlert();
+  return waitForOutcomeWithAbort(job, signal);
 }
 
 async function runMirrorSearchWithTimeout(query: string): Promise<ytSearch.SearchResult | null> {

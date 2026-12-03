@@ -2,7 +2,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useMonolithStore } from './store';
+import { getPlaybackStartPriorityRemainingMs, useMonolithStore } from './store';
 import { isCapacitor, isTauri } from './platform';
 import {
   awaitStreamNodeResolution,
@@ -18,6 +18,8 @@ const INITIAL_PING_DELAY_MS = 4_000;
 const TRACK_COMPLETION_THRESHOLD_SEC = 20;
 const MAX_PENDING_SEC_BUFFER = 120;
 const MAX_PENDING_TRACKS_BUFFER = 5;
+
+let heartbeatRequestInFlight = false;
 
 export function detectClientUsagePlatform(): ClientUsagePlatform {
   if (isTauri()) return 'desktop';
@@ -83,7 +85,10 @@ export function useUsageTracker(): void {
 
     const flush = async (useKeepalive = false, allowZeroDelta = false) => {
       if (disposed || !currentEmail) return;
-      if (flushing && !useKeepalive) return;
+      // Strict overlap protection: never send a new heartbeat while the previous one is still in flight
+      if (heartbeatRequestInFlight || flushing) return;
+      // Avoid competing with track startup during the 3000ms playback CPU priority window
+      if (!useKeepalive && getPlaybackStartPriorityRemainingMs() > 0) return;
 
       const hasDelta =
         pendingActiveSec > 0 ||
@@ -93,75 +98,80 @@ export function useUsageTracker(): void {
 
       if (!hasDelta && !allowZeroDelta) return;
 
-      if (useKeepalive) {
-        if (!canReachNodeSynchronously()) return;
-      } else {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-        let reachable = canReachNodeSynchronously();
-        if (!reachable && !isLocalOrigin() && getStreamNodeSnapshot().status === 'checking') {
-          const resolved = await awaitStreamNodeResolution(2500);
-          if (disposed || !currentEmail) return;
-          reachable = resolved.status === 'online' && Boolean(resolved.activeUrl);
-        }
-        if (!reachable) return;
-      }
+      heartbeatRequestInFlight = true;
+      flushing = true;
 
-      const targetEmail = currentEmail;
-      const snapshotActive = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingActiveSec));
-      const snapshotListening = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingListeningSec));
-      const snapshotTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, Math.round(pendingTracks));
-      const snapshotNewSession = pendingNewSession;
-
-      if (!snapshotActive && !snapshotListening && !snapshotTracks && !snapshotNewSession && !allowZeroDelta) {
-        return;
-      }
-
-      pendingActiveSec = Math.max(0, pendingActiveSec - snapshotActive);
-      pendingListeningSec = Math.max(0, pendingListeningSec - snapshotListening);
-      pendingTracks = Math.max(0, pendingTracks - snapshotTracks);
-      pendingNewSession = false;
-
-      const body = JSON.stringify({
-        email: targetEmail,
-        ...(currentDisplayName ? { displayName: currentDisplayName } : {}),
-        ...(currentPhotoUrl ? { photoUrl: currentPhotoUrl } : {}),
-        deltaActiveSec: snapshotActive,
-        deltaListeningSec: snapshotListening,
-        tracksDelta: snapshotTracks,
-        platform: detectClientUsagePlatform(),
-        newSession: snapshotNewSession,
-      });
-
-      const restoreOnTransientFailure = () => {
-        if (disposed || currentEmail !== targetEmail) return;
-        pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + snapshotActive);
-        pendingListeningSec = Math.min(
-          MAX_PENDING_SEC_BUFFER,
-          pendingListeningSec + snapshotListening
-        );
-        pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + snapshotTracks);
-        if (snapshotNewSession) {
-          pendingNewSession = true;
-        }
-      };
-
-      const url = resolveApiUrl('/api/usage/heartbeat');
-
-      if (!useKeepalive) flushing = true;
       try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          keepalive: useKeepalive,
+        if (useKeepalive) {
+          if (!canReachNodeSynchronously()) return;
+        } else {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+          let reachable = canReachNodeSynchronously();
+          if (!reachable && !isLocalOrigin() && getStreamNodeSnapshot().status === 'checking') {
+            const resolved = await awaitStreamNodeResolution(2500);
+            if (disposed || !currentEmail) return;
+            reachable = resolved.status === 'online' && Boolean(resolved.activeUrl);
+          }
+          if (!reachable) return;
+        }
+
+        const targetEmail = currentEmail;
+        const snapshotActive = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingActiveSec));
+        const snapshotListening = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingListeningSec));
+        const snapshotTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, Math.round(pendingTracks));
+        const snapshotNewSession = pendingNewSession;
+
+        if (!snapshotActive && !snapshotListening && !snapshotTracks && !snapshotNewSession && !allowZeroDelta) {
+          return;
+        }
+
+        pendingActiveSec = Math.max(0, pendingActiveSec - snapshotActive);
+        pendingListeningSec = Math.max(0, pendingListeningSec - snapshotListening);
+        pendingTracks = Math.max(0, pendingTracks - snapshotTracks);
+        pendingNewSession = false;
+
+        const body = JSON.stringify({
+          email: targetEmail,
+          ...(currentDisplayName ? { displayName: currentDisplayName } : {}),
+          ...(currentPhotoUrl ? { photoUrl: currentPhotoUrl } : {}),
+          deltaActiveSec: snapshotActive,
+          deltaListeningSec: snapshotListening,
+          tracksDelta: snapshotTracks,
+          platform: detectClientUsagePlatform(),
+          newSession: snapshotNewSession,
         });
-        if (!res.ok && res.status !== 400 && res.status !== 403) {
+
+        const restoreOnTransientFailure = () => {
+          if (disposed || currentEmail !== targetEmail) return;
+          pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + snapshotActive);
+          pendingListeningSec = Math.min(
+            MAX_PENDING_SEC_BUFFER,
+            pendingListeningSec + snapshotListening
+          );
+          pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + snapshotTracks);
+          if (snapshotNewSession) {
+            pendingNewSession = true;
+          }
+        };
+
+        const url = resolveApiUrl('/api/usage/heartbeat');
+
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            keepalive: useKeepalive,
+          });
+          if (!res.ok && res.status !== 400 && res.status !== 403) {
+            restoreOnTransientFailure();
+          }
+        } catch {
           restoreOnTransientFailure();
         }
-      } catch {
-        restoreOnTransientFailure();
       } finally {
-        if (!useKeepalive) flushing = false;
+        heartbeatRequestInFlight = false;
+        flushing = false;
       }
     };
 

@@ -1,7 +1,15 @@
+import dns from 'node:dns';
 import { Innertube, Log } from 'youtubei.js';
 import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from './waveformUtils';
-import { getInnertube, isValidYtVideoId } from './yt-stream-resolver';
+import { isValidYtVideoId } from './yt-stream-resolver';
+
+try {
+  // Prevent Node.js IPv6 connection stalls / UND_ERR_SOCKET resets on Oracle/cloud VPS
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {
+  // Ignore on runtimes without setDefaultResultOrder
+}
 import {
   DEFAULT_MIN_ARTIST_GAP,
   MAX_RECOMMEND_DURATION_SEC,
@@ -77,7 +85,12 @@ interface MonolithYtRecommendState {
 
 const RECOMMEND_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAX_RECOMMEND_CACHE_ENTRIES = 500;
-const SEED_TIMEOUT_MS = 6000;
+const SEED_TIMEOUT_MS = 3500;
+const FOR_YOU_BUILD_BUDGET_MS = 3500;
+const FOR_YOU_MAX_CONCURRENT_SEEDS = 2;
+const FOR_YOU_EARLY_RETURN_TRACKS = 15;
+const ANON_INNERTUBE_INIT_TIMEOUT_MS = 5000;
+const ANON_INNERTUBE_RETRY_DELAY_MS = 300;
 const MIN_DURATION_SEC = MIN_RECOMMEND_DURATION_SEC; // 60s
 const MAX_DURATION_SEC = MAX_RECOMMEND_DURATION_SEC; // 600s (10 min)
 
@@ -107,9 +120,66 @@ export function getRecommendCacheSize(): number {
   return getRecommendState().cache.size;
 }
 
+export function isTransientInnertubeSocketError(err: unknown): boolean {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur; i++) {
+    if (typeof cur === 'string') {
+      parts.push(cur);
+      break;
+    }
+    if (typeof cur === 'object') {
+      const o = cur as { code?: unknown; message?: unknown; cause?: unknown };
+      if (typeof o.code === 'string') parts.push(o.code);
+      if (typeof o.message === 'string') parts.push(o.message);
+      cur = o.cause;
+    } else {
+      parts.push(String(cur));
+      break;
+    }
+  }
+  const text = parts.join(' ').toLowerCase();
+  return (
+    text.includes('und_err_socket') ||
+    text.includes('other side closed') ||
+    text.includes('fetch failed') ||
+    text.includes('econnreset') ||
+    text.includes('etimedout') ||
+    text.includes('socket hang up') ||
+    text.includes('timed out')
+  );
+}
+
+export function resetAnonymousInnertube(): void {
+  getRecommendState().anonInnertubePromise = null;
+}
+
+function createAnonInnertubeWithTimeout(): Promise<Innertube> {
+  Log.setLevel(Log.Level.ERROR);
+  return new Promise<Innertube>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Innertube init timed out after ${ANON_INNERTUBE_INIT_TIMEOUT_MS}ms`)),
+      ANON_INNERTUBE_INIT_TIMEOUT_MS
+    );
+    Innertube.create({
+      retrieve_player: false,
+      generate_session_locally: true,
+    }).then(
+      (yt) => {
+        clearTimeout(timer);
+        resolve(yt);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
- * Anonymous Innertube singleton WITHOUT cookies.txt.
- * Keeps owner account cookies isolated from recommendation graph queries.
+ * Anonymous lightweight Innertube singleton WITHOUT cookies.txt (retrieve_player: false,
+ * generate_session_locally: true, 5000ms init timeout, 1 fast retry on UND_ERR_SOCKET/fetch failed).
  */
 export async function getAnonymousInnertube(): Promise<Innertube> {
   const state = getRecommendState();
@@ -117,18 +187,42 @@ export async function getAnonymousInnertube(): Promise<Innertube> {
     return state.anonInnertubePromise;
   }
 
-  Log.setLevel(Log.Level.ERROR);
-
-  const creationPromise = Innertube.create({
-    retrieve_player: false,
-    generate_session_locally: true,
-  }).catch((err) => {
-    state.anonInnertubePromise = null;
+  const creationPromise = (async (): Promise<Innertube> => {
+    try {
+      return await createAnonInnertubeWithTimeout();
+    } catch (err) {
+      if (!isTransientInnertubeSocketError(err)) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, ANON_INNERTUBE_RETRY_DELAY_MS));
+      return await createAnonInnertubeWithTimeout();
+    }
+  })().catch((err) => {
+    if (state.anonInnertubePromise === creationPromise) {
+      state.anonInnertubePromise = null;
+    }
     throw err;
   });
 
   state.anonInnertubePromise = creationPromise;
   return creationPromise;
+}
+
+export async function runWithAnonymousInnertubeRetry<T>(
+  operation: (yt: Innertube) => Promise<T>
+): Promise<T> {
+  const yt = await getAnonymousInnertube();
+  try {
+    return await operation(yt);
+  } catch (err) {
+    if (!isTransientInnertubeSocketError(err)) {
+      throw err;
+    }
+    resetAnonymousInnertube();
+    await new Promise((r) => setTimeout(r, ANON_INNERTUBE_RETRY_DELAY_MS));
+    const freshYt = await getAnonymousInnertube();
+    return await operation(freshYt);
+  }
 }
 
 export function cleanArtistName(rawArtist?: string | null): string {
@@ -421,22 +515,14 @@ function setCachedRecommendations(videoId: string, tracks: RecommendedTrack[]): 
 
 async function queryInnertubeRelated(yt: Innertube, videoId: string): Promise<RecommendedTrack[]> {
   // Strictly use YouTube Music Automix / Up Next (avoid noisy non-music watch_next_feed)
-  try {
-    const panel = await yt.music.getUpNext(videoId, true);
-    const upNext = extractUpNextFromPanel(panel, videoId);
-    if (upNext.length > 0) {
-      return upNext;
-    }
-  } catch {
-    // Caller handles next fallback tier
-  }
-
-  return [];
+  const panel = await yt.music.getUpNext(videoId, true);
+  return extractUpNextFromPanel(panel, videoId);
 }
 
 /**
  * Fetch sanitized YouTube related tracks for a single 11-char video ID.
- * Uses anonymous Innertube first (cookie-free) with 6h LRU cache and auth Innertube last-resort fallback.
+ * Strictly uses lightweight anonymous Innertube (retrieve_player: false, generate_session_locally: true)
+ * with 6h LRU cache and 1 fast reset+retry on UND_ERR_SOCKET / fetch failed (never downloads player JS).
  */
 export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedTrack[]> {
   const videoId = extractCleanVideoId(rawVideoId);
@@ -459,25 +545,13 @@ export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedT
   }
 
   const job = (async (): Promise<RecommendedTrack[]> => {
-    // 1. Primary + Fallback 1: Anonymous Innertube (strictly cookie-free)
     try {
-      const anonYt = await getAnonymousInnertube();
-      const anonTracks = await queryInnertubeRelated(anonYt, videoId);
-      if (anonTracks.length > 0) {
-        setCachedRecommendations(videoId, anonTracks);
-        return anonTracks;
-      }
-    } catch {
-      // Fall through to authenticated fallback if datacenter IP blocks anonymous Innertube
-    }
-
-    // 2. Fallback 2: Authenticated Innertube only when anonymous path returned empty/errored
-    try {
-      const authYt = await getInnertube();
-      const authTracks = await queryInnertubeRelated(authYt, videoId);
-      if (authTracks.length > 0) {
-        setCachedRecommendations(videoId, authTracks);
-        return authTracks;
+      const tracks = await runWithAnonymousInnertubeRetry((yt) =>
+        queryInnertubeRelated(yt, videoId)
+      );
+      if (tracks.length > 0) {
+        setCachedRecommendations(videoId, tracks);
+        return tracks;
       }
     } catch (err) {
       console.warn(
@@ -509,10 +583,15 @@ export async function searchRecommendedTracksFast(
     tags?: string[];
     recommendReason?: string;
     seedTitles?: string[];
+    budgetMs?: number;
   }
 ): Promise<RecommendedTrack[]> {
   const cleanQuery = (query || '').trim();
   if (!cleanQuery) return [];
+
+  const startedAt = Date.now();
+  const totalBudgetMs = Math.max(900, options?.budgetMs ?? FOR_YOU_BUILD_BUDGET_MS);
+  const deadline = startedAt + totalBudgetMs;
 
   const targetCount = Math.max(4, Math.min(30, limit));
   const rawCandidates: RecommendedTrack[] = [];
@@ -534,13 +613,13 @@ export async function searchRecommendedTracksFast(
     rawCandidates.push(track);
   };
 
-  // 1. Primary: anonymous YTMusic song search (zero cookies, zero yt-dlp)
+  // 1. Primary: anonymous lightweight YTMusic song search (zero cookies, zero yt-dlp, 1 socket retry)
   try {
-    const anonYt = await getAnonymousInnertube();
+    const remainingForYtMusic = Math.max(600, deadline - Date.now());
     const musicSearch = await withTimeout(
-      anonYt.music.search(cleanQuery, { type: 'song' }),
-      4500,
-      null as Awaited<ReturnType<typeof anonYt.music.search>> | null
+      runWithAnonymousInnertubeRetry((yt) => yt.music.search(cleanQuery, { type: 'song' })),
+      remainingForYtMusic,
+      null as Awaited<ReturnType<Innertube['music']['search']>> | null
     );
     const items = musicSearch?.songs?.contents || [];
     for (const rawNode of items) {
@@ -581,15 +660,16 @@ export async function searchRecommendedTracksFast(
     );
   }
 
-  // 2. Fallback / supplement with lightweight yt-search (pure HTTP HTML parse, zero subprocesses)
-  if (rawCandidates.length < targetCount) {
+  // 2. Fallback / supplement with lightweight yt-search if still under target and within budget
+  const remainingForFallback = deadline - Date.now();
+  if (rawCandidates.length < targetCount && remainingForFallback > 400) {
     try {
       const ytQuery = /\bofficial\s+audio\b/i.test(cleanQuery)
         ? cleanQuery
         : `${cleanQuery} official audio`;
       const searchRes = await withTimeout<ytSearch.SearchResult | null>(
         ytSearch(ytQuery),
-        4500,
+        remainingForFallback,
         null
       );
       const videos = searchRes?.videos || [];
@@ -652,7 +732,8 @@ async function fetchNeutralColdStartTracks(
   excludeKeySet: Set<string>,
   dislikedSet: Set<string>,
   dislikedArtistSet: Set<string>,
-  limit: number
+  limit: number,
+  budgetMs = FOR_YOU_BUILD_BUDGET_MS
 ): Promise<RecommendedTrack[]> {
   const queryIdx = refresh
     ? Math.floor(Math.random() * COLD_START_QUERIES.length)
@@ -663,6 +744,7 @@ async function fetchNeutralColdStartTracks(
     album: 'Discovery Mix',
     tags: ['youtube', 'discovery'],
     recommendReason: 'Discovery Mix • Popular Audio',
+    budgetMs,
   });
 
   if (refresh && rawCandidates.length > 1) {
@@ -833,6 +915,9 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     .map((s) => s.title)
     .filter((v): v is string => Boolean(v));
 
+  const startedAt = Date.now();
+  const deadline = startedAt + FOR_YOU_BUILD_BUDGET_MS;
+
   // Cold-start neutral popular feed when user has no valid listening seeds yet
   if (uniqueSeeds.length === 0) {
     const coldTracks = await fetchNeutralColdStartTracks(
@@ -841,7 +926,8 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
       excludeKeySet,
       dislikedSet,
       dislikedArtistSet,
-      limit
+      limit,
+      FOR_YOU_BUILD_BUDGET_MS
     );
     return {
       tracks: coldTracks,
@@ -851,9 +937,9 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     };
   }
 
-  const seedSettled = await Promise.allSettled(
-    uniqueSeeds.map((seed) => withTimeout(getRelatedTracks(seed.cleanId), SEED_TIMEOUT_MS, []))
-  );
+  // Prioritize highest-weighted seeds and crawl strictly max 2 seeds in parallel under a hard 3500ms budget.
+  // Stop early as soon as >= 15 eligible unique candidates have been collected or the budget expires.
+  const orderedSeeds = [...uniqueSeeds].sort((a, b) => b.weight - a.weight);
 
   interface AggregatedCandidate {
     track: RecommendedTrack;
@@ -863,51 +949,78 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
   }
 
   const aggregated = new Map<string, AggregatedCandidate>();
+  const eligibleIds = new Set<string>();
   const contributingLabels: string[] = [];
   const seenLabels = new Set<string>();
 
-  seedSettled.forEach((outcome, seedIdx) => {
-    if (outcome.status !== 'fulfilled' || outcome.value.length === 0) return;
-
-    const seed = uniqueSeeds[seedIdx];
-    const seedLabel =
-      (seed.artist && seed.artist !== 'YouTube Artist' ? seed.artist : '') ||
-      seed.title ||
-      seed.cleanId;
-    const labelKey = seedLabel.toLowerCase();
-    if (seedLabel && !seenLabels.has(labelKey)) {
-      seenLabels.add(labelKey);
-      contributingLabels.push(seedLabel);
+  for (let i = 0; i < orderedSeeds.length; i += FOR_YOU_MAX_CONCURRENT_SEEDS) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 150 || eligibleIds.size >= FOR_YOU_EARLY_RETURN_TRACKS) {
+      break;
     }
 
-    outcome.value.forEach((rawTrack, pos) => {
-      const posFactor = 1 / (1 + pos * 0.12);
-      const contribution = seed.weight * posFactor;
-      const existing = aggregated.get(rawTrack.videoId);
+    const batch = orderedSeeds.slice(i, i + FOR_YOU_MAX_CONCURRENT_SEEDS);
+    const batchTimeoutMs = Math.min(SEED_TIMEOUT_MS, remainingMs);
+    const batchSettled = await Promise.allSettled(
+      batch.map((seed) => withTimeout(getRelatedTracks(seed.cleanId), batchTimeoutMs, []))
+    );
 
-      if (existing) {
-        existing.score += contribution;
-        existing.hitCount += 1;
-      } else {
-        aggregated.set(rawTrack.videoId, {
-          track: { ...rawTrack },
-          score: contribution,
-          hitCount: 1,
-          primaryReason: seedLabel ? `Mix • Based on ${seedLabel}` : 'YouTube Mix',
-        });
+    batchSettled.forEach((outcome, batchIdx) => {
+      if (outcome.status !== 'fulfilled' || outcome.value.length === 0) return;
+
+      const seed = batch[batchIdx];
+      const seedLabel =
+        (seed.artist && seed.artist !== 'YouTube Artist' ? seed.artist : '') ||
+        seed.title ||
+        seed.cleanId;
+      const labelKey = seedLabel.toLowerCase();
+      if (seedLabel && !seenLabels.has(labelKey)) {
+        seenLabels.add(labelKey);
+        contributingLabels.push(seedLabel);
       }
+
+      outcome.value.forEach((rawTrack, pos) => {
+        const posFactor = 1 / (1 + pos * 0.12);
+        const contribution = seed.weight * posFactor;
+        const existing = aggregated.get(rawTrack.videoId);
+
+        if (existing) {
+          existing.score += contribution;
+          existing.hitCount += 1;
+        } else {
+          aggregated.set(rawTrack.videoId, {
+            track: { ...rawTrack },
+            score: contribution,
+            hitCount: 1,
+            primaryReason: seedLabel ? `Mix • Based on ${seedLabel}` : 'YouTube Mix',
+          });
+          const artistKey = normalizeArtistKey(rawTrack.artist);
+          const primaryArtistKey = normalizePrimaryArtistKey(rawTrack.artist);
+          const isBlocked =
+            seenSeedIds.has(rawTrack.videoId) ||
+            dislikedSet.has(rawTrack.videoId) ||
+            (artistKey && dislikedArtistSet.has(artistKey)) ||
+            (primaryArtistKey && dislikedArtistSet.has(primaryArtistKey)) ||
+            isJunkRecommendationTrack(rawTrack.title, rawTrack.duration, seedTitles);
+          if (!isBlocked) {
+            eligibleIds.add(rawTrack.videoId);
+          }
+        }
+      });
     });
-  });
+  }
 
   // Fallback to neutral cold-start if every upstream seed call returned empty
   if (aggregated.size === 0) {
+    const remainingBudget = Math.max(1200, deadline - Date.now());
     const fallbackTracks = await fetchNeutralColdStartTracks(
       refresh,
       excludeSet,
       excludeKeySet,
       dislikedSet,
       dislikedArtistSet,
-      limit
+      limit,
+      remainingBudget
     );
     return {
       tracks: fallbackTracks,

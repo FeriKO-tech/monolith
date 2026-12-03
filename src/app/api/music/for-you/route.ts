@@ -9,13 +9,72 @@ import {
 } from '@/lib/requestGuard';
 import {
   buildForYouFeed,
+  BuildForYouResult,
   extractCleanVideoId,
   ForYouMixMode,
   ForYouSeedInput,
 } from '@/lib/yt-recommend';
-import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
+import { hashCacheKey } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import { DEFAULT_MIN_ARTIST_GAP, spaceTracksByArtist } from '@/lib/trackFilterUtils';
+
+interface ForYouLruEntry {
+  data: BuildForYouResult;
+  expiresAt: number;
+}
+
+interface ForYouServerCacheStore {
+  lru: Map<string, ForYouLruEntry>;
+  inflight: Map<string, Promise<BuildForYouResult>>;
+}
+
+const FOR_YOU_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const FOR_YOU_CACHE_MAX_ENTRIES = 120;
+
+const globalForYouStore = globalThis as typeof globalThis & {
+  __monolithForYouLru?: ForYouServerCacheStore;
+};
+
+function getForYouCacheStore(): ForYouServerCacheStore {
+  if (!globalForYouStore.__monolithForYouLru) {
+    globalForYouStore.__monolithForYouLru = {
+      lru: new Map<string, ForYouLruEntry>(),
+      inflight: new Map<string, Promise<BuildForYouResult>>(),
+    };
+  }
+  return globalForYouStore.__monolithForYouLru;
+}
+
+function getForYouCached(key: string): BuildForYouResult | null {
+  const { lru } = getForYouCacheStore();
+  const entry = lru.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    lru.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  lru.delete(key);
+  lru.set(key, entry);
+  return entry.data;
+}
+
+function setForYouCached(key: string, data: BuildForYouResult): void {
+  if (!Array.isArray(data?.tracks) || data.tracks.length === 0) return;
+  const { lru } = getForYouCacheStore();
+  if (lru.has(key)) {
+    lru.delete(key);
+  }
+  while (lru.size >= FOR_YOU_CACHE_MAX_ENTRIES) {
+    const oldestKey = lru.keys().next().value;
+    if (!oldestKey) break;
+    lru.delete(oldestKey);
+  }
+  lru.set(key, {
+    data,
+    expiresAt: Date.now() + FOR_YOU_CACHE_TTL_MS,
+  });
+}
 
 function sanitizeIdArray(raw: unknown, maxItems: number): string[] {
   if (!Array.isArray(raw)) return [];
@@ -122,39 +181,78 @@ export async function POST(req: NextRequest) {
   const refresh = Boolean(payload.refresh);
 
   try {
-    const cacheKey = `fy:${hashCacheKey({
-      mode,
-      seeds: seeds.map((s) => `${s.id}:${Math.round(s.weight || 1)}`),
-      excludeIds: [...excludeIds].sort(),
-      excludeKeys: [...excludeKeys].map((k) => k.toLowerCase()).sort().slice(0, 60),
-      libraryIds: mode === 'discover' ? [...libraryIds].sort().slice(0, 120) : [],
+    // Stable cache key by sorted seeds + dislikedIds hash (ignores volatile excludeIds so LRU hits reliably)
+    const sortedSeedsKey = seeds
+      .map((s) => `${s.id}:${Math.round(s.weight || 1)}`)
+      .sort();
+    const dislikedHash = hashCacheKey({
       dislikedIds: [...dislikedIds].sort(),
       dislikedArtists: [...dislikedArtists].map((a) => a.toLowerCase()).sort(),
-      favoriteArtists: [...favoriteArtists].map((a) => a.toLowerCase()).sort(),
+    });
+    const cacheKey = `fy15:${hashCacheKey({
+      mode,
+      seeds: sortedSeedsKey,
+      dislikedHash,
       limit,
     })}`;
 
-    const { data: result, cacheStatus } = await getCachedOrCoalesce(
-      'recommend',
-      cacheKey,
-      () =>
-        buildForYouFeed({
-          seeds,
-          excludeIds,
-          excludeKeys,
-          libraryIds,
-          dislikedIds,
-          dislikedArtists,
-          favoriteArtists,
-          limit,
-          refresh,
-          mode,
-        }),
-      {
-        bypassCache: refresh,
-        shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+    const store = getForYouCacheStore();
+    let result: BuildForYouResult;
+    let cacheStatus: 'HIT' | 'COALESCED' | 'MISS' | 'BYPASS' = 'MISS';
+
+    if (!refresh) {
+      const hit = getForYouCached(cacheKey);
+      if (hit) {
+        result = hit;
+        cacheStatus = 'HIT';
+      } else {
+        const existingInflight = store.inflight.get(cacheKey);
+        if (existingInflight) {
+          result = await existingInflight;
+          cacheStatus = 'COALESCED';
+        } else {
+          const job = buildForYouFeed({
+            seeds,
+            excludeIds,
+            excludeKeys,
+            libraryIds,
+            dislikedIds,
+            dislikedArtists,
+            favoriteArtists,
+            limit,
+            refresh: false,
+            mode,
+          }).then((built) => {
+            setForYouCached(cacheKey, built);
+            return built;
+          });
+          store.inflight.set(cacheKey, job);
+          try {
+            result = await job;
+          } finally {
+            if (store.inflight.get(cacheKey) === job) {
+              store.inflight.delete(cacheKey);
+            }
+          }
+          cacheStatus = 'MISS';
+        }
       }
-    );
+    } else {
+      cacheStatus = 'BYPASS';
+      result = await buildForYouFeed({
+        seeds,
+        excludeIds,
+        excludeKeys,
+        libraryIds,
+        dislikedIds,
+        dislikedArtists,
+        favoriteArtists,
+        limit,
+        refresh: true,
+        mode,
+      });
+      setForYouCached(cacheKey, result);
+    }
 
     let enrichedTracks = result?.tracks ? enrichTracksFromMetaCache(result.tracks) : [];
 

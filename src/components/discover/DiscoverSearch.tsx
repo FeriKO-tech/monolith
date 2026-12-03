@@ -27,7 +27,13 @@ import {
   Zap,
   Quote,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
+import {
+  useMonolithStore,
+  TrackItem,
+  buildForYouPayloadFromStore,
+  getPlaybackStartPriorityRemainingMs,
+  isPlaybackStartingOrRecent,
+} from '@/lib/store';
 import { getTopSeeds, loadTasteProfile } from '@/lib/tasteEngine';
 import {
   LyricPhraseMatch,
@@ -39,7 +45,9 @@ import {
 } from '@/lib/spotifyMatch';
 import { formatTime } from '@/lib/utils';
 import {
-  prefetchYoutubeTrack,
+  extractYoutubeId,
+  isYoutubePrefetched,
+  prefetchYoutubeTrackNow,
   resolveApiUrl,
   awaitStreamNodeResolution,
   isLocalOrigin,
@@ -65,6 +73,72 @@ import { useTranslation } from '@/lib/i18n';
 
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
+
+const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const FOR_YOU_PREFETCH_PAUSE_MS = 1500;
+
+interface CachedForYouFeed {
+  tracks: TrackItem[];
+  meta: {
+    basedOn: string[];
+    coldStart: boolean;
+  };
+  fetchedAt: number;
+}
+
+function getForYouStorageKey(uid?: string | null): string {
+  return `monolith_for_you_cache_v1_${uid || 'anon'}`;
+}
+
+function loadForYouCache(uid?: string | null): CachedForYouFeed | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(getForYouStorageKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedForYouFeed> | null;
+    if (!parsed || !Array.isArray(parsed.tracks) || parsed.tracks.length === 0) {
+      return null;
+    }
+    const fetchedAt =
+      typeof parsed.fetchedAt === 'number' && Number.isFinite(parsed.fetchedAt)
+        ? parsed.fetchedAt
+        : 0;
+    const basedOn = Array.isArray(parsed.meta?.basedOn)
+      ? parsed.meta.basedOn.filter((v): v is string => typeof v === 'string')
+      : [];
+    const coldStart = Boolean(parsed.meta?.coldStart);
+    return {
+      tracks: parsed.tracks,
+      meta: { basedOn, coldStart },
+      fetchedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveForYouCache(
+  uid: string | null | undefined,
+  data: { tracks: TrackItem[]; basedOn: string[]; coldStart: boolean; fetchedAt?: number }
+): void {
+  if (typeof window === 'undefined' || !Array.isArray(data.tracks) || data.tracks.length === 0) {
+    return;
+  }
+  try {
+    const serializableTracks = data.tracks.slice(0, 30).map(({ buffer: _buf, ...rest }) => rest);
+    const entry: CachedForYouFeed = {
+      tracks: serializableTracks,
+      meta: {
+        basedOn: Array.isArray(data.basedOn) ? data.basedOn.slice(0, 6) : [],
+        coldStart: Boolean(data.coldStart),
+      },
+      fetchedAt: data.fetchedAt ?? Date.now(),
+    };
+    localStorage.setItem(getForYouStorageKey(uid), JSON.stringify(entry));
+  } catch {
+    // Ignore localStorage quota errors
+  }
+}
 
 export const DiscoverSearch: React.FC = () => {
   const { t, formatTracksCount } = useTranslation();
@@ -112,6 +186,7 @@ export const DiscoverSearch: React.FC = () => {
   const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<SearchPlaylistItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isForYouRefreshing, setIsForYouRefreshing] = useState(false);
   const [isLaunchingWave, setIsLaunchingWave] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -147,18 +222,39 @@ export const DiscoverSearch: React.FC = () => {
   const lastManualRefreshRef = useRef<number>(0);
   const forYouInFlightRef = useRef(false);
   const forYouHasLoadedRef = useRef(false);
+  const forYouFetchedAtRef = useRef<number>(0);
   const lastForYouUidRef = useRef<string | null | undefined>(authUser?.uid);
   const isComposingRef = useRef(false);
   const activeRequestKeyRef = useRef<string | null>(null);
 
-  // Sync recent search history & reset session guard on account change
+  // Sync recent search history, reset session guard on account change & hydrate 0ms For You cache
   useEffect(() => {
     setRecentSearches(loadRecentSearchesFromStorage());
     if (lastForYouUidRef.current !== authUser?.uid) {
       lastForYouUidRef.current = authUser?.uid;
       forYouHasLoadedRef.current = false;
+      forYouFetchedAtRef.current = 0;
     }
-  }, [authUser?.uid]);
+    const storeState = useMonolithStore.getState();
+    if (storeState.forYouTracks.length === 0) {
+      const cached = loadForYouCache(authUser?.uid);
+      if (cached && cached.tracks.length > 0) {
+        forYouFetchedAtRef.current = cached.fetchedAt;
+        const cacheAgeMs = Date.now() - cached.fetchedAt;
+        const isCacheFresh =
+          cached.fetchedAt > 0 &&
+          cacheAgeMs < FOR_YOU_CACHE_TTL_MS &&
+          storeState.forYouSignalsSinceFetch === 0;
+        forYouHasLoadedRef.current = isCacheFresh;
+        setForYouFeed({
+          tracks: cached.tracks,
+          basedOn: cached.meta.basedOn,
+          coldStart: cached.meta.coldStart,
+          preserveStale: !isCacheFresh,
+        });
+      }
+    }
+  }, [authUser?.uid, setForYouFeed]);
 
   useEffect(() => {
     const handleArtistSearch = (ev: Event) => {
@@ -461,12 +557,13 @@ export const DiscoverSearch: React.FC = () => {
         const data = await res.json();
         if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
           const tracks = data.tracks as TrackItem[];
+          const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
+          const coldStart = Boolean(data.coldStart);
+          const fetchedAt = Date.now();
           forYouHasLoadedRef.current = true;
-          setForYouFeed({
-            tracks,
-            basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
-            coldStart: Boolean(data.coldStart),
-          });
+          forYouFetchedAtRef.current = fetchedAt;
+          setForYouFeed({ tracks, basedOn, coldStart });
+          saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
           await playTrack(tracks[0], 0, tracks);
         }
       }
@@ -731,19 +828,52 @@ export const DiscoverSearch: React.FC = () => {
       setSearchArtists([]);
       setSearchPlaylists([]);
 
-      // FOR YOU: Strictly single-load per session; refetch ONLY on explicit Refresh Mix or when empty
+      // FOR YOU: 0ms paint from localStorage cache (< 30m & not stale => zero network request;
+      // stale/expired => keep existing tracks visible and silently refresh in background)
       if (activeTab === 'foryou') {
         const isManualRefresh = refreshTrigger !== lastManualRefreshRef.current;
         if (isManualRefresh) {
           lastManualRefreshRef.current = refreshTrigger;
         }
 
-        const currentStore = useMonolithStore.getState();
-        if (!isManualRefresh && (currentStore.forYouTracks.length > 0 || forYouHasLoadedRef.current)) {
-          if (currentStore.forYouTracks.length > 0) {
-            forYouHasLoadedRef.current = true;
+        let currentStore = useMonolithStore.getState();
+
+        // Instant 0ms hydrate from localStorage if store is still empty
+        if (currentStore.forYouTracks.length === 0) {
+          const cached = loadForYouCache(authUser?.uid);
+          if (cached && cached.tracks.length > 0) {
+            forYouFetchedAtRef.current = cached.fetchedAt;
+            const cacheAgeMs = Date.now() - cached.fetchedAt;
+            const isFresh =
+              cached.fetchedAt > 0 &&
+              cacheAgeMs < FOR_YOU_CACHE_TTL_MS &&
+              currentStore.forYouSignalsSinceFetch === 0;
+            setForYouFeed({
+              tracks: cached.tracks,
+              basedOn: cached.meta.basedOn,
+              coldStart: cached.meta.coldStart,
+              preserveStale: !isFresh,
+            });
+            currentStore = useMonolithStore.getState();
           }
+        }
+
+        const hasExistingTracks = currentStore.forYouTracks.length > 0;
+        const cachedAgeMs =
+          forYouFetchedAtRef.current > 0
+            ? Date.now() - forYouFetchedAtRef.current
+            : Infinity;
+        const isWithinCacheTtl = cachedAgeMs < FOR_YOU_CACHE_TTL_MS;
+
+        if (
+          !isManualRefresh &&
+          hasExistingTracks &&
+          isWithinCacheTtl &&
+          !currentStore.forYouStale
+        ) {
+          forYouHasLoadedRef.current = true;
           setIsLoading(false);
+          setIsForYouRefreshing(false);
           setHasSearched(false);
           return;
         }
@@ -754,18 +884,33 @@ export const DiscoverSearch: React.FC = () => {
 
         const payload = buildForYouPayloadFromStore();
         forYouInFlightRef.current = true;
-        setIsLoading(true);
+        // Never hide existing tracks behind a blank skeleton — use subtle background refresh indicator instead
+        if (hasExistingTracks) {
+          setIsLoading(false);
+          setIsForYouRefreshing(true);
+        } else {
+          setIsLoading(true);
+          setIsForYouRefreshing(false);
+        }
         setHasSearched(false);
         try {
           if (effectiveStatus === 'offline') {
             const { seeds, excludeIds } = getTopSeeds();
             const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
-            if (!isCancelled) {
+            if (!isCancelled && directWave.length > 0) {
+              const fetchedAt = Date.now();
               forYouHasLoadedRef.current = true;
+              forYouFetchedAtRef.current = fetchedAt;
               setForYouFeed({
                 tracks: directWave,
                 basedOn: [],
                 coldStart: true,
+              });
+              saveForYouCache(authUser?.uid, {
+                tracks: directWave,
+                basedOn: [],
+                coldStart: true,
+                fetchedAt,
               });
             }
           } else {
@@ -782,33 +927,48 @@ export const DiscoverSearch: React.FC = () => {
             if (res.ok) {
               const data = await res.json();
               if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
+                const tracks = data.tracks as TrackItem[];
+                const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
+                const coldStart = Boolean(data.coldStart);
+                const fetchedAt = Date.now();
                 forYouHasLoadedRef.current = true;
-                setForYouFeed({
-                  tracks: data.tracks,
-                  basedOn: Array.isArray(data.basedOn) ? data.basedOn : [],
-                  coldStart: Boolean(data.coldStart),
-                });
+                forYouFetchedAtRef.current = fetchedAt;
+                setForYouFeed({ tracks, basedOn, coldStart });
+                saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
               }
             }
           }
         } catch (err) {
           if (isAbort(err)) return;
           console.warn('Personalized mix error, falling back to Audius Direct:', err);
-          try {
-            const { seeds, excludeIds } = getTopSeeds();
-            const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
-            if (!isCancelled) {
-              forYouHasLoadedRef.current = true;
-              setForYouFeed({
-                tracks: directWave,
-                basedOn: [],
-                coldStart: true,
-              });
-            }
-          } catch {}
+          if (!hasExistingTracks) {
+            try {
+              const { seeds, excludeIds } = getTopSeeds();
+              const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+              if (!isCancelled && directWave.length > 0) {
+                const fetchedAt = Date.now();
+                forYouHasLoadedRef.current = true;
+                forYouFetchedAtRef.current = fetchedAt;
+                setForYouFeed({
+                  tracks: directWave,
+                  basedOn: [],
+                  coldStart: true,
+                });
+                saveForYouCache(authUser?.uid, {
+                  tracks: directWave,
+                  basedOn: [],
+                  coldStart: true,
+                  fetchedAt,
+                });
+              }
+            } catch {}
+          }
         } finally {
           forYouInFlightRef.current = false;
-          if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
+          if (!isCancelled && !controller.signal.aborted) {
+            setIsLoading(false);
+            setIsForYouRefreshing(false);
+          }
         }
         return;
       }
@@ -952,6 +1112,77 @@ export const DiscoverSearch: React.FC = () => {
       setDiscoverFeedTracks(displayedTracks);
     }
   }, [activeTab, displayedTracks, setDiscoverFeedTracks]);
+
+  // Gently pre-warm the first 2 rendered For You YouTube tracks strictly sequentially (1500ms gap,
+  // only when nothing is currently starting/buffering) so clicks play near-instantly.
+  const forYouWarmKey =
+    activeTab === 'foryou' && !debouncedQuery && activeMixMode === 'wave'
+      ? forYouTracks
+          .filter((tr) => Boolean(extractYoutubeId(tr)))
+          .slice(0, 2)
+          .map((tr) => tr.id)
+          .join(',')
+      : '';
+
+  useEffect(() => {
+    if (!forYouWarmKey) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!isLocalOrigin() && streamNodeStatus !== 'online') return;
+
+    const candidates = forYouTracks
+      .filter((tr) => Boolean(extractYoutubeId(tr)))
+      .slice(0, 2);
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const waitMs = (ms: number) =>
+      new Promise<boolean>((resolve) => {
+        if (cancelled) {
+          resolve(false);
+          return;
+        }
+        timer = setTimeout(() => {
+          timer = null;
+          resolve(!cancelled);
+        }, ms);
+      });
+
+    const warmSequentially = async () => {
+      // Wait briefly after render (and after any active playback startup priority window)
+      const initialWait = Math.max(900, getPlaybackStartPriorityRemainingMs() + 400);
+      if (!(await waitMs(initialWait))) return;
+
+      for (let idx = 0; idx < candidates.length; idx++) {
+        if (cancelled) return;
+        const target = candidates[idx];
+        if (isYoutubePrefetched(target.id)) continue;
+
+        // Yield if a track is currently starting/buffering
+        if (isPlaybackStartingOrRecent()) {
+          const deferMs = Math.max(1500, getPlaybackStartPriorityRemainingMs() + 500);
+          if (!(await waitMs(deferMs))) return;
+          if (isPlaybackStartingOrRecent()) continue;
+        }
+
+        await prefetchYoutubeTrackNow(target, controller.signal);
+
+        if (idx < candidates.length - 1) {
+          if (!(await waitMs(FOR_YOU_PREFETCH_PAUSE_MS))) return;
+        }
+      }
+    };
+
+    void warmSequentially();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      controller.abort();
+    };
+  }, [forYouWarmKey, streamNodeStatus, streamNodeUrl]);
 
   const filterChips: {
     id: SearchResultFilter;
@@ -1325,13 +1556,13 @@ export const DiscoverSearch: React.FC = () => {
                       handleRefreshWave();
                     }
                   }}
-                  disabled={isLoading || isLaunchingWave || isMixLoading}
+                  disabled={isLoading || isForYouRefreshing || isLaunchingWave || isMixLoading}
                   className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
                   title={t('discover.refreshMixTooltip')}
                 >
-                  <RefreshCw className={`w-3 h-3 ${isLoading || isMixLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3 h-3 ${isLoading || isForYouRefreshing || isMixLoading ? 'animate-spin' : ''}`} />
                   <span>{t('discover.refreshMix')}</span>
-                  {forYouStale && !isLoading && activeMixMode === 'wave' && (
+                  {forYouStale && !isLoading && !isForYouRefreshing && activeMixMode === 'wave' && (
                     <span
                       className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
                       aria-hidden="true"
@@ -1436,9 +1667,12 @@ export const DiscoverSearch: React.FC = () => {
                 {formatTracksCount(displayedTracks.length)}
               </span>
             ) : activeTab === 'foryou' && !debouncedQuery ? (
-              <span className="truncate">
+              <span className="flex items-center gap-1.5 truncate">
                 <strong className="text-white/75">{t('discover.tabForYou')}</strong> //{' '}
                 {formatTracksCount(displayedTracks.length)}
+                {isForYouRefreshing && (
+                  <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0 ml-1" />
+                )}
               </span>
             ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
               <span>

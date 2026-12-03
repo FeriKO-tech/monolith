@@ -26,7 +26,13 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem, Playlist, startTracksMetadataSync } from '@/lib/store';
+import {
+  useMonolithStore,
+  TrackItem,
+  Playlist,
+  startTracksMetadataSync,
+  isPlaybackStartingOrRecent,
+} from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -43,7 +49,7 @@ import { useTranslation } from '@/lib/i18n';
 import {
   extractYoutubeId,
   isYoutubePrefetched,
-  prefetchYoutubeTrack,
+  prefetchYoutubeTrackNow,
 } from '@/lib/streamNode';
 
 interface TrackTableProps {
@@ -222,8 +228,9 @@ interface TrackRowProps {
   removeRowTooltip?: string;
   t: ReturnType<typeof useTranslation>['t'];
   onPlay: (track: TrackItem, index: number) => void;
-  onMouseEnterTrack: (track: TrackItem) => void;
-  onMouseLeaveTrack: () => void;
+  onPointerEnterTrack: (track: TrackItem) => void;
+  onPointerLeaveTrack: () => void;
+  onTouchPrefetchTrack: (track: TrackItem) => void;
   onOpenArtist: (artistName: string) => void;
   onToggleLike: (track: TrackItem, e: React.MouseEvent) => void;
   onToggleOffline: (track: TrackItem, isOffline: boolean) => void;
@@ -270,8 +277,9 @@ const TrackRow = React.memo<TrackRowProps>(
     removeRowTooltip,
     t,
     onPlay,
-    onMouseEnterTrack,
-    onMouseLeaveTrack,
+    onPointerEnterTrack,
+    onPointerLeaveTrack,
+    onTouchPrefetchTrack,
     onOpenArtist,
     onToggleLike,
     onToggleOffline,
@@ -307,6 +315,7 @@ const TrackRow = React.memo<TrackRowProps>(
     const suppressClickRef = useRef(false);
 
     const handleRowTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      onTouchPrefetchTrack(track);
       if (e.touches.length !== 1) return;
       if (typeof window !== 'undefined' && window.innerWidth >= 768) return;
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -371,8 +380,12 @@ const TrackRow = React.memo<TrackRowProps>(
           }
           onPlay(track, index);
         }}
-        onMouseEnter={() => onMouseEnterTrack(track)}
-        onMouseLeave={onMouseLeaveTrack}
+        onPointerEnter={(e) => {
+          if (e.pointerType !== 'touch') {
+            onPointerEnterTrack(track);
+          }
+        }}
+        onPointerLeave={onPointerLeaveTrack}
         style={
           isMenuOpen
             ? undefined
@@ -1127,19 +1140,32 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     }, ms);
   }, []);
 
-  // Disabled hover prefetching to avoid parallel prefetch bursts on low-CPU VPS
-  const handleTrackMouseEnter = useCallback((_track: TrackItem) => {
+  // Soft hover (onPointerEnter + 300ms delay) and touch (onTouchStart) prefetch for YouTube tracks.
+  // Strictly deduplicated 1x per track per session via prefetchedYtIds & skipped while playback starts.
+  const handleTrackPointerEnter = useCallback((track: TrackItem) => {
+    if (hoverPrefetchTimerRef.current) {
+      clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+    if (!extractYoutubeId(track) || isYoutubePrefetched(track.id)) return;
+    hoverPrefetchTimerRef.current = setTimeout(() => {
+      hoverPrefetchTimerRef.current = null;
+      if (isPlaybackStartingOrRecent()) return;
+      void prefetchYoutubeTrackNow(track);
+    }, 300);
+  }, []);
+
+  const handleTrackPointerLeave = useCallback(() => {
     if (hoverPrefetchTimerRef.current) {
       clearTimeout(hoverPrefetchTimerRef.current);
       hoverPrefetchTimerRef.current = null;
     }
   }, []);
 
-  const handleTrackMouseLeave = useCallback(() => {
-    if (hoverPrefetchTimerRef.current) {
-      clearTimeout(hoverPrefetchTimerRef.current);
-      hoverPrefetchTimerRef.current = null;
-    }
+  const handleTrackTouchPrefetch = useCallback((track: TrackItem) => {
+    if (!extractYoutubeId(track) || isYoutubePrefetched(track.id)) return;
+    if (isPlaybackStartingOrRecent()) return;
+    void prefetchYoutubeTrackNow(track);
   }, []);
 
   const handleToggleLike = useCallback(
@@ -1433,8 +1459,9 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   removeRowTooltip={onRemoveRow?.tooltip}
                   t={t}
                   onPlay={handlePlayTrack}
-                  onMouseEnterTrack={handleTrackMouseEnter}
-                  onMouseLeaveTrack={handleTrackMouseLeave}
+                  onPointerEnterTrack={handleTrackPointerEnter}
+                  onPointerLeaveTrack={handleTrackPointerLeave}
+                  onTouchPrefetchTrack={handleTrackTouchPrefetch}
                   onOpenArtist={handleOpenArtist}
                   onToggleLike={handleToggleLike}
                   onToggleOffline={handleToggleOffline}

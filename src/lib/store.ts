@@ -476,6 +476,7 @@ interface MonolithState {
     tracks: TrackItem[];
     basedOn: string[];
     coldStart: boolean;
+    preserveStale?: boolean;
   }) => void;
   markForYouStale: () => void;
   removeFromForYou: (trackId: string) => void;
@@ -740,18 +741,40 @@ function resolveMetadataBatchUrl(): string | null {
     : resolveApiUrl('/api/music/metadata/batch');
 }
 
+const PLAYBACK_START_PRIORITY_WINDOW_MS = 3_000;
+
+export function getPlaybackStartPriorityRemainingMs(): number {
+  if (lastLocalPlaybackStartedAt <= 0) return 0;
+  const elapsed = Date.now() - lastLocalPlaybackStartedAt;
+  if (elapsed < 0 || elapsed >= PLAYBACK_START_PRIORITY_WINDOW_MS) return 0;
+  return PLAYBACK_START_PRIORITY_WINDOW_MS - elapsed;
+}
+
+export function isPlaybackStartingOrRecent(): boolean {
+  const s = useMonolithStore.getState();
+  return Boolean(s.isBuffering) || getPlaybackStartPriorityRemainingMs() > 0;
+}
+
 function postTrackMetaUpdatesToNode(
   updates: Array<{ id: string; bpm?: number; duration?: number; verified?: boolean }>
 ): void {
   if (!updates.length) return;
-  const batchUrl = resolveMetadataBatchUrl();
-  if (!batchUrl) return;
-  fetch(batchUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ updates }),
-    keepalive: true,
-  }).catch(() => {});
+  const sendNow = () => {
+    const batchUrl = resolveMetadataBatchUrl();
+    if (!batchUrl) return;
+    fetch(batchUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+  const deferMs = getPlaybackStartPriorityRemainingMs();
+  if (deferMs > 0) {
+    setTimeout(sendNow, deferMs + 120);
+    return;
+  }
+  sendNow();
 }
 
 export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
@@ -819,6 +842,16 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
   const runBatchAttempt = async (idsToQuery: string[], pollIdx: number) => {
     if (cancelled || idsToQuery.length === 0) {
       releaseIds(idsToQuery, false);
+      return;
+    }
+
+    // Never compete for VPS CPU with track startup during the first 3000ms after clicking play
+    const priorityDeferMs = getPlaybackStartPriorityRemainingMs();
+    if (priorityDeferMs > 0) {
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        void runBatchAttempt(idsToQuery, pollIdx);
+      }, priorityDeferMs + 150);
       return;
     }
 
@@ -2446,14 +2479,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   trackMetaRevision: 0,
   setDiscoverFeedTracks: (tracks) =>
     set({ discoverFeedTracks: tracks.map((t) => hydrateTrackWithCachedBpm(t)) }),
-  setForYouFeed: ({ tracks, basedOn, coldStart }) =>
-    set({
+  setForYouFeed: ({ tracks, basedOn, coldStart, preserveStale }) =>
+    set((s) => ({
       forYouTracks: tracks.map((t) => hydrateTrackWithCachedBpm(t)),
       forYouBasedOn: basedOn,
       forYouColdStart: coldStart,
-      forYouStale: false,
-      forYouSignalsSinceFetch: 0,
-    }),
+      forYouStale: preserveStale ? s.forYouStale : false,
+      forYouSignalsSinceFetch: preserveStale ? s.forYouSignalsSinceFetch : 0,
+    })),
   markForYouStale: () => set({ forYouStale: true }),
   removeFromForYou: (trackId) =>
     set((s) => {

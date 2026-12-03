@@ -118,6 +118,47 @@ export function cancelPendingYoutubePrefetch(): void {
   }
 }
 
+/**
+ * Immediate single-track YouTube prefetch with strict 1x-per-session deduplication.
+ * Used by gentle sequential For You warming and soft hover/touch prefetch in TrackTable.
+ */
+export async function prefetchYoutubeTrackNow(
+  track?: { id?: string; source?: string; title?: string; artist?: string } | null,
+  externalSignal?: AbortSignal
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (externalSignal?.aborted) return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  if (!isLocalOrigin() && nodeState.status !== 'online') return false;
+
+  const videoId = extractYoutubeId(track);
+  if (!videoId) return false;
+
+  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
+  const prefetchKey = `${videoId}:${quality}`;
+  if (prefetchedYtIds.has(prefetchKey)) return false;
+
+  prefetchedYtIds.add(prefetchKey);
+  if (prefetchedYtIds.size > 300) {
+    const oldest = prefetchedYtIds.values().next().value;
+    if (oldest) prefetchedYtIds.delete(oldest);
+  }
+
+  const params = new URLSearchParams({ id: videoId, quality });
+  appendYoutubeMetaParams(params, track?.title, track?.artist);
+  const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
+
+  try {
+    const res = await fetch(prefetchUrl, { method: 'GET', signal: externalSignal });
+    return res.ok;
+  } catch {
+    if (externalSignal?.aborted) {
+      prefetchedYtIds.delete(prefetchKey);
+    }
+    return false;
+  }
+}
+
 export function prefetchYoutubeTrack(
   track?: { id?: string; source?: string; title?: string; artist?: string } | null
 ): void {

@@ -1,8 +1,17 @@
 // MONOLITH — Shared Anonymous YouTube Music Helpers & Bounded Caches
 import dns from 'node:dns';
 import ytSearch from 'yt-search';
-import { cleanArtistName, extractCleanVideoId, getAnonymousInnertube } from './yt-recommend';
+import {
+  cleanArtistName,
+  extractCleanVideoId,
+  getAnonymousInnertube,
+  isTransientInnertubeSocketError,
+  resetAnonymousInnertube,
+  runWithAnonymousInnertubeRetry,
+} from './yt-recommend';
 import { generateSyntheticWaveform } from './waveformUtils';
+
+const LIGHT_INNERTUBE_INIT_TIMEOUT_MS = 5000;
 
 try {
   // Prevent Node.js IPv6 connection stalls on Oracle/cloud VPS instances
@@ -455,11 +464,15 @@ export async function fetchSearchSuggestions(query: string): Promise<string[]> {
   };
 
   try {
-    const yt = await withTimeout(getAnonymousInnertube(), 2500, 'Innertube init');
+    const yt = await withTimeout(
+      getAnonymousInnertube(),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+      'Innertube init'
+    );
     try {
       const sections = await withTimeout(
-        yt.music.getSearchSuggestions(clean),
-        2200,
+        runWithAnonymousInnertubeRetry((client) => client.music.getSearchSuggestions(clean)),
+        2500,
         'YTMusic suggestions'
       );
       for (const section of sections || []) {
@@ -983,20 +996,32 @@ export async function searchYoutubeFastJSON(
     const initStart = performance.now();
     const yt = await withTimeout(
       getAnonymousInnertube(),
-      Math.min(1800, overallBudget),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
       'Innertube init'
     );
     initMs = Math.max(0, Math.round(performance.now() - initStart));
 
-    const remainingBudget = Math.max(500, overallBudget - (performance.now() - startedAt));
+    const remainingBudget = Math.max(1200, overallBudget - (performance.now() - startedAt));
+
+    const runMusic = async (client: Awaited<ReturnType<typeof getAnonymousInnertube>>) =>
+      isArtistsOnly
+        ? client.music.search(clean, { type: 'artist' })
+        : isPlaylistsOnly
+        ? client.music.search(clean, { type: 'playlist' })
+        : client.music.search(clean);
 
     const musicCall = (() => {
       const t0 = performance.now();
-      const rawPromise = isArtistsOnly
-        ? yt.music.search(clean, { type: 'artist' })
-        : isPlaylistsOnly
-        ? yt.music.search(clean, { type: 'playlist' })
-        : yt.music.search(clean);
+      const rawPromise = runMusic(yt).catch(async (err) => {
+        if (!isTransientInnertubeSocketError(err)) throw err;
+        resetAnonymousInnertube();
+        const freshYt = await withTimeout(
+          getAnonymousInnertube(),
+          LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+          'Innertube retry init'
+        );
+        return runMusic(freshYt);
+      });
       return withTimeout(rawPromise, remainingBudget, 'YTMusic JSON search').finally(() => {
         musicMs = Math.max(0, Math.round(performance.now() - t0));
       });
@@ -1005,8 +1030,18 @@ export async function searchYoutubeFastJSON(
     const videoCall = needTracks
       ? (() => {
           const t0 = performance.now();
+          const rawVideo = yt.search(clean, { type: 'video' }).catch(async (err) => {
+            if (!isTransientInnertubeSocketError(err)) throw err;
+            resetAnonymousInnertube();
+            const freshYt = await withTimeout(
+              getAnonymousInnertube(),
+              LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+              'Innertube retry init'
+            );
+            return freshYt.search(clean, { type: 'video' });
+          });
           return withTimeout(
-            yt.search(clean, { type: 'video' }),
+            rawVideo,
             remainingBudget,
             'YouTube video JSON search'
           ).finally(() => {
@@ -1074,10 +1109,9 @@ export async function searchYouTubeSongsFast(
   if (!clean) return [];
 
   const controllerTimeout = Math.max(800, timeoutMs);
-  const yt = await withTimeout(getAnonymousInnertube(), Math.min(2500, controllerTimeout), 'Innertube init');
   const songRes = await withTimeout(
-    yt.music.search(clean, { type: 'song' }),
-    controllerTimeout,
+    runWithAnonymousInnertubeRetry((yt) => yt.music.search(clean, { type: 'song' })),
+    Math.max(LIGHT_INNERTUBE_INIT_TIMEOUT_MS, controllerTimeout),
     'YTMusic fast song search'
   );
 
@@ -1146,10 +1180,10 @@ export async function searchMusicEntities(
     const startedAt = Date.now();
     const yt = await withTimeout(
       getAnonymousInnertube(),
-      Math.min(2000, timeoutMs),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
       'Innertube init'
     );
-    const remainingBudget = Math.max(800, timeoutMs - (Date.now() - startedAt));
+    const remainingBudget = Math.max(1200, timeoutMs - (Date.now() - startedAt));
 
     const artistTask = includeArtists
       ? withTimeout(
@@ -1275,7 +1309,11 @@ export async function fetchArtistProfile(params: {
   };
 
   try {
-    const yt = await withTimeout(getAnonymousInnertube(), 3500, 'Innertube init');
+    const yt = await withTimeout(
+      getAnonymousInnertube(),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+      'Innertube init'
+    );
 
     // Step 1: Resolve browseId if only artist name was supplied
     if (!resolvedId && rawName) {
@@ -1534,7 +1572,11 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
   if (cached) return cached;
 
   try {
-    const yt = await withTimeout(getAnonymousInnertube(), 3500, 'Innertube init');
+    const yt = await withTimeout(
+      getAnonymousInnertube(),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+      'Innertube init'
+    );
     const album = await withTimeout(yt.music.getAlbum(cleanId), 4500, 'YTMusic getAlbum');
 
     const header: any = album?.header;

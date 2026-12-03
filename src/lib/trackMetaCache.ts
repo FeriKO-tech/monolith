@@ -328,7 +328,7 @@ function withPromiseTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   try {
-    const yt = await withPromiseTimeout(getAnonymousInnertube(), 3000);
+    const yt = await withPromiseTimeout(getAnonymousInnertube(), 5000);
     const info = await withPromiseTimeout(yt.getBasicInfo(videoId), 3500);
     const dur = sanitizeDurationValue((info as { basic_info?: { duration?: number } })?.basic_info?.duration);
     if (dur > 0) return dur;
@@ -505,7 +505,10 @@ async function resolveBpmForYtTrack(videoId: string): Promise<void> {
   let resolvedBpm = 0;
 
   try {
-    const stream = await withPromiseTimeout(resolveYtStream(videoId), 9000);
+    const stream = await withPromiseTimeout(
+      resolveYtStream(videoId, { allowYtDlp: false }),
+      9000
+    );
     if (stream && !stream.unavailable && !stream.isLive && stream.url) {
       const streamDuration = sanitizeDurationValue(
         (stream as { duration?: unknown }).duration
