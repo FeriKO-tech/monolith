@@ -137,6 +137,7 @@ import {
   clearDiscordPresence,
   broadcastMiniPlayerState,
   listenMiniPlayerVisibility,
+  listenTrayAction,
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
@@ -576,8 +577,7 @@ function MonolithMainApp() {
       window.history.replaceState({}, '', nextUrl);
     }
 
-    const handleTrayAction = (ev: Event) => {
-      const detail = (ev as CustomEvent<string>).detail;
+    const unsubTray = listenTrayAction((detail) => {
       const state = useMonolithStore.getState();
       if (detail === 'toggle-play' || detail === 'toggle_play') {
         void state.togglePlay();
@@ -589,22 +589,55 @@ function MonolithMainApp() {
         if (state.currentTrack) {
           state.toggleLike(state.currentTrack.id);
         }
-      } else if (detail === 'request_mini_state') {
+      } else if (detail === 'request_state' || detail === 'request_mini_state') {
         pushMiniStateRef.current();
       }
-    };
-    window.addEventListener('monolith-tray-action', handleTrayAction);
+    });
     return () => {
-      window.removeEventListener('monolith-tray-action', handleTrayAction);
+      unsubTray();
     };
   }, [openFriendProfile]);
 
-  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster (active only while mini window is open)
+  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
   const [isMiniPlayerVisible, setIsMiniPlayerVisible] = useState(false);
-  const miniSyncedLyricsRef = useRef<{
-    trackId: string | null;
-    lines: SyncedLyricLine[] | null;
-  }>({ trackId: null, lines: null });
+  const miniLyricsCacheRef = useRef<Map<string, SyncedLyricLine[] | null>>(new Map());
+  const lastMiniBroadcastRef = useRef<{ atWall: number; lyricLine: string | null; atSec: number }>({
+    atWall: 0,
+    lyricLine: null,
+    atSec: 0,
+  });
+
+  const computeCurrentMiniLyricLine = (
+    ct: TrackItem | null,
+    elapsed: number
+  ): string | null => {
+    if (!ct) return null;
+    const lines =
+      ct.syncedLyrics && ct.syncedLyrics.length > 0
+        ? ct.syncedLyrics
+        : miniLyricsCacheRef.current.get(ct.id) ?? null;
+    if (!lines || lines.length === 0) return null;
+
+    let offsetSec = 0;
+    try {
+      const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
+      if (raw) {
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed)) offsetSec = parsed;
+      }
+    } catch {}
+    const adjusted = elapsed + offsetSec + 0.15;
+    let lyricLine: string | null = null;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].time <= adjusted) {
+        const trimmed = lines[i].text.trim();
+        if (trimmed) lyricLine = trimmed;
+      } else {
+        break;
+      }
+    }
+    return lyricLine;
+  };
 
   const pushMiniStateRef = useRef<() => void>(() => {});
   pushMiniStateRef.current = () => {
@@ -614,28 +647,13 @@ function MonolithMainApp() {
     const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
     const dur = ct ? ct.duration || audioEngine.duration || 0 : 0;
     const isLiked = Boolean(ct && s.likedIds[ct.id]);
+    const lyricLine = computeCurrentMiniLyricLine(ct, elapsed);
 
-    let lyricLine: string | null = null;
-    if (ct && miniSyncedLyricsRef.current.trackId === ct.id && miniSyncedLyricsRef.current.lines) {
-      let offsetSec = 0;
-      try {
-        const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
-        if (raw) {
-          const parsed = Number.parseFloat(raw);
-          if (Number.isFinite(parsed)) offsetSec = parsed;
-        }
-      } catch {}
-      const adjusted = elapsed + offsetSec + 0.15;
-      const lines = miniSyncedLyricsRef.current.lines;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].time <= adjusted) {
-          const trimmed = lines[i].text.trim();
-          if (trimmed) lyricLine = trimmed;
-        } else {
-          break;
-        }
-      }
-    }
+    lastMiniBroadcastRef.current = {
+      atWall: Date.now(),
+      lyricLine,
+      atSec: elapsed,
+    };
 
     void broadcastMiniPlayerState({
       title: ct?.title || '',
@@ -659,41 +677,43 @@ function MonolithMainApp() {
     });
   }, []);
 
+  // Keep Rust's last_mini_state snapshot fresh on track/playback/like changes even when mini is hidden
+  // (Rust caches the snapshot and skips IPC emission to "mini" when the mini window is hidden)
   useEffect(() => {
-    if (!isTauri() || !isMiniPlayerVisible) return;
-    let cancelled = false;
+    if (!isTauri()) return;
+    pushMiniStateRef.current();
+  }, [currentTrack?.id, currentTrack?.duration, currentTrack?.coverUrl, isPlaying, isCurrentLiked]);
 
-    if (!currentTrack) {
-      miniSyncedLyricsRef.current = { trackId: null, lines: null };
-      pushMiniStateRef.current();
-      return;
-    }
+  // Fetch synced lyrics once per track when mini-player is visible (strict cache prevents redundant fetches)
+  useEffect(() => {
+    if (!isTauri() || !isMiniPlayerVisible || !currentTrack) return;
+    let cancelled = false;
+    const trackId = currentTrack.id;
 
     if (currentTrack.syncedLyrics && currentTrack.syncedLyrics.length > 0) {
-      miniSyncedLyricsRef.current = {
-        trackId: currentTrack.id,
-        lines: currentTrack.syncedLyrics,
-      };
+      miniLyricsCacheRef.current.set(trackId, currentTrack.syncedLyrics);
       pushMiniStateRef.current();
       return;
     }
 
-    if (miniSyncedLyricsRef.current.trackId === currentTrack.id && miniSyncedLyricsRef.current.lines) {
+    if (miniLyricsCacheRef.current.has(trackId)) {
       pushMiniStateRef.current();
       return;
     }
-
-    miniSyncedLyricsRef.current = { trackId: currentTrack.id, lines: null };
-    pushMiniStateRef.current();
 
     void fetchTrackLyrics(currentTrack)
       .then((res) => {
         if (cancelled) return;
-        if (res.success && res.syncedLyrics && res.syncedLyrics.length > 0) {
-          miniSyncedLyricsRef.current = {
-            trackId: currentTrack.id,
-            lines: res.syncedLyrics,
-          };
+        const lines =
+          res.success && res.syncedLyrics && res.syncedLyrics.length > 0
+            ? res.syncedLyrics
+            : null;
+        if (miniLyricsCacheRef.current.size >= 60) {
+          const oldest = miniLyricsCacheRef.current.keys().next().value;
+          if (oldest) miniLyricsCacheRef.current.delete(oldest);
+        }
+        miniLyricsCacheRef.current.set(trackId, lines);
+        if (lines) {
           pushMiniStateRef.current();
         }
       })
@@ -704,15 +724,41 @@ function MonolithMainApp() {
     };
   }, [currentTrack?.id, isMiniPlayerVisible]);
 
+  // Live 1s heartbeat + immediate push on seek jumps or lyric-line changes while mini-player is visible
   useEffect(() => {
     if (!isTauri() || !isMiniPlayerVisible) return;
     pushMiniStateRef.current();
-    if (!isPlaying) return;
+
+    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
+      if (state.currentTime !== prev.currentTime) {
+        const jump = Math.abs(state.currentTime - lastMiniBroadcastRef.current.atSec);
+        if (!state.isPlaying || jump >= 1.5) {
+          pushMiniStateRef.current();
+        }
+      }
+    });
+
+    if (!isPlaying) {
+      return () => unsubSeek();
+    }
 
     const timer = setInterval(() => {
-      pushMiniStateRef.current();
-    }, 1000);
-    return () => clearInterval(timer);
+      const s = useMonolithStore.getState();
+      const ct = s.currentTrack;
+      const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+      const nextLyric = computeCurrentMiniLyricLine(ct, elapsed);
+      const last = lastMiniBroadcastRef.current;
+      const lyricChanged = nextLyric !== last.lyricLine;
+      const elapsedWall = Date.now() - last.atWall;
+      if (lyricChanged || elapsedWall >= 950) {
+        pushMiniStateRef.current();
+      }
+    }, 500);
+
+    return () => {
+      clearInterval(timer);
+      unsubSeek();
+    };
   }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked, isMiniPlayerVisible]);
 
   // Windows Desktop Discord Rich Presence (debounced 1.3s on track, duration, BPM, DSP, Jam, play/pause, or seek)

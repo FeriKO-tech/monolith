@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Disc3,
   Heart,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getMiniPlayerState,
   listenMiniPlayerState,
   MiniPlayerAction,
   MiniPlayerStatePayload,
@@ -37,21 +38,125 @@ export const MiniPlayerWindow: React.FC = () => {
   const [state, setState] = useState<MiniPlayerStatePayload>(INITIAL_MINI_STATE);
   const [coverFailed, setCoverFailed] = useState(false);
 
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const timeLabelRef = useRef<HTMLDivElement | null>(null);
+  const hasReceivedTrackRef = useRef(false);
+  const clockRef = useRef<{
+    baseTime: number;
+    syncedAt: number;
+    duration: number;
+    isPlaying: boolean;
+  }>({
+    baseTime: 0,
+    syncedAt: 0,
+    duration: 0,
+    isPlaying: false,
+  });
+
   useEffect(() => {
-    const unsub = listenMiniPlayerState((next) => {
+    let cancelled = false;
+
+    const applyState = (next: MiniPlayerStatePayload) => {
+      if (cancelled) return;
+      if (next.title.trim()) {
+        hasReceivedTrackRef.current = true;
+      }
+      clockRef.current = {
+        baseTime: Math.max(0, next.currentTime || 0),
+        syncedAt: performance.now(),
+        duration: Math.max(0, next.duration || 0),
+        isPlaying: Boolean(next.isPlaying),
+      };
       setState(next);
+    };
+
+    // 1. Subscribe to live IPC / DOM broadcasts
+    const unsub = listenMiniPlayerState(applyState);
+
+    // 2. Instant 0ms hydration from Rust's cached last_mini_state
+    void getMiniPlayerState().then((cached) => {
+      if (!cancelled && cached) {
+        applyState(cached);
+      }
     });
 
-    void sendMiniPlayerAction('request_mini_state');
+    // 3. Request fresh live snapshot from main window (with one safety retry if still empty)
+    void sendMiniPlayerAction('request_state');
     const retryTimer = setTimeout(() => {
-      void sendMiniPlayerAction('request_mini_state');
-    }, 450);
+      if (!cancelled && !hasReceivedTrackRef.current) {
+        void sendMiniPlayerAction('request_state');
+      }
+    }, 400);
 
     return () => {
+      cancelled = true;
       clearTimeout(retryTimer);
       unsub();
     };
   }, []);
+
+  // Smooth local progress-bar & timecode interpolation between 1s IPC ticks (0 React re-renders)
+  useEffect(() => {
+    let animId = 0;
+    let isDisposed = false;
+    let lastShownSec = -1;
+
+    const paintProgress = (sec: number, dur: number) => {
+      const ratio = dur > 0 ? Math.max(0, Math.min(1, sec / dur)) : 0;
+      if (progressFillRef.current) {
+        progressFillRef.current.style.transform = `scaleX(${ratio})`;
+      }
+      const wholeSec = Math.floor(Math.max(0, sec));
+      if (timeLabelRef.current && wholeSec !== lastShownSec) {
+        lastShownSec = wholeSec;
+        timeLabelRef.current.textContent =
+          dur > 0 ? `${formatTime(wholeSec)} / ${formatDuration(dur)}` : formatTime(wholeSec);
+      }
+    };
+
+    const stopLoop = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+    };
+
+    const tick = () => {
+      animId = 0;
+      if (isDisposed || document.hidden) return;
+      const clk = clockRef.current;
+      if (!clk.isPlaying || clk.duration <= 0) {
+        paintProgress(clk.baseTime, clk.duration);
+        return;
+      }
+      const elapsed = Math.max(0, (performance.now() - clk.syncedAt) / 1000);
+      const interpolated = Math.min(clk.duration, clk.baseTime + elapsed);
+      paintProgress(interpolated, clk.duration);
+      animId = requestAnimationFrame(tick);
+    };
+
+    const syncLoop = () => {
+      const clk = clockRef.current;
+      paintProgress(clk.baseTime, clk.duration);
+      if (!isDisposed && !document.hidden && clk.isPlaying && clk.duration > 0) {
+        if (!animId) {
+          animId = requestAnimationFrame(tick);
+        }
+      } else {
+        stopLoop();
+      }
+    };
+
+    const onVisibility = () => syncLoop();
+    document.addEventListener('visibilitychange', onVisibility);
+    syncLoop();
+
+    return () => {
+      isDisposed = true;
+      stopLoop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [state.isPlaying, state.duration, state.currentTime]);
 
   useEffect(() => {
     setCoverFailed(false);
@@ -65,14 +170,10 @@ export const MiniPlayerWindow: React.FC = () => {
   const handleRootMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button, a, input')) return;
+    if (target?.closest('button, a, input, [data-no-drag]')) return;
     void startMiniWindowDrag();
   };
 
-  const progressPct =
-    state.duration > 0
-      ? Math.max(0, Math.min(100, (state.currentTime / state.duration) * 100))
-      : 0;
   const hasTrack = Boolean(state.title.trim());
 
   return (
@@ -89,15 +190,14 @@ export const MiniPlayerWindow: React.FC = () => {
         style={{ backgroundImage: 'var(--ambient-gradient)' }}
       />
 
-      {/* Top Row: Cover + Track Meta + Live Karaoke Line + Window Actions */}
+      {/* Top Row: Cover (w-14 h-14) + Full-Width Title, Artist & 1-Line Live Lyrics */}
       <div
         data-tauri-drag-region
-        className="relative z-10 flex items-center gap-2.5 px-3 pt-2.5 pb-1 min-h-0 flex-1"
+        className="relative z-10 flex items-center gap-3 px-3 pt-2.5 pb-1 min-h-0 flex-1 overflow-hidden"
       >
-        {/* Cover Art */}
         <div
           data-tauri-drag-region
-          className="relative w-[56px] h-[56px] rounded-[var(--radius-sm)] overflow-hidden shrink-0 border border-white/15 bg-white/[0.06] flex items-center justify-center shadow-lg"
+          className="relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-white/15 bg-white/[0.06] flex items-center justify-center shadow-lg"
         >
           {state.coverUrl && !coverFailed ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -118,54 +218,25 @@ export const MiniPlayerWindow: React.FC = () => {
           )}
         </div>
 
-        {/* Metadata & Live Karaoke Line */}
-        <div data-tauri-drag-region className="min-w-0 flex-1 flex flex-col justify-center">
-          <div className="flex items-start justify-between gap-1.5">
-            <div data-tauri-drag-region className="min-w-0 flex-1">
-              <div
-                data-tauri-drag-region
-                className="font-display font-semibold text-[13px] leading-tight text-white truncate"
-              >
-                {hasTrack ? state.title : t('miniPlayer.noTrack')}
-              </div>
-              <div
-                data-tauri-drag-region
-                className="text-[11px] leading-tight text-white/55 truncate mt-0.5"
-              >
-                {hasTrack ? state.artist || 'MONOLITH' : 'MONOLITH'}
-              </div>
-            </div>
-
-            {/* Expand & Hide Buttons */}
-            <div
-              className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={(e) => handleAction(e, 'show_main')}
-                title={t('miniPlayer.expandMain')}
-                aria-label={t('miniPlayer.expandMain')}
-                className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => handleAction(e, 'close_mini')}
-                title={t('miniPlayer.hideMini')}
-                aria-label={t('miniPlayer.hideMini')}
-                className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Live Karaoke Line */}
+        <div
+          data-tauri-drag-region
+          className="min-w-0 flex-1 flex flex-col justify-center gap-0.5 overflow-hidden"
+        >
           <div
             data-tauri-drag-region
-            className="mt-1 h-4 flex items-center gap-1.5 min-w-0"
+            className="font-display font-semibold text-[13px] leading-snug text-white truncate"
+          >
+            {hasTrack ? state.title : t('miniPlayer.noTrack')}
+          </div>
+          <div
+            data-tauri-drag-region
+            className="text-[11px] leading-snug text-white/60 truncate"
+          >
+            {hasTrack ? state.artist || 'MONOLITH' : 'MONOLITH'}
+          </div>
+          <div
+            data-tauri-drag-region
+            className="mt-0.5 h-4 flex items-center gap-1.5 min-w-0"
           >
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
@@ -176,7 +247,7 @@ export const MiniPlayerWindow: React.FC = () => {
             />
             <span
               data-tauri-drag-region
-              className={`text-[11px] truncate leading-none ${
+              className={`text-[11px] truncate leading-none min-w-0 ${
                 state.lyricLine
                   ? 'text-[var(--accent)] font-medium'
                   : 'text-white/35 font-mono text-[10px]'
@@ -188,41 +259,40 @@ export const MiniPlayerWindow: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom Row: Timecode + Playback Transport + Like */}
+      {/* Bottom Row: Timecode + Unified 6-Button Action Bar (w-7 h-7 targets, 0 clipping at 125%-150% DPI) */}
       <div
         data-tauri-drag-region
-        className="relative z-10 flex items-center justify-between px-3 pb-2.5 pt-0.5"
+        className="relative z-10 shrink-0 flex items-center justify-between gap-2 px-3 pb-2.5 pt-0.5"
       >
-        {/* Elapsed / Duration */}
         <div
+          ref={timeLabelRef}
           data-tauri-drag-region
-          className="font-mono text-[10px] text-white/45 tabular-nums w-20 shrink-0 truncate"
-        >
-          {formatTime(state.currentTime)}
-          {state.duration > 0 ? ` / ${formatDuration(state.duration)}` : ''}
-        </div>
+          className="font-mono text-[10px] text-white/45 tabular-nums shrink-0 whitespace-nowrap"
+        />
 
-        {/* Transport Controls */}
         <div
-          className="flex items-center gap-2 shrink-0"
+          data-no-drag="true"
+          className="flex items-center gap-1 shrink-0"
           onMouseDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
+            data-no-drag="true"
             onClick={(e) => handleAction(e, 'prev')}
             title={t('player.previous')}
             aria-label={t('player.previous')}
-            className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
 
           <button
             type="button"
+            data-no-drag="true"
             onClick={(e) => handleAction(e, 'toggle_play')}
             title={state.isPlaying ? t('player.pause') : t('player.play')}
             aria-label={state.isPlaying ? t('player.pause') : t('player.play')}
-            className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             {state.isPlaying ? (
               <Pause className="w-3.5 h-3.5 fill-current" />
@@ -233,44 +303,63 @@ export const MiniPlayerWindow: React.FC = () => {
 
           <button
             type="button"
+            data-no-drag="true"
             onClick={(e) => handleAction(e, 'next')}
             title={t('player.next')}
             aria-label={t('player.next')}
-            className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
-        </div>
 
-        {/* Like Button (balanced width on right) */}
-        <div
-          className="flex items-center justify-end w-20 shrink-0"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
           <button
             type="button"
+            data-no-drag="true"
             onClick={(e) => handleAction(e, 'toggle_like')}
             disabled={!hasTrack}
             title={t('miniPlayer.toggleLike')}
             aria-label={t('miniPlayer.toggleLike')}
-            className={`p-1.5 rounded-full transition-all active:scale-90 cursor-pointer disabled:opacity-30 ${
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0 disabled:opacity-30 ${
               state.isLiked
                 ? 'text-[var(--accent)] bg-[var(--accent)]/15'
-                : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/55 hover:text-white hover:bg-white/[0.1]'
             }`}
           >
-            <Heart
-              className={`w-3.5 h-3.5 ${state.isLiked ? 'fill-current' : ''}`}
-            />
+            <Heart className={`w-3.5 h-3.5 ${state.isLiked ? 'fill-current' : ''}`} />
+          </button>
+
+          <div className="w-[1px] h-3.5 bg-white/15 mx-0.5 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => handleAction(e, 'show_main')}
+            title={t('miniPlayer.expandMain')}
+            aria-label={t('miniPlayer.expandMain')}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => handleAction(e, 'close_mini')}
+            title={t('miniPlayer.hideMini')}
+            aria-label={t('miniPlayer.hideMini')}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Bottom Thin Progress Bar */}
+      {/* Bottom Thin Progress Bar (smooth GPU scaleX interpolation) */}
       <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/10 pointer-events-none">
         <div
-          className="h-full bg-[var(--accent)] transition-[width] duration-300 ease-linear shadow-[var(--glow-shadow)]"
-          style={{ width: `${progressPct}%` }}
+          ref={progressFillRef}
+          className="h-full w-full bg-[var(--accent)] origin-left will-change-transform shadow-[var(--glow-shadow)]"
+          style={{ transform: 'scaleX(0)' }}
         />
       </div>
     </div>

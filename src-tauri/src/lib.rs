@@ -113,6 +113,10 @@ struct DiscordRpcState {
     tx: Mutex<Sender<DiscordRpcCommand>>,
 }
 
+struct MiniPlayerState {
+    last_mini_state: Mutex<Option<serde_json::Value>>,
+}
+
 #[derive(Clone, Serialize)]
 struct UpdateProgressPayload {
     percent: u8,
@@ -481,6 +485,7 @@ fn show_main_window(app: &AppHandle) {
 }
 
 fn dispatch_tray_action(app: &AppHandle, action: &str) {
+    let _ = app.emit_to("main", "monolith-tray-action", action);
     if let Some(window) = app.get_webview_window("main") {
         let script = format!(
             "window.dispatchEvent(new CustomEvent('monolith-tray-action', {{ detail: '{}' }}));",
@@ -501,6 +506,33 @@ fn emit_mini_visibility(app: &AppHandle, visible: bool) {
     }
 }
 
+fn push_state_to_mini_window(app: &AppHandle, payload: &serde_json::Value) {
+    if let Some(mini) = app.get_webview_window("mini") {
+        if mini.is_visible().unwrap_or(false) {
+            let _ = app.emit_to("mini", "monolith-mini-state", payload.clone());
+            if let Ok(json_str) = serde_json::to_string(payload) {
+                let safe_json = json_str
+                    .replace('\u{2028}', "\\u2028")
+                    .replace('\u{2029}', "\\u2029");
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('monolith-mini-state', {{ detail: {} }}));",
+                    safe_json
+                );
+                let _ = mini.eval(&script);
+            }
+        }
+    }
+}
+
+fn push_cached_mini_state(app: &AppHandle) {
+    let cached = app
+        .try_state::<MiniPlayerState>()
+        .and_then(|st| st.last_mini_state.lock().ok().and_then(|guard| guard.clone()));
+    if let Some(payload) = cached {
+        push_state_to_mini_window(app, &payload);
+    }
+}
+
 fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
     if let Some(mini) = app.get_webview_window("mini") {
         if mini.is_visible().unwrap_or(false) {
@@ -511,7 +543,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
             let _ = mini.show();
             let _ = mini.set_focus();
             emit_mini_visibility(app, true);
-            dispatch_tray_action(app, "request_mini_state");
+            push_cached_mini_state(app);
+            dispatch_tray_action(app, "request_state");
         }
         return Ok(());
     }
@@ -524,19 +557,32 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
 
     let mini = WebviewWindowBuilder::new(app, "mini", mini_url)
         .title("MONOLITH Mini")
-        .inner_size(360.0, 124.0)
+        .inner_size(368.0, 136.0)
         .decorations(false)
         .always_on_top(true)
         .resizable(false)
         .skip_taskbar(true)
+        .shadow(true)
+        .visible(false)
         .focused(true)
         .build()
         .map_err(|e| format!("Failed to create mini-player window: {}", e))?;
 
+    let mini_handle = mini.clone();
+    let app_handle = app.clone();
+    mini.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = mini_handle.hide();
+            emit_mini_visibility(&app_handle, false);
+        }
+    });
+
     let _ = mini.show();
     let _ = mini.set_focus();
     emit_mini_visibility(app, true);
-    dispatch_tray_action(app, "request_mini_state");
+    push_cached_mini_state(app);
+    dispatch_tray_action(app, "request_state");
     Ok(())
 }
 
@@ -546,22 +592,24 @@ fn toggle_mini_player(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn broadcast_mini_state(app: AppHandle, payload: serde_json::Value) {
-    if let Some(mini) = app.get_webview_window("mini") {
-        if mini.is_visible().unwrap_or(false) {
-            let _ = app.emit_to("mini", "monolith-mini-state", payload.clone());
-            if let Ok(json_str) = serde_json::to_string(&payload) {
-                let safe_json = json_str
-                    .replace('\u{2028}', "\\u2028")
-                    .replace('\u{2029}', "\\u2029");
-                let script = format!(
-                    "window.dispatchEvent(new CustomEvent('monolith-mini-state', {{ detail: {} }}));",
-                    safe_json
-                );
-                let _ = mini.eval(&script);
-            }
-        }
+fn broadcast_mini_state(
+    app: AppHandle,
+    mini_state: State<'_, MiniPlayerState>,
+    payload: serde_json::Value,
+) {
+    if let Ok(mut guard) = mini_state.last_mini_state.lock() {
+        *guard = Some(payload.clone());
     }
+    push_state_to_mini_window(&app, &payload);
+}
+
+#[tauri::command]
+fn get_mini_state(mini_state: State<'_, MiniPlayerState>) -> Option<serde_json::Value> {
+    mini_state
+        .last_mini_state
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
 }
 
 #[tauri::command]
@@ -576,7 +624,8 @@ fn mini_player_action(app: AppHandle, action: String) {
             }
             emit_mini_visibility(&app, false);
         }
-        "toggle_play" | "next" | "prev" | "toggle_like" | "request_mini_state" => {
+        "toggle_play" | "next" | "prev" | "toggle_like" | "request_state"
+        | "request_mini_state" => {
             dispatch_tray_action(&app, action.as_str());
         }
         _ => {}
@@ -585,7 +634,11 @@ fn mini_player_action(app: AppHandle, action: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default().manage(spawn_discord_rpc_worker());
+    let mut builder = tauri::Builder::default()
+        .manage(spawn_discord_rpc_worker())
+        .manage(MiniPlayerState {
+            last_mini_state: Mutex::new(None),
+        });
 
     #[cfg(desktop)]
     {
@@ -626,6 +679,7 @@ pub fn run() {
             download_and_install_update,
             toggle_mini_player,
             broadcast_mini_state,
+            get_mini_state,
             mini_player_action
         ])
         .setup(|app| {
@@ -711,13 +765,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let label = window.label();
-                if label == "main" || label == "mini" {
+                if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
-                    if label == "mini" {
-                        emit_mini_visibility(window.app_handle(), false);
-                    }
                 }
             }
         })

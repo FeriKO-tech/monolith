@@ -42,6 +42,7 @@ export type MiniPlayerAction =
   | 'toggle_like'
   | 'show_main'
   | 'close_mini'
+  | 'request_state'
   | 'request_mini_state';
 
 interface TauriEvent<T> {
@@ -244,6 +245,38 @@ export async function broadcastMiniPlayerState(
   }
 }
 
+function normalizeMiniPlayerState(raw: unknown): MiniPlayerStatePayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<MiniPlayerStatePayload>;
+  return {
+    title: typeof candidate.title === 'string' ? candidate.title : '',
+    artist: typeof candidate.artist === 'string' ? candidate.artist : '',
+    coverUrl: typeof candidate.coverUrl === 'string' ? candidate.coverUrl : null,
+    isPlaying: Boolean(candidate.isPlaying),
+    isLiked: Boolean(candidate.isLiked),
+    currentTime:
+      typeof candidate.currentTime === 'number' && Number.isFinite(candidate.currentTime)
+        ? Math.max(0, candidate.currentTime)
+        : 0,
+    duration:
+      typeof candidate.duration === 'number' && Number.isFinite(candidate.duration)
+        ? Math.max(0, candidate.duration)
+        : 0,
+    lyricLine: typeof candidate.lyricLine === 'string' ? candidate.lyricLine : null,
+  };
+}
+
+export async function getMiniPlayerState(): Promise<MiniPlayerStatePayload | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const raw = await invoke<unknown>('get_mini_state');
+    return normalizeMiniPlayerState(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function sendMiniPlayerAction(action: MiniPlayerAction): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;
@@ -261,10 +294,75 @@ export async function startMiniWindowDrag(): Promise<void> {
     const currentWin = win.__TAURI__?.window?.getCurrentWindow?.();
     if (currentWin && typeof currentWin.startDragging === 'function') {
       await currentWin.startDragging();
+      return;
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      await invoke('plugin:window|start_dragging');
     }
   } catch {
     // Silent no-op
   }
+}
+
+export function listenTrayAction(onAction: (action: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let disposed = false;
+  let lastAction = '';
+  let lastActionAt = 0;
+  let unlistenTauri: (() => void) | null = null;
+
+  const deliver = (raw: unknown) => {
+    if (disposed || typeof raw !== 'string') return;
+    const action = raw.trim();
+    if (!action) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const isStateRequest = action === 'request_state' || action === 'request_mini_state';
+    // Deduplicate dual-channel delivery (Tauri emit_to + DOM eval fallback) within 120ms
+    if (!isStateRequest && action === lastAction && now - lastActionAt < 120) {
+      return;
+    }
+    lastAction = action;
+    lastActionAt = now;
+    onAction(action);
+  };
+
+  const domListener = (ev: Event) => {
+    deliver((ev as CustomEvent<string>).detail);
+  };
+  window.addEventListener('monolith-tray-action', domListener);
+
+  const listen = getTauriEventListen();
+  if (listen) {
+    void listen<string>('monolith-tray-action', (ev) => {
+      deliver(ev?.payload);
+    })
+      .then((unsub) => {
+        if (disposed) {
+          try {
+            unsub();
+          } catch {}
+        } else {
+          unlistenTauri = unsub;
+        }
+      })
+      .catch(() => {
+        // DOM CustomEvent bridge remains active
+      });
+  }
+
+  return () => {
+    disposed = true;
+    window.removeEventListener('monolith-tray-action', domListener);
+    if (unlistenTauri) {
+      try {
+        unlistenTauri();
+      } catch {}
+      unlistenTauri = null;
+    }
+  };
 }
 
 export function listenMiniPlayerState(
@@ -277,24 +375,9 @@ export function listenMiniPlayerState(
   let unlistenTauri: (() => void) | null = null;
 
   const deliver = (raw: unknown) => {
-    if (disposed || !raw || typeof raw !== 'object') return;
-    const candidate = raw as Partial<MiniPlayerStatePayload>;
-    const normalized: MiniPlayerStatePayload = {
-      title: typeof candidate.title === 'string' ? candidate.title : '',
-      artist: typeof candidate.artist === 'string' ? candidate.artist : '',
-      coverUrl: typeof candidate.coverUrl === 'string' ? candidate.coverUrl : null,
-      isPlaying: Boolean(candidate.isPlaying),
-      isLiked: Boolean(candidate.isLiked),
-      currentTime:
-        typeof candidate.currentTime === 'number' && Number.isFinite(candidate.currentTime)
-          ? Math.max(0, candidate.currentTime)
-          : 0,
-      duration:
-        typeof candidate.duration === 'number' && Number.isFinite(candidate.duration)
-          ? Math.max(0, candidate.duration)
-          : 0,
-      lyricLine: typeof candidate.lyricLine === 'string' ? candidate.lyricLine : null,
-    };
+    if (disposed) return;
+    const normalized = normalizeMiniPlayerState(raw);
+    if (!normalized) return;
 
     const serialized = JSON.stringify(normalized);
     if (serialized === lastSerialized) return;
