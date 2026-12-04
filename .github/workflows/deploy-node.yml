@@ -120,4 +120,5 @@ jobs:
             fi
 
             sudo docker image prune -f
+            /usr/local/bin/monolith-warmup.sh || true
           "

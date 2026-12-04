@@ -14,8 +14,8 @@ services:
         max-file: "2"
     healthcheck:
       test: ["CMD", "node", "-e", "const s=require('net').connect(4416,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),5000)"]
-      interval: 45s
-      timeout: 10s
+      interval: 60s
+      timeout: 15s
       retries: 5
       start_period: 20s
 
@@ -47,9 +47,9 @@ services:
         max-file: "3"
     healthcheck:
       test: ["CMD", "bash", "-c", 'if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 10 http://127.0.0.1:3000/api/health >/dev/null; elif command -v wget >/dev/null 2>&1; then wget -q -T 10 -O /dev/null http://127.0.0.1:3000/api/health; else exec 3<>/dev/tcp/127.0.0.1/3000 && printf "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3 && IFS= read -r -t 10 line <&3 && exec 3>&- 3<&- && case "$$line" in *" 200 "*) exit 0;; esac; exit 1; fi']
-      interval: 45s
+      interval: 60s
       timeout: 15s
-      retries: 4
+      retries: 5
       start_period: 30s
     volumes:
       - ./cookies.txt:/app/cookies.txt
