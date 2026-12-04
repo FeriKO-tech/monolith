@@ -28,7 +28,7 @@ import {
   signInWithEmail,
   signUpWithEmail,
 } from '@/lib/firebase';
-import { getPendingInviteCode } from '@/lib/accessClient';
+import { getPendingInviteCode, setPendingInviteCode } from '@/lib/accessClient';
 
 type AuthProviderTab = 'google' | 'email';
 type EmailFormMode = 'signin' | 'signup' | 'reset';
@@ -116,6 +116,7 @@ export const AuthModal: React.FC = () => {
   const handleApplyManualInvite = (val: string) => {
     const clean = val.trim().toUpperCase();
     setManualInvite(clean);
+    setPendingInviteCode(clean || null);
     setPendingInviteCodeState(clean || null);
   };
 

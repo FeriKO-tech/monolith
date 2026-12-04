@@ -11,6 +11,17 @@ import { SupporterTier, normalizeSupporterTier } from './supportTypes';
 
 const PENDING_INVITE_KEY = 'monolith_pending_invite_code';
 
+export function stripInviteQueryParamFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('invite')) return;
+    url.searchParams.delete('invite');
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+  } catch {}
+}
+
 export function getPendingInviteCode(): string | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -19,6 +30,7 @@ export function getPendingInviteCode(): string | null {
       const upper = urlInvite.toUpperCase();
       sessionStorage.setItem(PENDING_INVITE_KEY, upper);
       localStorage.setItem(PENDING_INVITE_KEY, upper);
+      stripInviteQueryParamFromUrl();
       return upper;
     }
     const val = (
@@ -46,6 +58,7 @@ export function setPendingInviteCode(code: string | null): void {
       localStorage.removeItem(PENDING_INVITE_KEY);
     }
   } catch {}
+  stripInviteQueryParamFromUrl();
 }
 
 export function buildInviteShareUrl(code: string): string {

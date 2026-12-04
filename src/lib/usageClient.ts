@@ -175,6 +175,74 @@ export function useUsageTracker(): void {
       }
     };
 
+    let tickInterval: ReturnType<typeof setInterval> | null = null;
+    let flushInterval: ReturnType<typeof setInterval> | null = null;
+
+    const stopTimers = () => {
+      if (tickInterval) {
+        clearInterval(tickInterval);
+        tickInterval = null;
+      }
+      if (flushInterval) {
+        clearInterval(flushInterval);
+        flushInterval = null;
+      }
+    };
+
+    const startTimers = () => {
+      if (!tickInterval) {
+        lastTickMs = Date.now();
+        tickInterval = setInterval(() => {
+          const now = Date.now();
+          const rawElapsedSec = Math.round((now - lastTickMs) / 1000);
+          lastTickMs = now;
+          const elapsedSec = Math.min(10, Math.max(0, rawElapsedSec));
+
+          if (!currentEmail || elapsedSec <= 0) return;
+
+          const state = useMonolithStore.getState();
+          const foregroundVisible = isCapacitor()
+            ? isAppForeground
+            : typeof document === 'undefined'
+            ? true
+            : document.visibilityState === 'visible';
+
+          if (foregroundVisible) {
+            pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + elapsedSec);
+          }
+
+          if (state.isPlaying) {
+            pendingListeningSec = Math.min(
+              MAX_PENDING_SEC_BUFFER,
+              pendingListeningSec + elapsedSec
+            );
+            if (trackedTrackId && trackedTrackId === state.currentTrack?.id) {
+              trackedTrackPlaySec += elapsedSec;
+              if (!trackedTrackCounted && trackedTrackPlaySec >= TRACK_COMPLETION_THRESHOLD_SEC) {
+                trackedTrackCounted = true;
+                pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + 1);
+              }
+            }
+          }
+        }, 1000);
+      }
+
+      if (!flushInterval) {
+        flushInterval = setInterval(() => {
+          if (!currentEmail) return;
+          const state = useMonolithStore.getState();
+          const foregroundVisible = isCapacitor()
+            ? isAppForeground
+            : typeof document === 'undefined'
+            ? true
+            : document.visibilityState === 'visible';
+          // Avoid sending empty zero-delta heartbeat pings when tab is hidden and nothing is playing
+          const allowZeroDelta = foregroundVisible || state.isPlaying;
+          void flush(false, allowZeroDelta);
+        }, FLUSH_INTERVAL_MS);
+      }
+    };
+
     const syncAuthIdentity = () => {
       const { authUser, currentTrack } = useMonolithStore.getState();
       const nextEmail = authUser?.email?.trim().toLowerCase() || null;
@@ -191,8 +259,15 @@ export function useUsageTracker(): void {
         lastTickMs = Date.now();
 
         if (currentEmail) {
+          startTimers();
           pendingNewSession = true;
           scheduleInitialPing();
+        } else {
+          stopTimers();
+          if (initialPingTimer) {
+            clearTimeout(initialPingTimer);
+            initialPingTimer = null;
+          }
         }
       } else if (authUser) {
         currentDisplayName = authUser.displayName || currentDisplayName;
@@ -227,44 +302,6 @@ export function useUsageTracker(): void {
         trackedTrackCounted = false;
       }
     });
-
-    const tickInterval = setInterval(() => {
-      const now = Date.now();
-      const rawElapsedSec = Math.round((now - lastTickMs) / 1000);
-      lastTickMs = now;
-      const elapsedSec = Math.min(10, Math.max(0, rawElapsedSec));
-
-      if (!currentEmail || elapsedSec <= 0) return;
-
-      const state = useMonolithStore.getState();
-      const foregroundVisible = isCapacitor()
-        ? isAppForeground
-        : typeof document === 'undefined'
-        ? true
-        : document.visibilityState === 'visible';
-
-      if (foregroundVisible) {
-        pendingActiveSec = Math.min(MAX_PENDING_SEC_BUFFER, pendingActiveSec + elapsedSec);
-      }
-
-      if (state.isPlaying) {
-        pendingListeningSec = Math.min(
-          MAX_PENDING_SEC_BUFFER,
-          pendingListeningSec + elapsedSec
-        );
-        if (trackedTrackId && trackedTrackId === state.currentTrack?.id) {
-          trackedTrackPlaySec += elapsedSec;
-          if (!trackedTrackCounted && trackedTrackPlaySec >= TRACK_COMPLETION_THRESHOLD_SEC) {
-            trackedTrackCounted = true;
-            pendingTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, pendingTracks + 1);
-          }
-        }
-      }
-    }, 1000);
-
-    const flushInterval = setInterval(() => {
-      void flush(false, Boolean(currentEmail));
-    }, FLUSH_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === 'visible';
@@ -320,8 +357,7 @@ export function useUsageTracker(): void {
       }
       disposed = true;
       if (initialPingTimer) clearTimeout(initialPingTimer);
-      clearInterval(tickInterval);
-      clearInterval(flushInterval);
+      stopTimers();
       unsubscribeStore();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);

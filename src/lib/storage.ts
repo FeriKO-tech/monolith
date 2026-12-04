@@ -3,6 +3,7 @@
 
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import type { Locale } from './i18n/types';
+import { resetTasteProfile } from './tasteEngine';
 
 export interface StoredLocalTrack {
   id: string;
@@ -420,6 +421,7 @@ export function setLastSignedInUid(uid: string | null): void {
  */
 export function clearAccountSessionStorage(): void {
   if (typeof window === 'undefined') return;
+  resetTasteProfile(true);
   try {
     const existingSettings = loadSettingsFromStorage();
     const existingVolume = existingSettings.volume;
@@ -760,21 +762,33 @@ export function savePlaylistsToStorage(
   }[]
 ): void {
   if (typeof window === 'undefined') return;
+  const now = Date.now();
+  const serialized: SerializedPlaylist[] = playlists.map((pl) => ({
+    id: pl.id,
+    name: pl.name,
+    ...(pl.description ? { description: pl.description } : {}),
+    ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+    ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+    trackIds: pl.tracks.map((t) => t.id),
+    // Store compact representation of tracks without waveform/buffer for fast offline recovery
+    cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
+    createdAt: now,
+  }));
   try {
-    const serialized: SerializedPlaylist[] = playlists.map((pl) => ({
-      id: pl.id,
-      name: pl.name,
-      ...(pl.description ? { description: pl.description } : {}),
-      ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-      ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-      trackIds: pl.tracks.map((t) => t.id),
-      // Store compact representation of tracks without waveform/buffer for fast offline recovery
-      cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
-      createdAt: Date.now(),
-    }));
     localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(serialized));
   } catch (err) {
-    console.error('Failed to save playlists to localStorage:', err);
+    // Fallback when localStorage quota is tight: save playlist metadata & trackIds without cachedTracks
+    try {
+      const compactSerialized: SerializedPlaylist[] = serialized.map(
+        ({ cachedTracks: _omit, ...rest }) => rest
+      );
+      localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(compactSerialized));
+      console.warn(
+        'localStorage quota exceeded for playlists; saved lightweight playlists without cachedTracks.'
+      );
+    } catch (fallbackErr) {
+      console.error('Failed to save playlists to localStorage:', err, fallbackErr);
+    }
   }
 }
 

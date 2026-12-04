@@ -172,8 +172,9 @@ export function registerCloudSyncHooks(hooks: {
 }
 
 function stripWaveforms(
-  tracks: StoredOnlineTrack[]
+  tracks?: StoredOnlineTrack[] | null
 ): Omit<StoredOnlineTrack, 'waveform'>[] {
+  if (!Array.isArray(tracks)) return [];
   return tracks.map(({ waveform, ...rest }) => rest);
 }
 
@@ -546,12 +547,11 @@ function mergeLocalAndCloud(
       hasLocalSettings && localRawSettings.shareActivityPublicly !== undefined
         ? local.shareActivityPublicly
         : cloud.shareActivityPublicly ?? local.shareActivityPublicly ?? true,
-    locale:
-      hasLocalSettings && localRawSettings.locale
-        ? normalizeLocale(localRawSettings.locale)
-        : cloud.locale
-        ? normalizeLocale(cloud.locale)
-        : local.locale,
+    locale: cloud.locale
+      ? normalizeLocale(cloud.locale)
+      : hasLocalSettings && localRawSettings.locale
+      ? normalizeLocale(localRawSettings.locale)
+      : local.locale,
     hiddenSystemPlaylistIds: Array.from(
       new Set([
         ...normalizeIdList(cloud.hiddenSystemPlaylistIds),
@@ -642,16 +642,15 @@ async function writeProfileToFirestore(
   emitStatus('syncing');
   const profileRef = doc(db, 'users', uid, 'profile', 'main');
   try {
-    await setDoc(
-      profileRef,
-      {
-        ...canonical,
-        clientId: CLIENT_ID,
-        clientUpdatedAt: Date.now(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const payloadToWrite = {
+      ...canonical,
+      clientId: CLIENT_ID,
+      clientUpdatedAt: Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(profileRef, payloadToWrite, {
+      mergeFields: Object.keys(payloadToWrite),
+    });
     lastSyncedUid = uid;
     lastSyncedProfileFingerprint = fingerprint;
     emitStatus('synced');
@@ -773,44 +772,58 @@ export function startCloudSync(uid: string): void {
       // Real-time update received from another device!
       if (snapshot.metadata.hasPendingWrites) return;
 
+      // Always deliver playback handoff updates even when profile data is unchanged or local edits are queued
+      if (cloudData.playbackState?.track?.id) {
+        handoffListener?.(cloudData.playbackState);
+      }
+
+      // Do not overwrite unsaved local edits while a debounced profile write is pending
+      if (syncDebounceTimer !== null) {
+        return;
+      }
+
+      const cleanLiked: Record<string, boolean> = {};
+      for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
+        if (liked && !isLegacyDemoTrackId(id)) cleanLiked[id] = true;
+      }
+      const normalized: CloudProfileData = {
+        likedIds: cleanLiked,
+        playlists: (cloudData.playlists || []).map((pl) => ({
+          ...pl,
+          trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
+        })),
+        savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
+        customDspPresets: cloudData.customDspPresets || [],
+        followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],
+        friendUids: normalizeIdList(cloudData.friendUids),
+        tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
+        dspPreset: cloudData.dspPreset || 'original',
+        eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        crossfadeDuration: cloudData.crossfadeDuration ?? 0,
+        autoRadio: cloudData.autoRadio ?? true,
+        autoGain: cloudData.autoGain ?? false,
+        preservesPitch: cloudData.preservesPitch ?? true,
+        audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
+        autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
+        tasteOnboardingDone: Boolean(cloudData.tasteOnboardingDone),
+        shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
+        ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
+        hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
+        themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
+      };
+
+      // Skip profile overwrite if only playbackState / metadata changed on another device
+      const incomingFingerprint = computeProfileFingerprint(normalized);
+      if (lastSyncedUid === uid && lastSyncedProfileFingerprint === incomingFingerprint) {
+        return;
+      }
+
       isApplyingRemote = true;
       try {
-        const cleanLiked: Record<string, boolean> = {};
-        for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
-          if (liked && !isLegacyDemoTrackId(id)) cleanLiked[id] = true;
-        }
-        const normalized: CloudProfileData = {
-          likedIds: cleanLiked,
-          playlists: (cloudData.playlists || []).map((pl) => ({
-            ...pl,
-            trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
-          })),
-          savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
-          customDspPresets: cloudData.customDspPresets || [],
-          followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],
-          friendUids: normalizeIdList(cloudData.friendUids),
-          tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
-          dspPreset: cloudData.dspPreset || 'original',
-          eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-          crossfadeDuration: cloudData.crossfadeDuration ?? 0,
-          autoRadio: cloudData.autoRadio ?? true,
-          autoGain: cloudData.autoGain ?? false,
-          preservesPitch: cloudData.preservesPitch ?? true,
-          audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
-          autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
-          tasteOnboardingDone: Boolean(cloudData.tasteOnboardingDone),
-          shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
-          ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
-          hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
-          themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
-        };
         persistMergedLocally(normalized);
         lastSyncedUid = uid;
-        lastSyncedProfileFingerprint = computeProfileFingerprint(normalized);
+        lastSyncedProfileFingerprint = incomingFingerprint;
         remoteApplyCallback?.(normalized);
-        if (cloudData.playbackState?.track?.id) {
-          handoffListener?.(cloudData.playbackState);
-        }
         emitStatus('synced');
       } finally {
         isApplyingRemote = false;

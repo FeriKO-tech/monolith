@@ -3,6 +3,7 @@
 
 import {
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   setDoc,
@@ -58,10 +59,12 @@ export interface RemoteDeviceDoc {
 const DEVICE_ID_SESSION_KEY = 'monolith_connect_device_id';
 const ONLINE_WINDOW_MS = 60_000;
 const COMMAND_TTL_MS = 15_000;
+const STALE_DEVICE_PRUNE_MS = 24 * 60 * 60 * 1000;
 
 let cachedDeviceId: string | null = null;
 let connectPermissionDenied = false;
 const handledCommandIds = new Set<string>();
+const prunedDeviceIds = new Set<string>();
 
 function isPermissionDeniedError(err: unknown): boolean {
   const code = String((err as { code?: unknown })?.code || '').toLowerCase();
@@ -72,6 +75,7 @@ function isPermissionDeniedError(err: unknown): boolean {
 export function resetConnectPermissionState(): void {
   connectPermissionDenied = false;
   handledCommandIds.clear();
+  prunedDeviceIds.clear();
 }
 
 export function getLocalDeviceId(): string {
@@ -241,13 +245,22 @@ export function subscribeUserDevices(
   }
 
   const colRef = collection(db, 'users', uid, 'devices');
+  const myId = getLocalDeviceId();
   return onSnapshot(
     colRef,
     (snap) => {
+      const now = Date.now();
       const list: RemoteDeviceDoc[] = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as Partial<RemoteDeviceDoc>;
         if (!data || typeof data.updatedAt !== 'number') return;
+        if (docSnap.id !== myId && now - data.updatedAt > STALE_DEVICE_PRUNE_MS) {
+          if (!prunedDeviceIds.has(docSnap.id) && db) {
+            prunedDeviceIds.add(docSnap.id);
+            void deleteDoc(doc(db, 'users', uid, 'devices', docSnap.id)).catch(() => {});
+          }
+          return;
+        }
         list.push({
           id: data.id || docSnap.id,
           name: data.name || 'MONOLITH Device',

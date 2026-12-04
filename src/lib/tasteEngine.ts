@@ -110,6 +110,8 @@ const MAX_RECENT_SEEDS = 30;
 const MAX_PULSE_TRACK_STATS = 60;
 const MAX_PULSE_ARTIST_STATS = 50;
 const ARTIST_HALF_LIFE_DAYS = 14;
+const RECENTLY_SKIPPED_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_RECENTLY_SKIPPED = 500;
 const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 
 export function createDefaultPulseStats(): PulseStats {
@@ -278,10 +280,24 @@ export function normalizeTasteProfile(raw: unknown): TasteProfile {
   }
 
   if (obj.recentlySkipped && typeof obj.recentlySkipped === 'object') {
+    const now = Date.now();
+    const freshEntries: [string, number][] = [];
     for (const [k, v] of Object.entries(obj.recentlySkipped as Record<string, unknown>)) {
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        base.recentlySkipped[k] = v;
+      if (
+        typeof v === 'number' &&
+        Number.isFinite(v) &&
+        v > 0 &&
+        now - v <= RECENTLY_SKIPPED_TTL_MS
+      ) {
+        freshEntries.push([k, v]);
       }
+    }
+    if (freshEntries.length > MAX_RECENTLY_SKIPPED) {
+      freshEntries.sort((a, b) => b[1] - a[1]);
+      freshEntries.length = MAX_RECENTLY_SKIPPED;
+    }
+    for (const [k, v] of freshEntries) {
+      base.recentlySkipped[k] = v;
     }
   }
 
@@ -385,7 +401,16 @@ function ensureUnloadFlushHook(): void {
 
 export function loadTasteProfile(): TasteProfile {
   if (!isBrowser()) return createDefaultProfile();
-  if (cachedTasteProfile) return cachedTasteProfile;
+  if (cachedTasteProfile) {
+    if (!tasteProfileDirty) {
+      try {
+        if (!localStorage.getItem(TASTE_KEY)) {
+          cachedTasteProfile = null;
+        }
+      } catch {}
+    }
+    if (cachedTasteProfile) return cachedTasteProfile;
+  }
   try {
     const raw = localStorage.getItem(TASTE_KEY);
     const parsed = raw ? normalizeTasteProfile(JSON.parse(raw)) : createDefaultProfile();
@@ -654,11 +679,11 @@ export function recordLike(track: {
   if (videoId) {
     profile.dislikedIds = profile.dislikedIds.filter((id) => id !== videoId);
     delete profile.recentlySkipped[videoId];
-    const artistNorm = normalizeArtistName(track.artist);
-    if (artistNorm) {
-      delete profile.dislikeArtistCounts[artistNorm];
-      profile.dislikedArtists = profile.dislikedArtists.filter((a) => a !== artistNorm);
-    }
+  }
+  const artistNorm = normalizeArtistName(track.artist);
+  if (artistNorm) {
+    delete profile.dislikeArtistCounts[artistNorm];
+    profile.dislikedArtists = profile.dislikedArtists.filter((a) => a !== artistNorm);
   }
   delete profile.recentlySkipped[track.id];
 

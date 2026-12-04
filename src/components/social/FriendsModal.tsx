@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -84,12 +84,34 @@ export const FriendsModal: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
+  const friendProfilesRef = useRef<Record<string, PublicUserProfile>>({});
+  friendProfilesRef.current = friendProfiles;
+  const prevAuthUidRef = useRef<string | null>(authUser?.uid ?? null);
+
+  // Reset modal internal state on logout or account switch
+  useEffect(() => {
+    const nextUid = authUser?.uid ?? null;
+    if (prevAuthUidRef.current !== nextUid) {
+      prevAuthUidRef.current = nextUid;
+      setTab('friends');
+      setFriendProfiles({});
+      setViewedProfile(null);
+      setAddInput('');
+      setErrorMsg(null);
+      setCopiedType(null);
+    }
+  }, [authUser?.uid]);
+
   const myCode = authUser ? getFriendCodeForUid(authUser.uid) : '';
   const myLink = authUser ? buildProfileShareUrl(authUser.uid) : '';
 
   // Subscribe to all added friends' public profiles while modal is open
   useEffect(() => {
-    if (!isFriendsModalOpen || friendUids.length === 0) return;
+    if (!isFriendsModalOpen) return;
+    if (friendUids.length === 0) {
+      setFriendProfiles({});
+      return;
+    }
     const unsub = subscribeFriendProfiles(
       friendUids,
       (map) => setFriendProfiles(map),
@@ -106,7 +128,7 @@ export const FriendsModal: React.FC = () => {
       return;
     }
     setTab('profile');
-    const cached = friendProfiles[activeFriendUid];
+    const cached = friendProfilesRef.current[activeFriendUid];
     if (cached) {
       setViewedProfile(cached);
       return;
@@ -134,7 +156,16 @@ export const FriendsModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isFriendsModalOpen, activeFriendUid, friendProfiles, t]);
+  }, [isFriendsModalOpen, activeFriendUid, t]);
+
+  // Keep currently viewed friend profile live-updated without forcing tab switches
+  useEffect(() => {
+    setViewedProfile((prev) => {
+      if (!prev?.uid) return prev;
+      const live = friendProfiles[prev.uid];
+      return live || prev;
+    });
+  }, [friendProfiles]);
 
   const myTastePayload = useMemo(
     () => (isFriendsModalOpen ? buildForYouPayloadFromStore() : null),

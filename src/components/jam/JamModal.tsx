@@ -124,6 +124,8 @@ export const JamModal: React.FC = () => {
 
   const lastSeenReactionIdRef = useRef<string | null>(null);
   const lastSeenMessageIdRef = useRef<string | null>(null);
+  const lastScrolledMessageIdRef = useRef<string | null>(null);
+  const prefilledPendingRoomRef = useRef<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const reactionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -136,10 +138,15 @@ export const JamModal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isJamModalOpen && pendingJamRoomId && !joinCode) {
+    if (!isJamModalOpen) {
+      prefilledPendingRoomRef.current = null;
+      return;
+    }
+    if (pendingJamRoomId && prefilledPendingRoomRef.current !== pendingJamRoomId) {
+      prefilledPendingRoomRef.current = pendingJamRoomId;
       setJoinCode(pendingJamRoomId);
     }
-  }, [isJamModalOpen, pendingJamRoomId, joinCode]);
+  }, [isJamModalOpen, pendingJamRoomId]);
 
   // Reset social UI refs on room switch / exit
   useEffect(() => {
@@ -150,7 +157,9 @@ export const JamModal: React.FC = () => {
     setFloatingReactions([]);
     lastSeenReactionIdRef.current = jamRoom?.lastReaction?.id || null;
     const msgs = jamRoom?.messages || [];
-    lastSeenMessageIdRef.current = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+    const lastId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+    lastSeenMessageIdRef.current = lastId;
+    lastScrolledMessageIdRef.current = lastId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jamRoom?.roomId]);
 
@@ -173,35 +182,42 @@ export const JamModal: React.FC = () => {
     reactionTimersRef.current.set(key, timer);
   }, [jamRoom?.lastReaction]);
 
-  // Track unread chat messages & auto-scroll chat list
+  // Track unread chat messages & auto-scroll chat list only when a genuinely new message arrives
   const jamMessages = jamRoom?.messages || [];
+  const jamMessagesRef = useRef(jamMessages);
+  jamMessagesRef.current = jamMessages;
   const latestMessageId = jamMessages.length > 0 ? jamMessages[jamMessages.length - 1].id : null;
   useEffect(() => {
     if (!latestMessageId) return;
     if (activeRoomTab === 'chat' && isJamModalOpen) {
       lastSeenMessageIdRef.current = latestMessageId;
       setUnreadChatCount(0);
-      requestAnimationFrame(() => {
-        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-      });
+      if (lastScrolledMessageIdRef.current !== latestMessageId) {
+        lastScrolledMessageIdRef.current = latestMessageId;
+        requestAnimationFrame(() => {
+          chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+        });
+      }
       return;
     }
 
     if (latestMessageId !== lastSeenMessageIdRef.current) {
+      const msgs = jamMessagesRef.current;
       const prevIdx = lastSeenMessageIdRef.current
-        ? jamMessages.findIndex((m) => m.id === lastSeenMessageIdRef.current)
+        ? msgs.findIndex((m) => m.id === lastSeenMessageIdRef.current)
         : -1;
       const newCount =
-        prevIdx >= 0 ? Math.max(1, jamMessages.length - 1 - prevIdx) : Math.min(9, jamMessages.length);
+        prevIdx >= 0 ? Math.max(1, msgs.length - 1 - prevIdx) : Math.min(9, msgs.length);
       setUnreadChatCount(newCount);
     }
-  }, [latestMessageId, jamMessages.length, activeRoomTab, isJamModalOpen, jamMessages]);
+  }, [latestMessageId, activeRoomTab, isJamModalOpen]);
 
   const handleSelectRoomTab = (tab: 'queue' | 'chat') => {
     setActiveRoomTab(tab);
     if (tab === 'chat') {
       if (latestMessageId) {
         lastSeenMessageIdRef.current = latestMessageId;
+        lastScrolledMessageIdRef.current = latestMessageId;
       }
       setUnreadChatCount(0);
       setTimeout(() => {
@@ -288,7 +304,7 @@ export const JamModal: React.FC = () => {
     activeSkipTrackId && jamRoom?.skipVotes?.trackId === activeSkipTrackId
       ? jamRoom.skipVotes.uids || []
       : [];
-  const skipThreshold = getJamSkipThreshold(Math.max(activeParticipantsCount, participantsList.length));
+  const skipThreshold = getJamSkipThreshold(activeParticipantsCount);
   const hasVotedSkip = Boolean(authUser?.uid && activeSkipUids.includes(authUser.uid));
 
   const handleRejoinLastRoom = async () => {
@@ -791,7 +807,7 @@ export const JamModal: React.FC = () => {
                         </div>
                       </div>
 
-                      {participantsList.length >= 2 && (
+                      {activeParticipantsCount >= 2 && (
                         <button
                           type="button"
                           disabled={hasVotedSkip || isVotingSkip}

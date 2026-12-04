@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
@@ -23,6 +23,7 @@ import {
   getLocalDeviceId,
   isDeviceOnline,
   RemoteDeviceDoc,
+  RemoteDeviceTrack,
   sendRemoteCommand,
 } from '@/lib/remoteConnect';
 import { formatTime } from '@/lib/utils';
@@ -40,6 +41,48 @@ function getDeviceIcon(platform: string) {
   return Speaker;
 }
 
+function canTakeOverTrack(track?: RemoteDeviceTrack | null): boolean {
+  if (!track || !track.id) return false;
+  if (track.source === 'local') return false;
+  if (
+    typeof track.streamUrl === 'string' &&
+    track.streamUrl.trim().toLowerCase().startsWith('blob:')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function computeTakeOverPositionSec(device: RemoteDeviceDoc): number {
+  const baseSec = Math.max(0, Number(device.currentTime) || 0);
+  const elapsedSec =
+    device.isPlaying && typeof device.updatedAt === 'number'
+      ? Math.max(0, (Date.now() - device.updatedAt) / 1000)
+      : 0;
+  const duration = Math.max(0, Number(device.track?.duration) || 0);
+  const extrapolated = baseSec + elapsedSec;
+  return duration > 2 ? Math.min(duration - 1, extrapolated) : extrapolated;
+}
+
+function buildTakeOverTrackItem(track: RemoteDeviceTrack): TrackItem {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album || '',
+    genre: 'Electronic',
+    bpm: (track as { bpm?: number }).bpm || 0,
+    duration: track.duration || 0,
+    mood: { x: 0.5, y: 0.5 },
+    tags: [],
+    coverSeed: Number(track.coverSeed) || 42,
+    coverUrl: track.coverUrl,
+    waveform: [],
+    source: (track.source as TrackItem['source']) || 'youtube',
+    streamUrl: track.streamUrl,
+  };
+}
+
 export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   variant = 'dock',
 }) => {
@@ -52,7 +95,6 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
     promptAuthForAction,
     playTrack,
     setIsPlaying,
-    setCurrentTime,
   } = useMonolithStore(
     useShallow((s) => ({
       authUser: s.authUser,
@@ -62,7 +104,6 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
       promptAuthForAction: s.promptAuthForAction,
       playTrack: s.playTrack,
       setIsPlaying: s.setIsPlaying,
-      setCurrentTime: s.setCurrentTime,
     }))
   );
 
@@ -107,38 +148,20 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   };
 
   const handleTakeOver = async (device: RemoteDeviceDoc) => {
-    if (!authUser) return;
+    if (!authUser || !canTakeOverTrack(device.track) || !device.track) return;
     // Pause the remote device first
     await sendRemoteCommand(authUser.uid, device.id, { type: 'pause' });
     setRemoteTargetDeviceId(null);
     setOpen(false);
 
-    if (device.track && device.track.id) {
-      const targetTrack: TrackItem = {
-        id: device.track.id,
-        title: device.track.title,
-        artist: device.track.artist,
-        album: device.track.album || '',
-        genre: 'Electronic',
-        bpm: (device.track as { bpm?: number }).bpm || 0,
-        duration: device.track.duration || 0,
-        mood: { x: 0.5, y: 0.5 },
-        tags: [],
-        coverSeed: Number(device.track.coverSeed) || 42,
-        coverUrl: device.track.coverUrl,
-        waveform: [],
-        source: (device.track.source as TrackItem['source']) || 'youtube',
-        streamUrl: device.track.streamUrl,
-      };
-      const resumeSec = Math.max(0, device.currentTime || 0);
-      await playTrack(targetTrack);
-      if (resumeSec > 2) {
-        setTimeout(() => {
-          audioEngine.seek(resumeSec);
-          setCurrentTime(resumeSec);
-        }, 650);
-      }
-    }
+    const targetTrack = buildTakeOverTrackItem(device.track);
+    const resumeSec = computeTakeOverPositionSec(device);
+    await playTrack(
+      targetTrack,
+      undefined,
+      undefined,
+      resumeSec > 2 ? { startAtSec: resumeSec } : undefined
+    );
   };
 
   const modalContent =
@@ -251,7 +274,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleTakeOver(dev)}
-                                disabled={!dev.track}
+                                disabled={!canTakeOverTrack(dev.track)}
                                 className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[11px] font-mono text-white/85 disabled:opacity-40 transition-colors"
                               >
                                 <ArrowDownToLine className="w-3 h-3 shrink-0 text-[var(--accent)]" />
@@ -313,7 +336,6 @@ export const RemoteControlBar: React.FC = () => {
     remoteTargetDeviceId,
     setRemoteTargetDeviceId,
     playTrack,
-    setCurrentTime,
   } = useMonolithStore(
     useShallow((s) => ({
       authUser: s.authUser,
@@ -321,53 +343,110 @@ export const RemoteControlBar: React.FC = () => {
       remoteTargetDeviceId: s.remoteTargetDeviceId,
       setRemoteTargetDeviceId: s.setRemoteTargetDeviceId,
       playTrack: s.playTrack,
-      setCurrentTime: s.setCurrentTime,
     }))
   );
+
+  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
+  const [draftSeekSec, setDraftSeekSec] = useState<number | null>(null);
+  const [draftVolume, setDraftVolume] = useState<number | null>(null);
+
+  const isDraggingSeekRef = useRef(false);
+  const isDraggingVolRef = useRef(false);
+  const seekCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!remoteTargetDeviceId) return;
+    setPresenceNowMs(Date.now());
+    const timer = setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [remoteTargetDeviceId]);
 
   const targetDevice = useMemo(
     () => connectDevices.find((d) => d.id === remoteTargetDeviceId) || null,
     [connectDevices, remoteTargetDeviceId]
   );
 
-  if (!authUser || !remoteTargetDeviceId || !targetDevice) return null;
+  const isTargetOnline = Boolean(targetDevice && isDeviceOnline(targetDevice, presenceNowMs));
+
+  // Automatically dismiss remote control bar if the target device goes offline or disappears
+  useEffect(() => {
+    if (!remoteTargetDeviceId) return;
+    if ((targetDevice && !isTargetOnline) || (!targetDevice && connectDevices.length > 0)) {
+      setRemoteTargetDeviceId(null);
+    }
+  }, [remoteTargetDeviceId, targetDevice, isTargetOnline, connectDevices.length, setRemoteTargetDeviceId]);
+
+  // Reset local slider drafts when target device or track changes
+  useEffect(() => {
+    isDraggingSeekRef.current = false;
+    isDraggingVolRef.current = false;
+    setDraftSeekSec(null);
+    setDraftVolume(null);
+  }, [targetDevice?.id, targetDevice?.track?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
+      if (volCommitTimerRef.current) clearTimeout(volCommitTimerRef.current);
+    };
+  }, []);
+
+  const send = useCallback(
+    (type: Parameters<typeof sendRemoteCommand>[2]['type'], value?: number) => {
+      if (!authUser || !targetDevice) return;
+      void sendRemoteCommand(authUser.uid, targetDevice.id, { type, value });
+    },
+    [authUser, targetDevice]
+  );
+
+  if (!authUser || !remoteTargetDeviceId || !targetDevice || !isTargetOnline) return null;
 
   const duration = targetDevice.track?.duration || 0;
   const currentSec = Math.min(duration || targetDevice.currentTime, targetDevice.currentTime || 0);
+  const displayedSeekSec = draftSeekSec !== null ? draftSeekSec : currentSec;
+  const displayedVolume = draftVolume !== null ? draftVolume : targetDevice.volume;
 
-  const send = (type: Parameters<typeof sendRemoteCommand>[2]['type'], value?: number) => {
-    void sendRemoteCommand(authUser.uid, targetDevice.id, { type, value });
+  const commitSeek = (valueOverride?: number) => {
+    isDraggingSeekRef.current = false;
+    if (seekCommitTimerRef.current) {
+      clearTimeout(seekCommitTimerRef.current);
+      seekCommitTimerRef.current = null;
+    }
+    const nextVal = valueOverride ?? draftSeekSec;
+    if (nextVal !== null) {
+      send('seek', nextVal);
+      setDraftSeekSec(null);
+    }
+  };
+
+  const commitVolume = (valueOverride?: number) => {
+    isDraggingVolRef.current = false;
+    if (volCommitTimerRef.current) {
+      clearTimeout(volCommitTimerRef.current);
+      volCommitTimerRef.current = null;
+    }
+    const nextVal = valueOverride ?? draftVolume;
+    if (nextVal !== null) {
+      send('volume', nextVal);
+      setDraftVolume(null);
+    }
   };
 
   const handleTakeOver = async () => {
+    if (!canTakeOverTrack(targetDevice.track) || !targetDevice.track) return;
     await sendRemoteCommand(authUser.uid, targetDevice.id, { type: 'pause' });
     setRemoteTargetDeviceId(null);
-    if (targetDevice.track?.id) {
-      const targetTrack: TrackItem = {
-        id: targetDevice.track.id,
-        title: targetDevice.track.title,
-        artist: targetDevice.track.artist,
-        album: targetDevice.track.album || '',
-        genre: 'Electronic',
-        bpm: (targetDevice.track as { bpm?: number }).bpm || 0,
-        duration: targetDevice.track.duration || 0,
-        mood: { x: 0.5, y: 0.5 },
-        tags: [],
-        coverSeed: Number(targetDevice.track.coverSeed) || 42,
-        coverUrl: targetDevice.track.coverUrl,
-        waveform: [],
-        source: (targetDevice.track.source as TrackItem['source']) || 'youtube',
-        streamUrl: targetDevice.track.streamUrl,
-      };
-      const resumeSec = Math.max(0, targetDevice.currentTime || 0);
-      await playTrack(targetTrack);
-      if (resumeSec > 2) {
-        setTimeout(() => {
-          audioEngine.seek(resumeSec);
-          setCurrentTime(resumeSec);
-        }, 650);
-      }
-    }
+    const targetTrack = buildTakeOverTrackItem(targetDevice.track);
+    const resumeSec = computeTakeOverPositionSec(targetDevice);
+    await playTrack(
+      targetTrack,
+      undefined,
+      undefined,
+      resumeSec > 2 ? { startAtSec: resumeSec } : undefined
+    );
   };
 
   return (
@@ -388,7 +467,7 @@ export const RemoteControlBar: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {targetDevice.track && (
+          {canTakeOverTrack(targetDevice.track) && (
             <button
               type="button"
               onClick={() => void handleTakeOver()}
@@ -444,15 +523,35 @@ export const RemoteControlBar: React.FC = () => {
         {/* Remote Seek */}
         <div className="flex items-center gap-2 flex-1 min-w-[140px]">
           <span className="text-[10px] font-mono text-white/50 tabular-nums">
-            {formatTime(currentSec)}
+            {formatTime(displayedSeekSec)}
           </span>
           <input
             type="range"
             min={0}
             max={Math.max(1, duration)}
             step={1}
-            value={Math.round(currentSec)}
-            onChange={(e) => send('seek', Number(e.target.value))}
+            value={Math.round(displayedSeekSec)}
+            onPointerDown={() => {
+              isDraggingSeekRef.current = true;
+            }}
+            onChange={(e) => {
+              const nextSec = Number(e.target.value);
+              setDraftSeekSec(nextSec);
+              if (!isDraggingSeekRef.current) {
+                if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
+                seekCommitTimerRef.current = setTimeout(() => {
+                  seekCommitTimerRef.current = null;
+                  send('seek', nextSec);
+                  setDraftSeekSec(null);
+                }, 250);
+              }
+            }}
+            onPointerUp={(e) => commitSeek(Number(e.currentTarget.value))}
+            onPointerCancel={() => commitSeek()}
+            onTouchEnd={(e) => commitSeek(Number(e.currentTarget.value))}
+            onBlur={() => {
+              if (isDraggingSeekRef.current) commitSeek();
+            }}
             className="flex-1 accent-[var(--accent)]"
           />
           <span className="text-[10px] font-mono text-white/50 tabular-nums">
@@ -468,8 +567,28 @@ export const RemoteControlBar: React.FC = () => {
             min={0}
             max={1}
             step={0.02}
-            value={targetDevice.volume}
-            onChange={(e) => send('volume', Number(e.target.value))}
+            value={displayedVolume}
+            onPointerDown={() => {
+              isDraggingVolRef.current = true;
+            }}
+            onChange={(e) => {
+              const nextVol = Number(e.target.value);
+              setDraftVolume(nextVol);
+              if (!isDraggingVolRef.current) {
+                if (volCommitTimerRef.current) clearTimeout(volCommitTimerRef.current);
+                volCommitTimerRef.current = setTimeout(() => {
+                  volCommitTimerRef.current = null;
+                  send('volume', nextVol);
+                  setDraftVolume(null);
+                }, 250);
+              }
+            }}
+            onPointerUp={(e) => commitVolume(Number(e.currentTarget.value))}
+            onPointerCancel={() => commitVolume()}
+            onTouchEnd={(e) => commitVolume(Number(e.currentTarget.value))}
+            onBlur={() => {
+              if (isDraggingVolRef.current) commitVolume();
+            }}
             className="w-16 accent-[var(--accent)]"
           />
         </div>

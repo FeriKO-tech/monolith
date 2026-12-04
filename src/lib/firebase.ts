@@ -239,15 +239,16 @@ async function verifyDynamicAccessAfterAuth(
     return { allowed: false, reason: 'Account does not have a valid email address.' };
   }
 
-  const existing = inflightAccessChecks.get(normalized);
+  const key = `${mode}:${normalized}`;
+  const existing = inflightAccessChecks.get(key);
   if (existing) {
     return existing;
   }
 
   const promise = runDynamicAccessCheck(normalized, mode).finally(() => {
-    inflightAccessChecks.delete(normalized);
+    inflightAccessChecks.delete(key);
   });
-  inflightAccessChecks.set(normalized, promise);
+  inflightAccessChecks.set(key, promise);
   return promise;
 }
 
@@ -412,15 +413,25 @@ export function subscribeToAuthChanges(
     return () => {};
   }
 
-  return onAuthStateChanged(auth, async (user) => {
+  let authSeq = 0;
+  let unsubscribed = false;
+
+  const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const seq = ++authSeq;
+    const isStaleForUser = (uid: string) =>
+      unsubscribed || seq !== authSeq || auth?.currentUser?.uid !== uid;
+
     if (!user) {
-      onUserChange(null);
+      if (!unsubscribed) {
+        onUserChange(null);
+      }
       return;
     }
 
     // Wait for any in-flight redirect result check so whitelist/invite redemption runs once
     if (consumedRedirectPromise) {
       await consumedRedirectPromise;
+      if (isStaleForUser(user.uid)) return;
     }
 
     const normalized = (user.email || '').trim().toLowerCase();
@@ -434,25 +445,36 @@ export function subscribeToAuthChanges(
         try {
           await signOut(auth!);
         } catch {}
+        if (unsubscribed || auth?.currentUser) return;
         onUserChange(
           null,
           cachedRedirectAccess.reason || 'Access restricted to invited accounts'
         );
         return;
       }
+      if (isStaleForUser(user.uid)) return;
       onUserChange(user);
       return;
     }
 
     const access = await verifyDynamicAccessAfterAuth(user.email, 'restore');
+    if (isStaleForUser(user.uid)) return;
     if (!access.allowed) {
       try {
         await signOut(auth!);
       } catch {}
+      if (unsubscribed || auth?.currentUser) return;
       onUserChange(null, access.reason || 'Access restricted to invited accounts');
       return;
     }
 
+    if (isStaleForUser(user.uid)) return;
     onUserChange(user);
   });
+
+  return () => {
+    unsubscribed = true;
+    authSeq += 1;
+    unsubscribe();
+  };
 }
