@@ -62,8 +62,8 @@ declare global {
 
 const DEFAULT_YT_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const EMBED_RESTRICTED_CODES = new Set([100, 101, 150]);
-// Wait 3300ms of uninterrupted PLAYING so YouTube's 3-second auto-hiding UI / center pause bezel (||) disappears completely under the cover mask
-const SETTLE_REVEAL_DELAY_MS = 3300;
+// Wait 4500ms of uninterrupted PLAYING (with live opacity-100 iframe under the opaque z-20 cover mask) so YouTube's auto-hiding UI / center pause bezel (||) disappears completely
+const SETTLE_REVEAL_DELAY_MS = 4500;
 const INITIAL_SYNC_DRIFT_SEC = 2.0;
 const BACKGROUND_DRIFT_SEC = 2.5;
 const BACKGROUND_SEEK_COOLDOWN_MS = 10_000;
@@ -181,7 +181,6 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   const lastSeekAtRef = useRef(0);
   const ytStateRef = useRef(-1);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const captionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pauseRafRef = useRef<number | null>(null);
   const onEmbedRestrictedRef = useRef(onEmbedRestricted);
   onEmbedRestrictedRef.current = onEmbedRestricted;
@@ -202,10 +201,6 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
   const clearVisualTimers = () => {
     clearSettleTimer();
-    if (captionsTimerRef.current) {
-      clearTimeout(captionsTimerRef.current);
-      captionsTimerRef.current = null;
-    }
     if (pauseRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pauseRafRef.current);
       pauseRafRef.current = null;
@@ -245,7 +240,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     }
 
     if (settleTimerRef.current) return;
-    // Wait 3300ms of continuous PLAYING so YouTube's 3s auto-hiding UI and center pause bezel (||) fully vanish beneath the cover mask
+    // Wait 4500ms of continuous PLAYING so YouTube's auto-hiding UI and center pause bezel (||) fully vanish beneath the cover mask
     settleTimerRef.current = setTimeout(() => {
       settleTimerRef.current = null;
       const latest = useMonolithStore.getState();
@@ -413,13 +408,6 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               const activePlayback = st.isPlaying && st.isTheaterMode;
 
               if (data === 1) {
-                disableCaptions(target);
-                if (captionsTimerRef.current) clearTimeout(captionsTimerRef.current);
-                captionsTimerRef.current = setTimeout(() => {
-                  captionsTimerRef.current = null;
-                  if (!cancelled) disableCaptions(target);
-                }, 400);
-
                 if (!activePlayback) {
                   resetSettleState();
                   try {
@@ -447,7 +435,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                 if (isFirstPlaying) {
                   if (Math.abs(videoTime - audioTime) > INITIAL_SYNC_DRIFT_SEC) {
                     performSeek(target, audioTime);
-                    // Keep mask opaque until YouTube returns to steady PLAYING for 3300ms after this seek
+                    // Keep mask opaque until YouTube returns to steady PLAYING for 4500ms after this seek
                     return;
                   }
                 } else if (
@@ -455,7 +443,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                   Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
                 ) {
                   performSeek(target, audioTime);
-                  // Keep mask opaque until YouTube returns to steady PLAYING for 3300ms after this seek
+                  // Keep mask opaque until YouTube returns to steady PLAYING for 4500ms after this seek
                   return;
                 }
 
@@ -536,7 +524,6 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       const liveRate = audioEngine.getPlaybackRate() || playbackRate;
       syncPlayerRate(player, liveRate);
 
-      disableCaptions(player);
       const audioTime = Math.max(0, audioEngine.getCurrentTime());
       const vidDur = player.getDuration?.() ?? 0;
       if (vidDur > 1 && audioTime >= vidDur - 0.5) {
@@ -566,7 +553,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     } catch {}
   }, [isPlaying, isTheaterMode, playbackRate]);
 
-  // Instant manual seek (re-masks for 3300ms) & periodic soft drift resync (> 2.5s, max once per 10s)
+  // Instant manual seek (re-masks for 4500ms) & periodic soft drift resync (> 2.5s, max once per 10s)
   useEffect(() => {
     const unsubscribeSeek = audioEngine.addSeekListener((targetTime) => {
       const player = playerRef.current;
@@ -656,11 +643,9 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
   return (
     <div className={outerContainerClass}>
-      {/* Layer 1 (z-10): Overscanned YouTube wrapper (iframe pushed outside bounds; YT.Player replaces inner child only) */}
+      {/* Layer 1 (z-10): Overscanned YouTube wrapper kept at opacity-100 under the opaque z-20 mask so Chromium never freezes YouTube's internal UI autohide timer */}
       <div
-        className={`${overscanWrapperClass} ${
-          showVideo ? 'opacity-100 transition-opacity duration-300' : 'opacity-0 transition-none'
-        }`}
+        className={`${overscanWrapperClass} opacity-100`}
         tabIndex={-1}
         aria-hidden="true"
       >
