@@ -62,8 +62,11 @@ declare global {
 
 const DEFAULT_YT_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const EMBED_RESTRICTED_CODES = new Set([100, 101, 150]);
-// 950ms of uninterrupted PLAYING ensures YouTube's native 600-800ms bezel (|| / ▶) finishes under the opaque cover mask
-const SETTLE_REVEAL_DELAY_MS = 950;
+// Wait 3300ms of uninterrupted PLAYING so YouTube's 3-second auto-hiding UI / center pause bezel (||) disappears completely under the cover mask
+const SETTLE_REVEAL_DELAY_MS = 3300;
+const INITIAL_SYNC_DRIFT_SEC = 2.0;
+const BACKGROUND_DRIFT_SEC = 2.5;
+const BACKGROUND_SEEK_COOLDOWN_MS = 10_000;
 const POST_SEEK_COOLDOWN_MS = 250;
 
 let ytApiPromise: Promise<YTNamespace> | null = null;
@@ -174,6 +177,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const playerReadyRef = useRef(false);
+  const initialPlayingSyncedRef = useRef(false);
   const lastSeekAtRef = useRef(0);
   const ytStateRef = useRef(-1);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -222,6 +226,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     iframe.style.pointerEvents = 'none';
     iframe.style.userSelect = 'none';
     iframe.className = 'pointer-events-none select-none';
+    iframe.tabIndex = -1;
     iframe.setAttribute('tabindex', '-1');
     iframe.setAttribute('aria-hidden', 'true');
   };
@@ -240,7 +245,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     }
 
     if (settleTimerRef.current) return;
-    // Wait 950ms of continuous PLAYING so YouTube's top bar and center bezel (||) fully vanish beneath the cover mask
+    // Wait 3300ms of continuous PLAYING so YouTube's 3s auto-hiding UI and center pause bezel (||) fully vanish beneath the cover mask
     settleTimerRef.current = setTimeout(() => {
       settleTimerRef.current = null;
       const latest = useMonolithStore.getState();
@@ -288,6 +293,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   useEffect(() => {
     let cancelled = false;
     playerReadyRef.current = false;
+    initialPlayingSyncedRef.current = false;
     ytStateRef.current = -1;
     lastSeekAtRef.current = 0;
     clearVisualTimers();
@@ -371,7 +377,8 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                     typeof currentYtPos === 'number' && Number.isFinite(currentYtPos) && currentYtPos > 0
                       ? currentYtPos
                       : initialStartSec;
-                  if (Math.abs(seekPos - anchorPos) > 1.2) {
+                  if (Math.abs(seekPos - anchorPos) > INITIAL_SYNC_DRIFT_SEC) {
+                    initialPlayingSyncedRef.current = true;
                     performSeek(target, seekPos);
                   }
                   const curState = target.getPlayerState?.();
@@ -434,12 +441,21 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                   return;
                 }
 
-                if (
-                  Math.abs(videoTime - audioTime) > 0.8 &&
-                  Date.now() - lastSeekAtRef.current >= 2500
+                const isFirstPlaying = !initialPlayingSyncedRef.current;
+                initialPlayingSyncedRef.current = true;
+
+                if (isFirstPlaying) {
+                  if (Math.abs(videoTime - audioTime) > INITIAL_SYNC_DRIFT_SEC) {
+                    performSeek(target, audioTime);
+                    // Keep mask opaque until YouTube returns to steady PLAYING for 3300ms after this seek
+                    return;
+                  }
+                } else if (
+                  Math.abs(videoTime - audioTime) > BACKGROUND_DRIFT_SEC &&
+                  Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
                 ) {
                   performSeek(target, audioTime);
-                  // Keep mask opaque until YouTube returns to steady PLAYING after this seek
+                  // Keep mask opaque until YouTube returns to steady PLAYING for 3300ms after this seek
                   return;
                 }
 
@@ -532,8 +548,8 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       const videoTime = player.getCurrentTime?.() ?? audioTime;
       let didSeek = false;
       if (
-        Math.abs(videoTime - audioTime) > 0.8 &&
-        Date.now() - lastSeekAtRef.current >= 2500
+        Math.abs(videoTime - audioTime) > BACKGROUND_DRIFT_SEC &&
+        Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
       ) {
         performSeek(player, audioTime);
         didSeek = true;
@@ -550,7 +566,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     } catch {}
   }, [isPlaying, isTheaterMode, playbackRate]);
 
-  // Instant manual seek & periodic soft drift resync (> 0.8s, max once per 2.5s)
+  // Instant manual seek (re-masks for 3300ms) & periodic soft drift resync (> 2.5s, max once per 10s)
   useEffect(() => {
     const unsubscribeSeek = audioEngine.addSeekListener((targetTime) => {
       const player = playerRef.current;
@@ -610,7 +626,10 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         const target = clampSeekTarget(player, audioTime);
         const drift = Math.abs(videoTime - target);
 
-        if (drift > 0.8 && Date.now() - lastSeekAtRef.current >= 2500) {
+        if (
+          drift > BACKGROUND_DRIFT_SEC &&
+          Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
+        ) {
           performSeek(player, target);
           return;
         }
@@ -642,9 +661,15 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         className={`${overscanWrapperClass} ${
           showVideo ? 'opacity-100 transition-opacity duration-300' : 'opacity-0 transition-none'
         }`}
+        tabIndex={-1}
         aria-hidden="true"
       >
-        <div ref={hostRef} className="w-full h-full" />
+        <div
+          ref={hostRef}
+          className="w-full h-full pointer-events-none select-none"
+          tabIndex={-1}
+          aria-hidden="true"
+        />
       </div>
 
       {/* Layer 2 (z-20): Instant opaque cover mask hiding pause/end/title overlays */}

@@ -329,7 +329,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={handleBrandSecretClick}
             className="flex items-center gap-2 min-w-0 text-left focus:outline-none"
-            title={`MONOLITH ${t('header.audioLab')}`}
+            aria-label="MONOLITH"
           >
             <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
               M
@@ -343,7 +343,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={handleBrandSecretClick}
             className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)] focus:outline-none"
-            title={`MONOLITH ${t('header.audioLab')}`}
+            aria-label="MONOLITH"
           >
             M
           </button>

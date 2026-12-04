@@ -171,7 +171,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => setActivePage('discover')}
             className="md:hidden flex items-center gap-2 min-w-0"
-            title="MONOLITH"
+            aria-label="MONOLITH"
           >
             <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
               M
