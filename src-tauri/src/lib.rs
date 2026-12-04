@@ -37,14 +37,19 @@ fn has_valid_discord_client_id() -> bool {
 
 const ALLOWED_UPDATE_PREFIX: &str =
     "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
+const MONOLITH_WEB_URL: &str = "https://monolith-audio.web.app";
 
 enum DiscordRpcCommand {
     Update {
         title: String,
         artist: String,
         album: Option<String>,
+        subtitle: Option<String>,
         cover_url: Option<String>,
         track_url: Option<String>,
+        jam_url: Option<String>,
+        jam_label: Option<String>,
+        track_label: Option<String>,
         duration_sec: Option<f64>,
         elapsed_sec: Option<f64>,
         is_playing: bool,
@@ -64,6 +69,28 @@ fn normalize_rpc_text(raw: &str, fallback: &str, max_chars: usize) -> String {
     clipped
 }
 
+fn normalize_button_label(raw: Option<&str>, fallback: &str) -> String {
+    let source = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
+
+    let mut out = String::new();
+    for ch in source.chars() {
+        if out.len() + ch.len_utf8() > 32 {
+            break;
+        }
+        out.push(ch);
+    }
+
+    let trimmed = out.trim().to_string();
+    if trimmed.is_empty() {
+        fallback.chars().take(32).collect()
+    } else {
+        trimmed
+    }
+}
+
 fn is_valid_discord_cover_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.starts_with("https://")
@@ -71,6 +98,15 @@ fn is_valid_discord_cover_url(url: &str) -> bool {
         && !lower.contains("127.0.0.1")
         && !lower.contains("/api/")
         && url.len() < 250
+}
+
+fn is_valid_discord_button_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://")
+        && !lower.contains("localhost")
+        && !lower.contains("127.0.0.1")
+        && trimmed.len() <= 256
 }
 
 struct DiscordRpcState {
@@ -132,8 +168,12 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                     title,
                     artist,
                     album,
+                    subtitle,
                     cover_url,
                     track_url,
+                    jam_url,
+                    jam_label,
+                    track_label,
                     duration_sec,
                     elapsed_sec,
                     is_playing,
@@ -163,50 +203,83 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         _ => "monolith_logo".to_string(),
                     };
 
-                    let large_text = match album {
-                        Some(ref a) if a.trim().chars().count() >= 2 => {
-                            normalize_rpc_text(a, "MONOLITH // Audio Lab", 120)
-                        }
-                        _ => "MONOLITH // Audio Lab".to_string(),
+                    let large_text = subtitle
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| s.chars().count() >= 2)
+                        .or_else(|| {
+                            album
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|a| a.chars().count() >= 2)
+                        })
+                        .map(|text| normalize_rpc_text(text, "MONOLITH // Audio Lab", 120))
+                        .unwrap_or_else(|| "MONOLITH // Audio Lab".to_string());
+
+                    let resolved_track_url = track_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|u| is_valid_discord_button_url(*u))
+                        .map(str::to_string)
+                        .unwrap_or_else(|| MONOLITH_WEB_URL.to_string());
+
+                    let resolved_jam_url = jam_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|u| is_valid_discord_button_url(*u))
+                        .map(str::to_string);
+
+                    let buttons = if let Some(valid_jam_url) = resolved_jam_url {
+                        let primary_label =
+                            normalize_button_label(jam_label.as_deref(), "Join Live Jam");
+                        let secondary_label =
+                            normalize_button_label(track_label.as_deref(), "Open Track");
+                        serde_json::json!([
+                            {
+                                "label": primary_label,
+                                "url": valid_jam_url
+                            },
+                            {
+                                "label": secondary_label,
+                                "url": resolved_track_url
+                            }
+                        ])
+                    } else {
+                        let primary_label =
+                            normalize_button_label(track_label.as_deref(), "Listen in MONOLITH");
+                        serde_json::json!([
+                            {
+                                "label": primary_label,
+                                "url": resolved_track_url
+                            },
+                            {
+                                "label": "MONOLITH Audio Lab",
+                                "url": MONOLITH_WEB_URL
+                            }
+                        ])
                     };
 
-                    let button_url = match track_url {
-                        Some(ref u)
-                            if u.trim().starts_with("https://monolith-audio.web.app")
-                                && u.trim().len() <= 250 =>
-                        {
-                            u.trim().to_string()
-                        }
-                        _ => "https://monolith-audio.web.app".to_string(),
-                    };
-
-                    let now_unix = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0);
+                    let now_duration = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+                    let now_unix = now_duration.map(|d| d.as_secs() as i64).unwrap_or(0);
+                    let nonce_ms = now_duration.map(|d| d.as_millis()).unwrap_or(0);
 
                     let mut activity_obj = serde_json::json!({
                         "type": 2,
+                        "status_display_type": 0,
                         "details": details_text,
                         "state": state_text,
                         "assets": {
                             "large_image": large_image,
-                            "large_text": large_text,
-                            "small_image": "monolith_logo",
-                            "small_text": "MONOLITH"
+                            "large_text": large_text
                         },
-                        "buttons": [
-                            {
-                                "label": "Открыть в MONOLITH",
-                                "url": button_url
-                            }
-                        ]
+                        "buttons": buttons
                     });
 
                     if let Some(dur) = duration_sec.filter(|d| d.is_finite() && *d > 1.0) {
                         let elapsed = elapsed_sec
                             .filter(|v| v.is_finite() && *v >= 0.0)
-                            .unwrap_or(0.0);
+                            .unwrap_or(0.0)
+                            .min(dur);
                         let start_ts = (now_unix - elapsed.round() as i64).max(0);
                         let end_ts = start_ts + dur.round() as i64;
                         if end_ts > start_ts {
@@ -224,7 +297,7 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                             "pid": pid,
                             "activity": activity_obj
                         },
-                        "nonce": format!("monolith-{}-{}", pid, now_unix)
+                        "nonce": format!("monolith-{}-{}", pid, nonce_ms)
                     });
 
                     if let Some(c) = client.as_mut() {
@@ -257,8 +330,12 @@ fn update_discord_rpc(
     title: String,
     artist: String,
     album: Option<String>,
+    subtitle: Option<String>,
     cover_url: Option<String>,
     track_url: Option<String>,
+    jam_url: Option<String>,
+    jam_label: Option<String>,
+    track_label: Option<String>,
     duration_sec: Option<f64>,
     elapsed_sec: Option<f64>,
     is_playing: bool,
@@ -268,8 +345,12 @@ fn update_discord_rpc(
             title,
             artist,
             album,
+            subtitle,
             cover_url,
             track_url,
+            jam_url,
+            jam_label,
+            track_label,
             duration_sec,
             elapsed_sec,
             is_playing,

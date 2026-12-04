@@ -13,8 +13,12 @@ export interface DiscordPresencePayload {
   title: string;
   artist: string;
   album?: string;
+  subtitle?: string;
   coverUrl?: string;
   trackUrl?: string;
+  jamUrl?: string;
+  jamLabel?: string;
+  trackLabel?: string;
   durationSec?: number;
   elapsedSec?: number;
   isPlaying: boolean;
@@ -110,23 +114,47 @@ export async function syncDiscordPresence(payload: DiscordPresencePayload): Prom
   if (!invoke) return;
 
   try {
+    const rawCover = payload.coverUrl?.trim();
     const cleanCover =
-      payload.coverUrl &&
-      payload.coverUrl.startsWith('https://') &&
-      !payload.coverUrl.includes('localhost') &&
-      !payload.coverUrl.includes('127.0.0.1') &&
-      !payload.coverUrl.includes('/api/')
-        ? payload.coverUrl
+      rawCover &&
+      rawCover.startsWith('https://') &&
+      !rawCover.includes('localhost') &&
+      !rawCover.includes('127.0.0.1') &&
+      !rawCover.includes('/api/') &&
+      rawCover.length < 250
+        ? rawCover
+        : null;
+
+    const rawTrackUrl = payload.trackUrl?.trim();
+    const cleanTrackUrl =
+      rawTrackUrl &&
+      rawTrackUrl.startsWith('https://') &&
+      !rawTrackUrl.includes('localhost') &&
+      !rawTrackUrl.includes('127.0.0.1') &&
+      rawTrackUrl.length <= 256
+        ? rawTrackUrl
+        : 'https://monolith-audio.web.app';
+
+    const rawJamUrl = payload.jamUrl?.trim();
+    const cleanJamUrl =
+      rawJamUrl &&
+      rawJamUrl.startsWith('https://') &&
+      !rawJamUrl.includes('localhost') &&
+      !rawJamUrl.includes('127.0.0.1') &&
+      rawJamUrl.length <= 256
+        ? rawJamUrl
         : null;
 
     await invoke('update_discord_rpc', {
       title: payload.title,
       artist: payload.artist,
       album: payload.album?.trim() || null,
+      subtitle: payload.subtitle?.trim() || null,
       coverUrl: cleanCover,
-      trackUrl: payload.trackUrl?.startsWith('https://monolith-audio.web.app')
-        ? payload.trackUrl
-        : 'https://monolith-audio.web.app',
+      trackUrl: cleanTrackUrl,
+      jamUrl: cleanJamUrl,
+      jamLabel: payload.jamLabel?.trim() || null,
+      trackLabel: payload.trackLabel?.trim() || null,
       durationSec:
         typeof payload.durationSec === 'number' &&
         Number.isFinite(payload.durationSec) &&

@@ -140,10 +140,141 @@ import {
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
+import { getTrackMetaFromMap, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
+import { formatDisplayTrackTitle } from '@/lib/utils';
 import { useUsageTracker } from '@/lib/usageClient';
 import { initStreamNodeRouter } from '@/lib/streamNode';
 
 const BOOT_STEP_TIMEOUT_MS = 2000;
+const DISCORD_RPC_DEBOUNCE_MS = 1300;
+const DISCORD_GENERIC_ALBUMS = new Set([
+  'stream audio',
+  'youtube',
+  'youtube music',
+  'youtube stream',
+  'audius',
+  'soundcloud',
+  'unknown',
+  'unknown album',
+  'single',
+]);
+
+function resolveDiscordCoverUrl(ct: TrackItem): string | undefined {
+  const raw = ct.coverUrl?.trim();
+  if (raw && raw.startsWith('https://lh3.googleusercontent.com/')) {
+    const normalized = /=w\d+-h\d+[^/?#]*$/i.test(raw)
+      ? raw.replace(/=w\d+-h\d+[^/?#]*$/i, '=w544-h544-l90-rj')
+      : /=s\d+[^/?#]*$/i.test(raw)
+      ? raw.replace(/=s\d+[^/?#]*$/i, '=w544-h544-l90-rj')
+      : raw;
+    if (normalized.length < 250) {
+      return normalized;
+    }
+  }
+
+  const isDirectHttps =
+    Boolean(raw) &&
+    raw!.startsWith('https://') &&
+    !raw!.startsWith('blob:') &&
+    !raw!.startsWith('data:') &&
+    !raw!.includes('/api/') &&
+    !raw!.includes('localhost') &&
+    !raw!.includes('127.0.0.1') &&
+    raw!.length < 250;
+  if (isDirectHttps) return raw;
+
+  const ytId =
+    extractYtVideoId(ct.id, ct.source) ||
+    extractYtVideoId((ct as { sourceId?: string }).sourceId, ct.source);
+  if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+  return undefined;
+}
+
+function resolveActiveDspModeLabel(state: {
+  dspPreset: string;
+  playbackRate: number;
+  reverbWet: number;
+  is8D: boolean;
+  vocalCutEnabled: boolean;
+  eqGains: number[];
+}): string | null {
+  if (state.dspPreset === 'slowed-reverb') return 'Slowed + Reverb';
+  if (state.dspPreset === 'sped-up') return 'Nightcore';
+  if (state.dspPreset === '8d-spatial' || state.is8D) return '8D Spatial';
+  if (state.dspPreset === 'bass-boosted') return 'Bass Boost';
+  if (state.vocalCutEnabled) return 'Vocal Cut';
+  if (state.playbackRate <= 0.94 && state.reverbWet >= 0.15) return 'Slowed + Reverb';
+  if (state.playbackRate <= 0.94) return 'Slowed';
+  if (state.playbackRate >= 1.08) return 'Nightcore';
+  if (state.reverbWet >= 0.25) return 'Reverb';
+  if ((state.eqGains[0] ?? 0) >= 4 || (state.eqGains[1] ?? 0) >= 4) return 'Bass Boost';
+  if (state.dspPreset === 'custom' && state.eqGains.some((g) => Math.abs(g) >= 3)) {
+    return 'Custom EQ';
+  }
+  return null;
+}
+
+function buildDiscordSubtitle(
+  ct: TrackItem,
+  displayTitle: string,
+  verifiedBpm: number,
+  activeDspLabel: string | null,
+  hasActiveJam: boolean
+): string {
+  const segments: string[] = [];
+  const rawAlbum = ct.album?.trim() || '';
+  const albumLower = rawAlbum.toLowerCase();
+  const titleLower = (ct.title || '').trim().toLowerCase();
+  const displayTitleLower = displayTitle.trim().toLowerCase();
+
+  if (
+    rawAlbum.length >= 2 &&
+    !DISCORD_GENERIC_ALBUMS.has(albumLower) &&
+    albumLower !== titleLower &&
+    albumLower !== displayTitleLower
+  ) {
+    const cleanAlbum =
+      rawAlbum.length > 48 ? `${rawAlbum.slice(0, 47).trimEnd()}…` : rawAlbum;
+    segments.push(cleanAlbum);
+  }
+
+  if (Number.isFinite(verifiedBpm) && verifiedBpm > 0) {
+    segments.push(`${Math.round(verifiedBpm)} BPM`);
+  }
+
+  if (activeDspLabel) {
+    segments.push(activeDspLabel);
+  }
+
+  if (hasActiveJam) {
+    segments.push('Live Jam');
+  }
+
+  const finalSegments = segments.length > 3 ? segments.slice(segments.length - 3) : segments;
+  return finalSegments.length > 0 ? finalSegments.join(' • ') : 'MONOLITH // Audio Lab';
+}
+
+function resolveDiscordButtonLabels(
+  locale: 'ru' | 'uk' | 'en',
+  hasActiveJam: boolean
+): { jamLabel?: string; trackLabel: string } {
+  if (locale === 'ru') {
+    return {
+      ...(hasActiveJam ? { jamLabel: 'Слушать вместе' } : {}),
+      trackLabel: 'Открыть в MONOLITH',
+    };
+  }
+  if (locale === 'uk') {
+    return {
+      ...(hasActiveJam ? { jamLabel: 'Слухати разом (Jam)' } : {}),
+      trackLabel: 'Відкрити в MONOLITH',
+    };
+  }
+  return {
+    ...(hasActiveJam ? { jamLabel: 'Join Live Jam' } : {}),
+    trackLabel: hasActiveJam ? 'Open Track' : 'Listen in MONOLITH',
+  };
+}
 
 /**
  * Unblocks initial UI rendering after `ms` (default 2000ms) without cancelling
@@ -217,6 +348,10 @@ function MonolithMainApp() {
     isScrobbleModalOpen,
     isCarModeOpen,
     isOnline,
+    locale,
+    activeJamRoomId,
+    activeDspLabel,
+    currentTrackVerifiedBpm,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -253,6 +388,21 @@ function MonolithMainApp() {
       isScrobbleModalOpen: s.isScrobbleModalOpen,
       isCarModeOpen: s.isCarModeOpen,
       isOnline: s.isOnline,
+      locale: s.locale,
+      activeJamRoomId:
+        s.jamRoom?.active && s.jamRoom.roomId?.trim() ? s.jamRoom.roomId.trim() : null,
+      activeDspLabel: resolveActiveDspModeLabel({
+        dspPreset: s.dspPreset,
+        playbackRate: s.playbackRate,
+        reverbWet: s.reverbWet,
+        is8D: s.is8D,
+        vocalCutEnabled: s.vocalCutEnabled,
+        eqGains: s.eqGains,
+      }),
+      currentTrackVerifiedBpm: s.currentTrack
+        ? getTrackMetaFromMap(s.trackMetaById, s.currentTrack.id)?.bpm ||
+          resolveVerifiedTrackBpm(s.currentTrack)
+        : 0,
     }))
   );
 
@@ -565,42 +715,28 @@ function MonolithMainApp() {
     return () => clearInterval(timer);
   }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked, isMiniPlayerVisible]);
 
-  // Windows Desktop Discord Rich Presence (debounced 1.5s on track, duration, play/pause, or seek)
+  // Windows Desktop Discord Rich Presence (debounced 1.3s on track, duration, BPM, DSP, Jam, play/pause, or seek)
   const lastRpcSyncTimeRef = useRef<{
     trackId: string | null;
     atSec: number;
     atWall: number;
     durationSec: number;
+    playbackRate: number;
   }>({
     trackId: null,
     atSec: 0,
     atWall: 0,
     durationSec: 0,
+    playbackRate: 1,
   });
   useEffect(() => {
     if (!isTauri()) return;
     if (!currentTrack || !isPlaying) {
       const timer = setTimeout(() => {
         void clearDiscordPresence();
-      }, 1500);
+      }, DISCORD_RPC_DEBOUNCE_MS);
       return () => clearTimeout(timer);
     }
-
-    const resolveDiscordCoverUrl = (ct: TrackItem): string | undefined => {
-      const raw = ct.coverUrl?.trim();
-      const isDirectHttps =
-        Boolean(raw) &&
-        raw!.startsWith('https://') &&
-        !raw!.startsWith('blob:') &&
-        !raw!.startsWith('data:') &&
-        !raw!.includes('/api/') &&
-        !raw!.includes('localhost') &&
-        !raw!.includes('127.0.0.1');
-      if (isDirectHttps) return raw;
-      const ytId = extractYtVideoId(ct.id, ct.source);
-      if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-      return undefined;
-    };
 
     const pushRpc = () => {
       const s = useMonolithStore.getState();
@@ -611,31 +747,66 @@ function MonolithMainApp() {
       }
       const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
       const durationSec = ct.duration || audioEngine.duration || 0;
+      const rate =
+        typeof s.playbackRate === 'number' && Number.isFinite(s.playbackRate)
+          ? Math.max(0.5, Math.min(2, s.playbackRate))
+          : 1;
       lastRpcSyncTimeRef.current = {
         trackId: ct.id,
         atSec: elapsed,
         atWall: Date.now(),
         durationSec,
+        playbackRate: rate,
       };
+
+      const displayTitle = formatDisplayTrackTitle(ct.title, ct.artist) || ct.title;
+      const liveBpm =
+        getTrackMetaFromMap(s.trackMetaById, ct.id)?.bpm || resolveVerifiedTrackBpm(ct);
+      const liveDspLabel = resolveActiveDspModeLabel({
+        dspPreset: s.dspPreset,
+        playbackRate: s.playbackRate,
+        reverbWet: s.reverbWet,
+        is8D: s.is8D,
+        vocalCutEnabled: s.vocalCutEnabled,
+        eqGains: s.eqGains,
+      });
+      const liveJamRoomId =
+        s.jamRoom?.active && s.jamRoom.roomId?.trim() ? s.jamRoom.roomId.trim() : null;
+      const jamUrl = liveJamRoomId
+        ? `https://monolith-audio.web.app/?jam=${encodeURIComponent(liveJamRoomId)}`
+        : undefined;
       const trackUrl =
         !ct.isLocal && ct.source !== 'local'
           ? `https://monolith-audio.web.app/?track=${encodeURIComponent(ct.id)}`
           : 'https://monolith-audio.web.app';
+      const subtitle = buildDiscordSubtitle(
+        ct,
+        displayTitle,
+        liveBpm,
+        liveDspLabel,
+        Boolean(jamUrl)
+      );
+      const { jamLabel, trackLabel } = resolveDiscordButtonLabels(s.locale, Boolean(jamUrl));
+
       void syncDiscordPresence({
-        title: ct.title,
+        title: displayTitle,
         artist: ct.artist,
         album: ct.album,
+        subtitle,
         coverUrl: resolveDiscordCoverUrl(ct),
         trackUrl,
+        jamUrl,
+        jamLabel,
+        trackLabel,
         durationSec: durationSec > 1 ? durationSec : undefined,
         elapsedSec: elapsed,
         isPlaying: true,
       });
     };
 
-    const debounceTimer = setTimeout(pushRpc, 1500);
+    const debounceTimer = setTimeout(pushRpc, DISCORD_RPC_DEBOUNCE_MS);
 
-    // Re-sync on manual seek jumps (> 3s drift) or when real audio duration finishes loading
+    // Re-sync on manual seek jumps (> 3.5s drift) or when real audio duration finishes loading
     const seekCheckTimer = setInterval(() => {
       const s = useMonolithStore.getState();
       const ct = s.currentTrack;
@@ -644,7 +815,7 @@ function MonolithMainApp() {
       const liveDur = ct.duration || audioEngine.duration || 0;
       const last = lastRpcSyncTimeRef.current;
       if (last.trackId === ct.id && last.atWall > 0) {
-        const expected = last.atSec + (Date.now() - last.atWall) / 1000;
+        const expected = last.atSec + ((Date.now() - last.atWall) / 1000) * last.playbackRate;
         const durationJustLoaded = last.durationSec <= 1 && liveDur > 1;
         if (durationJustLoaded || Math.abs(elapsed - expected) > 3.5) {
           pushRpc();
@@ -656,7 +827,17 @@ function MonolithMainApp() {
       clearTimeout(debounceTimer);
       clearInterval(seekCheckTimer);
     };
-  }, [currentTrack?.id, currentTrack?.duration, isPlaying]);
+  }, [
+    currentTrack?.id,
+    currentTrack?.duration,
+    currentTrack?.coverUrl,
+    currentTrack?.album,
+    currentTrackVerifiedBpm,
+    isPlaying,
+    activeDspLabel,
+    activeJamRoomId,
+    locale,
+  ]);
 
   useEffect(() => {
     return () => {
