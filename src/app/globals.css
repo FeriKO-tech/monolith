@@ -9,7 +9,7 @@
   --bg-surface-glass: rgba(8, 8, 8, 0.82);
   --surface-glass: rgba(8, 8, 8, 0.82);
   --surface-header: rgba(0, 0, 0, 0.88);
-  --glass-blur: 12px;
+  --glass-blur: 8px;
   --glass-blur-ratio: 1.000;
   --glass-opacity: 0.82;
   --accent: #ffffff;
@@ -70,18 +70,25 @@ body {
 }
 
 @layer components {
-  /* Translucent Panel (capped blur kernel for smooth WebView2 compositing over WebGL) */
+  /* Translucent Panel (lightweight blur kernel for 144Hz WebView2 scrolling over WebGL) */
   .glass-panel {
     background-color: var(--bg-surface-glass);
-    backdrop-filter: blur(min(var(--glass-blur, 12px), 12px)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 20%)));
-    -webkit-backdrop-filter: blur(min(var(--glass-blur, 12px), 12px)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 20%)));
+    backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
+    -webkit-backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
     border: 1px solid var(--border-subtle);
-    transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
+    transition: background-color 0.25s ease, border-color 0.2s ease, box-shadow 0.25s ease;
   }
 
   .glass-panel:hover {
     border-color: var(--border-active);
   }
+}
+
+/* Promote sticky/fixed header & chrome to dedicated GPU compositor layers for 144Hz scroll */
+header.sticky,
+header.fixed {
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 
 /* Reusable Theme Studio Helpers */

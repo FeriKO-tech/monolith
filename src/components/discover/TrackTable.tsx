@@ -65,17 +65,12 @@ interface TrackTableProps {
 }
 
 const EMPTY_PLAYLISTS: Playlist[] = [];
+const EMPTY_DOWNLOAD_PROGRESS: Record<string, number> = {};
 const TRACK_ROW_STYLE_DEFAULT: React.CSSProperties = {
-  contain: 'layout style paint',
-  contentVisibility: 'auto',
-  containIntrinsicSize: 'auto 64px',
-  transition: 'transform 160ms ease-out',
+  contain: 'layout style',
 };
 const TRACK_ROW_STYLE_COMPACT: React.CSSProperties = {
-  contain: 'layout style paint',
-  contentVisibility: 'auto',
-  containIntrinsicSize: 'auto 52px',
-  transition: 'transform 160ms ease-out',
+  contain: 'layout style',
 };
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 
@@ -635,7 +630,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 e.stopPropagation();
                 onSaveOnline(track);
               }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isSavedOnline
                   ? 'opacity-100 text-[var(--accent)]'
                   : isCurrent
@@ -659,7 +654,7 @@ const TrackRow = React.memo<TrackRowProps>(
               e.stopPropagation();
               onStartRadio(track);
             }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
@@ -676,7 +671,7 @@ const TrackRow = React.memo<TrackRowProps>(
               e.stopPropagation();
               onPlayNext(track);
             }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
@@ -697,7 +692,7 @@ const TrackRow = React.memo<TrackRowProps>(
               e.stopPropagation();
               onAddToQueue(track);
             }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
@@ -719,7 +714,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 e.stopPropagation();
                 onShareTrack(track);
               }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                   : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
@@ -742,7 +737,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 e.stopPropagation();
                 onDislikeTrack(track);
               }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:text-rose-600 hover:bg-black/15'
                   : 'text-white/45 hover:text-rose-400 hover:bg-white/[0.08]'
@@ -761,7 +756,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 e.stopPropagation();
                 onTogglePlaylistMenu(track.id);
               }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-[opacity,background-color,color] duration-150 ${
+              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
                   : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
@@ -775,44 +770,39 @@ const TrackRow = React.memo<TrackRowProps>(
               )}
             </button>
 
-            <AnimatePresence>
-              {isMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95, y: -4 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] glass-panel border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
-                >
-                  <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-white/40 border-b border-[var(--border-subtle)] mb-1">
-                    {t('table.addToPlaylistHeader')}
+            {isMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[#0c0c10]/[0.97] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
+              >
+                <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-white/40 border-b border-[var(--border-subtle)] mb-1">
+                  {t('table.addToPlaylistHeader')}
+                </div>
+                {playlists.length === 0 ? (
+                  <div className="px-2 py-1.5 text-[11px] text-white/30 italic">
+                    {t('table.noPlaylistsYet')}
                   </div>
-                  {playlists.length === 0 ? (
-                    <div className="px-2 py-1.5 text-[11px] text-white/30 italic">
-                      {t('table.noPlaylistsYet')}
-                    </div>
-                  ) : (
-                    playlists.map((pl) => {
-                      const alreadyIn = pl.tracks.some((pt) => pt.id === track.id);
-                      return (
-                        <button
-                          key={pl.id}
-                          onClick={() => onRequestAddToPlaylist(pl.id, track)}
-                          className="w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-xs text-white/75 hover:text-white hover:bg-white/[0.08] transition-colors duration-150"
-                        >
-                          <span className="truncate">{pl.name}</span>
-                          {alreadyIn && (
-                            <span className="font-mono text-[8px] text-[var(--accent)] shrink-0 ml-1.5">
-                              {t('table.inList')}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+                ) : (
+                  playlists.map((pl) => {
+                    const alreadyIn = pl.tracks.some((pt) => pt.id === track.id);
+                    return (
+                      <button
+                        key={pl.id}
+                        onClick={() => onRequestAddToPlaylist(pl.id, track)}
+                        className="w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-xs text-white/75 hover:text-white hover:bg-white/[0.08] transition-colors duration-150"
+                      >
+                        <span className="truncate">{pl.name}</span>
+                        {alreadyIn && (
+                          <span className="font-mono text-[8px] text-[var(--accent)] shrink-0 ml-1.5">
+                            {t('table.inList')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
 
           {/* Duration */}
@@ -834,7 +824,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 e.stopPropagation();
                 onToggleOffline(track, isOffline);
               }}
-              className={`hidden md:flex p-1 rounded transition-[opacity,background-color,color] duration-150 items-center gap-0.5 ${
+              className={`hidden md:flex p-1 rounded transition-colors duration-150 items-center gap-0.5 ${
                 isOffline || isDownloading
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100'
@@ -946,16 +936,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     streamNodeStatus,
     streamNodeUrl,
     isPlaying,
-    setIsPlaying,
     playTrack,
     likedIds,
     toggleLike,
     addToQueue,
     playNextInQueue,
     playlists,
+    library,
     addTrackToPlaylist,
     saveOnlineTrackToLibrary,
-    isOnlineTrackSaved,
     startRadioForTrack,
     dislikeTrack,
     offlineTrackIds,
@@ -975,21 +964,21 @@ export const TrackTable: React.FC<TrackTableProps> = ({
       streamNodeStatus: s.streamNodeStatus,
       streamNodeUrl: s.streamNodeUrl,
       isPlaying: s.isPlaying,
-      setIsPlaying: s.setIsPlaying,
       playTrack: s.playTrack,
       likedIds: s.likedIds,
       toggleLike: s.toggleLike,
       addToQueue: s.addToQueue,
       playNextInQueue: s.playNextInQueue,
       playlists: s.playlists,
+      library: s.library,
       addTrackToPlaylist: s.addTrackToPlaylist,
       saveOnlineTrackToLibrary: s.saveOnlineTrackToLibrary,
-      isOnlineTrackSaved: s.isOnlineTrackSaved,
       startRadioForTrack: s.startRadioForTrack,
       dislikeTrack: s.dislikeTrack,
       offlineTrackIds: s.offlineTrackIds,
       downloadingTrackIds: s.downloadingTrackIds,
-      downloadProgress: s.downloadProgress,
+      downloadProgress:
+        s.downloadingTrackIds.length > 0 ? s.downloadProgress : EMPTY_DOWNLOAD_PROGRESS,
       downloadTrackOffline: s.downloadTrackOffline,
       removeOfflineTrack: s.removeOfflineTrack,
       openArtistPage: s.openArtistPage,
@@ -1020,6 +1009,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
 
   const offlineSet = useMemo(() => new Set(offlineTrackIds), [offlineTrackIds]);
   const downloadingSet = useMemo(() => new Set(downloadingTrackIds), [downloadingTrackIds]);
+  const savedLibrarySet = useMemo(() => new Set(library.map((tr) => tr.id)), [library]);
 
   const PROGRESSIVE_BATCH_SIZE = 80;
   const [visibleCount, setVisibleCount] = useState(PROGRESSIVE_BATCH_SIZE);
@@ -1397,7 +1387,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
                   isOffline={offlineSet.has(track.id)}
                   isDownloading={isDownloading}
                   dlPct={isDownloading ? downloadProgress[track.id] : undefined}
-                  isSavedOnline={isOnlineTrackSaved(track.id)}
+                  isSavedOnline={savedLibrarySet.has(track.id)}
                   isMenuOpen={isMenuOpen}
                   rowFeedback={addedFeedback?.id === track.id ? addedFeedback.type : null}
                   canReorderHere={canReorderHere}

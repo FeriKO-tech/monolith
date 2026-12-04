@@ -474,7 +474,7 @@ export const TheaterMode: React.FC = () => {
 
           {/* Ambient Vignette Overlays */}
           <div
-            className={`absolute inset-0 pointer-events-none z-[1] transition-all duration-500 ${
+            className={`absolute inset-0 pointer-events-none z-[1] transition-opacity duration-300 ${
               isCinemaActive
                 ? 'bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.72)_72%,rgba(0,0,0,0.92)_100%)]'
                 : 'bg-gradient-to-b from-black/65 via-black/15 to-black/80'
@@ -504,7 +504,7 @@ export const TheaterMode: React.FC = () => {
 
           {/* TOP BAR: Clean mobile bar (Cover/Video left, Minimize right); full bar on md+ */}
           <div
-            className={`relative z-10 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-0 transition-all duration-500 ${
+            className={`relative z-10 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-0 transition-[opacity,transform] duration-300 ${
               isIdleHidden
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
@@ -546,7 +546,7 @@ export const TheaterMode: React.FC = () => {
                         key={modeItem.id}
                         type="button"
                         onClick={() => setVisualizerMode(modeItem.id)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-all ${
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-colors duration-150 ${
                           isActive
                             ? 'bg-white text-black font-bold shadow-sm'
                             : 'text-white/50 hover:text-white'
@@ -579,7 +579,7 @@ export const TheaterMode: React.FC = () => {
                       setIsCinemaBackdrop(false);
                       setIsIdleHidden(false);
                     }}
-                    className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
+                    className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors duration-150 ${
                       stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
@@ -610,7 +610,7 @@ export const TheaterMode: React.FC = () => {
                         }
                         setStageMode('video');
                       }}
-                      className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-all ${
+                      className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors duration-150 ${
                         !isYouTubeTrack
                           ? 'text-white/30 opacity-45 cursor-not-allowed'
                           : stageMode === 'video' && !isCurrentEmbedBlocked
@@ -629,7 +629,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsCinemaBackdrop((v) => !v)}
-                    className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-all border shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors duration-150 border shrink-0 ${
                       isCinemaBackdrop
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
@@ -649,7 +649,7 @@ export const TheaterMode: React.FC = () => {
                     setTheaterMode(false);
                     setCarModeOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-white/[0.05] text-white/75 border border-white/[0.1] hover:text-white hover:border-[var(--border-active)] transition-all"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-white/[0.05] text-white/75 border border-white/[0.1] hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
                   title={t('carMode.navLabel')}
                   aria-label={t('carMode.navLabel')}
                 >
@@ -660,7 +660,7 @@ export const TheaterMode: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openPanelFromTheater('lyrics')}
-                  className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-all border ${
+                  className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors duration-150 border ${
                     showLyrics
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-white/[0.05] text-white/70 border-white/[0.1] hover:text-white'
@@ -699,7 +699,7 @@ export const TheaterMode: React.FC = () => {
                 showLyrics ? 'hidden lg:flex' : 'flex'
               } flex-col items-center text-center w-full ${
                 isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
-              } px-2 transition-all duration-500`}
+              } px-2 transition-opacity duration-300`}
             >
               {isVideoActive && ytVideoId && !isCinemaActive ? (
                 <div className="relative w-full max-w-[min(88vw,600px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7">
@@ -756,7 +756,7 @@ export const TheaterMode: React.FC = () => {
                   openArtistPage({ name: currentTrack.artist });
                   setTheaterMode(false);
                 }}
-                className={`text-white/75 hover:text-white hover:underline text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-all duration-500 ${
+                className={`text-white/75 hover:text-white hover:underline text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-opacity duration-300 ${
                   isCinemaActive && isIdleHidden ? 'opacity-40 pointer-events-none' : 'opacity-100'
                 }`}
                 title={`${t('nav.artistProfile')}: ${currentTrack.artist}`}
@@ -766,7 +766,7 @@ export const TheaterMode: React.FC = () => {
 
               {/* Secondary Track Badges & Action Row (smooth auto-hide on idle in Video/Cinema) */}
               <div
-                className={`flex flex-col items-center transition-all duration-500 ${
+                className={`flex flex-col items-center transition-[opacity,transform] duration-300 ${
                   isIdleHidden
                     ? 'opacity-0 translate-y-1 pointer-events-none'
                     : 'opacity-100 translate-y-0'
@@ -793,7 +793,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => toggleLike(currentTrack.id)}
-                    className={`p-2 rounded-full border transition-all active:scale-90 ${
+                    className={`p-2 rounded-full border transition-colors duration-150 active:scale-90 ${
                       isLiked
                         ? 'bg-white text-black border-white'
                         : 'bg-white/[0.06] text-white/70 border-white/[0.12] hover:text-white'
@@ -806,7 +806,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => startRadioForTrack(currentTrack)}
-                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-white hover:bg-white/[0.12] transition-all"
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-white hover:bg-white/[0.12] transition-colors duration-150"
                     title={t('table.startRadioTooltip')}
                   >
                     <Radio className="w-4 h-4" />
@@ -815,7 +815,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShareCardModalOpen(true)}
-                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-[var(--accent)] hover:bg-white/[0.12] transition-all"
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-[var(--accent)] hover:bg-white/[0.12] transition-colors duration-150"
                     title={t('player.shareQuoteCard')}
                     aria-label={t('player.shareQuoteCard')}
                   >
@@ -825,7 +825,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => dislikeTrack(currentTrack)}
-                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-rose-400 hover:bg-white/[0.12] transition-all"
+                    className="p-2 rounded-full bg-white/[0.06] text-white/70 border border-white/[0.12] hover:text-rose-400 hover:bg-white/[0.12] transition-colors duration-150"
                     title={t('table.dislikeTooltip')}
                   >
                     <ThumbsDown className="w-4 h-4" />
@@ -839,7 +839,7 @@ export const TheaterMode: React.FC = () => {
                           ? removeOfflineTrack(currentTrack.id)
                           : downloadTrackOffline(currentTrack)
                       }
-                      className={`p-2 rounded-full border transition-all ${
+                      className={`p-2 rounded-full border transition-colors duration-150 ${
                         isOffline
                           ? 'bg-white text-black border-white'
                           : 'bg-white/[0.06] text-white/70 border-white/[0.12] hover:text-white'
@@ -987,7 +987,7 @@ export const TheaterMode: React.FC = () => {
                     onWheel={handleVolumeWheel}
                     onPointerEnter={() => setIsAdjustingVolume(true)}
                     onPointerLeave={() => setIsAdjustingVolume(false)}
-                    className="group relative justify-self-center md:justify-self-end flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.16] transition-all"
+                    className="group relative justify-self-center md:justify-self-end flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.16] transition-colors duration-150"
                   >
                     <button
                       type="button"
@@ -1050,7 +1050,7 @@ export const TheaterMode: React.FC = () => {
 
             {/* Secondary Quick Context Drawer Triggers (auto-hide on idle in Video/Cinema) */}
             <div
-              className={`flex items-center justify-center gap-2 pt-1 transition-all duration-500 ${
+              className={`flex items-center justify-center gap-2 pt-1 transition-[opacity,transform] duration-300 ${
                 isIdleHidden
                   ? 'opacity-0 translate-y-1 pointer-events-none'
                   : 'opacity-100 translate-y-0'

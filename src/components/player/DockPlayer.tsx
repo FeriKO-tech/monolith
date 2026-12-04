@@ -348,10 +348,14 @@ export const DockPlayer: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 36 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
+              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-150 ${
                 isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
               }`}
-              style={{ contain: 'layout style' }}
+              style={{
+                contain: 'layout style',
+                willChange: 'transform',
+                backfaceVisibility: 'hidden',
+              }}
             >
         {/* LEFT: Track Info & Separated Quick Actions */}
         <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
@@ -766,6 +770,7 @@ export const DockPlayer: React.FC = () => {
           transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
           transition: swipeOffsetX ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
           contain: 'layout style paint',
+          backfaceVisibility: 'hidden',
         }}
         className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'

@@ -285,8 +285,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       lastAccent = accent;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const physW = Math.round(width * dpr);
-      const physH = Math.round(h * dpr);
+      const physW = Math.max(1, Math.floor(width * dpr));
+      const physH = Math.max(1, Math.floor(h * dpr));
+      const scaleX = physW / width;
+      const scaleY = physH / h;
 
       if (canvas.width !== physW || canvas.height !== physH) {
         canvas.width = physW;
@@ -294,10 +296,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       }
 
       // Reset transform before clearing the full physical buffer so fractional DPI
-      // rounding (e.g. 125% Windows scaling) never leaves 1px residue along the bottom edge.
+      // scaling (e.g. 125%-150% Windows) never leaves 1px residue along the bottom edge.
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, physW, physH);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
       const numBars = currentPeaks.length;
       const barSpacing = width / numBars;
@@ -427,10 +429,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       onPointerUp={finishDragging}
       onPointerCancel={finishDragging}
       onPointerLeave={handlePointerLeave}
-      className={`relative w-full cursor-pointer select-none py-1 group outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 ${className}`}
+      className={`relative w-full cursor-pointer select-none py-1 group outline-none focus:outline-none focus-visible:outline-1 focus-visible:outline-[var(--accent)]/60 ${className}`}
       style={{ height }}
     >
-      <canvas ref={canvasRef} className="w-full h-full block border-0 outline-none" />
+      <div className="w-full h-full overflow-hidden">
+        <canvas ref={canvasRef} className="w-full h-full block border-0 outline-none" />
+      </div>
 
       {/* A-B Loop Highlight Region & Markers */}
       {duration > 0 && (loopA !== null || loopB !== null) && (
