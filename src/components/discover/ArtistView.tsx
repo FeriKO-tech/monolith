@@ -14,7 +14,7 @@ import {
   UserPlus,
   UserCheck,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem, startTracksMetadataSync } from '@/lib/store';
+import { useMonolithStore, TrackItem } from '@/lib/store';
 import {
   getCachedBpm,
   getCachedDuration,
@@ -62,8 +62,6 @@ export const ArtistView: React.FC = () => {
     library,
     trackMetaById,
     trackMetaRevision,
-    streamNodeStatus,
-    streamNodeUrl,
     goBackFromEntityPage,
     openAlbumPage,
     openArtistPage,
@@ -78,8 +76,6 @@ export const ArtistView: React.FC = () => {
       library: s.library,
       trackMetaById: s.trackMetaById,
       trackMetaRevision: s.trackMetaRevision,
-      streamNodeStatus: s.streamNodeStatus,
-      streamNodeUrl: s.streamNodeUrl,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openAlbumPage: s.openAlbumPage,
       openArtistPage: s.openArtistPage,
@@ -135,19 +131,6 @@ export const ArtistView: React.FC = () => {
       cancelled = true;
     };
   }, [artistTarget?.id, artistTarget?.name, retryCount]);
-
-  const topTracksMetaKey = useMemo(
-    () =>
-      (profile?.topTracks || [])
-        .map((t) => `${t.id}:${t.bpm}:${t.duration}`)
-        .join('|'),
-    [profile?.topTracks]
-  );
-
-  useEffect(() => {
-    if (!profile?.topTracks?.length) return;
-    return startTracksMetadataSync(profile.topTracks);
-  }, [topTracksMetaKey, streamNodeStatus, streamNodeUrl]);
 
   const syncedTopTracks = useMemo(() => {
     const rawTracks = profile?.topTracks || [];

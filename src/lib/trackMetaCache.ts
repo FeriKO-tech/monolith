@@ -31,6 +31,12 @@ interface TrackMetaCacheState {
   lastCooldownPruneAt: number;
 }
 
+const SERVER_BPM_ANALYSIS_ENABLED = process.env.ENABLE_SERVER_BPM_ANALYSIS === 'true';
+
+export function isServerBpmAnalysisEnabled(): boolean {
+  return SERVER_BPM_ANALYSIS_ENABLED;
+}
+
 const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json');
 const MAX_DB_ENTRIES = 2000;
 const COOLDOWN_PRUNE_INTERVAL_MS = 2 * 60 * 1000;
@@ -366,6 +372,7 @@ async function runFfmpegBpmSlice(
   headers: Record<string, string> | undefined,
   seekSec: number
 ): Promise<number> {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return 0;
   const args: string[] = ['-hide_banner', '-loglevel', 'error'];
   const headerStr = buildFfmpegHeaderArg(headers);
   if (headerStr) {
@@ -481,6 +488,7 @@ async function detectBpmFromStreamUrl(
 
 // Step A: Fast duration lookup (up to 4 concurrent) so --:-- disappears immediately
 async function resolveDurationForYtTrack(videoId: string): Promise<void> {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return;
   const key = `yt-${videoId}`;
   const state = getMetaState();
   const existing = state.db[key];
@@ -496,6 +504,7 @@ async function resolveDurationForYtTrack(videoId: string): Promise<void> {
 
 // Step B: Real BPM analysis via ffmpeg (strictly 2 concurrent)
 async function resolveBpmForYtTrack(videoId: string): Promise<void> {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return;
   const key = `yt-${videoId}`;
   const state = getMetaState();
   const existing = state.db[key];
@@ -541,6 +550,7 @@ async function resolveBpmForYtTrack(videoId: string): Promise<void> {
 }
 
 function pumpDurationQueue(): void {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return;
   const state = getMetaState();
   while (
     state.durationActiveSet.size < MAX_CONCURRENT_DURATION &&
@@ -571,6 +581,7 @@ function pumpDurationQueue(): void {
 }
 
 function pumpBpmQueue(): void {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return;
   const state = getMetaState();
   while (state.bpmActiveSet.size < MAX_CONCURRENT_BPM && state.bpmQueue.length > 0) {
     const videoId = state.bpmQueue.shift()!;
@@ -598,6 +609,7 @@ function pumpBpmQueue(): void {
 }
 
 export function queueServerTrackAnalysis(ids: string[]): void {
+  if (!SERVER_BPM_ANALYSIS_ENABLED) return;
   if (!Array.isArray(ids) || ids.length === 0) return;
   const state = getMetaState();
   pruneExpiredCooldowns(state);
@@ -682,7 +694,9 @@ export function getTrackMetaBatchSnapshot(ids: string[]): {
   pending: string[];
 } {
   const state = getMetaState();
-  pruneExpiredCooldowns(state);
+  if (SERVER_BPM_ANALYSIS_ENABLED) {
+    pruneExpiredCooldowns(state);
+  }
   const items: Record<string, { bpm: number; duration: number }> = {};
   const pending: string[] = [];
   const toQueue: string[] = [];
@@ -702,28 +716,30 @@ export function getTrackMetaBatchSnapshot(ids: string[]): {
       items[trimmed] = { bpm: entry.bpm, duration: entry.duration };
     }
 
-    const needsDuration = !entry || entry.duration <= 0;
-    const needsBpm = !entry || entry.bpm <= 0;
-    if (norm.videoId && (needsDuration || needsBpm)) {
-      const durPending =
-        needsDuration &&
-        (state.durationQueuedSet.has(norm.videoId) ||
-          state.durationActiveSet.has(norm.videoId) ||
-          !isInCooldownMap(state.durationCooldownUntil, norm.videoId));
-      const bpmPending =
-        needsBpm &&
-        (state.bpmQueuedSet.has(norm.videoId) ||
-          state.bpmActiveSet.has(norm.videoId) ||
-          !isInCooldownMap(state.bpmCooldownUntil, norm.videoId));
+    if (SERVER_BPM_ANALYSIS_ENABLED) {
+      const needsDuration = !entry || entry.duration <= 0;
+      const needsBpm = !entry || entry.bpm <= 0;
+      if (norm.videoId && (needsDuration || needsBpm)) {
+        const durPending =
+          needsDuration &&
+          (state.durationQueuedSet.has(norm.videoId) ||
+            state.durationActiveSet.has(norm.videoId) ||
+            !isInCooldownMap(state.durationCooldownUntil, norm.videoId));
+        const bpmPending =
+          needsBpm &&
+          (state.bpmQueuedSet.has(norm.videoId) ||
+            state.bpmActiveSet.has(norm.videoId) ||
+            !isInCooldownMap(state.bpmCooldownUntil, norm.videoId));
 
-      if (durPending || bpmPending) {
-        pending.push(trimmed);
-        toQueue.push(norm.videoId);
+        if (durPending || bpmPending) {
+          pending.push(trimmed);
+          toQueue.push(norm.videoId);
+        }
       }
     }
   }
 
-  if (toQueue.length > 0) {
+  if (SERVER_BPM_ANALYSIS_ENABLED && toQueue.length > 0) {
     queueServerTrackAnalysis(toQueue);
   }
 
@@ -766,7 +782,7 @@ export function enrichTracksFromMetaCache<
         ? entry.duration
         : track.duration ?? 0;
 
-    if (toAnalyze.length < MAX_ENRICH_QUEUE_PER_RESPONSE) {
+    if (SERVER_BPM_ANALYSIS_ENABLED && toAnalyze.length < MAX_ENRICH_QUEUE_PER_RESPONSE) {
       const norm = normalizeMetaTrackKey(track.id);
       const needsDur = !(typeof nextDuration === 'number' && nextDuration > 0);
       const needsBpm = !(typeof nextBpm === 'number' && nextBpm > 0);
@@ -792,7 +808,7 @@ export function enrichTracksFromMetaCache<
     };
   });
 
-  if (toAnalyze.length > 0) {
+  if (SERVER_BPM_ANALYSIS_ENABLED && toAnalyze.length > 0) {
     queueServerTrackAnalysis(toAnalyze);
   }
 

@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
   const limit = Number.isFinite(rawLimit)
     ? Math.max(10, Math.min(30, Math.round(rawLimit)))
     : 20;
-  const refresh = Boolean(payload.refresh);
+  const refresh = payload.refresh === true;
 
   try {
     // Stable cache key by sorted seeds + dislikedIds hash (ignores volatile excludeIds so LRU hits reliably)
@@ -288,11 +288,14 @@ export async function POST(req: NextRequest) {
       ? { ...result, tracks: enrichedTracks, mode }
       : result;
 
+    const forYouCacheHeader: 'HIT' | 'MISS' = cacheStatus === 'HIT' ? 'HIT' : 'MISS';
+
     return corsJson(
       enrichedResult,
       {
         headers: {
           'X-Cache': cacheStatus,
+          'X-ForYou-Cache': forYouCacheHeader,
         },
       },
       req

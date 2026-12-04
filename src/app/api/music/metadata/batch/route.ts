@@ -9,6 +9,7 @@ import {
 } from '@/lib/requestGuard';
 import {
   getTrackMetaBatchSnapshot,
+  isServerBpmAnalysisEnabled,
   upsertTrackMetaUpdates,
 } from '@/lib/trackMetaCache';
 
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
   return corsJson(
     {
       items,
-      pending,
+      pending: isServerBpmAnalysisEnabled() ? pending : [],
     },
     undefined,
     req

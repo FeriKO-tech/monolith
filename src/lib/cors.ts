@@ -64,7 +64,7 @@ export function getCorsHeaders(req?: NextRequest | Request): Record<string, stri
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
     'Access-Control-Expose-Headers':
-      'Content-Length, Content-Range, Accept-Ranges, Retry-After, X-Cache, X-Search-Cache, X-Search-Time-Ms, X-Search-Debug',
+      'Content-Length, Content-Range, Accept-Ranges, Retry-After, X-Cache, X-ForYou-Cache, X-Search-Cache, X-Search-Time-Ms, X-Search-Debug',
     'Access-Control-Max-Age': '86400',
   };
 

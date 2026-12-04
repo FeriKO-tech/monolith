@@ -11,7 +11,7 @@ import {
   AlertTriangle,
   RefreshCw,
 } from 'lucide-react';
-import { useMonolithStore, TrackItem, startTracksMetadataSync } from '@/lib/store';
+import { useMonolithStore, TrackItem } from '@/lib/store';
 import {
   getCachedBpm,
   getCachedDuration,
@@ -41,8 +41,6 @@ export const AlbumView: React.FC = () => {
     library,
     trackMetaById,
     trackMetaRevision,
-    streamNodeStatus,
-    streamNodeUrl,
     goBackFromEntityPage,
     openArtistPage,
     playTrack,
@@ -54,8 +52,6 @@ export const AlbumView: React.FC = () => {
       library: s.library,
       trackMetaById: s.trackMetaById,
       trackMetaRevision: s.trackMetaRevision,
-      streamNodeStatus: s.streamNodeStatus,
-      streamNodeUrl: s.streamNodeUrl,
       goBackFromEntityPage: s.goBackFromEntityPage,
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
@@ -106,19 +102,6 @@ export const AlbumView: React.FC = () => {
       cancelled = true;
     };
   }, [albumTargetId, retryCount]);
-
-  const albumTracksMetaKey = useMemo(
-    () =>
-      (album?.tracks || [])
-        .map((t) => `${t.id}:${t.bpm}:${t.duration}`)
-        .join('|'),
-    [album?.tracks]
-  );
-
-  useEffect(() => {
-    if (!album?.tracks?.length) return;
-    return startTracksMetadataSync(album.tracks);
-  }, [albumTracksMetaKey, streamNodeStatus, streamNodeUrl]);
 
   const syncedTracks = useMemo(() => {
     if (!album?.tracks) return [];
