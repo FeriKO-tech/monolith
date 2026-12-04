@@ -57,10 +57,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   });
 
   useEffect(() => {
-    if (!paused) {
-      loopControlRef.current?.sync();
-    }
-  }, [paused]);
+    loopControlRef.current?.sync();
+  }, [paused, isPlaying]);
 
   useEffect(() => {
     const syncColors = () => {
@@ -72,6 +70,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       const secondaryRgb =
         st.getPropertyValue('--accent-secondary-rgb').trim() || '161, 161, 170';
       themeColorRef.current = { accent, accentRgb, secondary, secondaryRgb };
+      loopControlRef.current?.sync();
     };
     syncColors();
     window.addEventListener('monolith-theme-applied', syncColors);
@@ -79,6 +78,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   }, []);
 
   useEffect(() => {
+    if (visualizerMode === 'monolith3d') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -87,6 +87,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
 
     let animId = 0;
     let isDisposed = false;
+    let isVisible = true;
+    let currentDpr = 1;
     let phase = 0;
     let bassSmooth = 0.08;
     let midSmooth = 0.06;
@@ -109,6 +111,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       isMobileViewport =
         viewWidth < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
       const dpr = Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.5);
+      currentDpr = dpr;
 
       gridCols = mini ? 12 : isMobileViewport ? 12 : 20;
       gridRows = mini ? 6 : isMobileViewport ? 8 : 12;
@@ -145,7 +148,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       const height = viewHeight;
       if (width <= 0 || height <= 0) return;
 
-      ctx.clearRect(0, 0, width, height);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
 
       // Get Web Audio data
       const freqData = audioEngine.getFrequencyData();
@@ -347,27 +352,36 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       }
     };
 
-    const shouldRunLoop = () => !isDisposed && !document.hidden;
+    const shouldRunLoop = () =>
+      !isDisposed &&
+      !document.hidden &&
+      !pausedRef.current &&
+      isVisible &&
+      isPlayingRef.current;
 
     const render = () => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      if (!pausedRef.current) {
-        drawFrame();
-      }
+      drawFrame();
       animId = requestAnimationFrame(render);
     };
 
     const syncLoop = () => {
       if (shouldRunLoop()) {
-        if (!pausedRef.current) {
-          drawFrame();
-        }
+        drawFrame();
         if (!animId) {
           animId = requestAnimationFrame(render);
         }
       } else {
         stopLoop();
+        // Paint one crisp resting frame when paused (visible & not hidden), then stay at 0 rAF
+        if (!isDisposed && !document.hidden && !pausedRef.current && isVisible) {
+          bassSmooth = 0.08;
+          midSmooth = 0.06;
+          highSmooth = 0.05;
+          waveIdleMix = 1;
+          drawFrame();
+        }
       }
     };
 
@@ -376,17 +390,39 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    const handleResize = () => {
+      resizeCanvas();
+      if (!isDisposed && !document.hidden && !pausedRef.current && isVisible) {
+        drawFrame();
+      }
+    };
+
     const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resizeCanvas) : null;
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     resizeObserver?.observe(canvas);
 
-    drawFrame();
+    const intersectionObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const nextVisible = entries.some((entry) => entry.isIntersecting);
+              if (nextVisible !== isVisible) {
+                isVisible = nextVisible;
+                syncLoop();
+              }
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    intersectionObserver?.observe(canvas);
+
     syncLoop();
 
     return () => {
       isDisposed = true;
       loopControlRef.current = null;
       stopLoop();
+      intersectionObserver?.disconnect();
       resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
@@ -408,6 +444,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     <canvas
       ref={canvasRef}
       className={`block w-full h-full pointer-events-none ${className}`}
+      style={{ contain: 'strict' }}
     />
   );
 };

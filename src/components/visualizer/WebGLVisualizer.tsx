@@ -148,6 +148,8 @@ void main() {
 }
 `;
 
+const IDLE_AUDIO_BANDS = Object.freeze({ bass: 0.08, mid: 0.06, high: 0.05 });
+
 export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   fullscreen = false,
   mini = false,
@@ -172,10 +174,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   });
 
   useEffect(() => {
-    if (!paused) {
-      loopControlRef.current?.sync();
-    }
-  }, [paused]);
+    loopControlRef.current?.sync();
+  }, [paused, isPlaying]);
 
   useEffect(() => {
     const readCssHex = () => {
@@ -211,9 +211,11 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       alpha: true,
       antialias: !isMobileViewport,
       powerPreference: 'high-performance',
+      stencil: false,
+      depth: true,
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.25));
     renderer.setClearColor(0x000000, 0);
 
     const canvas = renderer.domElement;
@@ -222,8 +224,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     canvas.style.height = '100%';
     container.appendChild(canvas);
 
-    // 2. Central Sphere Geometry & ShaderMaterial (balanced detail for steady 60 FPS)
-    const detailLevel = mini ? 20 : isMobileViewport ? 24 : fullscreen ? 36 : 32;
+    // 2. Central Sphere Geometry & ShaderMaterial (balanced detail for steady 60+ FPS)
+    const detailLevel = mini ? 18 : isMobileViewport ? 22 : fullscreen ? 28 : 24;
     const sphereRadius = mini ? 1.2 : 1.55;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
@@ -292,7 +294,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
       const mobileResize = w < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.5));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.25));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -301,11 +303,13 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    // 5. Continuous 60-120 FPS Audio-Reactive Animation Loop (only suspends when tab is hidden)
+    // 5. Audio-Reactive Animation Loop (halts completely when hidden, paused, or offscreen)
     let animId = 0;
     let isDisposed = false;
+    let isVisible = true;
     let elapsed = 0;
     let lastFrameTime = performance.now();
+    let lastIdleRenderAt = 0;
 
     let bassLerp = 0.08;
     let midLerp = 0.06;
@@ -318,15 +322,12 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       }
     };
 
-    const drawScene = () => {
-      const now = performance.now();
+    const drawScene = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) * 0.001));
       lastFrameTime = now;
       elapsed += dt;
       const currentlyPlaying = isPlayingRef.current;
-      const bands = currentlyPlaying
-        ? audioEngine.getFrequencyBands()
-        : { bass: 0.08, mid: 0.06, high: 0.05 };
+      const bands = currentlyPlaying ? audioEngine.getFrequencyBands() : IDLE_AUDIO_BANDS;
 
       // Lerp smoothing to completely eliminate audio-reaction stuttering
       bassLerp += (bands.bass - bassLerp) * 0.18;
@@ -364,25 +365,27 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       renderer.render(scene, camera);
     };
 
-    const shouldRunLoop = () => !isDisposed && !document.hidden;
+    const shouldRunLoop = () =>
+      !isDisposed && !document.hidden && !pausedRef.current && isVisible;
 
     const render = () => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      if (!pausedRef.current) {
-        drawScene();
-      } else {
-        lastFrameTime = performance.now();
+      const now = performance.now();
+      // Gently pace ambient idle drift (~30 FPS) when playback is paused; full refresh rate while playing
+      if (isPlayingRef.current || now - lastIdleRenderAt >= 33) {
+        lastIdleRenderAt = now;
+        drawScene(now);
       }
       animId = requestAnimationFrame(render);
     };
 
     const syncLoop = () => {
       if (shouldRunLoop()) {
-        lastFrameTime = performance.now();
-        if (!pausedRef.current) {
-          drawScene();
-        }
+        const now = performance.now();
+        lastFrameTime = now;
+        lastIdleRenderAt = now;
+        drawScene(now);
         if (!animId) {
           animId = requestAnimationFrame(render);
         }
@@ -396,7 +399,22 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    drawScene();
+    const intersectionObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const nextVisible = entries.some((entry) => entry.isIntersecting);
+              if (nextVisible !== isVisible) {
+                isVisible = nextVisible;
+                syncLoop();
+              }
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    intersectionObserver?.observe(container);
+
+    drawScene(performance.now());
     syncLoop();
 
     // 6. Strict WebGL Context & Resource Disposal
@@ -406,6 +424,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       colorSyncRef.current = null;
       stopLoop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
       resizeObserver.disconnect();
 
       geometry.dispose();
@@ -428,6 +447,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     <div
       ref={mountRef}
       className={`w-full h-full relative overflow-hidden pointer-events-none select-none ${className}`}
+      style={{ contain: 'strict' }}
     />
   );
 };

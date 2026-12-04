@@ -60,6 +60,18 @@ function resolveTheaterYoutubeId(
   return null;
 }
 
+const TheaterCurrentTime: React.FC = React.memo(() => {
+  const wholeSec = useMonolithStore((s) =>
+    s.isTheaterMode ? Math.floor(s.currentTime || 0) : 0
+  );
+  return (
+    <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10 text-right tabular-nums">
+      {formatTime(wholeSec)}
+    </span>
+  );
+});
+TheaterCurrentTime.displayName = 'TheaterCurrentTime';
+
 export const TheaterMode: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -67,8 +79,6 @@ export const TheaterMode: React.FC = () => {
     setTheaterMode,
     currentTrack,
     isPlaying,
-    setIsPlaying,
-    currentTime,
     isShuffled,
     toggleShuffle,
     repeatMode,
@@ -77,13 +87,13 @@ export const TheaterMode: React.FC = () => {
     playPrevious,
     visualizerMode,
     setVisualizerMode,
-    likedIds,
+    isLiked,
     toggleLike,
     startRadioForTrack,
     dislikeTrack,
-    offlineTrackIds,
-    downloadingTrackIds,
-    downloadProgress,
+    isOffline,
+    isDownloading,
+    dlPct,
     downloadTrackOffline,
     removeOfflineTrack,
     openArtistPage,
@@ -95,39 +105,40 @@ export const TheaterMode: React.FC = () => {
     isMuted,
     toggleMute,
   } = useMonolithStore(
-    useShallow((s) => ({
-      isTheaterMode: s.isTheaterMode,
-      setTheaterMode: s.setTheaterMode,
-      currentTrack: s.currentTrack,
-      isPlaying: s.isPlaying,
-      setIsPlaying: s.setIsPlaying,
-      currentTime: s.isTheaterMode ? s.currentTime : 0,
-      isShuffled: s.isShuffled,
-      toggleShuffle: s.toggleShuffle,
-      repeatMode: s.repeatMode,
-      cycleRepeat: s.cycleRepeat,
-      playNext: s.playNext,
-      playPrevious: s.playPrevious,
-      visualizerMode: s.visualizerMode,
-      setVisualizerMode: s.setVisualizerMode,
-      likedIds: s.likedIds,
-      toggleLike: s.toggleLike,
-      startRadioForTrack: s.startRadioForTrack,
-      dislikeTrack: s.dislikeTrack,
-      offlineTrackIds: s.offlineTrackIds,
-      downloadingTrackIds: s.downloadingTrackIds,
-      downloadProgress: s.downloadProgress,
-      downloadTrackOffline: s.downloadTrackOffline,
-      removeOfflineTrack: s.removeOfflineTrack,
-      openArtistPage: s.openArtistPage,
-      setShareCardModalOpen: s.setShareCardModalOpen,
-      setRightPanel: s.setRightPanel,
-      setCarModeOpen: s.setCarModeOpen,
-      volume: s.volume,
-      setVolume: s.setVolume,
-      isMuted: s.isMuted,
-      toggleMute: s.toggleMute,
-    }))
+    useShallow((s) => {
+      const ctId = s.currentTrack?.id;
+      return {
+        isTheaterMode: s.isTheaterMode,
+        setTheaterMode: s.setTheaterMode,
+        currentTrack: s.currentTrack,
+        isPlaying: s.isPlaying,
+        isShuffled: s.isShuffled,
+        toggleShuffle: s.toggleShuffle,
+        repeatMode: s.repeatMode,
+        cycleRepeat: s.cycleRepeat,
+        playNext: s.playNext,
+        playPrevious: s.playPrevious,
+        visualizerMode: s.visualizerMode,
+        setVisualizerMode: s.setVisualizerMode,
+        isLiked: Boolean(ctId && s.likedIds[ctId]),
+        toggleLike: s.toggleLike,
+        startRadioForTrack: s.startRadioForTrack,
+        dislikeTrack: s.dislikeTrack,
+        isOffline: Boolean(ctId && s.offlineTrackIds.includes(ctId)),
+        isDownloading: Boolean(ctId && s.downloadingTrackIds.includes(ctId)),
+        dlPct: ctId ? s.downloadProgress[ctId] : undefined,
+        downloadTrackOffline: s.downloadTrackOffline,
+        removeOfflineTrack: s.removeOfflineTrack,
+        openArtistPage: s.openArtistPage,
+        setShareCardModalOpen: s.setShareCardModalOpen,
+        setRightPanel: s.setRightPanel,
+        setCarModeOpen: s.setCarModeOpen,
+        volume: s.volume,
+        setVolume: s.setVolume,
+        isMuted: s.isMuted,
+        toggleMute: s.toggleMute,
+      };
+    })
   );
 
   const [showLyrics, setShowLyrics] = useState(false);
@@ -139,6 +150,7 @@ export const TheaterMode: React.FC = () => {
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
 
   const coverAuraRef = useRef<HTMLDivElement | null>(null);
+  const coverAuraGlowRef = useRef<HTMLDivElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
   const theaterTouchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -238,13 +250,20 @@ export const TheaterMode: React.FC = () => {
     };
   }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, resetIdleActivity]);
 
-  // Continuous Audio-Reactive Bass Aura while Cover stage is shown (only suspends when tab is hidden)
+  // GPU-composited Audio-Reactive Bass Aura (opacity + scale3d only, 0 per-frame boxShadow repaints, stops on pause/hidden)
   useEffect(() => {
-    if (!isTheaterMode || isVideoActive) {
+    const resetAura = () => {
       if (coverAuraRef.current) {
-        coverAuraRef.current.style.boxShadow = '0 30px 60px -12px rgba(0, 0, 0, 0.85)';
-        coverAuraRef.current.style.transform = 'scale(1)';
+        coverAuraRef.current.style.transform = 'scale3d(1, 1, 1)';
       }
+      if (coverAuraGlowRef.current) {
+        coverAuraGlowRef.current.style.opacity = '0.06';
+        coverAuraGlowRef.current.style.transform = 'scale3d(1, 1, 1)';
+      }
+    };
+
+    if (!isTheaterMode || isVideoActive || !isPlaying) {
+      resetAura();
       return;
     }
 
@@ -254,25 +273,25 @@ export const TheaterMode: React.FC = () => {
 
     const updateAura = () => {
       animId = 0;
-      if (isDisposed || document.hidden) return;
+      if (isDisposed || document.hidden || !isPlayingRef.current) return;
+
+      const bands = audioEngine.getFrequencyBands();
+      const targetBass = bands.bass || 0;
+
+      // Smooth lerp for organic kick
+      bassAura += (targetBass - bassAura) * 0.18;
+
+      const kick = Math.max(0, bassAura - 0.12) * 1.4;
+      const alpha = Math.min(0.85, Math.max(0.06, kick * 0.72)).toFixed(3);
+      const scale = (1 + kick * 0.035).toFixed(3);
+      const glowScale = (1 + kick * 0.08).toFixed(3);
 
       if (coverAuraRef.current) {
-        const bands = audioEngine.getFrequencyBands();
-        const targetBass = isPlayingRef.current
-          ? bands.bass || 0
-          : 0.14 + Math.sin(performance.now() * 0.0022) * 0.03;
-
-        // Smooth lerp for organic kick & idle breathing
-        bassAura += (targetBass - bassAura) * 0.18;
-
-        const kick = Math.max(0, bassAura - 0.12) * 1.4;
-        const spread = Math.round(kick * 45);
-        const blur = Math.round(kick * 65 + 20);
-        const alpha = (kick * 0.55).toFixed(3);
-        const scale = (1 + kick * 0.035).toFixed(3);
-
-        coverAuraRef.current.style.boxShadow = `0 0 ${blur}px ${spread}px rgba(255, 255, 255, ${alpha}), 0 30px 60px -12px rgba(0, 0, 0, 0.85)`;
-        coverAuraRef.current.style.transform = `scale(${scale})`;
+        coverAuraRef.current.style.transform = `scale3d(${scale}, ${scale}, 1)`;
+      }
+      if (coverAuraGlowRef.current) {
+        coverAuraGlowRef.current.style.opacity = alpha;
+        coverAuraGlowRef.current.style.transform = `scale3d(${glowScale}, ${glowScale}, 1)`;
       }
 
       animId = requestAnimationFrame(updateAura);
@@ -284,7 +303,7 @@ export const TheaterMode: React.FC = () => {
           cancelAnimationFrame(animId);
           animId = 0;
         }
-      } else if (!animId && !isDisposed) {
+      } else if (!animId && !isDisposed && isPlayingRef.current) {
         animId = requestAnimationFrame(updateAura);
       }
     };
@@ -299,7 +318,7 @@ export const TheaterMode: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [isTheaterMode, isVideoActive]);
+  }, [isTheaterMode, isVideoActive, isPlaying]);
 
   // Keyboard shortcut Esc to exit
   useEffect(() => {
@@ -392,10 +411,6 @@ export const TheaterMode: React.FC = () => {
   };
 
   const duration = currentTrack?.duration || 0;
-  const isLiked = currentTrack ? !!likedIds[currentTrack.id] : false;
-  const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
-  const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
-  const dlPct = currentTrack ? downloadProgress[currentTrack.id] : undefined;
   const canDownloadOffline = Boolean(currentTrack?.streamUrl);
   const visualizerOpacityClass =
     visualizerMode === 'mesh' || visualizerMode === 'particles' || visualizerMode === 'monolith3d'
@@ -433,6 +448,7 @@ export const TheaterMode: React.FC = () => {
             }
           }}
           className="fixed inset-0 z-50 bg-[#000000] text-white overflow-hidden select-none"
+          style={{ contain: 'layout style paint' }}
         >
           {/* BACKGROUND LAYER: Full-Bleed Cinema YouTube Backdrop OR Fullscreen Audio Visualizer */}
           {isCinemaActive && ytVideoId ? (
@@ -450,6 +466,7 @@ export const TheaterMode: React.FC = () => {
           ) : (
             <div
               className={`absolute inset-0 z-0 pointer-events-none transition-opacity duration-500 ${visualizerOpacityClass}`}
+              style={{ contain: 'strict' }}
             >
               <AudioVisualizer fullscreen />
             </div>
@@ -474,7 +491,7 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, y: -12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
-                className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-md max-w-[92vw]"
+                className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-xs font-mono text-white shadow-[var(--glow-shadow)] backdrop-blur-sm max-w-[92vw]"
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span className="truncate">{videoToast}</span>
@@ -696,19 +713,32 @@ export const TheaterMode: React.FC = () => {
                   />
                 </div>
               ) : !isCinemaActive ? (
-                <motion.div
-                  layoutId="player-cover"
-                  ref={coverAuraRef}
-                  className="relative rounded-2xl overflow-hidden border border-white/[0.15] mb-5 sm:mb-8 will-change-transform w-60 h-60 sm:w-[340px] sm:h-[340px]"
-                >
-                  <CoverArt
-                    seed={currentTrack.coverSeed}
-                    coverUrl={currentTrack.coverUrl}
-                    coverFallbacks={currentTrack.coverFallbacks}
-                    size={340}
-                    className="w-full h-full"
+                <div className="relative mb-5 sm:mb-8 w-60 h-60 sm:w-[340px] sm:h-[340px]">
+                  <div
+                    ref={coverAuraGlowRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-2xl will-change-transform"
+                    style={{
+                      boxShadow: '0 0 56px 16px rgba(255, 255, 255, 0.55)',
+                      opacity: 0.06,
+                      transform: 'scale3d(1, 1, 1)',
+                    }}
                   />
-                </motion.div>
+                  <motion.div
+                    layoutId="player-cover"
+                    ref={coverAuraRef}
+                    className="relative rounded-2xl overflow-hidden border border-white/[0.15] will-change-transform w-full h-full"
+                    style={{ boxShadow: '0 30px 60px -12px rgba(0, 0, 0, 0.85)' }}
+                  >
+                    <CoverArt
+                      seed={currentTrack.coverSeed}
+                      coverUrl={currentTrack.coverUrl}
+                      coverFallbacks={currentTrack.coverFallbacks}
+                      size={340}
+                      className="w-full h-full"
+                    />
+                  </motion.div>
+                </div>
               ) : null}
 
               <motion.h2
@@ -842,9 +872,10 @@ export const TheaterMode: React.FC = () => {
                 initial={{ opacity: 0, x: 30 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 30 }}
-                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/75 backdrop-blur-md border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
+                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/80 backdrop-blur-sm border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
                   isCinemaActive ? 'lg:ml-auto' : ''
                 }`}
+                style={{ contain: 'layout style paint' }}
               >
                 <LiveLyrics compact />
               </motion.div>
@@ -855,6 +886,7 @@ export const TheaterMode: React.FC = () => {
           <div
             onPointerEnter={resetIdleActivity}
             className="relative z-10 max-w-3xl w-full mx-auto flex flex-col items-center space-y-4"
+            style={{ contain: 'layout style' }}
           >
             {/* Waveform Scrubber (softly dims during idle Cinema playback) */}
             <div
@@ -862,9 +894,7 @@ export const TheaterMode: React.FC = () => {
                 isIdleHidden ? 'opacity-30' : 'opacity-100'
               }`}
             >
-              <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10 text-right">
-                {formatTime(currentTime)}
-              </span>
+              <TheaterCurrentTime />
               <div className="flex-1">
                 <WaveformScrubber height={30} />
               </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
@@ -17,6 +17,8 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const hoverPillRef = useRef<HTMLDivElement | null>(null);
+  const containerRectRef = useRef<DOMRect | null>(null);
   const themeAccentRef = useRef<{ accent: string; accentRgb: string }>({
     accent: '#ffffff',
     accentRgb: '255, 255, 255',
@@ -49,15 +51,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     }))
   );
 
-  const [hoverX, setHoverX] = useState<number | null>(null);
-  const [hoverTime, setHoverTime] = useState<number | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-
   const hoverXRef = useRef<number | null>(null);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
-  const isDraggingRef = useRef(isDragging);
-  isDraggingRef.current = isDragging;
+  const isDraggingRef = useRef(false);
   const durationRef = useRef(duration);
   durationRef.current = duration;
 
@@ -103,16 +100,52 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
   useEffect(() => {
     drawControllerRef.current?.syncLoop();
-  }, [isPlaying, isDragging, duration, currentTrackId, loopA, loopB]);
+  }, [isPlaying, duration, currentTrackId, loopA, loopB]);
+
+  const getActiveRect = useCallback((): DOMRect | null => {
+    const container = containerRef.current;
+    if (!container) return null;
+    if (!containerRectRef.current || containerRectRef.current.width <= 0) {
+      containerRectRef.current = container.getBoundingClientRect();
+    }
+    return containerRectRef.current;
+  }, []);
+
+  const hideHoverPill = useCallback(() => {
+    const pill = hoverPillRef.current;
+    if (!pill) return;
+    pill.style.opacity = '0';
+    pill.style.visibility = 'hidden';
+  }, []);
+
+  const updateHoverPillDom = useCallback((x: number, rectWidth: number) => {
+    const pill = hoverPillRef.current;
+    if (!pill) return;
+
+    const dur = durationRef.current;
+    const isValidDuration =
+      Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC;
+    const nextText = isValidDuration
+      ? formatTime((x / Math.max(1, rectWidth)) * dur)
+      : '--:--';
+
+    pill.style.transform = `translate3d(${Math.round(x)}px, 0, 0) translateX(-50%)`;
+    pill.style.opacity = '1';
+    pill.style.visibility = 'visible';
+    if (pill.textContent !== nextText) {
+      pill.textContent = nextText;
+    }
+  }, []);
 
   // Handle Seek Calculation
   const seekAtPosition = useCallback(
     (clientX: number) => {
-      const container = containerRef.current;
+      const rect = getActiveRect();
       const dur = durationRef.current;
-      if (!container || !Number.isFinite(dur) || dur <= 0 || dur > MAX_DISPLAY_DURATION_SEC) return;
+      if (!rect || rect.width <= 0 || !Number.isFinite(dur) || dur <= 0 || dur > MAX_DISPLAY_DURATION_SEC) {
+        return;
+      }
 
-      const rect = container.getBoundingClientRect();
       const clickRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const targetTime = clickRatio * dur;
 
@@ -120,60 +153,80 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       setCurrentTime(targetTime);
       drawControllerRef.current?.draw(true);
     },
-    [setCurrentTime]
+    [getActiveRect, setCurrentTime]
   );
 
-  // Mouse / Pointer handlers
+  // Zero-rerender Pointer handlers (direct DOM + ref updates only)
+  const handlePointerEnter = () => {
+    const container = containerRef.current;
+    if (container) {
+      containerRectRef.current = container.getBoundingClientRect();
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent) => {
+    const container = containerRef.current;
+    if (container) {
+      containerRectRef.current = container.getBoundingClientRect();
+    }
     isDraggingRef.current = true;
-    setIsDragging(true);
     seekAtPosition(e.clientX);
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignored
+    }
+    drawControllerRef.current?.syncLoop();
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    const container = containerRef.current;
-    if (!container) return;
+    const rect = getActiveRect();
+    if (!rect || rect.width <= 0) return;
 
-    const rect = container.getBoundingClientRect();
     const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     hoverXRef.current = x;
-    setHoverX(x);
-    const dur = durationRef.current;
-    const isValidDuration =
-      Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC;
-    setHoverTime(isValidDuration ? (x / Math.max(1, rect.width)) * dur : -1);
+    updateHoverPillDom(x, rect.width);
 
     if (isDraggingRef.current) {
       seekAtPosition(e.clientX);
     } else {
-      drawControllerRef.current?.draw(true);
+      drawControllerRef.current?.draw(false);
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (isDraggingRef.current) {
-      isDraggingRef.current = false;
-      setIsDragging(false);
-      try {
-        (e.target as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {
-        // Ignored
-      }
-      drawControllerRef.current?.draw(true);
+  const finishDragging = (e: React.PointerEvent) => {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignored
     }
+    const rect = containerRectRef.current;
+    if (
+      !rect ||
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    ) {
+      hoverXRef.current = null;
+      containerRectRef.current = null;
+      hideHoverPill();
+    }
+    drawControllerRef.current?.syncLoop();
   };
 
   const handlePointerLeave = () => {
     if (!isDraggingRef.current) {
       hoverXRef.current = null;
-      setHoverX(null);
-      setHoverTime(null);
+      containerRectRef.current = null;
+      hideHoverPill();
       drawControllerRef.current?.draw(true);
     }
   };
 
-  // Sub-pixel-gated Canvas Waveform Renderer (0 rAF frames when paused/hidden)
+  // Pixel-delta-gated Canvas Waveform Renderer (0 rAF frames when paused/hidden, full physical clear)
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -184,8 +237,13 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     let animId = 0;
     let isDisposed = false;
+    let lastProgressPx = -1;
+    let lastHoverPx = -1;
+    let lastWidth = 0;
+    let lastHeight = 0;
+    let lastAccent = '';
 
-    const drawFrame = () => {
+    const drawFrame = (force = false) => {
       if (isDisposed) return;
 
       const width = canvas.clientWidth;
@@ -195,71 +253,97 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       const currentPeaks = peaks.current;
       if (currentPeaks.length === 0) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const physW = Math.round(width * dpr);
-      const physH = Math.round(h * dpr);
-
       const dur = durationRef.current;
-      const currentPos =
-        audioEngine.isPlaying
-          ? audioEngine.getCurrentTime()
-          : useMonolithStore.getState().currentTime;
+      const currentPos = audioEngine.isPlaying
+        ? audioEngine.getCurrentTime()
+        : useMonolithStore.getState().currentTime;
       const progressRatio =
         Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC
           ? Math.min(1, Math.max(0, currentPos / dur))
           : 0;
 
       const currentHoverX = hoverXRef.current;
+      const progressPx = Math.round(progressRatio * width);
+      const hoverPx = currentHoverX !== null ? Math.round(currentHoverX) : -1;
       const { accent, accentRgb } = themeAccentRef.current;
+
+      if (
+        !force &&
+        progressPx === lastProgressPx &&
+        hoverPx === lastHoverPx &&
+        width === lastWidth &&
+        h === lastHeight &&
+        accent === lastAccent
+      ) {
+        return;
+      }
+
+      lastProgressPx = progressPx;
+      lastHoverPx = hoverPx;
+      lastWidth = width;
+      lastHeight = h;
+      lastAccent = accent;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const physW = Math.round(width * dpr);
+      const physH = Math.round(h * dpr);
 
       if (canvas.width !== physW || canvas.height !== physH) {
         canvas.width = physW;
         canvas.height = physH;
       }
+
+      // Reset transform before clearing the full physical buffer so fractional DPI
+      // rounding (e.g. 125% Windows scaling) never leaves 1px residue along the bottom edge.
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, physW, physH);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, h);
 
       const numBars = currentPeaks.length;
       const barSpacing = width / numBars;
       const barWidth = Math.max(1.5, barSpacing - 1.2);
       const activeBarThreshold = progressRatio * numBars;
-      const activeTipIndex = Math.floor(activeBarThreshold);
 
+      // Batch played (accent) and unplayed (#262626) bars into 2 draw calls with zero shadowBlur bleed
+      ctx.fillStyle = accent;
+      ctx.beginPath();
       for (let i = 0; i < numBars; i++) {
+        if (i > activeBarThreshold) break;
         let peak = currentPeaks[i];
         const barX = i * barSpacing;
-
         if (currentHoverX !== null) {
           const distToCursor = Math.abs(barX - currentHoverX);
           if (distToCursor < 35) {
-            const lift = (1 - distToCursor / 35) * 0.45;
-            peak = Math.min(1, peak + lift);
+            peak = Math.min(1, peak + (1 - distToCursor / 35) * 0.45);
           }
         }
-
-        const barH = Math.max(3, peak * (h * 0.88));
-        const barY = (h - barH) / 2;
-        const isPast = i <= activeBarThreshold;
-
-        if (isPast && i === activeTipIndex && isPlayingRef.current) {
-          ctx.shadowColor = accent;
-          ctx.shadowBlur = 5;
-        } else {
-          ctx.shadowBlur = 0;
-        }
-
-        ctx.fillStyle = isPast ? accent : '#262626';
-        ctx.beginPath();
+        const barH = Math.max(3, Math.min(h - 2, peak * (h * 0.86)));
+        const barY = (h - barH) * 0.5;
         ctx.roundRect(barX, barY, barWidth, barH, 1.5);
-        ctx.fill();
       }
+      ctx.fill();
+
+      ctx.fillStyle = '#262626';
+      ctx.beginPath();
+      for (let i = Math.floor(activeBarThreshold) + 1; i < numBars; i++) {
+        let peak = currentPeaks[i];
+        const barX = i * barSpacing;
+        if (currentHoverX !== null) {
+          const distToCursor = Math.abs(barX - currentHoverX);
+          if (distToCursor < 35) {
+            peak = Math.min(1, peak + (1 - distToCursor / 35) * 0.45);
+          }
+        }
+        const barH = Math.max(3, Math.min(h - 2, peak * (h * 0.86)));
+        const barY = (h - barH) * 0.5;
+        ctx.roundRect(barX, barY, barWidth, barH, 1.5);
+      }
+      ctx.fill();
 
       if (currentHoverX !== null) {
-        ctx.shadowColor = accent;
-        ctx.shadowBlur = 5;
+        const cursorX = Math.max(0.5, Math.min(width - 0.5, Math.round(currentHoverX) + 0.5));
         ctx.fillStyle = `rgba(${accentRgb}, 0.9)`;
-        ctx.fillRect(currentHoverX - 0.5, 0, 1, h);
-        ctx.shadowBlur = 0;
+        ctx.fillRect(cursorX - 0.5, 1, 1, Math.max(1, h - 2));
       }
     };
 
@@ -278,21 +362,21 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       if (!shouldAnimate()) {
         return;
       }
-      drawFrame();
+      drawFrame(false);
       animId = requestAnimationFrame(tick);
     };
 
     const syncLoop = () => {
       if (isDisposed) return;
       if (shouldAnimate()) {
-        drawFrame();
+        drawFrame(true);
         if (!animId) {
           animId = requestAnimationFrame(tick);
         }
       } else {
         stopLoop();
         if (!document.hidden) {
-          drawFrame();
+          drawFrame(true);
         }
       }
     };
@@ -308,7 +392,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         state.loopB !== prev.loopB
       ) {
         if (!isPlayingRef.current && !isDraggingRef.current && !document.hidden) {
-          drawFrame();
+          drawFrame(false);
         }
       }
     });
@@ -316,7 +400,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    const resizeObserver = new ResizeObserver(() => drawFrame());
+    const resizeObserver = new ResizeObserver(() => {
+      containerRectRef.current = null;
+      drawFrame(true);
+    });
     resizeObserver.observe(container);
 
     syncLoop();
@@ -334,14 +421,16 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   return (
     <div
       ref={containerRef}
+      onPointerEnter={handlePointerEnter}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
+      onPointerUp={finishDragging}
+      onPointerCancel={finishDragging}
       onPointerLeave={handlePointerLeave}
-      className={`relative w-full cursor-pointer select-none py-1 group ${className}`}
+      className={`relative w-full cursor-pointer select-none py-1 group outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 ${className}`}
       style={{ height }}
     >
-      <canvas ref={canvasRef} className="w-full h-full block" />
+      <canvas ref={canvasRef} className="w-full h-full block border-0 outline-none" />
 
       {/* A-B Loop Highlight Region & Markers */}
       {duration > 0 && (loopA !== null || loopB !== null) && (
@@ -383,15 +472,18 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         </div>
       )}
 
-      {/* Hover Timecode Pill */}
-      {hoverX !== null && hoverTime !== null && (
-        <div
-          className="absolute -top-7 transform -translate-x-1/2 px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold shadow-md pointer-events-none transition-transform z-30"
-          style={{ left: hoverX }}
-        >
-          {formatTime(hoverTime)}
-        </div>
-      )}
+      {/* Hover Timecode Pill (updated purely via DOM refs for 0 React re-renders) */}
+      <div
+        ref={hoverPillRef}
+        className="absolute -top-7 left-0 px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold shadow-md pointer-events-none z-30 will-change-transform"
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          transform: 'translate3d(0px, 0, 0) translateX(-50%)',
+        }}
+      >
+        --:--
+      </div>
     </div>
   );
 };

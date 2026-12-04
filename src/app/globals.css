@@ -9,7 +9,7 @@
   --bg-surface-glass: rgba(8, 8, 8, 0.82);
   --surface-glass: rgba(8, 8, 8, 0.82);
   --surface-header: rgba(0, 0, 0, 0.88);
-  --glass-blur: 24px;
+  --glass-blur: 12px;
   --glass-blur-ratio: 1.000;
   --glass-opacity: 0.82;
   --accent: #ffffff;
@@ -70,13 +70,13 @@ body {
 }
 
 @layer components {
-  /* Translucent Panel */
+  /* Translucent Panel (capped blur kernel for smooth WebView2 compositing over WebGL) */
   .glass-panel {
     background-color: var(--bg-surface-glass);
-    backdrop-filter: blur(var(--glass-blur)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 35%)));
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 35%)));
+    backdrop-filter: blur(min(var(--glass-blur, 12px), 12px)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 20%)));
+    -webkit-backdrop-filter: blur(min(var(--glass-blur, 12px), 12px)) saturate(calc(100% + (var(--glass-blur-ratio, 0) * 20%)));
     border: 1px solid var(--border-subtle);
-    transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease, backdrop-filter 0.3s ease;
+    transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
   }
 
   .glass-panel:hover {
@@ -116,18 +116,9 @@ body {
   box-shadow: 0 12px 36px rgba(255, 255, 255, 0.08);
 }
 
-/* Film Grain Animated Overlay */
-@keyframes grain-animation {
-  0%, 100% { transform: translate(0, 0); }
-  10% { transform: translate(-3%, -3%); }
-  30% { transform: translate(2%, -2%); }
-  50% { transform: translate(-2%, 2%); }
-  70% { transform: translate(3%, 1%); }
-  90% { transform: translate(-1%, 3%); }
-}
-
+/* Static Film Grain compatibility class (animation disabled for GPU performance over WebGL) */
 .animate-grain {
-  animation: grain-animation 0.8s steps(6) infinite;
+  animation: none;
 }
 
 /* Mini Equalizer Bar Animation */

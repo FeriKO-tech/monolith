@@ -41,6 +41,48 @@ import { ConnectDevicesButton } from './ConnectDevicesPopover';
 import { formatTime, formatDuration, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
+const DockCurrentTime: React.FC = React.memo(() => {
+  const wholeSec = useMonolithStore((s) => Math.floor(s.currentTime || 0));
+  return (
+    <span className="font-mono text-[10px] text-white/40 w-8 text-right tabular-nums">
+      {formatTime(wholeSec)}
+    </span>
+  );
+});
+DockCurrentTime.displayName = 'DockCurrentTime';
+
+const MobileProgressStrip: React.FC<{ totalDuration: number }> = React.memo(({ totalDuration }) => {
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const updateBar = (timeSec: number) => {
+      const el = barRef.current;
+      if (!el) return;
+      const ratio =
+        totalDuration > 0 ? Math.max(0, Math.min(1, timeSec / totalDuration)) : 0;
+      el.style.transform = `scaleX(${ratio})`;
+    };
+
+    updateBar(useMonolithStore.getState().currentTime || 0);
+    return useMonolithStore.subscribe((state, prev) => {
+      if (state.currentTime !== prev.currentTime) {
+        updateBar(state.currentTime || 0);
+      }
+    });
+  }, [totalDuration]);
+
+  return (
+    <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none">
+      <div
+        ref={barRef}
+        className="h-full w-full bg-[var(--accent)] origin-left will-change-transform"
+        style={{ transform: 'scaleX(0)' }}
+      />
+    </div>
+  );
+});
+MobileProgressStrip.displayName = 'MobileProgressStrip';
+
 export const DockPlayer: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -51,8 +93,6 @@ export const DockPlayer: React.FC = () => {
     sleepTimerNotice,
     playlistToast,
     togglePlay,
-    setIsPlaying,
-    currentTime,
     setCurrentTime,
     volume,
     setVolume,
@@ -71,9 +111,9 @@ export const DockPlayer: React.FC = () => {
     isTheaterMode,
     startRadioForTrack,
     dislikeTrack,
-    offlineTrackIds,
-    downloadingTrackIds,
-    downloadProgress,
+    isOffline,
+    isDownloading,
+    dlPct,
     downloadTrackOffline,
     removeOfflineTrack,
     sleepTimerMode,
@@ -82,45 +122,46 @@ export const DockPlayer: React.FC = () => {
     jamRoom,
     setJamModalOpen,
   } = useMonolithStore(
-    useShallow((s) => ({
-      currentTrack: s.currentTrack,
-      isPlaying: s.isPlaying,
-      isBuffering: s.isBuffering,
-      playbackError: s.playbackError,
-      sleepTimerNotice: s.sleepTimerNotice,
-      playlistToast: s.playlistToast,
-      togglePlay: s.togglePlay,
-      setIsPlaying: s.setIsPlaying,
-      currentTime: s.currentTime,
-      setCurrentTime: s.setCurrentTime,
-      volume: s.volume,
-      setVolume: s.setVolume,
-      isMuted: s.isMuted,
-      toggleMute: s.toggleMute,
-      isShuffled: s.isShuffled,
-      toggleShuffle: s.toggleShuffle,
-      repeatMode: s.repeatMode,
-      cycleRepeat: s.cycleRepeat,
-      playNext: s.playNext,
-      playPrevious: s.playPrevious,
-      openArtistPage: s.openArtistPage,
-      rightPanel: s.rightPanel,
-      toggleRightPanel: s.toggleRightPanel,
-      setTheaterMode: s.setTheaterMode,
-      isTheaterMode: s.isTheaterMode,
-      startRadioForTrack: s.startRadioForTrack,
-      dislikeTrack: s.dislikeTrack,
-      offlineTrackIds: s.offlineTrackIds,
-      downloadingTrackIds: s.downloadingTrackIds,
-      downloadProgress: s.downloadProgress,
-      downloadTrackOffline: s.downloadTrackOffline,
-      removeOfflineTrack: s.removeOfflineTrack,
-      sleepTimerMode: s.sleepTimerMode,
-      sleepTimerRemainingSec: s.sleepTimerRemainingSec,
-      setShareCardModalOpen: s.setShareCardModalOpen,
-      jamRoom: s.jamRoom,
-      setJamModalOpen: s.setJamModalOpen,
-    }))
+    useShallow((s) => {
+      const ctId = s.currentTrack?.id;
+      return {
+        currentTrack: s.currentTrack,
+        isPlaying: s.isPlaying,
+        isBuffering: s.isBuffering,
+        playbackError: s.playbackError,
+        sleepTimerNotice: s.sleepTimerNotice,
+        playlistToast: s.playlistToast,
+        togglePlay: s.togglePlay,
+        setCurrentTime: s.setCurrentTime,
+        volume: s.volume,
+        setVolume: s.setVolume,
+        isMuted: s.isMuted,
+        toggleMute: s.toggleMute,
+        isShuffled: s.isShuffled,
+        toggleShuffle: s.toggleShuffle,
+        repeatMode: s.repeatMode,
+        cycleRepeat: s.cycleRepeat,
+        playNext: s.playNext,
+        playPrevious: s.playPrevious,
+        openArtistPage: s.openArtistPage,
+        rightPanel: s.rightPanel,
+        toggleRightPanel: s.toggleRightPanel,
+        setTheaterMode: s.setTheaterMode,
+        isTheaterMode: s.isTheaterMode,
+        startRadioForTrack: s.startRadioForTrack,
+        dislikeTrack: s.dislikeTrack,
+        isOffline: Boolean(ctId && s.offlineTrackIds.includes(ctId)),
+        isDownloading: Boolean(ctId && s.downloadingTrackIds.includes(ctId)),
+        dlPct: ctId ? s.downloadProgress[ctId] : undefined,
+        downloadTrackOffline: s.downloadTrackOffline,
+        removeOfflineTrack: s.removeOfflineTrack,
+        sleepTimerMode: s.sleepTimerMode,
+        sleepTimerRemainingSec: s.sleepTimerRemainingSec,
+        setShareCardModalOpen: s.setShareCardModalOpen,
+        jamRoom: s.jamRoom,
+        setJamModalOpen: s.setJamModalOpen,
+      };
+    })
   );
 
   const [shareCopied, setShareCopied] = useState(false);
@@ -174,7 +215,7 @@ export const DockPlayer: React.FC = () => {
     const startClock = () => {
       if (intervalId !== null || document.hidden) return;
       syncClock();
-      intervalId = setInterval(syncClock, 100);
+      intervalId = setInterval(syncClock, 200);
     };
 
     const stopClock = () => {
@@ -275,11 +316,6 @@ export const DockPlayer: React.FC = () => {
     Number.isFinite(rawDuration) && rawDuration > 0 && rawDuration <= MAX_DISPLAY_DURATION_SEC
       ? rawDuration
       : 0;
-  const progressPercent =
-    totalDuration > 0 ? Math.max(0, Math.min(100, (currentTime / totalDuration) * 100)) : 0;
-  const isOffline = currentTrack ? offlineTrackIds.includes(currentTrack.id) : false;
-  const isDownloading = currentTrack ? downloadingTrackIds.includes(currentTrack.id) : false;
-  const dlPct = currentTrack ? downloadProgress[currentTrack.id] : undefined;
   const canDownloadOffline = Boolean(currentTrack?.streamUrl);
   const isYoutubeTrack = Boolean(
     currentTrack && (currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-'))
@@ -313,8 +349,9 @@ export const DockPlayer: React.FC = () => {
               exit={{ opacity: 0, y: 36 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
               className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-200 ${
-                isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
+                isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
               }`}
+              style={{ contain: 'layout style' }}
             >
         {/* LEFT: Track Info & Separated Quick Actions */}
         <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
@@ -517,9 +554,7 @@ export const DockPlayer: React.FC = () => {
 
           {/* Waveform Scrubber with Timecodes */}
           <div className="w-full flex items-center gap-3">
-            <span className="font-mono text-[10px] text-white/40 w-8 text-right">
-              {formatTime(currentTime)}
-            </span>
+            <DockCurrentTime />
             <div className="flex-1">
               <WaveformScrubber height={22} />
             </div>
@@ -730,18 +765,14 @@ export const DockPlayer: React.FC = () => {
         style={{
           transform: swipeOffsetX ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
           transition: swipeOffsetX ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
+          contain: 'layout style paint',
         }}
         className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
-          isTheaterMode ? 'pointer-events-none opacity-0' : 'opacity-100'
+          isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
         }`}
       >
-        {/* Top Thin Progress Strip */}
-        <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none">
-          <div
-            className="h-full bg-[var(--accent)] transition-all duration-150"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
+        {/* Top Thin Progress Strip (compositor-only scaleX, 0 DockPlayer re-renders) */}
+        <MobileProgressStrip totalDuration={totalDuration} />
 
         {/* Left: Mini Cover & Metadata */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
