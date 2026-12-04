@@ -563,8 +563,8 @@ export const TheaterMode: React.FC = () => {
               <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60">
                 MONOLITH
               </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
-              <span className="font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate">
+              <span className="hidden lg:inline-block h-1.5 w-1.5 rounded-full bg-white/30" />
+              <span className="hidden lg:inline font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate">
                 {isOffline
                   ? t('theater.offlineStream')
                   : isCinemaActive
@@ -575,7 +575,7 @@ export const TheaterMode: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-2 md:gap-2.5 min-w-0">
+            <div className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-1.5 lg:gap-2.5 min-w-0">
               {/* Visualizer Mode Switcher (hidden on small screens & hidden while Cinema replaces BG) */}
               {!isCinemaActive && (
                 <div className="hidden md:flex items-center bg-black/55 p-1 rounded-lg border border-white/10">
@@ -595,7 +595,7 @@ export const TheaterMode: React.FC = () => {
                         key={modeItem.id}
                         type="button"
                         onClick={() => setVisualizerMode(modeItem.id)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-colors duration-150 ${
+                        className={`px-2 lg:px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-colors duration-150 ${
                           isActive
                             ? 'bg-white text-black font-bold shadow-sm'
                             : 'text-white/50 hover:text-white'
@@ -678,7 +678,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsCinemaBackdrop((v) => !v)}
-                    className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors duration-150 border shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors duration-150 border shrink-0 ${
                       isCinemaBackdrop
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
@@ -686,30 +686,30 @@ export const TheaterMode: React.FC = () => {
                     title={t('theater.cinemaTooltip')}
                   >
                     <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">{t('theater.cinemaBtn')}</span>
+                    <span className="hidden xl:inline">{t('theater.cinemaBtn')}</span>
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setTheaterMode(false);
                     setCarModeOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-black/55 text-white/75 border border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
+                  className="inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-black/55 text-white/75 border border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
                   title={t('carMode.navLabel')}
                   aria-label={t('carMode.navLabel')}
                 >
                   <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span className="hidden sm:inline">{t('carMode.shortBtn')}</span>
+                  <span className="hidden xl:inline">{t('carMode.shortBtn')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => openPanelFromTheater('lyrics')}
-                  className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors duration-150 border ${
+                  className={`hidden md:inline-flex items-center gap-2 px-2 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors duration-150 border ${
                     showLyrics
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
@@ -717,7 +717,9 @@ export const TheaterMode: React.FC = () => {
                   title={t('theater.lyricsToggleTooltip')}
                 >
                   <AlignLeft className="w-3.5 h-3.5" />
-                  <span>{showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}</span>
+                  <span className="hidden xl:inline">
+                    {showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}
+                  </span>
                 </button>
 
                 <button
@@ -751,7 +753,7 @@ export const TheaterMode: React.FC = () => {
               } px-2 transition-opacity duration-300`}
             >
               {isVideoActive && ytVideoId && !isCinemaActive ? (
-                <div className="relative w-full max-w-[min(88vw,600px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7">
+                <div className="relative w-full max-w-[min(88vw,600px)] [@media(max-height:740px)]:max-w-[min(88vw,440px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7 [@media(max-height:740px)]:mb-3">
                   <SyncedYouTubeVideo
                     key={`card-${ytVideoId}`}
                     videoId={ytVideoId}
@@ -762,7 +764,7 @@ export const TheaterMode: React.FC = () => {
                   />
                 </div>
               ) : !isCinemaActive ? (
-                <div className="relative mb-5 sm:mb-8 w-60 h-60 sm:w-[340px] sm:h-[340px]">
+                <div className="relative mb-5 sm:mb-8 [@media(max-height:740px)]:mb-3 w-60 h-60 sm:w-[340px] sm:h-[340px] [@media(max-height:740px)]:w-52 [@media(max-height:740px)]:h-52">
                   <div
                     ref={coverAuraGlowRef}
                     aria-hidden="true"

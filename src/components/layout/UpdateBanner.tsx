@@ -118,7 +118,6 @@ export const UpdateBanner: React.FC = () => {
     }
 
     if (hasCheckedUpdatesThisSession) return;
-    hasCheckedUpdatesThisSession = true;
 
     let cancelled = false;
     const controller = new AbortController();
@@ -130,7 +129,11 @@ export const UpdateBanner: React.FC = () => {
       cache: 'no-store',
       signal: controller.signal,
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) return null;
+        hasCheckedUpdatesThisSession = true;
+        return res.json();
+      })
       .then(async (data: GithubLatestRelease | null) => {
         if (cancelled || !data?.tag_name) return;
         const cleanTag = data.tag_name.trim();
@@ -138,10 +141,10 @@ export const UpdateBanner: React.FC = () => {
         let installedVersion = APP_VERSION;
         if (isTauri()) {
           const nativeVer = await getDesktopAppVersion();
-          installedVersion = nativeVer || '2.0.0';
+          installedVersion = nativeVer || APP_VERSION;
         } else if (isAndroidApp()) {
           const nativeVer = await getAndroidAppVersion();
-          installedVersion = nativeVer || '2.0.0';
+          installedVersion = nativeVer || APP_VERSION;
         }
 
         if (cancelled || !isNewerVersion(cleanTag, installedVersion)) return;
@@ -215,11 +218,9 @@ export const UpdateBanner: React.FC = () => {
         });
         if (res.status === 'permission_required') {
           setPermissionHint(t('update.androidInstallPermissionHint'));
-          setIsInstalling(false);
           return;
         }
         if (res.status === 'fallback_browser') {
-          setIsInstalling(false);
           const opened = window.open(updateInfo.url, '_blank', 'noopener,noreferrer');
           if (!opened) {
             window.location.href = updateInfo.url;
@@ -227,12 +228,16 @@ export const UpdateBanner: React.FC = () => {
           return;
         }
         setDownloadProgress({ percent: 100, downloadedBytes: 0, totalBytes: 0 });
-        setIsInstalling(false);
       }
     } catch (err) {
-      setInstallError(
-        err instanceof Error ? err.message : t('update.installError')
-      );
+      const errorText =
+        typeof err === 'string' && err.trim()
+          ? err.trim()
+          : err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : t('update.installError');
+      setInstallError(errorText);
+    } finally {
       setIsInstalling(false);
     }
   };
@@ -328,8 +333,17 @@ export const UpdateBanner: React.FC = () => {
           )}
 
           {installError && (
-            <div className="text-[11px] font-mono text-rose-300 truncate">
-              {installError}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-rose-300 leading-snug">
+              <span className="break-words min-w-0 flex-1">{installError}</span>
+              <a
+                href={updateInfo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 hover:text-white transition-colors shrink-0 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3 shrink-0" />
+                <span>{t('update.updateBtn')}</span>
+              </a>
             </div>
           )}
         </div>

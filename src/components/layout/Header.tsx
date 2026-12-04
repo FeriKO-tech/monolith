@@ -101,9 +101,13 @@ export const Header: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
+  const [isMac, setIsMac] = useState(false);
 
   useEffect(() => {
     setIsNative(isNativeApp());
+    if (typeof navigator !== 'undefined') {
+      setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
+    }
   }, []);
 
   useEffect(() => {
@@ -209,7 +213,7 @@ export const Header: React.FC = () => {
         </div>
 
         {/* RIGHT CONTROL CLUSTER */}
-        <div className="flex items-center gap-1.5 md:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 md:gap-2 lg:gap-3 shrink-0">
           {/* Desktop-only Global Network Offline Mode Indicator */}
           {!isOnline && (
             <button
@@ -306,23 +310,24 @@ export const Header: React.FC = () => {
           {/* Desktop Quick Command Palette Launcher */}
           <button
             onClick={() => setCommandPaletteOpen(true)}
-            className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group"
+            className="hidden md:flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group shrink-0"
             title={t('header.quickCommandTooltip')}
+            aria-label={t('header.quickCommand')}
           >
             <Search
               className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-colors"
               strokeWidth={1.5}
             />
-            <span className="text-xs text-white/50 group-hover:text-white/90 transition-colors">
+            <span className="hidden lg:inline text-xs text-white/50 group-hover:text-white/90 transition-colors">
               {t('header.quickCommand')}
             </span>
             <kbd className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/60 border border-white/[0.1]">
-              ⌘K
+              {isMac ? '⌘K' : 'Ctrl+K'}
             </kbd>
           </button>
 
-          {/* Visualizer Mode Switcher (desktop >= md) */}
-          <div className="hidden md:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)]">
+          {/* Visualizer Mode Switcher (desktop >= lg so 768px-1023px never clips) */}
+          <div className="hidden lg:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)]">
             {visualizerModes.map((mode) => {
               const Icon = mode.icon;
               const isSelected = visualizerMode === mode.id;
@@ -350,14 +355,14 @@ export const Header: React.FC = () => {
             onClick={() => setRightPanel(rightPanel === 'dsp' ? null : 'dsp')}
             title={t('header.dspFx')}
             aria-label={t('header.dspFx')}
-            className={`hidden md:flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 ${
+            className={`hidden md:flex items-center justify-center gap-1.5 px-2 lg:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 ${
               rightPanel === 'dsp'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                 : 'bg-white/[0.05] text-white/80 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.08]'
             }`}
           >
             <Sliders className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{t('header.dspFx')}</span>
+            <span className="hidden lg:inline">{t('header.dspFx')}</span>
           </button>
 
           {/* Desktop Guest Sign In button (only when not signed in) */}

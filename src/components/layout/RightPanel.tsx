@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
@@ -36,6 +36,16 @@ export const RightPanel: React.FC = () => {
     }))
   );
   const { t } = useTranslation();
+  const [isDesktop, setIsDesktop] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const handleChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
 
   const tabs: { id: Exclude<RightPanelType, null>; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'queue', label: t('queue.tabQueue'), icon: ListMusic },
@@ -52,75 +62,77 @@ export const RightPanel: React.FC = () => {
 
   return (
     <AnimatePresence>
-      {rightPanel && (
-        <>
-          {/* Mobile Backdrop (< md) */}
-          <motion.div
-            key="rightpanel-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={() => setRightPanel(null)}
-            className="md:hidden fixed inset-0 z-[55] bg-black/75"
-          />
+      {rightPanel &&
+        (!isDesktop ? (
+          <React.Fragment key="rightpanel-mobile-group">
+            {/* Mobile Backdrop (< md) */}
+            <motion.div
+              key="rightpanel-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setRightPanel(null)}
+              className="fixed inset-0 z-[55] bg-black/75"
+            />
 
-          {/* Mobile Bottom Drawer (< md) */}
-          <motion.aside
-            key="rightpanel-mobile"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-            className="md:hidden fixed inset-x-0 bottom-0 z-[60] h-[82dvh] rounded-t-[var(--radius-lg)] glass-panel border-0 border-t border-[var(--border-active)] hover:border-[var(--border-active)] flex flex-col select-none overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
-          >
-            {/* Mobile Drag Handle */}
-            <div className="flex justify-center pt-2.5 pb-1 shrink-0">
-              <div className="w-10 h-1 rounded-full bg-white/20" />
-            </div>
-
-            <div className="flex items-center justify-between h-12 px-4 border-b border-[var(--border-subtle)] shrink-0">
-              <div className="flex items-center gap-1">
-                {tabs.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = rightPanel === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setRightPanel(tab.id)}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
-                        active
-                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                          : 'text-white/50 hover:text-white/80 hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
+            {/* Mobile Bottom Drawer (< md) */}
+            <motion.aside
+              key="rightpanel-mobile"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 300 }}
+              className="fixed inset-x-0 bottom-0 z-[60] h-[82dvh] rounded-t-[var(--radius-lg)] glass-panel border-0 border-t border-[var(--border-active)] hover:border-[var(--border-active)] flex flex-col select-none overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
+            >
+              {/* Mobile Drag Handle */}
+              <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+                <div className="w-10 h-1 rounded-full bg-white/20" />
               </div>
 
-              <button
-                onClick={() => setRightPanel(null)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label={t('queue.closeDrawer')}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+              <div className="flex items-center justify-between h-12 px-4 border-b border-[var(--border-subtle)] shrink-0">
+                <div className="flex items-center gap-1">
+                  {tabs.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = rightPanel === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        onClick={() => setRightPanel(tab.id)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
+                          active
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                            : 'text-white/50 hover:text-white/80 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-            <div className="flex-1 overflow-hidden">{renderPanelContent()}</div>
-          </motion.aside>
+                <button
+                  onClick={() => setRightPanel(null)}
+                  className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                  aria-label={t('queue.closeDrawer')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-          {/* Desktop Side Drawer (>= md) */}
+              <div className="flex-1 overflow-hidden">{renderPanelContent()}</div>
+            </motion.aside>
+          </React.Fragment>
+        ) : (
+          /* Desktop Side Drawer (>= md) */
           <motion.aside
             key="rightpanel-desktop"
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: 340, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="hidden md:flex relative z-20 h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden"
+            className="flex relative z-20 h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden"
           >
             <div className="flex items-center justify-between h-18 px-4 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-1">
@@ -156,8 +168,7 @@ export const RightPanel: React.FC = () => {
 
             <div className="flex-1 overflow-hidden">{renderPanelContent()}</div>
           </motion.aside>
-        </>
-      )}
+        ))}
     </AnimatePresence>
   );
 };

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -161,6 +161,29 @@ export const PlaylistsView: React.FC = () => {
   );
 
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const pendingId = sessionStorage.getItem('monolith_open_playlist_id');
+      if (pendingId) {
+        sessionStorage.removeItem('monolith_open_playlist_id');
+        setSelectedPlaylistId(pendingId);
+      }
+    } catch {}
+
+    const handleOpenPlaylist = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (typeof id === 'string' && id) {
+        setSelectedPlaylistId(id);
+        try {
+          sessionStorage.removeItem('monolith_open_playlist_id');
+        } catch {}
+      }
+    };
+    window.addEventListener('monolith-open-playlist', handleOpenPlaylist);
+    return () => window.removeEventListener('monolith-open-playlist', handleOpenPlaylist);
+  }, []);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [createFromLiked, setCreateFromLiked] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);

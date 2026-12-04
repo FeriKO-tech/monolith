@@ -60,7 +60,7 @@ body {
 
 /* Typography Helpers */
 .font-display {
-  font-family: var(--font-syne), sans-serif;
+  font-family: var(--font-syne), var(--font-inter), sans-serif;
   letter-spacing: -0.03em;
 }
 

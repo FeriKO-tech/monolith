@@ -184,7 +184,6 @@ export const MiniPlayerWindow: React.FC = () => {
     <div
       data-tauri-drag-region
       onMouseDown={handleRootMouseDown}
-      title={t('miniPlayer.dragHint')}
       className="relative w-screen h-screen overflow-hidden select-none bg-[var(--bg-base)] text-white border border-[var(--border-active)] flex flex-col justify-between shadow-2xl cursor-grab active:cursor-grabbing"
     >
       {/* Subtle Ambient Theme Backdrop */}

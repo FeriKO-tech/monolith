@@ -33,7 +33,6 @@ import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { InstallAppModal } from './InstallAppModal';
 import { isCapacitor, isTauri } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
-import { getPresetById } from '@/lib/themeEngine';
 import { signOutUser } from '@/lib/firebase';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 
@@ -44,7 +43,6 @@ export const Sidebar: React.FC = () => {
     sidebarCollapsed,
     toggleSidebar,
     playlists,
-    themeConfig,
     setThemeStudioOpen,
     setPulseModalOpen,
     authUser,
@@ -80,7 +78,6 @@ export const Sidebar: React.FC = () => {
       sidebarCollapsed: s.sidebarCollapsed,
       toggleSidebar: s.toggleSidebar,
       playlists: s.playlists,
-      themeConfig: s.themeConfig,
       setThemeStudioOpen: s.setThemeStudioOpen,
       setPulseModalOpen: s.setPulseModalOpen,
       authUser: s.authUser,
@@ -274,11 +271,6 @@ export const Sidebar: React.FC = () => {
     t,
   ]);
 
-  const currentThemeName =
-    themeConfig.presetId === 'custom'
-      ? t('sidebar.customTheme')
-      : getPresetById(themeConfig.presetId)?.name || 'Pure Noir';
-
   const nodeStatusText =
     streamNodeStatus === 'local'
       ? t('sidebar.nodeLocal')
@@ -309,8 +301,6 @@ export const Sidebar: React.FC = () => {
       : streamNodeStatus === 'checking'
       ? 'bg-amber-300 animate-pulse'
       : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]';
-
-  const nodeStatusTooltip = `${t('sidebar.nodeLabel')}: ${nodeStatusText}`;
 
   return (
     <>
@@ -411,7 +401,17 @@ export const Sidebar: React.FC = () => {
                 playlists.map((pl) => (
                   <button
                     key={pl.id}
-                    onClick={() => setActivePage('playlists')}
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('monolith_open_playlist_id', pl.id);
+                      } catch {}
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(
+                          new CustomEvent('monolith-open-playlist', { detail: pl.id })
+                        );
+                      }
+                      setActivePage('playlists');
+                    }}
                     className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs text-white/60 hover:text-white hover:bg-white/[0.04] transition-colors truncate text-left"
                   >
                     <Disc3 className="w-3.5 h-3.5 shrink-0 text-white/40" />
@@ -446,10 +446,10 @@ export const Sidebar: React.FC = () => {
                 }
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 style={{ backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)' }}
-                className={`absolute z-[80] rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 text-xs max-h-[calc(100vh-110px)] overflow-y-auto ${
+                className={`absolute z-[80] rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 text-xs overflow-y-auto ${
                   sidebarCollapsed
-                    ? 'left-full ml-2 bottom-0 w-64'
-                    : 'bottom-full mb-2 left-0 right-0'
+                    ? 'left-full ml-2 bottom-0 w-64 max-h-[min(calc(100dvh-2rem),calc(100dvh-7.5rem))]'
+                    : 'bottom-full mb-2 left-0 right-0 max-h-[min(calc(100dvh-2rem),calc(100dvh-11.5rem))]'
                 }`}
               >
                 {/* === BLOCK 1: Account & Features === */}
@@ -462,12 +462,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setFriendsModalOpen(true);
                   }}
-                  title={t('friends.modalTitle')}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('friends.navLabel')}</span>
+                    <span className="font-medium truncate">{t('friends.navLabel')}</span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {friendUids.length > 0 ? `${friendUids.length}` : 'BLEND'}
@@ -482,12 +481,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setPulseModalOpen(true);
                   }}
-                  title={t('sidebar.pulseTooltip')}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('header.pulseLabel')}</span>
+                    <span className="font-medium truncate">{t('header.pulseLabel')}</span>
                   </span>
                   <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {t('sidebar.pulseStatsBadge')}
@@ -502,12 +500,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setThemeStudioOpen(true);
                   }}
-                  title={`${t('header.themeStudio')}: ${currentThemeName}`}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Palette className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('header.themeStudio')}</span>
+                    <span className="font-medium truncate">{t('header.themeStudio')}</span>
                   </span>
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
@@ -526,12 +523,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setScrobbleModalOpen(true);
                   }}
-                  title={t('scrobble.commandSubtitle')}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('scrobble.navLabel')}</span>
+                    <span className="font-medium truncate">{t('scrobble.navLabel')}</span>
                   </span>
                 </button>
 
@@ -548,12 +544,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setSupportModalOpen(true);
                   }}
-                  title={t('support.commandSubtitle')}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Heart className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('support.navLabel')}</span>
+                    <span className="font-medium truncate">{t('support.navLabel')}</span>
                   </span>
                   {supporterTier !== 'none' && <SupporterBadge tier={supporterTier} compact />}
                 </button>
@@ -567,12 +562,11 @@ export const Sidebar: React.FC = () => {
                       setProfileMenuOpen(false);
                       setIsInstallModalOpen(true);
                     }}
-                    title={t('install.appsTooltip')}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Smartphone className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                      <span className="font-medium whitespace-nowrap">{t('install.appsBtn')}</span>
+                      <span className="font-medium truncate">{t('install.appsBtn')}</span>
                     </span>
                   </button>
                 )}
@@ -585,12 +579,11 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setFeedbackModalOpen(true);
                   }}
-                  title={t('feedback.commandSubtitle')}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="font-medium whitespace-nowrap">{t('feedback.navLabel')}</span>
+                    <span className="font-medium truncate">{t('feedback.navLabel')}</span>
                   </span>
                 </button>
 
@@ -629,7 +622,6 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setNodeModalOpen(true);
                   }}
-                  title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 font-mono text-[10px]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
@@ -692,7 +684,7 @@ export const Sidebar: React.FC = () => {
                 onClick={() => setProfileMenuOpen((v) => !v)}
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
-                title={nodeStatusTooltip}
+                aria-label={t('header.menuLabel')}
                 className={`w-full flex items-center justify-between gap-2 p-2 rounded-[var(--radius-md)] border transition-colors duration-150 ${
                   profileMenuOpen
                     ? 'bg-white/[0.08] border-[var(--border-active)]'
@@ -714,7 +706,6 @@ export const Sidebar: React.FC = () => {
                       </div>
                     )}
                     <span
-                      title={nodeStatusTooltip}
                       className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
                     />
                   </div>
@@ -754,7 +745,6 @@ export const Sidebar: React.FC = () => {
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t('header.menuLabel')}
-                title={`${authUser.displayName || authUser.email} • ${nodeStatusTooltip}`}
                 className={`relative w-9 h-9 mx-auto rounded-full border flex items-center justify-center transition-colors duration-150 ${
                   profileMenuOpen
                     ? 'bg-white/[0.16] border-[var(--border-active)]'
@@ -772,7 +762,6 @@ export const Sidebar: React.FC = () => {
                   <span className="text-white text-xs font-bold">{userInitial}</span>
                 )}
                 <span
-                  title={nodeStatusTooltip}
                   className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
                 />
               </button>
@@ -797,7 +786,6 @@ export const Sidebar: React.FC = () => {
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t('header.menuLabel')}
-                title={`${t('header.menuLabel')} • ${nodeStatusTooltip}`}
                 className={`relative w-9 h-9 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 transition-colors duration-150 ${
                   profileMenuOpen
                     ? 'bg-white/[0.12] border-[var(--border-active)] text-white'
@@ -806,7 +794,6 @@ export const Sidebar: React.FC = () => {
               >
                 <Settings className="w-4 h-4" />
                 <span
-                  title={nodeStatusTooltip}
                   className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
                 />
               </button>
@@ -818,7 +805,6 @@ export const Sidebar: React.FC = () => {
               aria-expanded={profileMenuOpen}
               aria-haspopup="menu"
               aria-label={t('header.menuLabel')}
-              title={`${t('header.menuLabel')} • ${nodeStatusTooltip}`}
               className={`relative w-9 h-9 mx-auto rounded-[var(--radius-md)] border flex items-center justify-center transition-colors duration-150 ${
                 profileMenuOpen
                   ? 'bg-white/[0.14] border-[var(--border-active)] text-white'
@@ -827,7 +813,6 @@ export const Sidebar: React.FC = () => {
             >
               <User className="w-4 h-4" />
               <span
-                title={nodeStatusTooltip}
                 className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
               />
             </button>

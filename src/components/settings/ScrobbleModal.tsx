@@ -157,7 +157,7 @@ export const ScrobbleModal: React.FC = () => {
                     }
                     className="sr-only peer"
                   />
-                  <div className="w-9 h-5 rounded-full bg-white/15 peer-checked:bg-[var(--accent)] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
+                  <div className="w-9 h-5 rounded-full bg-white/15 peer-checked:bg-[var(--accent)] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white peer-checked:after:bg-[var(--accent-foreground)] after:transition-transform peer-checked:after:translate-x-4" />
                 </label>
               </div>
 
@@ -235,7 +235,7 @@ export const ScrobbleModal: React.FC = () => {
                     }}
                     className="sr-only peer"
                   />
-                  <div className="w-9 h-5 rounded-full bg-white/15 peer-checked:bg-[var(--accent)] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
+                  <div className="w-9 h-5 rounded-full bg-white/15 peer-checked:bg-[var(--accent)] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white peer-checked:after:bg-[var(--accent-foreground)] after:transition-transform peer-checked:after:translate-x-4" />
                 </label>
               </div>
 

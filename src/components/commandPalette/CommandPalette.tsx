@@ -61,7 +61,7 @@ export const CommandPalette: React.FC = () => {
     currentTrack,
     playTrack,
     isPlaying,
-    setIsPlaying,
+    togglePlay,
     playNext,
     playPrevious,
     toggleShuffle,
@@ -97,7 +97,7 @@ export const CommandPalette: React.FC = () => {
       currentTrack: s.currentTrack,
       playTrack: s.playTrack,
       isPlaying: s.isPlaying,
-      setIsPlaying: s.setIsPlaying,
+      togglePlay: s.togglePlay,
       playNext: s.playNext,
       playPrevious: s.playPrevious,
       toggleShuffle: s.toggleShuffle,
@@ -133,6 +133,8 @@ export const CommandPalette: React.FC = () => {
   const [onlineTracks, setOnlineTracks] = useState<TrackItem[]>([]);
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const selectedItemRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollSelectionRef = useRef(false);
 
   // Debounce online search in Command Palette (with Stream Node resolution + AbortController)
   useEffect(() => {
@@ -145,6 +147,7 @@ export const CommandPalette: React.FC = () => {
     const cleanQuery = query.trim();
     const controller = new AbortController();
     let isCancelled = false;
+    setOnlineTracks([]);
     setIsSearchingOnline(true);
 
     const timer = setTimeout(async () => {
@@ -170,6 +173,8 @@ export const CommandPalette: React.FC = () => {
           if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
             setOnlineTracks(data.tracks.slice(0, 8));
           }
+        } else if (!isCancelled && !controller.signal.aborted) {
+          setOnlineTracks([]);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -215,25 +220,19 @@ export const CommandPalette: React.FC = () => {
     const catOnlineStreams = t('commandPalette.catOnlineStreams');
 
     // 1. Core Actions
-    list.push({
-      id: 'act-play-pause',
-      category: catActions,
-      title: isPlaying ? t('commandPalette.pausePlayback') : t('commandPalette.resumePlayback'),
-      subtitle: currentTrack
-        ? t('commandPalette.currentSubtitle', { title: currentTrack.title })
-        : undefined,
-      shortcut: 'Space',
-      icon: isPlaying ? Pause : Play,
-      action: () => {
-        if (isPlaying) {
-          audioEngine.pause();
-          setIsPlaying(false);
-        } else {
-          audioEngine.resume();
-          setIsPlaying(true);
-        }
-      },
-    });
+    if (currentTrack) {
+      list.push({
+        id: 'act-play-pause',
+        category: catActions,
+        title: isPlaying ? t('commandPalette.pausePlayback') : t('commandPalette.resumePlayback'),
+        subtitle: t('commandPalette.currentSubtitle', { title: currentTrack.title }),
+        shortcut: 'Space',
+        icon: isPlaying ? Pause : Play,
+        action: () => {
+          void togglePlay();
+        },
+      });
+    }
 
     list.push({
       id: 'act-next',
@@ -253,34 +252,38 @@ export const CommandPalette: React.FC = () => {
       action: () => playPrevious(),
     });
 
-    list.push({
-      id: 'act-seek-forward',
-      category: catActions,
-      title: t('commandPalette.seekForward'),
-      shortcut: '→',
-      icon: SkipForward,
-      action: () => {
-        const state = useMonolithStore.getState();
-        const duration = state.currentTrack?.duration || Infinity;
-        const targetTime = Math.min(duration, state.currentTime + 5);
-        audioEngine.seek(targetTime);
-        state.setCurrentTime(targetTime);
-      },
-    });
+    if (currentTrack) {
+      list.push({
+        id: 'act-seek-forward',
+        category: catActions,
+        title: t('commandPalette.seekForward'),
+        shortcut: '→',
+        icon: SkipForward,
+        action: () => {
+          const state = useMonolithStore.getState();
+          if (!state.currentTrack) return;
+          const duration = state.currentTrack.duration || Infinity;
+          const targetTime = Math.min(duration, state.currentTime + 5);
+          audioEngine.seek(targetTime, state.currentTrack.buffer);
+          state.setCurrentTime(targetTime);
+        },
+      });
 
-    list.push({
-      id: 'act-seek-back',
-      category: catActions,
-      title: t('commandPalette.seekBackward'),
-      shortcut: '←',
-      icon: SkipBack,
-      action: () => {
-        const state = useMonolithStore.getState();
-        const targetTime = Math.max(0, state.currentTime - 5);
-        audioEngine.seek(targetTime);
-        state.setCurrentTime(targetTime);
-      },
-    });
+      list.push({
+        id: 'act-seek-back',
+        category: catActions,
+        title: t('commandPalette.seekBackward'),
+        shortcut: '←',
+        icon: SkipBack,
+        action: () => {
+          const state = useMonolithStore.getState();
+          if (!state.currentTrack) return;
+          const targetTime = Math.max(0, state.currentTime - 5);
+          audioEngine.seek(targetTime, state.currentTrack.buffer);
+          state.setCurrentTime(targetTime);
+        },
+      });
+    }
 
     list.push({
       id: 'act-theater',
@@ -578,7 +581,7 @@ export const CommandPalette: React.FC = () => {
   }, [
     t,
     isPlaying,
-    setIsPlaying,
+    togglePlay,
     currentTrack,
     playNext,
     playPrevious,
@@ -614,23 +617,40 @@ export const CommandPalette: React.FC = () => {
 
   // Filter commands by query
   const filteredCommands = useMemo(() => {
-    if (!query.trim()) return commands;
-    const q = query.toLowerCase();
-    return commands.filter(
-      (c) =>
-        c.title.toLowerCase().includes(q) ||
-        (c.subtitle && c.subtitle.toLowerCase().includes(q)) ||
-        c.category.toLowerCase().includes(q)
-    );
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return commands;
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    return commands.filter((c) => {
+      if (c.id.startsWith('stream-')) return true;
+      const haystack = `${c.title} ${c.subtitle || ''} ${c.category}`.toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
   }, [commands, query]);
+
+  // Clamp selectedIndex whenever list length changes
+  useEffect(() => {
+    setSelectedIndex((prev) => {
+      if (filteredCommands.length === 0) return 0;
+      return Math.min(prev, filteredCommands.length - 1);
+    });
+  }, [filteredCommands.length]);
+
+  // Keep keyboard-selected item visible inside the scrollable list
+  useEffect(() => {
+    if (!commandPaletteOpen || !shouldScrollSelectionRef.current) return;
+    shouldScrollSelectionRef.current = false;
+    selectedItemRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex, commandPaletteOpen]);
 
   // Keyboard navigation inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
+      shouldScrollSelectionRef.current = true;
       setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredCommands.length));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      shouldScrollSelectionRef.current = true;
       setSelectedIndex((prev) =>
         prev === 0 ? Math.max(0, filteredCommands.length - 1) : prev - 1
       );
@@ -704,11 +724,15 @@ export const CommandPalette: React.FC = () => {
                   return (
                     <div
                       key={item.id}
+                      ref={isSelected ? selectedItemRef : null}
                       onClick={() => {
                         item.action();
                         setCommandPaletteOpen(false);
                       }}
-                      onMouseEnter={() => setSelectedIndex(index)}
+                      onMouseEnter={() => {
+                        shouldScrollSelectionRef.current = false;
+                        setSelectedIndex(index);
+                      }}
                       className={`flex items-center justify-between px-3 py-2.5 rounded-[var(--radius-md)] cursor-pointer transition-all ${
                         isSelected
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'

@@ -10,8 +10,8 @@ interface MiniEqualizerProps {
 export const MiniEqualizer: React.FC<MiniEqualizerProps> = ({ isPlaying, className = '' }) => {
   return (
     <div
+      aria-hidden="true"
       className={`inline-flex items-end gap-[2px] h-3.5 w-4 px-0.5 justify-center ${className}`}
-      title={isPlaying ? 'Playing' : 'Paused'}
     >
       <span
         className={`w-[2px] h-3.5 origin-bottom bg-current rounded-full transition-opacity duration-200 ${

@@ -146,7 +146,7 @@ export const PulseModal: React.FC = () => {
     <AnimatePresence>
       {isPulseModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 select-none"
+          className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-6 bg-black/80 select-none"
           onClick={() => setPulseModalOpen(false)}
         >
           <motion.div
@@ -294,7 +294,7 @@ export const PulseModal: React.FC = () => {
                           <div className="h-1.5 rounded-full bg-white/10 overflow-hidden mb-1">
                             <div
                               className="h-full bg-[var(--accent)] rounded-full transition-all"
-                              style={{ width: `${Math.max(4, pct)}%` }}
+                              style={{ width: `${pct === 0 ? 0 : Math.max(4, pct)}%` }}
                             />
                           </div>
                           <div className="flex items-center justify-between font-mono text-[9px] text-white/40">

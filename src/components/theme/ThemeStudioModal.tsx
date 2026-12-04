@@ -23,6 +23,7 @@ import {
   ThemeAmbientBg,
   ThemeRadiusPreset,
   encodeThemeCode,
+  getContrastForeground,
   normalizeHex,
 } from '@/lib/themeEngine';
 import { useTranslation } from '@/lib/i18n';
@@ -143,6 +144,7 @@ export const ThemeStudioModal: React.FC = () => {
     importThemeFromCode,
     isMonochromeCover,
     setMonochromeCover,
+    supporterTier,
   } = useMonolithStore(
     useShallow((s) => ({
       isThemeStudioOpen: s.isThemeStudioOpen,
@@ -155,6 +157,7 @@ export const ThemeStudioModal: React.FC = () => {
       importThemeFromCode: s.importThemeFromCode,
       isMonochromeCover: s.isMonochromeCover,
       setMonochromeCover: s.setMonochromeCover,
+      supporterTier: s.supporterTier,
     }))
   );
 
@@ -211,7 +214,7 @@ export const ThemeStudioModal: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setThemeStudioOpen(false)}
-          className="fixed inset-0 z-50 bg-black/30 flex justify-end select-none"
+          className="fixed inset-0 z-[75] bg-black/30 flex justify-end select-none"
         >
           <motion.aside
             initial={{ x: '100%' }}
@@ -279,7 +282,6 @@ export const ThemeStudioModal: React.FC = () => {
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               {activeTab === 'presets' && (() => {
-                const supporterTier = useMonolithStore.getState().supporterTier;
                 const unlocked = hasSupporterPerks(supporterTier);
                 const freePresets = THEME_PRESETS.filter((p) => !p.supporterOnly);
                 const supporterPresets = THEME_PRESETS.filter((p) => p.supporterOnly);
@@ -345,7 +347,7 @@ export const ThemeStudioModal: React.FC = () => {
                             className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
                             style={{
                               backgroundColor: preset.config.accent,
-                              color: preset.config.accent === '#ffffff' ? '#000000' : '#ffffff',
+                              color: getContrastForeground(preset.config.accent),
                             }}
                           >
                             <Check className="w-2.5 h-2.5" />

@@ -254,6 +254,10 @@ export const DockPlayer: React.FC = () => {
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
+    if (isMuted && val > 0) {
+      toggleMute();
+      audioEngine.toggleMute();
+    }
     setVolume(val);
     audioEngine.setVolume(val);
   };
@@ -347,7 +351,7 @@ export const DockPlayer: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 36 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-4 sm:px-5 items-center justify-between gap-3 sm:gap-4 shadow-2xl transition-colors duration-150 ${
+              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-3 lg:px-5 items-center justify-between gap-2 lg:gap-4 shadow-2xl transition-colors duration-150 ${
                 isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
               }`}
               style={{
@@ -357,7 +361,7 @@ export const DockPlayer: React.FC = () => {
               }}
             >
         {/* LEFT: Track Info & Separated Quick Actions */}
-        <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
+        <div className="flex items-center gap-2 lg:gap-3 flex-[1.15] lg:flex-[1.35] min-w-[165px] lg:min-w-[230px] max-w-[400px]">
           <div
             onClick={() => setTheaterMode(true)}
             className="cursor-pointer group relative shrink-0"
@@ -408,7 +412,7 @@ export const DockPlayer: React.FC = () => {
           </div>
 
           {/* Dedicated Shrink-0 Quick Actions Block (never crowds artist text) */}
-          <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-white/[0.08]">
+          <div className="flex items-center gap-0.5 lg:gap-1 shrink-0 pl-1 border-l border-white/[0.08]">
             {canDownloadOffline && (
               <button
                 type="button"
@@ -487,9 +491,9 @@ export const DockPlayer: React.FC = () => {
         </div>
 
         {/* CENTER: Scrubber & Transport Controls */}
-        <div className="flex flex-col items-center justify-center flex-1 min-w-[230px] max-w-md px-1 sm:px-2">
+        <div className="flex flex-col items-center justify-center flex-1 min-w-[180px] lg:min-w-[230px] max-w-md px-1 lg:px-2">
           {/* Buttons Row */}
-          <div className="flex items-center gap-4 mb-1">
+          <div className="flex items-center gap-2.5 lg:gap-4 mb-1">
             <button
               onClick={toggleShuffle}
               className={`p-1.5 rounded-full transition-colors ${
@@ -554,7 +558,7 @@ export const DockPlayer: React.FC = () => {
           </div>
 
           {/* Waveform Scrubber with Timecodes */}
-          <div className="w-full flex items-center gap-3">
+          <div className="w-full flex items-center gap-2 lg:gap-3">
             <DockCurrentTime />
             <div className="flex-1">
               <WaveformScrubber height={22} paused={isTheaterMode} />
@@ -566,7 +570,7 @@ export const DockPlayer: React.FC = () => {
         </div>
 
         {/* RIGHT: Volume, Context Toggles & Theater Expansion */}
-        <div className="flex items-center justify-end gap-2 shrink-0">
+        <div className="flex items-center justify-end gap-1 lg:gap-2 shrink-0">
           {jamRoom && (
             <div className="relative hidden lg:flex items-center shrink-0">
               <AnimatePresence>
@@ -600,7 +604,9 @@ export const DockPlayer: React.FC = () => {
           <button
             type="button"
             onClick={() => toggleRightPanel('dsp')}
-            className={`hidden md:flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] font-mono text-[10px] transition-colors shrink-0 border ${
+            className={`${
+              sleepTimerMode !== 'off' ? 'hidden md:flex' : 'hidden lg:flex'
+            } items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] font-mono text-[10px] transition-colors shrink-0 border ${
               sleepTimerMode !== 'off'
                 ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)] font-semibold hover:bg-[var(--accent)]/25'
                 : 'bg-white/[0.04] border-[var(--border-subtle)] text-white/55 hover:text-white hover:border-[var(--border-active)]'
@@ -615,7 +621,7 @@ export const DockPlayer: React.FC = () => {
             </span>
           </button>
           <ConnectDevicesButton variant="dock" />
-          <div className="flex items-center gap-2 group">
+          <div className="flex items-center gap-1.5 lg:gap-2 group">
             <button
               onClick={handleToggleMute}
               className="text-white/50 hover:text-white transition-colors"
@@ -633,16 +639,16 @@ export const DockPlayer: React.FC = () => {
               step={0.01}
               value={isMuted ? 0 : volume}
               onChange={handleVolumeChange}
-              className="w-16 sm:w-20 accent-[var(--accent)]"
-              title={t('player.volumeTooltip', { pct: Math.round(volume * 100) })}
+              className="w-12 lg:w-20 accent-[var(--accent)]"
+              title={t('player.volumeTooltip', { pct: Math.round((isMuted ? 0 : volume) * 100) })}
             />
           </div>
 
-          <div className="w-[1px] h-4 bg-white/[0.1] hidden sm:block" />
+          <div className="w-[1px] h-4 bg-white/[0.1] hidden lg:block" />
 
           <button
             onClick={() => toggleRightPanel('queue')}
-            className={`p-2 rounded-[var(--radius-sm)] transition-colors ${
+            className={`p-1.5 lg:p-2 rounded-[var(--radius-sm)] transition-colors ${
               rightPanel === 'queue'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
@@ -654,7 +660,7 @@ export const DockPlayer: React.FC = () => {
 
           <button
             onClick={() => toggleRightPanel('lyrics')}
-            className={`p-2 rounded-[var(--radius-sm)] transition-colors ${
+            className={`p-1.5 lg:p-2 rounded-[var(--radius-sm)] transition-colors ${
               rightPanel === 'lyrics'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
@@ -666,7 +672,7 @@ export const DockPlayer: React.FC = () => {
 
           <button
             onClick={() => toggleRightPanel('dsp')}
-            className={`p-2 rounded-[var(--radius-sm)] transition-colors ${
+            className={`p-1.5 lg:p-2 rounded-[var(--radius-sm)] transition-colors ${
               rightPanel === 'dsp'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                 : 'text-white/50 hover:text-white hover:bg-white/[0.06]'
@@ -680,7 +686,7 @@ export const DockPlayer: React.FC = () => {
             <button
               type="button"
               onClick={() => void toggleMiniPlayer()}
-              className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-[var(--accent)] hover:bg-white/[0.06] transition-colors"
+              className="p-1.5 lg:p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-[var(--accent)] hover:bg-white/[0.06] transition-colors"
               title={t('miniPlayer.openTooltip')}
               aria-label={t('miniPlayer.openTooltip')}
             >
@@ -690,7 +696,7 @@ export const DockPlayer: React.FC = () => {
 
           <button
             onClick={() => setTheaterMode(true)}
-            className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="p-1.5 lg:p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
             title={t('player.expandTheater')}
           >
             <Maximize2 className="w-4 h-4" />

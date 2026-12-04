@@ -56,9 +56,9 @@ export const KeyboardShortcutsModal: React.FC = () => {
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ duration: 0.18 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-5 sm:p-6 space-y-5"
+            className="w-full max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)]"
           >
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 sm:px-6 pt-5 sm:pt-6 pb-3 shrink-0">
               <div className="flex items-center gap-2">
                 <Keyboard className="w-4 h-4 text-[var(--accent)]" />
                 <h2 className="font-display font-bold text-base text-white">
@@ -75,7 +75,7 @@ export const KeyboardShortcutsModal: React.FC = () => {
               </button>
             </div>
 
-            <div className="space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 sm:py-5 space-y-5">
               {shortcutGroups.map((group) => (
                 <div key={group.title} className="space-y-2.5">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">

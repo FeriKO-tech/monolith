@@ -944,7 +944,7 @@ export const ShareCardModal: React.FC = () => {
             backdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
             WebkitBackdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
           }}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-5 bg-black/75"
+          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-2 sm:p-5 bg-black/75"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 12 }}

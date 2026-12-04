@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -9,6 +9,7 @@ import {
   Play,
   Pause,
   CheckCircle2,
+  AlertCircle,
   Trash2,
   Sparkles,
   HardDriveDownload,
@@ -51,15 +52,42 @@ export const LocalDrop: React.FC = () => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusKind, setStatusKind] = useState<'success' | 'error'>('success');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
 
   // Local tracks filtered from library
   const localTracks = library.filter((t) => t.isLocal);
 
+  const scheduleStatusClear = () => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+    }
+    statusTimerRef.current = setTimeout(() => {
+      setStatusMessage(null);
+      statusTimerRef.current = null;
+    }, 3500);
+  };
+
   const processAudioFiles = async (files: FileList | File[]) => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
     setProcessing(true);
+    setStatusKind('success');
     setStatusMessage(t('localDrop.parsingStatus'));
+
+    let importedCount = 0;
 
     try {
       if (!audioEngine.isInitialized) {
@@ -76,16 +104,25 @@ export const LocalDrop: React.FC = () => {
           const newTrack = await importAudioFile(file);
           addToLibrary(newTrack);
           addToQueue(newTrack);
+          importedCount += 1;
         } catch (err) {
           console.error(`Failed to import file: ${file.name}`, err);
         }
       }
 
-      setStatusMessage(t('localDrop.mountedStatus'));
-      setTimeout(() => setStatusMessage(null), 3500);
+      if (importedCount > 0) {
+        setStatusKind('success');
+        setStatusMessage(t('localDrop.mountedStatus'));
+      } else {
+        setStatusKind('error');
+        setStatusMessage(t('localDrop.errorStatus'));
+      }
+      scheduleStatusClear();
     } catch (err) {
       console.error(err);
+      setStatusKind('error');
       setStatusMessage(t('localDrop.errorStatus'));
+      scheduleStatusClear();
     } finally {
       setProcessing(false);
     }
@@ -177,6 +214,7 @@ export const LocalDrop: React.FC = () => {
           type="file"
           multiple
           accept=".mp3,.wav,.ogg,.flac,audio/*"
+          onClick={(e) => e.stopPropagation()}
           onChange={handleFileInputChange}
           className="hidden"
         />
@@ -211,8 +249,18 @@ export const LocalDrop: React.FC = () => {
       </div>
 
       {statusMessage && !processing && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-white/[0.05] border border-white/[0.1] text-xs font-mono text-white">
-          <CheckCircle2 className="w-4 h-4 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.8)]" />
+        <div
+          className={`flex items-center gap-2 p-3 rounded-xl text-xs font-mono border ${
+            statusKind === 'error'
+              ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+              : 'bg-white/[0.05] border-white/[0.1] text-white'
+          }`}
+        >
+          {statusKind === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.8)] shrink-0" />
+          )}
           <span>{statusMessage}</span>
         </div>
       )}

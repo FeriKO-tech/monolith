@@ -154,6 +154,7 @@ export const NodeAdminModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<AdminTab>('telemetry');
   const [token, setToken] = useState('');
+  const [committedToken, setCommittedToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
   const [telemetry, setTelemetry] = useState<AdminTelemetry | null>(null);
@@ -255,6 +256,7 @@ export const NodeAdminModal: React.FC = () => {
       const clean = authToken.trim();
       if (!clean) {
         setStatusError(t('nodeAdmin.enterTokenToInspect'));
+        setCommittedToken('');
         setTelemetry(null);
         setAccessState(null);
         setPoolSlots([]);
@@ -276,6 +278,7 @@ export const NodeAdminModal: React.FC = () => {
         if (!res.ok) {
           throw new Error(data?.error || `HTTP ${res.status}`);
         }
+        setCommittedToken(clean);
         setTelemetry(data as AdminTelemetry);
         if (typeof window !== 'undefined' && rememberSession) {
           try {
@@ -285,6 +288,7 @@ export const NodeAdminModal: React.FC = () => {
         void fetchAccessState(clean);
         void fetchCookiePool(clean);
       } catch (err) {
+        setCommittedToken('');
         setTelemetry(null);
         setAccessState(null);
         setPoolSlots([]);
@@ -313,14 +317,14 @@ export const NodeAdminModal: React.FC = () => {
         }
       } catch {}
     }
-    if (token.trim()) {
-      fetchStatus(token);
+    if (committedToken.trim()) {
+      fetchStatus(committedToken);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdminModalOpen]);
 
   const postAccessAction = async (payload: Record<string, unknown>, successText?: string) => {
-    const cleanToken = token.trim();
+    const cleanToken = committedToken.trim();
     if (!cleanToken) return null;
     setAccessBusy(true);
     setAccessMessage(null);
@@ -413,7 +417,7 @@ export const NodeAdminModal: React.FC = () => {
 
   const handleUploadCookies = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanToken = token.trim();
+    const cleanToken = committedToken.trim();
     if (!cleanToken) {
       setCookiesMessage({ type: 'error', text: t('nodeAdmin.tokenRequiredError') });
       return;
@@ -460,7 +464,7 @@ export const NodeAdminModal: React.FC = () => {
   };
 
   const handleSendTestAlert = async () => {
-    const cleanToken = token.trim();
+    const cleanToken = committedToken.trim();
     if (!cleanToken) return;
     setIsSendingAlert(true);
     setAlertMessage(null);
@@ -490,7 +494,7 @@ export const NodeAdminModal: React.FC = () => {
   };
 
   const handleSendBackupNow = async () => {
-    const cleanToken = token.trim();
+    const cleanToken = committedToken.trim();
     if (!cleanToken) return;
     setIsSendingBackup(true);
     setAlertMessage(null);
@@ -547,7 +551,7 @@ export const NodeAdminModal: React.FC = () => {
     payload: Record<string, unknown>,
     successMsg: string
   ) => {
-    const cleanToken = token.trim();
+    const cleanToken = committedToken.trim();
     if (!cleanToken) return null;
     setIsPoolBusy(true);
     setPoolMessage(null);
@@ -598,6 +602,7 @@ export const NodeAdminModal: React.FC = () => {
 
   const handleDisconnectToken = () => {
     setToken('');
+    setCommittedToken('');
     setTelemetry(null);
     setAccessState(null);
     setPoolSlots([]);
@@ -1277,9 +1282,9 @@ export const NodeAdminModal: React.FC = () => {
                     </form>
                   </div>
                 ) : activeTab === 'usage' ? (
-                  <AdminUsageTab token={token} />
+                  <AdminUsageTab token={committedToken} />
                 ) : activeTab === 'support' ? (
-                  <AdminSupportTab token={token} />
+                  <AdminSupportTab token={committedToken} />
                 ) : (
                   /* Access & Invites Tab */
                   <div className="space-y-4">

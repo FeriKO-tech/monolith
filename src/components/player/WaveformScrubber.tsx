@@ -169,6 +169,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const container = containerRef.current;
     if (container) {
       containerRectRef.current = container.getBoundingClientRect();
@@ -481,7 +482,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       onPointerUp={finishDragging}
       onPointerCancel={finishDragging}
       onPointerLeave={handlePointerLeave}
-      className={`relative w-full cursor-pointer select-none py-1 group outline-none focus:outline-none focus-visible:outline-1 focus-visible:outline-[var(--accent)]/60 ${className}`}
+      className={`relative w-full cursor-pointer select-none touch-none py-1 group outline-none focus:outline-none focus-visible:outline-1 focus-visible:outline-[var(--accent)]/60 ${className}`}
       style={{ height }}
     >
       <div className="w-full h-full overflow-hidden">
