@@ -346,7 +346,7 @@ export const RemoteControlBar: React.FC = () => {
     }))
   );
 
-  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(0);
   const [draftSeekSec, setDraftSeekSec] = useState<number | null>(null);
   const [draftVolume, setDraftVolume] = useState<number | null>(null);
 

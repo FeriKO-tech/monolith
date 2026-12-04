@@ -47,7 +47,7 @@ export async function getLastBackupTimestamp(): Promise<number | null> {
     return state.lastBackupAt;
   }
   try {
-    const stampPath = path.join(getDataDirPath(), LAST_BACKUP_STAMP_FILE);
+    const stampPath = path.join(/*turbopackIgnore: true*/ getDataDirPath(), LAST_BACKUP_STAMP_FILE);
     const raw = (await fs.readFile(stampPath, 'utf8')).trim();
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed > 0) {
@@ -66,7 +66,7 @@ async function persistLastBackupTimestamp(ts: number): Promise<void> {
   try {
     const dir = getDataDirPath();
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, LAST_BACKUP_STAMP_FILE), String(ts), 'utf8');
+    await fs.writeFile(path.join(/*turbopackIgnore: true*/ dir, LAST_BACKUP_STAMP_FILE), String(ts), 'utf8');
   } catch (err) {
     console.warn('[TELEGRAM BACKUP] Failed to write timestamp file:', err);
   }
@@ -147,7 +147,7 @@ export async function sendDataBackupToTelegram(options?: {
     const includedFiles: string[] = [];
 
     for (const name of BACKUP_FILE_NAMES) {
-      const fullPath = path.join(dataDir, name);
+      const fullPath = path.join(/*turbopackIgnore: true*/ dataDir, name);
       try {
         const raw = await fs.readFile(/*turbopackIgnore: true*/ fullPath, 'utf8');
         try {
