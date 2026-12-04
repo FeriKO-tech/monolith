@@ -64,10 +64,17 @@ const DEFAULT_YT_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const EMBED_RESTRICTED_CODES = new Set([100, 101, 150]);
 // Wait 4500ms of uninterrupted PLAYING (with live opacity-100 iframe under the opaque z-20 cover mask) so YouTube's auto-hiding UI / center pause bezel (||) disappears completely
 const SETTLE_REVEAL_DELAY_MS = 4500;
+const RECOVERY_REVEAL_DELAY_MS = 900;
 const INITIAL_SYNC_DRIFT_SEC = 2.0;
 const BACKGROUND_DRIFT_SEC = 2.5;
+const FOCUS_RESYNC_DRIFT_SEC = 1.5;
 const BACKGROUND_SEEK_COOLDOWN_MS = 10_000;
 const POST_SEEK_COOLDOWN_MS = 250;
+const AUTO_RESUME_COOLDOWN_MS = 1200;
+const MAX_AUTO_RESUME_ATTEMPTS = 5;
+const FROZEN_CHECK_INTERVAL_MS = 2000;
+const FROZEN_FRAME_EPSILON_SEC = 0.05;
+const FROZEN_KICK_COOLDOWN_MS = 5000;
 
 let ytApiPromise: Promise<YTNamespace> | null = null;
 
@@ -178,7 +185,18 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const playerReadyRef = useRef(false);
   const initialPlayingSyncedRef = useRef(false);
+  const hasRevealedOnceRef = useRef(false);
+  const settleReadyRef = useRef(false);
+  const pendingShortRevealRef = useRef(false);
   const lastSeekAtRef = useRef(0);
+  const lastAutoResumeAtRef = useRef(0);
+  const autoResumeAttemptsRef = useRef(0);
+  const expectedPauseUntilRef = useRef(0);
+  const lastFrozenCheckAtRef = useRef(0);
+  const lastObservedYtTimeRef = useRef<number | null>(null);
+  const lastObservedAudioTimeRef = useRef<number | null>(null);
+  const frozenStreakRef = useRef(0);
+  const lastFrozenKickAtRef = useRef(0);
   const ytStateRef = useRef(-1);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pauseRafRef = useRef<number | null>(null);
@@ -189,8 +207,36 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
   const playbackRate = useMonolithStore((s) => s.playbackRate);
   const togglePlay = useMonolithStore((s) => s.togglePlay);
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const isTheaterModeRef = useRef(isTheaterMode);
+  isTheaterModeRef.current = isTheaterMode;
   const [ytState, setYtState] = useState<number>(-1);
   const [settleReady, setSettleReady] = useState(false);
+
+  const applySettleReady = (ready: boolean) => {
+    settleReadyRef.current = ready;
+    if (ready) {
+      hasRevealedOnceRef.current = true;
+      pendingShortRevealRef.current = false;
+      autoResumeAttemptsRef.current = 0;
+    }
+    setSettleReady(ready);
+  };
+
+  const resetFrozenDetector = () => {
+    lastFrozenCheckAtRef.current = 0;
+    lastObservedYtTimeRef.current = null;
+    lastObservedAudioTimeRef.current = null;
+    frozenStreakRef.current = 0;
+  };
+
+  const pausePlayerIntentionally = (player: YTPlayerInstance) => {
+    expectedPauseUntilRef.current = Date.now() + 1500;
+    try {
+      player.pauseVideo();
+    } catch {}
+  };
 
   const clearSettleTimer = () => {
     if (settleTimerRef.current) {
@@ -207,9 +253,12 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     }
   };
 
-  const resetSettleState = () => {
+  const resetSettleState = (preserveShortReveal = false) => {
     clearSettleTimer();
-    setSettleReady(false);
+    if (!preserveShortReveal) {
+      pendingShortRevealRef.current = false;
+    }
+    applySettleReady(false);
   };
 
   const styleIframeElement = (iframe: HTMLIFrameElement | null | undefined) => {
@@ -226,7 +275,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     iframe.setAttribute('aria-hidden', 'true');
   };
 
-  const scheduleSettleReveal = (player: YTPlayerInstance) => {
+  const scheduleSettleReveal = (player: YTPlayerInstance, customDelayMs?: number) => {
     const st = useMonolithStore.getState();
     const stateNow = player.getPlayerState?.();
     if (!st.isPlaying || !st.isTheaterMode || stateNow !== 1) {
@@ -234,13 +283,21 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       return;
     }
 
+    if (settleReadyRef.current) return;
+
     // Never start the reveal countdown right after a seekTo; wait for YouTube to settle back into PLAYING
     if (lastSeekAtRef.current > 0 && Date.now() - lastSeekAtRef.current < POST_SEEK_COOLDOWN_MS) {
       return;
     }
 
     if (settleTimerRef.current) return;
-    // Wait 4500ms of continuous PLAYING so YouTube's auto-hiding UI and center pause bezel (||) fully vanish beneath the cover mask
+    const delayMs =
+      typeof customDelayMs === 'number'
+        ? customDelayMs
+        : pendingShortRevealRef.current && hasRevealedOnceRef.current
+        ? RECOVERY_REVEAL_DELAY_MS
+        : SETTLE_REVEAL_DELAY_MS;
+    // Wait 4500ms on initial start / manual seek (or 900ms on focus/decoder recovery after already revealed)
     settleTimerRef.current = setTimeout(() => {
       settleTimerRef.current = null;
       const latest = useMonolithStore.getState();
@@ -248,11 +305,11 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       if (latest.isPlaying && latest.isTheaterMode && liveYtState === 1) {
         ytStateRef.current = 1;
         setYtState(1);
-        setSettleReady(true);
+        applySettleReady(true);
       } else {
-        setSettleReady(false);
+        applySettleReady(false);
       }
-    }, SETTLE_REVEAL_DELAY_MS);
+    }, delayMs);
   };
 
   const syncPlayerRate = (player: YTPlayerInstance, rawRate: number) => {
@@ -276,8 +333,14 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     return safeTarget;
   };
 
-  const performSeek = (player: YTPlayerInstance, targetSec: number) => {
-    resetSettleState();
+  const performSeek = (player: YTPlayerInstance, targetSec: number, shortRecovery = false) => {
+    if (shortRecovery && hasRevealedOnceRef.current) {
+      pendingShortRevealRef.current = true;
+      resetSettleState(true);
+    } else {
+      resetSettleState(false);
+    }
+    resetFrozenDetector();
     try {
       player.seekTo(clampSeekTarget(player, targetSec), true);
       lastSeekAtRef.current = Date.now();
@@ -289,11 +352,18 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     let cancelled = false;
     playerReadyRef.current = false;
     initialPlayingSyncedRef.current = false;
+    hasRevealedOnceRef.current = false;
+    pendingShortRevealRef.current = false;
+    lastAutoResumeAtRef.current = 0;
+    autoResumeAttemptsRef.current = 0;
+    expectedPauseUntilRef.current = 0;
+    lastFrozenKickAtRef.current = 0;
+    resetFrozenDetector();
     ytStateRef.current = -1;
     lastSeekAtRef.current = 0;
     clearVisualTimers();
     setYtState(-1);
-    setSettleReady(false);
+    applySettleReady(false);
 
     const host = hostRef.current;
     if (!host || !videoId) return;
@@ -386,7 +456,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                   }
                 } else {
                   resetSettleState();
-                  target.pauseVideo();
+                  pausePlayerIntentionally(target);
                 }
               } catch {}
             },
@@ -410,9 +480,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               if (data === 1) {
                 if (!activePlayback) {
                   resetSettleState();
-                  try {
-                    target.pauseVideo();
-                  } catch {}
+                  pausePlayerIntentionally(target);
                   return;
                 }
 
@@ -423,9 +491,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
                 if (!withinVideoDur) {
                   resetSettleState();
-                  try {
-                    target.pauseVideo();
-                  } catch {}
+                  pausePlayerIntentionally(target);
                   return;
                 }
 
@@ -442,15 +508,49 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                   Math.abs(videoTime - audioTime) > BACKGROUND_DRIFT_SEC &&
                   Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
                 ) {
-                  performSeek(target, audioTime);
-                  // Keep mask opaque until YouTube returns to steady PLAYING for 4500ms after this seek
+                  performSeek(target, audioTime, true);
                   return;
                 }
 
                 scheduleSettleReveal(target);
+              } else if (data === 2 || data === 5) {
+                // Guard against spontaneous YouTube / Chromium pause (Alt+Tab, occlusion) while MONOLITH is still playing
+                const now = Date.now();
+                const isIntentionalPause =
+                  !isPlayingRef.current ||
+                  !isTheaterModeRef.current ||
+                  !activePlayback ||
+                  now < expectedPauseUntilRef.current;
+
+                const audioTime = Math.max(0, audioEngine.getCurrentTime());
+                const vidDur = target.getDuration?.() ?? 0;
+                const beyondVideoEnd = vidDur > 1 && audioTime >= vidDur - 0.5;
+
+                if (!isIntentionalPause && !beyondVideoEnd) {
+                  if (hasRevealedOnceRef.current) {
+                    pendingShortRevealRef.current = true;
+                    resetSettleState(true);
+                  } else {
+                    resetSettleState(false);
+                  }
+
+                  if (
+                    autoResumeAttemptsRef.current < MAX_AUTO_RESUME_ATTEMPTS &&
+                    now - lastAutoResumeAtRef.current >= AUTO_RESUME_COOLDOWN_MS
+                  ) {
+                    autoResumeAttemptsRef.current += 1;
+                    lastAutoResumeAtRef.current = now;
+                    try {
+                      target.mute();
+                      target.playVideo();
+                    } catch {}
+                  }
+                } else {
+                  resetSettleState();
+                }
               } else {
-                // Any state other than PLAYING (1): immediately mask with cover art
-                resetSettleState();
+                // Any other non-PLAYING state (UNSTARTED, BUFFERING, ENDED): mask with cover art
+                resetSettleState(pendingShortRevealRef.current && hasRevealedOnceRef.current);
               }
             },
             onError: ({ data }) => {
@@ -477,7 +577,8 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       ytStateRef.current = -1;
       clearVisualTimers();
       setYtState(-1);
-      setSettleReady(false);
+      applySettleReady(false);
+      resetFrozenDetector();
       const target = playerRef.current || localPlayer;
       playerRef.current = null;
       if (target) {
@@ -509,9 +610,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         pauseRafRef.current = null;
         const latest = useMonolithStore.getState();
         if (!latest.isPlaying || !latest.isTheaterMode) {
-          try {
-            player.pauseVideo();
-          } catch {}
+          pausePlayerIntentionally(player);
         }
       });
       return;
@@ -528,7 +627,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       const vidDur = player.getDuration?.() ?? 0;
       if (vidDur > 1 && audioTime >= vidDur - 0.5) {
         resetSettleState();
-        player.pauseVideo();
+        pausePlayerIntentionally(player);
         return;
       }
 
@@ -538,7 +637,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         Math.abs(videoTime - audioTime) > BACKGROUND_DRIFT_SEC &&
         Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
       ) {
-        performSeek(player, audioTime);
+        performSeek(player, audioTime, true);
         didSeek = true;
       }
 
@@ -553,21 +652,77 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     } catch {}
   }, [isPlaying, isTheaterMode, playbackRate]);
 
-  // Instant manual seek (re-masks for 4500ms) & periodic soft drift resync (> 2.5s, max once per 10s)
+  // Instant manual seek (re-masks for 4500ms), focus/visibility auto-recovery, soft drift resync & frozen-frame detector
   useEffect(() => {
     const unsubscribeSeek = audioEngine.addSeekListener((targetTime) => {
       const player = playerRef.current;
-      resetSettleState();
+      resetSettleState(false);
       if (!player || !playerReadyRef.current) return;
       try {
         const vidDur = player.getDuration?.() ?? 0;
         if (vidDur > 1 && targetTime >= vidDur - 0.5) {
-          player.pauseVideo();
+          pausePlayerIntentionally(player);
           return;
         }
-        performSeek(player, targetTime);
+        performSeek(player, targetTime, false);
       } catch {}
     });
+
+    // Instant recovery on window focus / tab visibility return (never pauses on blur/hidden)
+    const recoverPlaybackOnReturn = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isPlayingRef.current || !isTheaterModeRef.current) return;
+      const player = playerRef.current;
+      if (!player || !playerReadyRef.current) return;
+
+      autoResumeAttemptsRef.current = 0;
+      resetFrozenDetector();
+
+      try {
+        const audioTime = Math.max(0, audioEngine.getCurrentTime());
+        const vidDur = player.getDuration?.() ?? 0;
+        if (vidDur > 1 && audioTime >= vidDur - 0.5) return;
+
+        player.mute();
+        const state = player.getPlayerState?.() ?? -1;
+        const videoTime = player.getCurrentTime?.() ?? audioTime;
+        const targetPos = clampSeekTarget(player, audioTime);
+        const drift = Math.abs(videoTime - targetPos);
+
+        if (drift > FOCUS_RESYNC_DRIFT_SEC) {
+          // Real seek needed: use short recovery mask if video had already revealed, then resume
+          performSeek(player, targetPos, true);
+          player.playVideo();
+          return;
+        }
+
+        if (state === 2 || state === 5 || state === -1) {
+          // Gently resume without resetting an already-settled video back to 4500ms
+          if (!settleReadyRef.current && hasRevealedOnceRef.current) {
+            pendingShortRevealRef.current = true;
+          }
+          player.playVideo();
+        } else if (state === 1 && !settleReadyRef.current) {
+          scheduleSettleReveal(player);
+        }
+      } catch {}
+    };
+
+    const handleWindowFocus = () => {
+      recoverPlaybackOnReturn();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        recoverPlaybackOnReturn();
+      } else {
+        // Clear frozen-frame baseline while hidden so return isn't misclassified; never pause video
+        resetFrozenDetector();
+      }
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const intervalId = setInterval(() => {
       const player = playerRef.current;
@@ -587,7 +742,9 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           ytStateRef.current = liveState;
           setYtState(liveState);
           if (liveState !== 1) {
-            resetSettleState();
+            resetSettleState(
+              playingNow && theaterOpen && hasRevealedOnceRef.current && pendingShortRevealRef.current
+            );
           }
         }
 
@@ -595,29 +752,73 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         const beyondVideoEnd = vidDur > 1 && audioTime >= vidDur - 0.5;
 
         if (playingNow && theaterOpen && !beyondVideoEnd && (liveState === 2 || liveState === 5 || liveState === -1)) {
-          player.playVideo();
+          const now = Date.now();
+          if (
+            autoResumeAttemptsRef.current < MAX_AUTO_RESUME_ATTEMPTS &&
+            now - lastAutoResumeAtRef.current >= AUTO_RESUME_COOLDOWN_MS
+          ) {
+            autoResumeAttemptsRef.current += 1;
+            lastAutoResumeAtRef.current = now;
+            if (!settleReadyRef.current && hasRevealedOnceRef.current) {
+              pendingShortRevealRef.current = true;
+            }
+            player.playVideo();
+          }
         } else if ((!playingNow || !theaterOpen || beyondVideoEnd) && (liveState === 1 || liveState === 3)) {
           resetSettleState();
+          resetFrozenDetector();
           requestAnimationFrame(() => {
-            try {
-              player.pauseVideo();
-            } catch {}
+            pausePlayerIntentionally(player);
           });
         }
 
         if (!playingNow || !theaterOpen || beyondVideoEnd || liveState !== 1) {
+          resetFrozenDetector();
           return;
         }
 
         const videoTime = player.getCurrentTime?.() ?? audioTime;
         const target = clampSeekTarget(player, audioTime);
+        const now = Date.now();
+
+        // Frozen-frame detector (Chromium muted-video decoder suspension while reporting PLAYING):
+        // Check every ~2s while visible; if 2 consecutive checks (~4s) show advancing audio with stagnant ytTime, kick the decoder
+        if (!document.hidden && now - lastFrozenCheckAtRef.current >= FROZEN_CHECK_INTERVAL_MS) {
+          lastFrozenCheckAtRef.current = now;
+          const prevYt = lastObservedYtTimeRef.current;
+          const prevAudio = lastObservedAudioTimeRef.current;
+
+          if (prevYt !== null && prevAudio !== null) {
+            const audioMoved = audioTime - prevAudio > 0.35;
+            const videoStuck = Math.abs(videoTime - prevYt) < FROZEN_FRAME_EPSILON_SEC;
+            if (audioMoved && videoStuck) {
+              frozenStreakRef.current += 1;
+              if (
+                frozenStreakRef.current >= 2 &&
+                now - lastFrozenKickAtRef.current >= FROZEN_KICK_COOLDOWN_MS
+              ) {
+                frozenStreakRef.current = 0;
+                lastFrozenKickAtRef.current = now;
+                performSeek(player, target, true);
+                player.playVideo();
+                return;
+              }
+            } else {
+              frozenStreakRef.current = 0;
+            }
+          }
+
+          lastObservedYtTimeRef.current = videoTime;
+          lastObservedAudioTimeRef.current = audioTime;
+        }
+
         const drift = Math.abs(videoTime - target);
 
         if (
           drift > BACKGROUND_DRIFT_SEC &&
-          Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
+          now - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
         ) {
-          performSeek(player, target);
+          performSeek(player, target, true);
           return;
         }
 
@@ -626,6 +827,8 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     }, 500);
 
     return () => {
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubscribeSeek();
       clearInterval(intervalId);
     };
