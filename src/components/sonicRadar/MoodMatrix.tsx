@@ -89,27 +89,35 @@ export const MoodMatrix: React.FC = () => {
 
   const moodDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Debounced fetch for Online Radar Mode (450ms debounce)
+  // Debounced fetch for Online Radar Mode (450ms debounce + AbortController race guard)
   useEffect(() => {
     if (radarMode !== 'online') return;
 
     if (moodDebounceRef.current) clearTimeout(moodDebounceRef.current);
 
+    let isCancelled = false;
+    const controller = new AbortController();
+
     moodDebounceRef.current = setTimeout(async () => {
+      if (isCancelled || controller.signal.aborted) return;
       setIsMoodLoading(true);
       try {
         if (streamNodeStatus === 'offline') {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
+          if (isCancelled || controller.signal.aborted) return;
           setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
           setMoodLabel(direct.moodLabel);
         } else {
           const res = await fetch(
             resolveApiUrl(
               `/api/music/recommend?mode=mood&x=${seeker.x}&y=${seeker.y}&qHint=${encodeURIComponent('official audio')}`
-            )
+            ),
+            { signal: controller.signal }
           );
+          if (isCancelled || controller.signal.aborted) return;
           if (res.ok) {
             const data = await res.json();
+            if (isCancelled || controller.signal.aborted) return;
             if (data?.tracks && Array.isArray(data.tracks)) {
               setOnlineMoodTracks(data.tracks.filter(isValidRadarTrack));
               if (data.moodLabel) setMoodLabel(data.moodLabel);
@@ -117,19 +125,35 @@ export const MoodMatrix: React.FC = () => {
           }
         }
       } catch (err) {
+        if (
+          isCancelled ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
         console.warn('[RADAR] Failed to load online mood tracks, trying Audius direct:', err);
         try {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
+          if (isCancelled || controller.signal.aborted) return;
           setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
           setMoodLabel(direct.moodLabel);
         } catch {}
       } finally {
-        setIsMoodLoading(false);
+        if (!isCancelled && !controller.signal.aborted) {
+          setIsMoodLoading(false);
+        }
       }
     }, 450);
 
     return () => {
-      if (moodDebounceRef.current) clearTimeout(moodDebounceRef.current);
+      isCancelled = true;
+      controller.abort();
+      if (moodDebounceRef.current) {
+        clearTimeout(moodDebounceRef.current);
+        moodDebounceRef.current = null;
+      }
+      setIsMoodLoading(false);
     };
   }, [radarMode, seeker.x, seeker.y, streamNodeStatus]);
 
@@ -152,7 +176,11 @@ export const MoodMatrix: React.FC = () => {
   const handlePointerDown = (e: React.PointerEvent) => {
     setIsDragging(true);
     updateSeekerFromPointer(e.clientX, e.clientY);
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignored
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -165,7 +193,7 @@ export const MoodMatrix: React.FC = () => {
     if (isDragging) {
       setIsDragging(false);
       try {
-        (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
       } catch {
         // Ignored
       }
@@ -320,6 +348,7 @@ export const MoodMatrix: React.FC = () => {
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               className="relative flex-1 max-w-[500px] aspect-square rounded-2xl bg-[#080808] border border-white/[0.12] shadow-2xl overflow-hidden cursor-crosshair touch-none"
             >
               {/* Background Grid Lines */}
@@ -356,6 +385,8 @@ export const MoodMatrix: React.FC = () => {
                 return (
                   <button
                     key={track.id}
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       handlePlayTrack(track);

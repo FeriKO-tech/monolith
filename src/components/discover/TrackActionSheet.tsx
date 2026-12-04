@@ -374,7 +374,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 </div>
               )}
 
-              {(canRemoveTrack || canMove) && trackIndex !== undefined && (onRemoveTrack || onRemoveAt) && (
+              {canRemoveTrack && trackIndex !== undefined && (onRemoveTrack || onRemoveAt) && (
                 <button
                   type="button"
                   onClick={() => {

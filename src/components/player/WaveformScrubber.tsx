@@ -59,6 +59,9 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const isDraggingRef = useRef(false);
+  const dragPreviewTimeRef = useRef<number | null>(null);
+  const lastThrottledSeekAtRef = useRef(0);
+  const pendingSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const durationRef = useRef(duration);
   durationRef.current = duration;
 
@@ -141,24 +144,67 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     }
   }, []);
 
-  // Handle Seek Calculation
-  const seekAtPosition = useCallback(
-    (clientX: number) => {
+  // Handle Seek Calculation (preview at 144Hz locally; throttle real audioEngine.seek to ~120ms during drag)
+  const computeTargetTime = useCallback(
+    (clientX: number): number | null => {
       const rect = getActiveRect();
       const dur = durationRef.current;
       if (!rect || rect.width <= 0 || !Number.isFinite(dur) || dur <= 0 || dur > MAX_DISPLAY_DURATION_SEC) {
-        return;
+        return null;
       }
 
       const clickRatio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const targetTime = clickRatio * dur;
-
-      audioEngine.seek(targetTime);
-      setCurrentTime(targetTime);
-      drawControllerRef.current?.draw(true);
+      return clickRatio * dur;
     },
-    [getActiveRect, setCurrentTime]
+    [getActiveRect]
   );
+
+  const commitSeek = useCallback(
+    (targetTime: number) => {
+      const trackBuffer = useMonolithStore.getState().currentTrack?.buffer;
+      audioEngine.seek(targetTime, trackBuffer);
+      setCurrentTime(targetTime);
+      lastThrottledSeekAtRef.current =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
+    },
+    [setCurrentTime]
+  );
+
+  const clearPendingSeekTimer = useCallback(() => {
+    if (pendingSeekTimerRef.current !== null) {
+      clearTimeout(pendingSeekTimerRef.current);
+      pendingSeekTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleThrottledSeek = useCallback(
+    (targetTime: number) => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsed = now - lastThrottledSeekAtRef.current;
+      if (elapsed >= 120) {
+        clearPendingSeekTimer();
+        commitSeek(targetTime);
+        return;
+      }
+      if (pendingSeekTimerRef.current === null) {
+        pendingSeekTimerRef.current = setTimeout(() => {
+          pendingSeekTimerRef.current = null;
+          if (!isDraggingRef.current) return;
+          const latestPreview = dragPreviewTimeRef.current;
+          if (latestPreview !== null) {
+            commitSeek(latestPreview);
+          }
+        }, Math.max(16, 120 - elapsed));
+      }
+    },
+    [clearPendingSeekTimer, commitSeek]
+  );
+
+  useEffect(() => {
+    return () => {
+      clearPendingSeekTimer();
+    };
+  }, [clearPendingSeekTimer]);
 
   // Zero-rerender Pointer handlers (direct DOM + ref updates only)
   const handlePointerEnter = () => {
@@ -174,8 +220,14 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     if (container) {
       containerRectRef.current = container.getBoundingClientRect();
     }
+    clearPendingSeekTimer();
     isDraggingRef.current = true;
-    seekAtPosition(e.clientX);
+    const targetTime = computeTargetTime(e.clientX);
+    if (targetTime !== null) {
+      dragPreviewTimeRef.current = targetTime;
+      commitSeek(targetTime);
+      drawControllerRef.current?.draw(true);
+    }
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
@@ -193,7 +245,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     updateHoverPillDom(x, rect.width);
 
     if (isDraggingRef.current) {
-      seekAtPosition(e.clientX);
+      const targetTime = computeTargetTime(e.clientX);
+      if (targetTime !== null) {
+        dragPreviewTimeRef.current = targetTime;
+        drawControllerRef.current?.draw(true);
+        scheduleThrottledSeek(targetTime);
+      }
     } else {
       drawControllerRef.current?.draw(false);
     }
@@ -202,6 +259,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   const finishDragging = (e: React.PointerEvent) => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
+    clearPendingSeekTimer();
+    const finalTime = computeTargetTime(e.clientX) ?? dragPreviewTimeRef.current;
+    dragPreviewTimeRef.current = null;
+    if (finalTime !== null) {
+      commitSeek(finalTime);
+    }
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {
@@ -262,9 +325,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       if (currentPeaks.length === 0) return;
 
       const dur = durationRef.current;
-      const currentPos = audioEngine.isPlaying
-        ? audioEngine.getCurrentTime()
-        : useMonolithStore.getState().currentTime;
+      const currentPos =
+        isDraggingRef.current && dragPreviewTimeRef.current !== null
+          ? dragPreviewTimeRef.current
+          : audioEngine.isPlaying
+          ? audioEngine.getCurrentTime()
+          : useMonolithStore.getState().currentTime;
       const progressRatio =
         Number.isFinite(dur) && dur > 0 && dur <= MAX_DISPLAY_DURATION_SEC
           ? Math.min(1, Math.max(0, currentPos / dur))

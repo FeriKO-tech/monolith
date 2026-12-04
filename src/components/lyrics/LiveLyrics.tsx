@@ -188,7 +188,18 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef<number>(0);
   const candidateSeqRef = useRef<number>(0);
+  const translateSeqRef = useRef<number>(0);
+  const translateAbortRef = useRef<AbortController | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
+
+  const cancelTranslationInFlight = () => {
+    translateSeqRef.current += 1;
+    if (translateAbortRef.current) {
+      translateAbortRef.current.abort();
+      translateAbortRef.current = null;
+    }
+    setIsTranslating(false);
+  };
 
   const clearManualPause = () => {
     if (manualPauseTimerRef.current) {
@@ -216,6 +227,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       }
       if (translateNoticeTimerRef.current) {
         clearTimeout(translateNoticeTimerRef.current);
+      }
+      if (translateAbortRef.current) {
+        translateAbortRef.current.abort();
+        translateAbortRef.current = null;
       }
     };
   }, []);
@@ -301,7 +316,12 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   };
 
   useEffect(() => {
+    requestSeqRef.current += 1;
+    candidateSeqRef.current += 1;
+    cancelTranslationInFlight();
     loadedTrackIdRef.current = null;
+    setIsLoading(false);
+    setIsSearchingCandidates(false);
     setShowRefineForm(false);
     setCandidates([]);
     setHasSearchedCandidates(false);
@@ -328,6 +348,20 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     const cleaned = normalizeTrackQuery(currentTrack.title, currentTrack.artist);
     setCandidateQuery(`${cleaned.artist} ${cleaned.title}`.trim() || currentTrack.title);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id]);
+
+  // Synchronize lyrics timing offset across RightPanel and TheaterMode instances
+  useEffect(() => {
+    const trackId = currentTrack?.id;
+    if (!trackId || typeof window === 'undefined') return;
+    const handleOffsetChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ trackId?: string; offset?: number }>).detail;
+      if (!detail || detail.trackId !== trackId || typeof detail.offset !== 'number') return;
+      const nextOffset = detail.offset;
+      setSyncOffsetSec((prev) => (Math.abs(prev - nextOffset) < 0.01 ? prev : nextOffset));
+    };
+    window.addEventListener('monolith-lyrics-offset-changed', handleOffsetChanged);
+    return () => window.removeEventListener('monolith-lyrics-offset-changed', handleOffsetChanged);
   }, [currentTrack?.id]);
 
   // Fetch lyrics lazily only when the lyrics panel is actually open/visible
@@ -381,6 +415,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
 
   const handleSelectCandidate = (candidate: LyricsCandidate) => {
     if (!currentTrack) return;
+    requestSeqRef.current += 1;
+    candidateSeqRef.current += 1;
+    cancelTranslationInFlight();
+    setIsLoading(false);
+    setIsSearchingCandidates(false);
     const applied = cacheTrackLyricsSelection(currentTrack.id, candidate);
     setSyncedLines(applied.syncedLyrics);
     setPlainLyrics(applied.plainLyrics);
@@ -397,6 +436,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   };
 
   useEffect(() => {
+    cancelTranslationInFlight();
     setShowTranslation(false);
     setTranslatedLines(null);
   }, [locale]);
@@ -432,19 +472,31 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       return;
     }
 
-    // 3. Request server translation proxy
+    // 3. Request server translation proxy with sequence & AbortController guards
+    const seq = ++translateSeqRef.current;
+    if (translateAbortRef.current) {
+      translateAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    const reqTrackId = currentTrack.id;
+    const reqLocale = locale;
+
     setIsTranslating(true);
     try {
       const res = await fetch(resolveApiUrl('/api/lyrics/translate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           lines: sourceLines.slice(0, 180),
-          targetLang: locale,
-          trackKey: currentTrack.id,
+          targetLang: reqLocale,
+          trackKey: reqTrackId,
         }),
       });
+      if (seq !== translateSeqRef.current || controller.signal.aborted) return;
       const data = await res.json().catch(() => ({}));
+      if (seq !== translateSeqRef.current || controller.signal.aborted) return;
       if (!res.ok || !Array.isArray(data?.translatedLines)) {
         throw new Error(data?.error || t('lyrics.translateError'));
       }
@@ -457,22 +509,34 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         typeof data.translatedLines[idx] === 'string' ? data.translatedLines[idx] : ''
       );
 
-      writeStoredTranslation(currentTrack.id, locale, {
+      writeStoredTranslation(reqTrackId, reqLocale, {
         lines: padded,
         detectedLang: detected,
       });
 
-      if (detected && detected.startsWith(locale)) {
+      if (detected && detected.startsWith(reqLocale)) {
         showTranslateToast(t('lyrics.alreadyInLang'));
         return;
       }
 
       setTranslatedLines(padded);
       setShowTranslation(true);
-    } catch {
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        seq !== translateSeqRef.current ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
       showTranslateToast(t('lyrics.translateError'));
     } finally {
-      setIsTranslating(false);
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+      }
+      if (seq === translateSeqRef.current) {
+        setIsTranslating(false);
+      }
     }
   };
 

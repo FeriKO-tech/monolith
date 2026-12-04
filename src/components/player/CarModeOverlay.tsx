@@ -26,6 +26,8 @@ import { useTranslation } from '@/lib/i18n';
 interface WakeLockSentinelLike {
   released: boolean;
   release: () => Promise<void>;
+  addEventListener?: (type: 'release', listener: () => void) => void;
+  removeEventListener?: (type: 'release', listener: () => void) => void;
 }
 
 interface CarModeScrubberProps {
@@ -146,8 +148,22 @@ export const CarModeOverlay: React.FC = () => {
     if (!isCarModeOpen) return;
 
     let cancelled = false;
+    let activeReleaseListener: (() => void) | null = null;
+
+    const detachSentinelListener = (sentinel: WakeLockSentinelLike | null) => {
+      if (sentinel && activeReleaseListener) {
+        try {
+          sentinel.removeEventListener?.('release', activeReleaseListener);
+        } catch {}
+      }
+      activeReleaseListener = null;
+    };
 
     const acquireWakeLock = async () => {
+      if (wakeLockRef.current && !wakeLockRef.current.released) {
+        setWakeLockActive(true);
+        return;
+      }
       try {
         const nav = navigator as Navigator & {
           wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
@@ -158,6 +174,17 @@ export const CarModeOverlay: React.FC = () => {
           await sentinel.release().catch(() => {});
           return;
         }
+        detachSentinelListener(wakeLockRef.current);
+        const onRelease = () => {
+          if (wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+          }
+          if (!cancelled) {
+            setWakeLockActive(false);
+          }
+        };
+        activeReleaseListener = onRelease;
+        sentinel.addEventListener?.('release', onRelease);
         wakeLockRef.current = sentinel;
         setWakeLockActive(true);
       } catch {
@@ -179,6 +206,7 @@ export const CarModeOverlay: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       setWakeLockActive(false);
       const sentinel = wakeLockRef.current;
+      detachSentinelListener(sentinel);
       wakeLockRef.current = null;
       if (sentinel && !sentinel.released) {
         void sentinel.release().catch(() => {});

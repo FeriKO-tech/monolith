@@ -1213,6 +1213,7 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
 
   const state = useMonolithStore.getState();
   if (!state.autoCacheEnabled) return;
+  if (state.audioQuality === 'saver') return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
   // Skip automatic background download when Data Saver mode is enabled
@@ -2767,6 +2768,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
       if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
+        audioEngine.stop();
         set({
           currentTrack: activeTrack,
           queueIndex: targetIndex,
@@ -2897,6 +2899,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       persistCurrentPlaybackSessionNow();
       broadcastJamTrackChange(activeTrack, get().queue);
     } else {
+      audioEngine.stop();
       handleAudioPlaybackFailure('NO_AUDIO_SOURCE', reqId);
     }
   },
@@ -2904,260 +2907,276 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Seamless Dual-Deck Transition Action (Equal-Power Crossfade or 0ms Gapless; IndexedDB first)
   crossfadeToTrack: async (track, index, transitionMode = 'crossfade', contextQueue) => {
     const reqId = ++playbackRequestToken;
-    const activeTrack = hydrateTrackWithCachedBpm(track);
-    const autoAdvancing = isAutoAdvancingOnError;
-    isAutoAdvancingOnError = false;
-    if (!autoAdvancing) {
-      cancelErrorAutoSkip(true);
-      offlineSkipVisitedIds.clear();
-    }
-    pendingShufflePick = null;
-    standbyPreloadToken++;
-    isStandbyPreloading = false;
-    cancelScheduledNextTrackPrefetch();
-
-    const { queue, currentTrack, jamRoom, authUser } = get();
-    const {
-      queue: resolvedQueue,
-      targetIndex,
-      didReplaceQueue,
-    } = resolvePlaybackQueueUpdate(queue, activeTrack, index, contextQueue);
-
-    if (didReplaceQueue) {
-      autoRadioRequestToken++;
-      isAutoRadioFetching = false;
-    }
-
-    if (
-      !isApplyingRemoteJamUpdate &&
-      jamRoom &&
-      authUser &&
-      (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
-    ) {
-      pendingJamBroadcastTrackId = activeTrack.id;
-      pendingJamBroadcastAt = Date.now();
-    }
-
-    if (currentTrack && currentTrack.id !== activeTrack.id) {
-      audioEngine.clearAbLoop();
-      set({ loopA: null, loopB: null, isAbLoopActive: false });
-      flushPulseListenBuffer(currentTrack);
-      if (
-        !hasRecordedCompletionForSession &&
-        startedPlayingCurrentSession &&
-        activeListenSeconds >= 1 &&
-        activeListenSeconds < 15 &&
-        !get().playbackError
-      ) {
-        recordQuickSkip(currentTrack);
-        scheduleCloudSync();
-      }
-      get().addToHistory(currentTrack);
-    }
-    resetSessionListenTracking(true);
-
-    lastLocalPlaybackStartedAt = Date.now();
-    set({
-      queue: resolvedQueue,
-      queueIndex: targetIndex,
-      currentTrack: activeTrack,
-      currentTime: 0,
-      playbackError: null,
-      ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
-    });
-
-    // 0. Check Offline Cache first
+    let transitionCommitted = false;
     try {
-      const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
+      const activeTrack = hydrateTrackWithCachedBpm(track);
+      const autoAdvancing = isAutoAdvancingOnError;
+      isAutoAdvancingOnError = false;
+      if (!autoAdvancing) {
+        cancelErrorAutoSkip(true);
+        offlineSkipVisitedIds.clear();
+      }
+      pendingShufflePick = null;
+      standbyPreloadToken++;
+      isStandbyPreloading = false;
+      cancelScheduledNextTrackPrefetch();
+
+      const { queue, currentTrack, jamRoom, authUser } = get();
+      const {
+        queue: resolvedQueue,
+        targetIndex,
+        didReplaceQueue,
+      } = resolvePlaybackQueueUpdate(queue, activeTrack, index, contextQueue);
+
+      if (didReplaceQueue) {
+        autoRadioRequestToken++;
+        isAutoRadioFetching = false;
+      }
+
+      if (
+        !isApplyingRemoteJamUpdate &&
+        jamRoom &&
+        authUser &&
+        (jamRoom.hostUid === authUser.uid || jamRoom.allowGuestControl)
+      ) {
+        pendingJamBroadcastTrackId = activeTrack.id;
+        pendingJamBroadcastAt = Date.now();
+      }
+
+      if (currentTrack && currentTrack.id !== activeTrack.id) {
+        audioEngine.clearAbLoop();
+        set({ loopA: null, loopB: null, isAbLoopActive: false });
+        flushPulseListenBuffer(currentTrack);
+        if (
+          !hasRecordedCompletionForSession &&
+          startedPlayingCurrentSession &&
+          activeListenSeconds >= 1 &&
+          activeListenSeconds < 15 &&
+          !get().playbackError
+        ) {
+          recordQuickSkip(currentTrack);
+          scheduleCloudSync();
+        }
+        get().addToHistory(currentTrack);
+      }
+      resetSessionListenTracking(true);
+
+      lastLocalPlaybackStartedAt = Date.now();
+      set({
+        queue: resolvedQueue,
+        queueIndex: targetIndex,
+        currentTrack: activeTrack,
+        currentTime: 0,
+        playbackError: null,
+        ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
+      });
+
+      // 0. Check Offline Cache first
+      try {
+        const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
+        if (reqId !== playbackRequestToken) return;
+        if (offlineDetails?.url) {
+          audioEngine.setSourceType('OFFLINE VAULT');
+          set({
+            currentTrack: activeTrack,
+            queueIndex: targetIndex,
+            currentTime: 0,
+            isPlaying: true,
+            isBuffering: false,
+            playbackError: null,
+            activeAudioMeta: {
+              mimeType: offlineDetails.mimeType,
+              sizeBytes: offlineDetails.sizeBytes,
+              sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+            },
+          });
+          scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
+          transitionCommitted = true;
+          await audioEngine.playURL(offlineDetails.url, transitionMode, {
+            currentBpm: currentTrack?.bpm,
+            nextBpm: activeTrack.bpm,
+          });
+          if (reqId !== playbackRequestToken) return;
+          lastSessionSaveAt = Date.now();
+          persistCurrentPlaybackSessionNow();
+          flushHandoffPlaybackNow();
+          broadcastJamTrackChange(activeTrack, get().queue);
+          prefetchNextInQueue(get().queue, get().queueIndex);
+          return;
+        }
+      } catch {
+        if (reqId !== playbackRequestToken) return;
+      }
+
       if (reqId !== playbackRequestToken) return;
-      if (offlineDetails?.url) {
-        audioEngine.setSourceType('OFFLINE VAULT');
+
+      if (activeTrack.streamUrl) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
+          handleOfflineUncachedFallback(activeTrack, resolvedQueue, targetIndex, true);
+          return;
+        }
+
+        const resolvedUrl = resolveStreamUrl(activeTrack.streamUrl, {
+          title: activeTrack.title,
+          artist: activeTrack.artist,
+        });
+        const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
+        if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+          if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
+          audioEngine.stop();
+          set({
+            currentTrack: activeTrack,
+            queueIndex: targetIndex,
+            isPlaying: false,
+            isBuffering: false,
+          });
+          get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
+          return;
+        }
+
+        audioEngine.setSourceType(inferStreamSourceType(activeTrack, false));
+        set({
+          currentTrack: activeTrack,
+          queueIndex: targetIndex,
+          currentTime: 0,
+          isPlaying: true,
+          isBuffering: !audioEngine.isStandbyReady(resolvedUrl),
+          playbackError: null,
+          activeAudioMeta: {
+            mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+          },
+        });
+
+        try {
+          audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
+          transitionCommitted = true;
+          await audioEngine.playURL(resolvedUrl, transitionMode, {
+            currentBpm: currentTrack?.bpm,
+            nextBpm: activeTrack.bpm,
+          });
+          if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+          set({
+            isBuffering: false,
+            activeAudioMeta: {
+              mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
+              sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+            },
+          });
+          lastSessionSaveAt = Date.now();
+          persistCurrentPlaybackSessionNow();
+          flushHandoffPlaybackNow();
+          broadcastJamTrackChange(activeTrack, get().queue);
+          prefetchNextInQueue(get().queue, get().queueIndex);
+        } catch (err: any) {
+          if (reqId !== playbackRequestToken) return;
+          if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
+          console.error('Dual-Deck transition playback error:', err);
+          handleAudioPlaybackFailure(err?.message || '', reqId);
+        }
+      } else if (activeTrack.buffer || activeTrack.hasStoredAudio) {
+        let localBuffer = activeTrack.buffer;
+        if (!localBuffer && activeTrack.hasStoredAudio) {
+          set({ isBuffering: true });
+          try {
+            const fileBlob = await getLocalTrackBlob(activeTrack.id);
+            if (reqId !== playbackRequestToken) return;
+            if (fileBlob) {
+              localBuffer = await audioEngine.decodeFile(fileBlob);
+              if (reqId !== playbackRequestToken) return;
+              activeTrack.buffer = localBuffer;
+            }
+          } catch (err) {
+            if (reqId !== playbackRequestToken) return;
+            console.error('Error lazily decoding local track on transition:', err);
+          } finally {
+            if (reqId === playbackRequestToken) {
+              set({ isBuffering: false });
+            }
+          }
+        }
+        if (!localBuffer) {
+          if (reqId === playbackRequestToken) {
+            audioEngine.stop();
+            handleAudioPlaybackFailure('Local audio source unavailable', reqId);
+          }
+          return;
+        }
+        audioEngine.setSourceType('LOCAL FILE');
         set({
           currentTrack: activeTrack,
           queueIndex: targetIndex,
           currentTime: 0,
           isPlaying: true,
           isBuffering: false,
-          playbackError: null,
-          activeAudioMeta: {
-            mimeType: offlineDetails.mimeType,
-            sizeBytes: offlineDetails.sizeBytes,
-            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
-          },
         });
-        scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
-        await audioEngine.playURL(offlineDetails.url, transitionMode, {
-          currentBpm: currentTrack?.bpm,
-          nextBpm: activeTrack.bpm,
-        });
+        audioEngine.setBpmDetectionActive(false, false);
+        if (shouldDetectTrackBpm(activeTrack)) {
+          void detectBpmFromAudioBuffer(localBuffer)
+            .then((bpm) => {
+              if (bpm && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
+                get().updateCurrentTrackBpm(bpm, activeTrack.id);
+              }
+            })
+            .catch(() => {});
+        }
+        transitionCommitted = true;
+        await audioEngine.playBuffer(localBuffer, 0);
         if (reqId !== playbackRequestToken) return;
+        offlineSkipVisitedIds.clear();
         lastSessionSaveAt = Date.now();
         persistCurrentPlaybackSessionNow();
-        flushHandoffPlaybackNow();
         broadcastJamTrackChange(activeTrack, get().queue);
-        prefetchNextInQueue(get().queue, get().queueIndex);
+      } else {
+        audioEngine.stop();
+        handleAudioPlaybackFailure('NO_AUDIO_SOURCE', reqId);
         return;
       }
-    } catch {
+
       if (reqId !== playbackRequestToken) return;
-    }
 
-    if (reqId !== playbackRequestToken) return;
+      // Proactive background expansion if approaching end of queue
+      const { autoRadio, streamNodeStatus, queue: latestQueue } = get();
+      if (
+        autoRadio &&
+        latestQueue.length - (targetIndex + 1) <= 2 &&
+        !isAutoRadioFetching &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        const radioGen = ++autoRadioRequestToken;
+        isAutoRadioFetching = true;
+        const expandPromise =
+          streamNodeStatus === 'offline'
+            ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 10).then((list) => ({ tracks: list }))
+            : fetch(buildRelatedRecommendUrl(activeTrack, get().likedIds)).then((r) => r.json());
 
-    if (activeTrack.streamUrl) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
-        handleOfflineUncachedFallback(activeTrack, resolvedQueue, targetIndex, true);
-        return;
-      }
-
-      const resolvedUrl = resolveStreamUrl(activeTrack.streamUrl, {
-        title: activeTrack.title,
-        artist: activeTrack.artist,
-      });
-      const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
-      if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
-        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
-        set({
-          currentTrack: activeTrack,
-          queueIndex: targetIndex,
-          isPlaying: false,
-          isBuffering: false,
-        });
-        get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
-        return;
-      }
-
-      audioEngine.setSourceType(inferStreamSourceType(activeTrack, false));
-      set({
-        currentTrack: activeTrack,
-        queueIndex: targetIndex,
-        currentTime: 0,
-        isPlaying: true,
-        isBuffering: !audioEngine.isStandbyReady(resolvedUrl),
-        playbackError: null,
-        activeAudioMeta: {
-          mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
-          sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
-        },
-      });
-
-      try {
-        audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
-        await audioEngine.playURL(resolvedUrl, transitionMode, {
-          currentBpm: currentTrack?.bpm,
-          nextBpm: activeTrack.bpm,
-        });
-        if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
-        set({
-          isBuffering: false,
-          activeAudioMeta: {
-            mimeType: isYoutubeTrack ? 'OPUS / AAC' : 'MP3',
-            sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
-          },
-        });
-        lastSessionSaveAt = Date.now();
-        persistCurrentPlaybackSessionNow();
-        flushHandoffPlaybackNow();
-        broadcastJamTrackChange(activeTrack, get().queue);
-        prefetchNextInQueue(get().queue, get().queueIndex);
-      } catch (err: any) {
-        if (reqId !== playbackRequestToken) return;
-        if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
-        console.error('Dual-Deck transition playback error:', err);
-        handleAudioPlaybackFailure(err?.message || '', reqId);
-      }
-    } else if (activeTrack.buffer || activeTrack.hasStoredAudio) {
-      let localBuffer = activeTrack.buffer;
-      if (!localBuffer && activeTrack.hasStoredAudio) {
-        set({ isBuffering: true });
-        try {
-          const fileBlob = await getLocalTrackBlob(activeTrack.id);
-          if (reqId !== playbackRequestToken) return;
-          if (fileBlob) {
-            localBuffer = await audioEngine.decodeFile(fileBlob);
-            if (reqId !== playbackRequestToken) return;
-            activeTrack.buffer = localBuffer;
-          }
-        } catch (err) {
-          if (reqId !== playbackRequestToken) return;
-          console.error('Error lazily decoding local track on transition:', err);
-        } finally {
-          if (reqId === playbackRequestToken) {
-            set({ isBuffering: false });
-          }
-        }
-      }
-      if (!localBuffer) {
-        if (reqId === playbackRequestToken) {
-          handleAudioPlaybackFailure('Local audio source unavailable', reqId);
-        }
-        return;
-      }
-      audioEngine.setSourceType('LOCAL FILE');
-      set({
-        currentTrack: activeTrack,
-        queueIndex: targetIndex,
-        currentTime: 0,
-        isPlaying: true,
-        isBuffering: false,
-      });
-      audioEngine.setBpmDetectionActive(false, false);
-      if (shouldDetectTrackBpm(activeTrack)) {
-        void detectBpmFromAudioBuffer(localBuffer)
-          .then((bpm) => {
-            if (bpm && reqId === playbackRequestToken && get().currentTrack?.id === activeTrack.id) {
-              get().updateCurrentTrackBpm(bpm, activeTrack.id);
+        expandPromise
+          .then((data) => {
+            if (radioGen !== autoRadioRequestToken) return;
+            if (data?.tracks && Array.isArray(data.tracks)) {
+              const currentQ = get().queue;
+              const fresh = filterAndSpaceRadioCandidates(data.tracks, activeTrack, 8, {
+                baseQueue: currentQ,
+              });
+              if (fresh.length > 0) {
+                const updatedQueue = [...currentQ, ...fresh];
+                set({ queue: updatedQueue });
+                prefetchNextInQueue(updatedQueue, get().queueIndex);
+              }
             }
           })
-          .catch(() => {});
-      }
-      await audioEngine.playBuffer(localBuffer, 0);
-      if (reqId !== playbackRequestToken) return;
-      offlineSkipVisitedIds.clear();
-      lastSessionSaveAt = Date.now();
-      persistCurrentPlaybackSessionNow();
-      broadcastJamTrackChange(activeTrack, get().queue);
-    }
-
-    if (reqId !== playbackRequestToken) return;
-
-    // Proactive background expansion if approaching end of queue
-    const { autoRadio, streamNodeStatus, queue: latestQueue } = get();
-    if (
-      autoRadio &&
-      latestQueue.length - (targetIndex + 1) <= 2 &&
-      !isAutoRadioFetching &&
-      (typeof navigator === 'undefined' || navigator.onLine)
-    ) {
-      const radioGen = ++autoRadioRequestToken;
-      isAutoRadioFetching = true;
-      const expandPromise =
-        streamNodeStatus === 'offline'
-          ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 10).then((list) => ({ tracks: list }))
-          : fetch(buildRelatedRecommendUrl(activeTrack, get().likedIds)).then((r) => r.json());
-
-      expandPromise
-        .then((data) => {
-          if (radioGen !== autoRadioRequestToken) return;
-          if (data?.tracks && Array.isArray(data.tracks)) {
-            const currentQ = get().queue;
-            const fresh = filterAndSpaceRadioCandidates(data.tracks, activeTrack, 8, {
-              baseQueue: currentQ,
-            });
-            if (fresh.length > 0) {
-              const updatedQueue = [...currentQ, ...fresh];
-              set({ queue: updatedQueue });
-              prefetchNextInQueue(updatedQueue, get().queueIndex);
+          .catch(() => {})
+          .finally(() => {
+            if (radioGen === autoRadioRequestToken) {
+              isAutoRadioFetching = false;
             }
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (radioGen === autoRadioRequestToken) {
-            isAutoRadioFetching = false;
-          }
-        });
+          });
+      }
+    } finally {
+      if (!transitionCommitted && reqId === playbackRequestToken) {
+        audioEngine.resetTransitionTriggers();
+      }
     }
   },
 
@@ -3188,7 +3207,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return;
       }
       await audioEngine.resume(currentTrack.buffer, currentTime);
-      setIsPlaying(true);
+      if (audioEngine.isPlaying) {
+        setIsPlaying(true);
+      }
     }
   },
   setCurrentTrack: (track) => {
@@ -3285,6 +3306,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         !hasTriggeredAutoCacheForSession &&
         activeListenSeconds > 25 &&
         get().autoCacheEnabled &&
+        get().audioQuality !== 'saver' &&
         currentTrack.streamUrl &&
         !currentTrack.isLocal &&
         currentTrack.source !== 'local'
@@ -3727,7 +3749,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     audioEngine.clearStandbyDeck();
     set((s) => {
       const nextQueue = s.queue.filter((_, i) => i !== index);
-      let nextIndex = index < s.queueIndex ? s.queueIndex - 1 : s.queueIndex;
+      let nextIndex = index <= s.queueIndex ? s.queueIndex - 1 : s.queueIndex;
       if (nextQueue.length === 0) {
         nextIndex = -1;
       } else if (nextIndex >= nextQueue.length) {
@@ -5509,12 +5531,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         s.repeatMode === 'one' ||
         s.sleepTimerMode === 'end-of-track'
       ) {
+        audioEngine.resetTransitionTriggers();
         return;
       }
       const target = resolveUpcomingQueueTarget();
       if (target) {
         pendingShufflePick = null;
         s.crossfadeToTrack(target.track, target.index, 'gapless');
+      } else {
+        audioEngine.resetTransitionTriggers();
       }
     });
 
@@ -5526,12 +5551,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         s.repeatMode === 'one' ||
         s.sleepTimerMode === 'end-of-track'
       ) {
+        audioEngine.resetTransitionTriggers();
         return;
       }
       const target = resolveUpcomingQueueTarget();
       if (target) {
         pendingShufflePick = null;
         s.crossfadeToTrack(target.track, target.index, 'crossfade');
+      } else {
+        audioEngine.resetTransitionTriggers();
       }
     });
 

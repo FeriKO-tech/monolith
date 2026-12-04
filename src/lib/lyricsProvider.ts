@@ -111,15 +111,21 @@ export function normalizeTrackQuery(
   const dashMatch = cleanedTitle.match(/^(.{2,70}?)\s[-–—]\s(.{2,120})$/);
   if (dashMatch) {
     const [, leftSide, rightSide] = dashMatch;
-    if (
-      looksLikeChannelOrGeneric ||
-      !cleanedTitle.toLowerCase().includes(cleanedArtist.toLowerCase())
-    ) {
-      const parsedArtist = cleanArtistForLyrics(leftSide);
+    const normLeft = normalizeTextForComparison(cleanArtistForLyrics(leftSide));
+    const normArtist = normalizeTextForComparison(cleanedArtist);
+    const leftMatchesArtist = Boolean(
+      normLeft &&
+        normArtist &&
+        (normLeft === normArtist ||
+          normLeft.includes(normArtist) ||
+          normArtist.includes(normLeft))
+    );
+    if (looksLikeChannelOrGeneric || leftMatchesArtist) {
+      const parsedArtist = leftMatchesArtist ? cleanedArtist : cleanArtistForLyrics(leftSide);
       const parsedTitle = cleanTrackTitleForLyrics(rightSide);
       if (parsedTitle) {
         return {
-          artist: parsedArtist,
+          artist: parsedArtist || cleanedArtist,
           title: parsedTitle,
         };
       }
@@ -229,15 +235,21 @@ function setCachedLyrics(trackId: string, result: LyricsResult): void {
 
 function normalizeTextForComparison(raw: string): string {
   return (raw || '')
+    .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^a-z0-9\u0400-\u04ff\s]/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 function scoreLrclibCandidate(
   item: any,
-  opts: { artist?: string; title?: string; targetDuration?: number }
+  opts: {
+    artist?: string;
+    title?: string;
+    targetDuration?: number;
+    penalizeArtistMismatch?: boolean;
+  }
 ): number {
   const hasSynced = typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim().length > 0;
   const hasPlain = typeof item?.plainLyrics === 'string' && item.plainLyrics.trim().length > 0;
@@ -272,14 +284,22 @@ function scoreLrclibCandidate(
 
   const targetArtist = normalizeTextForComparison(opts.artist || '');
   const candArtist = normalizeTextForComparison(item?.artistName || '');
+  const hasSpecificArtist = Boolean(
+    targetArtist && !GENERIC_ARTIST_RE.test((opts.artist || '').trim())
+  );
   if (targetArtist && candArtist) {
     if (candArtist === targetArtist) score += 35;
     else if (candArtist.includes(targetArtist) || targetArtist.includes(candArtist)) score += 18;
     else {
       const artistTokens = targetArtist.split(' ').filter((w) => w.length >= 2);
-      if (artistTokens.length > 0) {
-        const hits = artistTokens.filter((w) => candArtist.includes(w)).length;
+      const hits =
+        artistTokens.length > 0
+          ? artistTokens.filter((w) => candArtist.includes(w)).length
+          : 0;
+      if (hits > 0) {
         score += Math.round((hits / artistTokens.length) * 14);
+      } else if (opts.penalizeArtistMismatch && hasSpecificArtist) {
+        score -= 80;
       }
     }
   }
@@ -289,7 +309,12 @@ function scoreLrclibCandidate(
 
 function rankLrclibMatches(
   list: any[],
-  opts: { artist?: string; title?: string; targetDuration?: number }
+  opts: {
+    artist?: string;
+    title?: string;
+    targetDuration?: number;
+    penalizeArtistMismatch?: boolean;
+  }
 ): { item: any; score: number }[] {
   if (!Array.isArray(list) || list.length === 0) return [];
   const withLyrics = list.filter(
@@ -413,6 +438,7 @@ async function queryLrclibAndFallbacks(
             artist,
             title,
             targetDuration: duration,
+            penalizeArtistMismatch: true,
           });
           const top = ranked[0];
           if (top && (!fallbackBest || top.score > fallbackBest.score)) {
@@ -439,6 +465,7 @@ async function queryLrclibAndFallbacks(
             artist,
             title,
             targetDuration: duration,
+            penalizeArtistMismatch: true,
           });
           const top = ranked[0];
           if (top && (!fallbackBest || top.score > fallbackBest.score)) {

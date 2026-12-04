@@ -208,7 +208,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const isMobileViewport =
       width < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
 
-    // Dynamic Resolution Scaling state (fullscreen only: downshifts once to 0.75 if sustained < 75 FPS)
+    // Dynamic Resolution Scaling state (fullscreen only: downshifts once to 0.75 if sustained < 50 FPS)
     let drsApplied = false;
     let drsWarmupFrames = 0;
     let drsFrameCount = 0;
@@ -229,13 +229,19 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
     camera.position.z = mini ? 5.2 : fullscreen ? 4.4 : 4.8;
 
-    const renderer = new THREE.WebGLRenderer({
-      alpha: !fullscreen,
-      antialias: false,
-      powerPreference: 'high-performance',
-      stencil: false,
-      depth: true,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        alpha: !fullscreen,
+        antialias: false,
+        powerPreference: 'high-performance',
+        stencil: false,
+        depth: true,
+      });
+    } catch (err) {
+      console.warn('[WebGLVisualizer] WebGL initialization failed, using fallback:', err);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(computePixelRatio(width));
     if (fullscreen) {
@@ -338,6 +344,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     let animId = 0;
     let isDisposed = false;
     let isVisible = true;
+    let isContextLost = false;
     let elapsed = 0;
     let lastFrameTime = performance.now();
 
@@ -369,7 +376,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
             const avgMs = drsFrameSumMs / drsFrameCount;
             drsFrameCount = 0;
             drsFrameSumMs = 0;
-            if (avgMs > 13) {
+            if (avgMs > 20) {
               drsSlowWindows++;
               if (drsSlowWindows >= 2) {
                 drsApplied = true;
@@ -430,7 +437,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     };
 
     const shouldRunLoop = () =>
-      !isDisposed && !document.hidden && !pausedRef.current && isVisible;
+      !isDisposed && !isContextLost && !document.hidden && !pausedRef.current && isVisible;
 
     const render = () => {
       animId = 0;
@@ -457,6 +464,19 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      isContextLost = true;
+      stopLoop();
+    };
+    const handleContextRestored = () => {
+      isContextLost = false;
+      handleResize();
+      syncLoop();
+    };
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
     const intersectionObserver =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
@@ -482,6 +502,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       colorSyncRef.current = null;
       stopLoop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       intersectionObserver?.disconnect();
       resizeObserver.disconnect();
 

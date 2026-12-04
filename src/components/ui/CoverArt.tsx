@@ -32,6 +32,16 @@ const SHARED_CDN_HOSTS = new Set([
 const failedCoverUrls = new Set<string>();
 const failedCoverHosts = new Map<string, { strikes: number; cooldownUntil: number }>();
 const proceduralSvgCache = new Map<string, string>();
+let onlineCacheListenerAttached = false;
+
+function ensureOnlineCacheResetListener(): void {
+  if (onlineCacheListenerAttached || typeof window === 'undefined') return;
+  onlineCacheListenerAttached = true;
+  window.addEventListener('online', () => {
+    failedCoverUrls.clear();
+    failedCoverHosts.clear();
+  });
+}
 
 // Single shared IntersectionObserver so lazy below-the-fold covers never falsely time out
 let sharedCoverObserver: IntersectionObserver | null = null;
@@ -91,6 +101,12 @@ function isCoverUrlBlocked(url: string): boolean {
 
 function markCoverUrlFailed(url: string, isTimeout: boolean): void {
   if (!url) return;
+  if (
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    (typeof document !== 'undefined' && document.hidden)
+  ) {
+    return;
+  }
   if (failedCoverUrls.size >= MAX_FAILED_COVER_URLS) {
     const oldest = failedCoverUrls.values().next().value;
     if (oldest) failedCoverUrls.delete(oldest);
@@ -170,6 +186,10 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   const [svgFailed, setSvgFailed] = useState(false);
   const [isInView, setIsInView] = useState(false);
 
+  useEffect(() => {
+    ensureOnlineCacheResetListener();
+  }, []);
+
   // Reset state whenever candidate image URLs change
   useEffect(() => {
     setUrlIndex(0);
@@ -185,7 +205,28 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     return observeCoverVisibility(el, () => setIsInView(true));
   }, [isInView]);
 
-  const currentImgSrc = candidateUrls[urlIndex];
+  // If current candidate became blocked in the shared negative cache, advance immediately to the first unblocked candidate
+  const rawCurrentSrc = candidateUrls[urlIndex];
+  let effectiveUrlIndex = urlIndex;
+  if (!hasFailed && rawCurrentSrc && isCoverUrlBlocked(rawCurrentSrc)) {
+    let nextIdx = urlIndex + 1;
+    while (nextIdx < candidateUrls.length && isCoverUrlBlocked(candidateUrls[nextIdx])) {
+      nextIdx++;
+    }
+    effectiveUrlIndex = nextIdx < candidateUrls.length ? nextIdx : -1;
+  }
+
+  useEffect(() => {
+    if (hasFailed) return;
+    if (effectiveUrlIndex === -1 && rawCurrentSrc && isCoverUrlBlocked(rawCurrentSrc)) {
+      setHasFailed(true);
+    } else if (effectiveUrlIndex >= 0 && effectiveUrlIndex !== urlIndex) {
+      setUrlIndex(effectiveUrlIndex);
+      setIsLoaded(false);
+    }
+  }, [effectiveUrlIndex, urlIndex, rawCurrentSrc, hasFailed]);
+
+  const currentImgSrc = effectiveUrlIndex >= 0 ? candidateUrls[effectiveUrlIndex] : undefined;
   const shouldRenderImg =
     Boolean(currentImgSrc) &&
     isValidImageSrc(currentImgSrc) &&
@@ -266,13 +307,23 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     }
   }, [proceduralSvgUrl]);
 
+  const hasFullWidth = /(?:^|\s)!?w-full(?:\s|$)/.test(className);
+  const hasFullHeight = /(?:^|\s)!?h-full(?:\s|$)/.test(className);
+  const containerStyle =
+    hasFullWidth && hasFullHeight
+      ? undefined
+      : {
+          ...(hasFullWidth ? {} : { width: size }),
+          ...(hasFullHeight ? {} : { height: size }),
+        };
+
   return (
     <div
       ref={rootRef}
       role="img"
       aria-label={alt}
       className={`relative overflow-hidden rounded-md bg-[#0a0a0a] border border-white/[0.08] select-none ${className}`}
-      style={{ width: size, height: size }}
+      style={containerStyle}
     >
       {/* 1. Cached local procedural cover (rendered immediately on missing/failed/timed-out external art) */}
       {needsProceduralFallback && proceduralSvgUrl && !svgFailed && (

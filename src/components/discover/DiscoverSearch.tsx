@@ -213,6 +213,9 @@ export const DiscoverSearch: React.FC = () => {
   const suggestTimerRef = useRef<NodeJS.Timeout | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
+  const mixAbortRef = useRef<AbortController | null>(null);
+  const mixSeqRef = useRef<number>(0);
+  const forYouControllerRef = useRef<AbortController | null>(null);
   const lastManualRefreshRef = useRef<number>(0);
   const forYouInFlightRef = useRef(false);
   const forYouHasLoadedRef = useRef(false);
@@ -573,9 +576,25 @@ export const DiscoverSearch: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    return () => {
+      mixSeqRef.current += 1;
+      if (mixAbortRef.current) {
+        mixAbortRef.current.abort();
+        mixAbortRef.current = null;
+      }
+    };
+  }, []);
+
   const handleSelectMixMode = async (
     mode: 'wave' | 'discover' | 'repeat' | 'night' | 'energy'
   ) => {
+    const seq = ++mixSeqRef.current;
+    if (mixAbortRef.current) {
+      mixAbortRef.current.abort();
+      mixAbortRef.current = null;
+    }
+
     if (mode === 'wave') {
       setActiveMixMode('wave');
       setMixTracks(null);
@@ -646,6 +665,8 @@ export const DiscoverSearch: React.FC = () => {
     }
 
     // 2. Server-backed mixes (discover / night / energy) — triggered ONLY on explicit click
+    const controller = new AbortController();
+    mixAbortRef.current = controller;
     setIsMixLoading(true);
     try {
       const s = useMonolithStore.getState();
@@ -661,6 +682,7 @@ export const DiscoverSearch: React.FC = () => {
       const res = await fetch(resolveApiUrl('/api/music/for-you'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           ...payload,
           mode,
@@ -669,16 +691,30 @@ export const DiscoverSearch: React.FC = () => {
           refresh: true,
         }),
       });
+      if (seq !== mixSeqRef.current || controller.signal.aborted) return;
       if (res.ok) {
         const data = await res.json();
+        if (seq !== mixSeqRef.current || controller.signal.aborted) return;
         if (Array.isArray(data?.tracks)) {
           setMixTracks(data.tracks as TrackItem[]);
         }
       }
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        seq !== mixSeqRef.current ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
       console.warn(`[AUTO-MIX ${mode} ERROR]`, err);
     } finally {
-      setIsMixLoading(false);
+      if (mixAbortRef.current === controller) {
+        mixAbortRef.current = null;
+      }
+      if (seq === mixSeqRef.current) {
+        setIsMixLoading(false);
+      }
     }
   };
 
@@ -877,6 +913,7 @@ export const DiscoverSearch: React.FC = () => {
         }
 
         const payload = buildForYouPayloadFromStore();
+        forYouControllerRef.current = controller;
         forYouInFlightRef.current = true;
         // Never hide existing tracks behind a blank skeleton — use subtle background refresh indicator instead
         if (hasExistingTracks) {
@@ -958,8 +995,9 @@ export const DiscoverSearch: React.FC = () => {
             } catch {}
           }
         } finally {
-          forYouInFlightRef.current = false;
-          if (!isCancelled && !controller.signal.aborted) {
+          if (forYouControllerRef.current === controller) {
+            forYouControllerRef.current = null;
+            forYouInFlightRef.current = false;
             setIsLoading(false);
             setIsForYouRefreshing(false);
           }
@@ -1025,6 +1063,11 @@ export const DiscoverSearch: React.FC = () => {
     return () => {
       isCancelled = true;
       controller.abort();
+      if (forYouControllerRef.current === controller) {
+        forYouControllerRef.current = null;
+        forYouInFlightRef.current = false;
+        setIsForYouRefreshing(false);
+      }
       if (activeRequestKeyRef.current === reqKey) {
         activeRequestKeyRef.current = null;
       }

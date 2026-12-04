@@ -350,11 +350,18 @@ export async function getOfflineAudioDetails(
 ): Promise<{ url: string; mimeType: string; sizeBytes: number } | null> {
   if (!trackId) return null;
   try {
+    // Reuse active ObjectURL from LRU cache so AudioEngine standby matching works and RAM never leaks
+    const existing = activeObjectUrlMap.get(trackId);
+    if (existing) {
+      activeObjectUrlMap.delete(trackId);
+      activeObjectUrlMap.set(trackId, existing);
+      touchOfflineTrackPlayback(trackId);
+      return existing;
+    }
+
     const cached = await getOfflineAudio(trackId);
     if (!cached?.blob) return null;
 
-    // Always mint a fresh ObjectURL because AudioEngine revokes previous deck blob URLs on track/deck switches.
-    // Reusing an already-revoked blob URL would fail offline replay on repeat or queue revisit.
     const objUrl = URL.createObjectURL(cached.blob);
     const details = {
       url: objUrl,
@@ -365,7 +372,13 @@ export async function getOfflineAudioDetails(
     while (activeObjectUrlMap.size >= MAX_ACTIVE_OBJECT_URLS) {
       const oldestKey = activeObjectUrlMap.keys().next().value;
       if (!oldestKey) break;
+      const oldestEntry = activeObjectUrlMap.get(oldestKey);
       activeObjectUrlMap.delete(oldestKey);
+      if (oldestEntry?.url) {
+        try {
+          URL.revokeObjectURL(oldestEntry.url);
+        } catch {}
+      }
     }
     activeObjectUrlMap.set(trackId, details);
     touchOfflineTrackPlayback(trackId);

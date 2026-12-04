@@ -1520,7 +1520,7 @@ export const PlaylistsView: React.FC = () => {
                   </select>
                 </div>
 
-                {!activePlaylist.isSystem && duplicateCount > 0 && (
+                {!activePlaylist.isSystem && !activePlaylist.collabDoc && duplicateCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1539,7 +1539,7 @@ export const PlaylistsView: React.FC = () => {
                 )}
               </div>
 
-              {!activePlaylist.isSystem && (
+              {!activePlaylist.isSystem && (!activePlaylist.collabDoc || playlistSearch.trim()) && (
                 <div className="text-[11px] font-mono text-white/40 shrink-0">
                   {playlistSearch.trim()
                     ? t('playlists.showingOfTracks', {
@@ -1720,8 +1720,8 @@ export const PlaylistsView: React.FC = () => {
                 ? undefined
                 : activePlaylist.collabDoc
                 ? {
-                    canMove: !playlistSearch.trim() && playlistSort === 'manual',
-                    onMove: (from, to) => reorderPlaylistTracks(activePlaylist.id, from, to),
+                    canMove: false,
+                    onMove: () => {},
                     canRemoveTrack: (track) => {
                       const origIdx = activePlaylist.tracks.indexOf(track);
                       if (origIdx === -1) return false;

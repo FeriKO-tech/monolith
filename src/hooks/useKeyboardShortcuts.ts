@@ -37,6 +37,30 @@ export function useKeyboardShortcuts(): void {
 
       // 2. Escape closes active overlays smoothly in priority order
       if (e.key === 'Escape') {
+        if (state.isAuthModalOpen) {
+          state.setAuthModalOpen(false);
+          return;
+        }
+        if (state.isFeedbackModalOpen) {
+          state.setFeedbackModalOpen(false);
+          return;
+        }
+        if (state.isScrobbleModalOpen) {
+          state.setScrobbleModalOpen(false);
+          return;
+        }
+        if (state.isSupportModalOpen) {
+          state.setSupportModalOpen(false);
+          return;
+        }
+        if (state.isFriendsModalOpen) {
+          state.setFriendsModalOpen(false);
+          return;
+        }
+        if (state.isNodeModalOpen) {
+          state.setNodeModalOpen(false);
+          return;
+        }
         if (state.isJamModalOpen) {
           state.setJamModalOpen(false);
           return;
@@ -65,6 +89,10 @@ export function useKeyboardShortcuts(): void {
           state.setThemeStudioOpen(false);
           return;
         }
+        if (state.isCarModeOpen) {
+          state.setCarModeOpen(false);
+          return;
+        }
         if (state.isTheaterMode) {
           state.setTheaterMode(false);
           return;
@@ -75,8 +103,23 @@ export function useKeyboardShortcuts(): void {
         return;
       }
 
-      // 3. Never intercept shortcuts while typing in inputs or when CommandPalette is open
-      if (isEditableElement(e.target) || state.commandPaletteOpen) {
+      // 3. Never intercept shortcuts while typing in inputs or when any modal is open
+      const isBlockingModalOpen =
+        state.commandPaletteOpen ||
+        state.isAuthModalOpen ||
+        state.isFeedbackModalOpen ||
+        state.isScrobbleModalOpen ||
+        state.isSupportModalOpen ||
+        state.isFriendsModalOpen ||
+        state.isNodeModalOpen ||
+        state.isJamModalOpen ||
+        state.isShareCardModalOpen ||
+        state.isAdminModalOpen ||
+        state.isPulseModalOpen ||
+        state.isThemeStudioOpen ||
+        state.isCarModeOpen;
+
+      if (isEditableElement(e.target) || isBlockingModalOpen) {
         return;
       }
 
@@ -151,24 +194,17 @@ export function useKeyboardShortcuts(): void {
         return;
       }
 
-      // Space -> Play / Pause (only when not activating a focused button or link)
+      // Space -> Play / Pause (never hijack Space when activating a focused button, link, or role="button")
       if (e.code === 'Space') {
         if (
           e.target instanceof HTMLElement &&
-          (e.target.tagName === 'BUTTON' || e.target.tagName === 'A')
+          Boolean(e.target.closest('button, a, [role="button"]'))
         ) {
-          e.target.blur();
+          return;
         }
         if (!state.currentTrack) return;
         e.preventDefault();
-        if (state.isPlaying) {
-          audioEngine.pause();
-          state.setIsPlaying(false);
-        } else {
-          if (!audioEngine.isInitialized) await audioEngine.init();
-          await audioEngine.resume(state.currentTrack.buffer, state.currentTime);
-          state.setIsPlaying(true);
-        }
+        void state.togglePlay();
         return;
       }
 
