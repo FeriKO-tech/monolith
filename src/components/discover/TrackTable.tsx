@@ -882,11 +882,7 @@ const TrackRow = React.memo<TrackRowProps>(
           >
             <Heart
               className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
-                isLiked
-                  ? isCurrent
-                    ? 'fill-current'
-                    : 'fill-current drop-shadow-[0_0_6px_var(--accent)]'
-                  : ''
+                isLiked ? 'fill-current' : ''
               }`}
             />
           </button>

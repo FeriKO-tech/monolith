@@ -91,7 +91,7 @@ export const StreamNodeModal: React.FC = () => {
   return (
     <AnimatePresence>
       {isNodeModalOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl select-none">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 select-none">
           <motion.div
             initial={{ scale: 0.94, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}

@@ -41,6 +41,7 @@ export const MiniPlayerWindow: React.FC = () => {
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timeLabelRef = useRef<HTMLDivElement | null>(null);
   const hasReceivedTrackRef = useRef(false);
+  const syncProgressLoopRef = useRef<(() => void) | null>(null);
   const clockRef = useRef<{
     baseTime: number;
     syncedAt: number;
@@ -67,6 +68,7 @@ export const MiniPlayerWindow: React.FC = () => {
         duration: Math.max(0, next.duration || 0),
         isPlaying: Boolean(next.isPlaying),
       };
+      syncProgressLoopRef.current?.();
       setState(next);
     };
 
@@ -147,16 +149,18 @@ export const MiniPlayerWindow: React.FC = () => {
       }
     };
 
+    syncProgressLoopRef.current = syncLoop;
     const onVisibility = () => syncLoop();
     document.addEventListener('visibilitychange', onVisibility);
     syncLoop();
 
     return () => {
       isDisposed = true;
+      syncProgressLoopRef.current = null;
       stopLoop();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [state.isPlaying, state.duration, state.currentTime]);
+  }, [state.isPlaying, state.duration]);
 
   useEffect(() => {
     setCoverFailed(false);

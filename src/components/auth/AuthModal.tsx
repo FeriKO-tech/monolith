@@ -181,7 +181,7 @@ export const AuthModal: React.FC = () => {
           onClick={(e) => {
             if (e.target === e.currentTarget) handleClose();
           }}
-          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80"
         >
           <motion.div
             initial={{ scale: 0.94, opacity: 0 }}

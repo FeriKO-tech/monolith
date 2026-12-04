@@ -652,10 +652,10 @@ export const CommandPalette: React.FC = () => {
           exit={{ opacity: 0 }}
           onClick={() => setCommandPaletteOpen(false)}
           style={{
-            backdropFilter: 'blur(var(--glass-blur))',
-            WebkitBackdropFilter: 'blur(var(--glass-blur))',
+            backdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
+            WebkitBackdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
           }}
-          className="fixed inset-0 z-50 bg-black/65 flex items-start justify-center pt-24 px-4 select-none"
+          className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center pt-24 px-4 select-none"
         >
           <motion.div
             initial={{ scale: 0.96, opacity: 0, y: -10 }}

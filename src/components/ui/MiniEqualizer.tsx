@@ -14,23 +14,23 @@ export const MiniEqualizer: React.FC<MiniEqualizerProps> = ({ isPlaying, classNa
       title={isPlaying ? 'Playing' : 'Paused'}
     >
       <span
-        className={`w-[2px] bg-current rounded-full transition-all duration-300 ${
-          isPlaying ? 'eq-bar-1' : 'h-1 opacity-40'
+        className={`w-[2px] h-3.5 origin-bottom bg-current rounded-full transition-opacity duration-200 ${
+          isPlaying ? 'eq-bar-1' : 'scale-y-[0.28] opacity-40'
         }`}
       />
       <span
-        className={`w-[2px] bg-current rounded-full transition-all duration-300 ${
-          isPlaying ? 'eq-bar-2' : 'h-2 opacity-40'
+        className={`w-[2px] h-3.5 origin-bottom bg-current rounded-full transition-opacity duration-200 ${
+          isPlaying ? 'eq-bar-2' : 'scale-y-[0.55] opacity-40'
         }`}
       />
       <span
-        className={`w-[2px] bg-current rounded-full transition-all duration-300 ${
-          isPlaying ? 'eq-bar-3' : 'h-1.5 opacity-40'
+        className={`w-[2px] h-3.5 origin-bottom bg-current rounded-full transition-opacity duration-200 ${
+          isPlaying ? 'eq-bar-3' : 'scale-y-[0.42] opacity-40'
         }`}
       />
       <span
-        className={`w-[2px] bg-current rounded-full transition-all duration-300 ${
-          isPlaying ? 'eq-bar-4' : 'h-2.5 opacity-40'
+        className={`w-[2px] h-3.5 origin-bottom bg-current rounded-full transition-opacity duration-200 ${
+          isPlaying ? 'eq-bar-4' : 'scale-y-[0.68] opacity-40'
         }`}
       />
     </div>

@@ -103,10 +103,13 @@ class AudioEngine {
   private antiClickGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
 
-  // Analysis Data Arrays
+  // Analysis Data Arrays & Per-Frame FFT Cache (0 allocations per frame)
   private frequencyData: Uint8Array = new Uint8Array(0);
   private timeDomainData: Uint8Array = new Uint8Array(0);
   private waveformData: Float32Array = new Float32Array(0);
+  private _cachedBands = { bass: 0, mid: 0, high: 0 };
+  private _lastFreqDataAt = -1;
+  private _lastBandsAt = -1;
 
   // DSP & Transport State
   private _volume = 0.8;
@@ -119,12 +122,15 @@ class AudioEngine {
   private _is8D = false;
   private _vocalCut = false;
   private _8dAnimId: number | null = null;
+  private _8dPhase = 0;
+  private _8dLastFrameTime = 0;
   private _isPlaying = false;
   private _playRequestId = 0;
   private _bufferOffset = 0;
   private _anchorCtxTime = 0;
   private _pauseTime = 0;
   private _animFrameId: number | null = null;
+  private _tickerIntervalId: ReturnType<typeof setInterval> | null = null;
   private _pauseFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private _seekFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private _visibilityListenerAttached = false;
@@ -285,8 +291,8 @@ class AudioEngine {
       });
     }
 
-    // Start buffer time update ticker
-    this.startBufferTicker();
+    // Ticker stays idle (0 rAF / 0 timers) until playback actually starts
+    this.syncPlaybackTicker();
     this._onTelemetryChange?.();
   }
 
@@ -479,6 +485,7 @@ class AudioEngine {
         if (this._isUsingElement && this.activeDeckId === id) {
           this.clearStallTimer();
           this._isPlaying = false;
+          this.syncPlaybackTicker();
           this._onEnded?.();
         }
       };
@@ -506,6 +513,7 @@ class AudioEngine {
 
           this.cancelActiveTransition(false);
           this._isPlaying = false;
+          this.syncPlaybackTicker();
           this._onBufferingChange?.(false);
           const err = audio.error;
           const normalizedCode = this.classifyMediaError(err, id);
@@ -606,64 +614,167 @@ class AudioEngine {
     }
   }
 
-  private startBufferTicker() {
-    const tick = () => {
-      if (this.ctx && this._isPlaying) {
-        if (this._isUsingElement) {
-          const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
-          if (activeDeck?.isPlaying && activeDeck.audio) {
-            const cur = activeDeck.audio.currentTime;
-            const dur = activeDeck.audio.duration || 0;
-            if (
-              this._abLoopActive &&
-              this._abLoopA !== null &&
-              this._abLoopB !== null &&
-              this._abLoopB > this._abLoopA + 0.5 &&
-              cur >= this._abLoopB &&
-              Date.now() - this._lastAbJumpAt > 180
-            ) {
-              this._lastAbJumpAt = Date.now();
-              activeDeck.audio.currentTime = this._abLoopA;
-              this._onTimeUpdate?.(this._abLoopA, dur);
-            } else {
-              this.evaluateDeckTransitions(cur, dur);
-            }
-          }
-        } else if (this.bufferSourceNode && this._currentBuffer) {
-          const cur = this.currentTime;
-          const dur = this.duration;
-          if (
-            this._abLoopActive &&
-            this._abLoopA !== null &&
-            this._abLoopB !== null &&
-            this._abLoopB > this._abLoopA + 0.5 &&
-            cur >= this._abLoopB &&
-            Date.now() - this._lastAbJumpAt > 180
-          ) {
-            this._lastAbJumpAt = Date.now();
-            void this.playBuffer(this._currentBuffer, this._abLoopA);
-          } else {
-            this._onTimeUpdate?.(cur, dur);
-            this.evaluateDeckTransitions(cur, dur);
-          }
-        }
+  private stopPlaybackTicker() {
+    if (this._animFrameId !== null) {
+      cancelAnimationFrame(this._animFrameId);
+      this._animFrameId = null;
+    }
+    if (this._tickerIntervalId !== null) {
+      clearInterval(this._tickerIntervalId);
+      this._tickerIntervalId = null;
+    }
+  }
 
-        if (this._bpmDetectionEnabled && this.analyser && !this._isCrossfading) {
-          this.analyser.getByteFrequencyData(this.frequencyData as any);
-          const detected = this._bpmTracker.pushFrame(
-            this.frequencyData,
-            this.ctx.sampleRate,
-            this._playbackRate
-          );
-          if (detected !== null) {
-            this._bpmDetectionEnabled = false;
-            this._onBpmDetected?.(detected);
-          }
+  private runPlaybackTickStep() {
+    if (!this.ctx || !this._isPlaying) {
+      this.stopPlaybackTicker();
+      return;
+    }
+
+    if (this._isUsingElement) {
+      const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
+      if (activeDeck?.isPlaying && activeDeck.audio) {
+        const cur = activeDeck.audio.currentTime;
+        const dur = activeDeck.audio.duration || 0;
+        if (
+          this._abLoopActive &&
+          this._abLoopA !== null &&
+          this._abLoopB !== null &&
+          this._abLoopB > this._abLoopA + 0.5 &&
+          cur >= this._abLoopB &&
+          Date.now() - this._lastAbJumpAt > 180
+        ) {
+          this._lastAbJumpAt = Date.now();
+          activeDeck.audio.currentTime = this._abLoopA;
+          this._onTimeUpdate?.(this._abLoopA, dur);
+        } else {
+          this.evaluateDeckTransitions(cur, dur);
         }
       }
-      this._animFrameId = requestAnimationFrame(tick);
-    };
-    this._animFrameId = requestAnimationFrame(tick);
+    } else if (this.bufferSourceNode && this._currentBuffer) {
+      const cur = this.currentTime;
+      const dur = this.duration;
+      if (
+        this._abLoopActive &&
+        this._abLoopA !== null &&
+        this._abLoopB !== null &&
+        this._abLoopB > this._abLoopA + 0.5 &&
+        cur >= this._abLoopB &&
+        Date.now() - this._lastAbJumpAt > 180
+      ) {
+        this._lastAbJumpAt = Date.now();
+        void this.playBuffer(this._currentBuffer, this._abLoopA);
+      } else {
+        this._onTimeUpdate?.(cur, dur);
+        this.evaluateDeckTransitions(cur, dur);
+      }
+    }
+
+    if (this._bpmDetectionEnabled && this.analyser && !this._isCrossfading) {
+      const freq = this.getFrequencyData();
+      const detected = this._bpmTracker.pushFrame(
+        freq,
+        this.ctx.sampleRate,
+        this._playbackRate
+      );
+      if (detected !== null) {
+        this._bpmDetectionEnabled = false;
+        this._onBpmDetected?.(detected);
+        // Downgrade from high-frequency rAF to 100ms timer once BPM locks in
+        this.syncPlaybackTicker();
+      }
+    }
+  }
+
+  private needsHighFreqTicker(): boolean {
+    if (!this._isUsingElement) return true;
+    if (this._abLoopActive || this._bpmDetectionEnabled) return true;
+    // Use tight rAF only in the final 1.2s before a gapless handoff when standby is pre-buffered
+    if (this._crossfadeDuration === 0 && !this._crossfadeTriggered && this.isStandbyReady()) {
+      const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
+      const dur = activeDeck?.audio?.duration || 0;
+      const cur = activeDeck?.audio?.currentTime || 0;
+      if (Number.isFinite(dur) && dur > 2 && dur - cur <= 1.2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private syncPlaybackTicker() {
+    this.sync8DLoop();
+
+    if (!this.ctx || !this._isPlaying) {
+      this.stopPlaybackTicker();
+      return;
+    }
+
+    const useRaf = this.needsHighFreqTicker();
+    if (useRaf) {
+      if (this._tickerIntervalId !== null) {
+        clearInterval(this._tickerIntervalId);
+        this._tickerIntervalId = null;
+      }
+      if (this._animFrameId === null) {
+        const tick = () => {
+          this._animFrameId = null;
+          if (!this.ctx || !this._isPlaying) return;
+          this.runPlaybackTickStep();
+          if (this._isPlaying && this.needsHighFreqTicker()) {
+            this._animFrameId = requestAnimationFrame(tick);
+          } else if (this._isPlaying) {
+            this.syncPlaybackTicker();
+          }
+        };
+        this._animFrameId = requestAnimationFrame(tick);
+      }
+    } else {
+      if (this._animFrameId !== null) {
+        cancelAnimationFrame(this._animFrameId);
+        this._animFrameId = null;
+      }
+      if (this._tickerIntervalId === null) {
+        this._tickerIntervalId = setInterval(() => {
+          if (!this.ctx || !this._isPlaying) {
+            this.stopPlaybackTicker();
+            return;
+          }
+          this.runPlaybackTickStep();
+          if (this._isPlaying && this.needsHighFreqTicker()) {
+            this.syncPlaybackTicker();
+          }
+        }, 100);
+      }
+    }
+  }
+
+  private sync8DLoop() {
+    if (this._is8D && this._isPlaying) {
+      if (this._8dAnimId !== null) return;
+      this._8dLastFrameTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const animate8D = () => {
+        this._8dAnimId = null;
+        if (!this._is8D || !this._isPlaying) return;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const dt = Math.min(0.05, Math.max(0, (now - this._8dLastFrameTime) * 0.001));
+        this._8dLastFrameTime = now;
+        this._8dPhase += 0.02 * (dt * 60);
+        if (this.pannerNode && this.ctx) {
+          const pan = Math.sin(this._8dPhase);
+          this.pannerNode.pan.setValueAtTime(pan, this.ctx.currentTime);
+        }
+        this._8dAnimId = requestAnimationFrame(animate8D);
+      };
+      this._8dAnimId = requestAnimationFrame(animate8D);
+    } else {
+      if (this._8dAnimId !== null) {
+        cancelAnimationFrame(this._8dAnimId);
+        this._8dAnimId = null;
+      }
+      if (!this._is8D && this.pannerNode && this.ctx) {
+        this.pannerNode.pan.setValueAtTime(0, this.ctx.currentTime);
+      }
+    }
   }
 
   private emitDeckDurationIfKnown(audio: HTMLAudioElement | null | undefined) {
@@ -732,6 +843,7 @@ class AudioEngine {
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onBufferingChange?.(false);
       this._onError?.('NETWORK_OFFLINE');
       return;
@@ -810,6 +922,7 @@ class AudioEngine {
     if (this._isRecoveringStall) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onBufferingChange?.(false);
       this._onError?.('NETWORK_OFFLINE');
       return;
@@ -817,6 +930,7 @@ class AudioEngine {
     const sourceUrl = this._baseStreamUrl || deck.streamUrl;
     if (!sourceUrl || this._stallRecoverAttempts >= 2) {
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onBufferingChange?.(false);
       this._onError?.(`Deck ${deck.id} stream recovery exhausted`);
       return;
@@ -905,6 +1019,7 @@ class AudioEngine {
           await deck.audio.play();
           deck.isPlaying = true;
           this._isPlaying = true;
+          this.syncPlaybackTicker();
           this._lastKnownElementTime = deck.audio.currentTime || resumeAt;
           this._lastProgressAnchor = this._lastKnownElementTime;
           this.rampAntiClickGain(1, 0.025, 0);
@@ -918,6 +1033,7 @@ class AudioEngine {
       }
 
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onBufferingChange?.(false);
       this._onError?.(`Deck ${deck.id} stream failed after reconnect attempts`);
     } finally {
@@ -945,12 +1061,14 @@ class AudioEngine {
     this._abLoopActive = Boolean(
       active && loopA !== null && loopB !== null && loopB > loopA + 0.5
     );
+    this.syncPlaybackTicker();
   }
 
   clearAbLoop() {
     this._abLoopA = null;
     this._abLoopB = null;
     this._abLoopActive = false;
+    this.syncPlaybackTicker();
   }
 
   private computeOptimalBpmRatio(currentBpm?: number, nextBpm?: number): number | null {
@@ -1331,6 +1449,7 @@ class AudioEngine {
         if (reqId === this._playRequestId) {
           incomingDeck.isPlaying = true;
           this._isPlaying = true;
+          this.syncPlaybackTicker();
           this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
           this.emitDeckSwitchedEvent();
@@ -1339,6 +1458,7 @@ class AudioEngine {
         if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
         this.cancelActiveTransition(false);
         this._isPlaying = false;
+        this.syncPlaybackTicker();
         if (err?.name === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
@@ -1429,6 +1549,7 @@ class AudioEngine {
         if (reqId === this._playRequestId) {
           incomingDeck.isPlaying = true;
           this._isPlaying = true;
+          this.syncPlaybackTicker();
           this.emitDeckDurationIfKnown(incomingDeck.audio);
           this._onTelemetryChange?.();
           this.emitDeckSwitchedEvent();
@@ -1436,6 +1557,7 @@ class AudioEngine {
       } catch (err: any) {
         if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
         this._isPlaying = false;
+        this.syncPlaybackTicker();
         if (err?.name === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
@@ -1469,6 +1591,7 @@ class AudioEngine {
       if (reqId === this._playRequestId) {
         activeDeck.isPlaying = true;
         this._isPlaying = true;
+        this.syncPlaybackTicker();
         this.rampAntiClickGain(1, 0.025, 0);
         this.emitDeckDurationIfKnown(activeDeck.audio);
         this._onTelemetryChange?.();
@@ -1477,6 +1600,7 @@ class AudioEngine {
       if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
       activeDeck.isPlaying = false;
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       if (err?.name === 'NotAllowedError') {
         this._onAutoplayBlocked?.();
         return;
@@ -1540,6 +1664,7 @@ class AudioEngine {
     source.onended = () => {
       if (this.bufferSourceNode !== source || !this._isPlaying) return;
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onEnded?.();
     };
 
@@ -1571,12 +1696,14 @@ class AudioEngine {
         this._anchorCtxTime = this.ctx!.currentTime;
         this._pauseTime = safeStart;
         this._isPlaying = true;
+        this.syncPlaybackTicker();
         this.rampAntiClickGain(1, 0.025, 0);
         this._onTelemetryChange?.();
       }
     } catch (err: any) {
       if (reqId !== this._playRequestId) return;
       this._isPlaying = false;
+      this.syncPlaybackTicker();
       this._onError?.('Failed to play audio buffer');
     }
   }
@@ -1608,6 +1735,7 @@ class AudioEngine {
 
     const wasPlaying = this._isPlaying;
     this._isPlaying = false;
+    this.syncPlaybackTicker();
 
     const performHardPause = () => {
       if (this._isPlaying) return;
@@ -1670,11 +1798,13 @@ class AudioEngine {
           await activeDeck.audio.play();
           activeDeck.isPlaying = true;
           this._isPlaying = true;
+          this.syncPlaybackTicker();
           this.rampAntiClickGain(1, 0.025, 0);
         } catch (err: any) {
           if (err?.name === 'AbortError') return;
           if (err?.name === 'NotAllowedError') {
             this._isPlaying = false;
+            this.syncPlaybackTicker();
             this._onAutoplayBlocked?.();
             return;
           }
@@ -1746,6 +1876,7 @@ class AudioEngine {
     this._preloadTriggered = false;
     this._isCrossfading = false;
     this._isPlaying = false;
+    this.syncPlaybackTicker();
     this.rampAntiClickGain(1, 0);
     this._onTelemetryChange?.();
   }
@@ -1944,32 +2075,13 @@ class AudioEngine {
     this._onTelemetryChange?.();
   }
 
-  // 8D Spatial Audio (Stereo Panner Animation)
+  // 8D Spatial Audio (dt-normalized Stereo Panner Animation; halts when paused or disabled)
   toggle8D(enabled?: boolean): boolean {
     this._is8D = enabled !== undefined ? enabled : !this._is8D;
-
-    if (this._is8D) {
-      let phase = 0;
-      const animate8D = () => {
-        if (!this._is8D) return;
-        phase += 0.02;
-        if (this.pannerNode && this.ctx) {
-          const pan = Math.sin(phase);
-          this.pannerNode.pan.setValueAtTime(pan, this.ctx.currentTime);
-        }
-        this._8dAnimId = requestAnimationFrame(animate8D);
-      };
-      animate8D();
-    } else {
-      if (this._8dAnimId) {
-        cancelAnimationFrame(this._8dAnimId);
-        this._8dAnimId = null;
-      }
-      if (this.pannerNode && this.ctx) {
-        this.pannerNode.pan.setValueAtTime(0, this.ctx.currentTime);
-      }
+    if (!this._is8D) {
+      this._8dPhase = 0;
     }
-
+    this.sync8DLoop();
     this._onTelemetryChange?.();
     return this._is8D;
   }
@@ -2030,10 +2142,14 @@ class AudioEngine {
     }
   }
 
-  // FFT & Visualizer Data Extraction
+  // FFT & Visualizer Data Extraction (per-frame cached, 0 allocations per frame)
   getFrequencyData(): Uint8Array {
     if (this.analyser) {
-      this.analyser.getByteFrequencyData(this.frequencyData as any);
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (this._lastFreqDataAt < 0 || now - this._lastFreqDataAt >= 6) {
+        this.analyser.getByteFrequencyData(this.frequencyData as any);
+        this._lastFreqDataAt = now;
+      }
     }
     return this.frequencyData;
   }
@@ -2056,8 +2172,19 @@ class AudioEngine {
   }
 
   getFrequencyBands(): { bass: number; mid: number; high: number } {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this._lastBandsAt >= 0 && now - this._lastBandsAt < 6) {
+      return this._cachedBands;
+    }
+    this._lastBandsAt = now;
+
     const data = this.getFrequencyData();
-    if (!data || data.length === 0) return { bass: 0, mid: 0, high: 0 };
+    if (!data || data.length === 0) {
+      this._cachedBands.bass = 0;
+      this._cachedBands.mid = 0;
+      this._cachedBands.high = 0;
+      return this._cachedBands;
+    }
 
     const len = data.length;
     // Bass: 0 to ~12% (20Hz - ~250Hz)
@@ -2077,7 +2204,10 @@ class AudioEngine {
     for (let i = midEnd; i < len; i++) highSum += data[i];
     const high = highSum / ((len - midEnd) * 255);
 
-    return { bass, mid, high };
+    this._cachedBands.bass = bass;
+    this._cachedBands.mid = mid;
+    this._cachedBands.high = high;
+    return this._cachedBands;
   }
 
   getCurrentTime(): number {
@@ -2185,6 +2315,7 @@ class AudioEngine {
     if (reset || !enabled) {
       this._bpmTracker.reset();
     }
+    this.syncPlaybackTicker();
   }
 
   setOnEnded(cb: () => void) {

@@ -145,12 +145,6 @@ export function generateCoverSVG(seed: number, size = 300): string {
     `<text x="${size - 18}" y="24" fill="white" font-family="monospace" font-size="8" text-anchor="end" opacity="0.35">#${Math.abs(seed).toString(16).toUpperCase().padStart(4, '0')}</text>`
   );
 
-  // Noise texture overlay
-  shapes.push(
-    `<filter id="noise-${Math.abs(seed)}"><feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>` +
-    `<rect width="${size}" height="${size}" filter="url(#noise-${Math.abs(seed)})" opacity="0.04"/>`
-  );
-
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${shapes.join('')}</svg>`;
 }
 

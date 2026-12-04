@@ -28,6 +28,49 @@ interface WakeLockSentinelLike {
   release: () => Promise<void>;
 }
 
+interface CarModeScrubberProps {
+  trackId: string | null;
+  trackBuffer?: AudioBuffer;
+  duration: number;
+  seekAriaLabel: string;
+}
+
+const CarModeScrubber: React.FC<CarModeScrubberProps> = React.memo(
+  ({ trackId, trackBuffer, duration, seekAriaLabel }) => {
+    const wholeSec = useMonolithStore((s) => Math.floor(s.currentTime || 0));
+    const setCurrentTime = useMonolithStore((s) => s.setCurrentTime);
+
+    const safeTime = Math.min(duration || wholeSec, Math.max(0, wholeSec));
+
+    const handleSeek = (nextSec: number) => {
+      if (!trackId) return;
+      audioEngine.seek(nextSec, trackBuffer);
+      setCurrentTime(nextSec);
+    };
+
+    return (
+      <div className="w-full space-y-2 pt-1">
+        <input
+          type="range"
+          min={0}
+          max={Math.max(1, Math.round(duration))}
+          step={1}
+          value={Math.round(safeTime)}
+          disabled={!trackId || duration <= 0}
+          onChange={(e) => handleSeek(Number(e.target.value))}
+          aria-label={seekAriaLabel}
+          className="w-full h-4 accent-[var(--accent)] cursor-pointer disabled:opacity-35"
+        />
+        <div className="flex items-center justify-between font-mono text-base font-bold text-white/75 tabular-nums">
+          <span>{formatTime(safeTime)}</span>
+          <span>{formatTime(duration)}</span>
+        </div>
+      </div>
+    );
+  }
+);
+CarModeScrubber.displayName = 'CarModeScrubber';
+
 export const CarModeOverlay: React.FC = () => {
   const { t } = useTranslation();
   const {
@@ -36,8 +79,6 @@ export const CarModeOverlay: React.FC = () => {
     currentTrack,
     isPlaying,
     isBuffering,
-    currentTime,
-    setCurrentTime,
     togglePlay,
     playNext,
     playPrevious,
@@ -58,8 +99,6 @@ export const CarModeOverlay: React.FC = () => {
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       isBuffering: s.isBuffering,
-      currentTime: s.isCarModeOpen ? s.currentTime : 0,
-      setCurrentTime: s.setCurrentTime,
       togglePlay: s.togglePlay,
       playNext: s.playNext,
       playPrevious: s.playPrevious,
@@ -152,14 +191,7 @@ export const CarModeOverlay: React.FC = () => {
   }, [isCarModeOpen]);
 
   const duration = currentTrack?.duration || audioEngine.duration || 0;
-  const safeTime = Math.min(duration || currentTime, Math.max(0, currentTime));
   const isLiked = Boolean(currentTrack && likedIds[currentTrack.id]);
-
-  const handleSeek = (nextSec: number) => {
-    if (!currentTrack) return;
-    audioEngine.seek(nextSec, currentTrack.buffer);
-    setCurrentTime(nextSec);
-  };
 
   const handleLaunchMyWave = () => {
     setAutoRadio(true);
@@ -264,24 +296,13 @@ export const CarModeOverlay: React.FC = () => {
               </div>
             )}
 
-            {/* Thick Scrubber */}
-            <div className="w-full space-y-2 pt-1">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(1, Math.round(duration))}
-                step={1}
-                value={Math.round(safeTime)}
-                disabled={!currentTrack || duration <= 0}
-                onChange={(e) => handleSeek(Number(e.target.value))}
-                aria-label={t('carMode.seekAria')}
-                className="w-full h-4 accent-[var(--accent)] cursor-pointer disabled:opacity-35"
-              />
-              <div className="flex items-center justify-between font-mono text-base font-bold text-white/75 tabular-nums">
-                <span>{formatTime(safeTime)}</span>
-                <span>{formatTime(duration)}</span>
-              </div>
-            </div>
+            {/* Thick Scrubber (isolated 1Hz subscription) */}
+            <CarModeScrubber
+              trackId={currentTrack?.id ?? null}
+              trackBuffer={currentTrack?.buffer}
+              duration={duration}
+              seekAriaLabel={t('carMode.seekAria')}
+            />
 
             {/* Giant Transport Controls: Prev (72x72), Play/Pause (96x96), Next (72x72) */}
             <div className="flex items-center justify-center gap-6 sm:gap-10 pt-2">

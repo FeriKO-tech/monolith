@@ -651,11 +651,29 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
   const [isMiniPlayerVisible, setIsMiniPlayerVisible] = useState(false);
   const miniLyricsCacheRef = useRef<Map<string, SyncedLyricLine[] | null>>(new Map());
+  const miniLyricsOffsetCacheRef = useRef<Map<string, number>>(new Map());
   const lastMiniBroadcastRef = useRef<{ atWall: number; lyricLine: string | null; atSec: number }>({
     atWall: 0,
     lyricLine: null,
     atSec: 0,
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOffsetChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ trackId?: string; offset?: number }>).detail;
+      if (detail?.trackId) {
+        miniLyricsOffsetCacheRef.current.set(
+          detail.trackId,
+          typeof detail.offset === 'number' && Number.isFinite(detail.offset) ? detail.offset : 0
+        );
+      }
+    };
+    window.addEventListener('monolith-lyrics-offset-changed', onOffsetChanged);
+    return () => {
+      window.removeEventListener('monolith-lyrics-offset-changed', onOffsetChanged);
+    };
+  }, []);
 
   const computeCurrentMiniLyricLine = (
     ct: TrackItem | null,
@@ -668,14 +686,22 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
         : miniLyricsCacheRef.current.get(ct.id) ?? null;
     if (!lines || lines.length === 0) return null;
 
-    let offsetSec = 0;
-    try {
-      const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
-      if (raw) {
-        const parsed = Number.parseFloat(raw);
-        if (Number.isFinite(parsed)) offsetSec = parsed;
+    let offsetSec = miniLyricsOffsetCacheRef.current.get(ct.id);
+    if (offsetSec === undefined) {
+      offsetSec = 0;
+      try {
+        const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
+        if (raw) {
+          const parsed = Number.parseFloat(raw);
+          if (Number.isFinite(parsed)) offsetSec = parsed;
+        }
+      } catch {}
+      if (miniLyricsOffsetCacheRef.current.size >= 80) {
+        const oldest = miniLyricsOffsetCacheRef.current.keys().next().value;
+        if (oldest) miniLyricsOffsetCacheRef.current.delete(oldest);
       }
-    } catch {}
+      miniLyricsOffsetCacheRef.current.set(ct.id, offsetSec);
+    }
     const adjusted = elapsed + offsetSec + 0.15;
     let lyricLine: string | null = null;
     for (let i = 0; i < lines.length; i++) {
@@ -1002,21 +1028,39 @@ function MonolithMainApp() {
     if (typeof window === 'undefined') return;
 
     if (isTauri()) {
+      const TAURI_SW_CLEANED_KEY = 'monolith_tauri_sw_cleaned_v1';
+      let alreadyCleaned = false;
+      try {
+        alreadyCleaned = localStorage.getItem(TAURI_SW_CLEANED_KEY) === '1';
+      } catch {}
+      if (alreadyCleaned) return;
+
+      const tasks: Promise<unknown>[] = [];
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker
-          .getRegistrations()
-          .then((registrations) =>
-            Promise.allSettled(registrations.map((registration) => registration.unregister()))
-          )
-          .catch((err) => console.warn('[TAURI SW UNREGISTER ERROR]', err));
+        tasks.push(
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((registrations) =>
+              Promise.allSettled(registrations.map((registration) => registration.unregister()))
+            )
+            .catch((err) => console.warn('[TAURI SW UNREGISTER ERROR]', err))
+        );
       }
 
       if (typeof window.caches !== 'undefined') {
-        window.caches
-          .keys()
-          .then((keys) => Promise.allSettled(keys.map((key) => window.caches.delete(key))))
-          .catch((err) => console.warn('[TAURI CACHE CLEAR ERROR]', err));
+        tasks.push(
+          window.caches
+            .keys()
+            .then((keys) => Promise.allSettled(keys.map((key) => window.caches.delete(key))))
+            .catch((err) => console.warn('[TAURI CACHE CLEAR ERROR]', err))
+        );
       }
+
+      void Promise.allSettled(tasks).finally(() => {
+        try {
+          localStorage.setItem(TAURI_SW_CLEANED_KEY, '1');
+        } catch {}
+      });
       return;
     }
 
@@ -1178,7 +1222,7 @@ function MonolithMainApp() {
 
         {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
         <main
-          className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 scroll-smooth transition-[padding] duration-300 ${
+          className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
             hasCurrentTrack
               ? 'pb-36 sm:pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'

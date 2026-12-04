@@ -9,11 +9,13 @@ import { formatTime, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 interface WaveformScrubberProps {
   className?: string;
   height?: number;
+  paused?: boolean;
 }
 
 export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   className = '',
   height = 36,
+  paused = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -54,6 +56,8 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   const hoverXRef = useRef<number | null>(null);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const isDraggingRef = useRef(false);
   const durationRef = useRef(duration);
   durationRef.current = duration;
@@ -100,7 +104,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
   useEffect(() => {
     drawControllerRef.current?.syncLoop();
-  }, [isPlaying, duration, currentTrackId, loopA, loopB]);
+  }, [isPlaying, paused, duration, currentTrackId, loopA, loopB]);
 
   const getActiveRect = useCallback((): DOMRect | null => {
     const container = containerRef.current;
@@ -238,6 +242,8 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     let animId = 0;
     let isDisposed = false;
     let isVisible = true;
+    let cachedW = canvas.clientWidth;
+    let cachedH = canvas.clientHeight;
     let lastProgressPx = -1;
     let lastHoverPx = -1;
     let lastWidth = 0;
@@ -245,10 +251,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     let lastAccent = '';
 
     const drawFrame = (force = false) => {
-      if (isDisposed) return;
+      if (isDisposed || pausedRef.current) return;
 
-      const width = canvas.clientWidth;
-      const h = canvas.clientHeight;
+      const width = cachedW;
+      const h = cachedH;
       if (width <= 0 || h <= 0) return;
 
       const currentPeaks = peaks.current;
@@ -360,6 +366,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     const shouldAnimate = () =>
       !isDisposed &&
       !document.hidden &&
+      !pausedRef.current &&
       isVisible &&
       (isPlayingRef.current || isDraggingRef.current);
 
@@ -381,7 +388,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         }
       } else {
         stopLoop();
-        if (!document.hidden && isVisible) {
+        if (!document.hidden && !pausedRef.current && isVisible) {
           drawFrame(true);
         }
       }
@@ -397,7 +404,13 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         state.loopA !== prev.loopA ||
         state.loopB !== prev.loopB
       ) {
-        if (!isPlayingRef.current && !isDraggingRef.current && !document.hidden && isVisible) {
+        if (
+          !isPlayingRef.current &&
+          !isDraggingRef.current &&
+          !document.hidden &&
+          !pausedRef.current &&
+          isVisible
+        ) {
           drawFrame(false);
         }
       }
@@ -406,11 +419,30 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     const handleVisibilityChange = () => syncLoop();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    const resizeObserver = new ResizeObserver(() => {
-      containerRectRef.current = null;
-      if (isVisible) drawFrame(true);
+    const resizeObserver = new ResizeObserver((entries) => {
+      let canvasSizeUpdated = false;
+      for (const entry of entries) {
+        if (entry.target === container) {
+          containerRectRef.current = null;
+        }
+        if (entry.target === canvas) {
+          const nextW = Math.round(entry.contentRect.width);
+          const nextH = Math.round(entry.contentRect.height);
+          if (nextW > 0 && nextH > 0) {
+            cachedW = nextW;
+            cachedH = nextH;
+            canvasSizeUpdated = true;
+          }
+        }
+      }
+      if (!canvasSizeUpdated) {
+        cachedW = canvas.clientWidth;
+        cachedH = canvas.clientHeight;
+      }
+      if (isVisible && !pausedRef.current) drawFrame(true);
     });
     resizeObserver.observe(container);
+    resizeObserver.observe(canvas);
 
     const intersectionObserver =
       typeof IntersectionObserver !== 'undefined'

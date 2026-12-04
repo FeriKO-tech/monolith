@@ -90,6 +90,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     let isVisible = true;
     let currentDpr = 1;
     let phase = 0;
+    let lastFrameTime = performance.now();
     let bassSmooth = 0.08;
     let midSmooth = 0.06;
     let highSmooth = 0.05;
@@ -143,36 +144,40 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       }
     };
 
-    const drawFrame = () => {
+    const drawFrame = (now = performance.now()) => {
       const width = viewWidth;
       const height = viewHeight;
       if (width <= 0 || height <= 0) return;
+
+      const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      const frameScale = dt * 60;
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
 
-      // Get Web Audio data
-      const freqData = audioEngine.getFrequencyData();
-      const timeData = audioEngine.getTimeDomainData();
+      // Get Web Audio data (per-frame cached in audioEngine to avoid duplicate FFT readbacks)
       const bands = audioEngine.getFrequencyBands();
+      const freqData = audioEngine.getFrequencyData();
+      const timeData = visualizerMode === 'wave' ? audioEngine.getTimeDomainData() : freqData;
 
       const currentlyPlaying = isPlayingRef.current;
       const targetBass = currentlyPlaying ? bands.bass : 0.08;
       const targetMid = currentlyPlaying ? bands.mid : 0.06;
       const targetHigh = currentlyPlaying ? bands.high : 0.05;
 
-      // Smooth attack & soft decay on pause so waveforms settle organically instead of snapping/freezing
-      const smoothRate = currentlyPlaying ? 0.22 : 0.08;
-      bassSmooth += (targetBass - bassSmooth) * smoothRate;
-      midSmooth += (targetMid - midSmooth) * smoothRate;
-      highSmooth += (targetHigh - highSmooth) * smoothRate;
-      waveIdleMix += ((currentlyPlaying ? 0 : 1) - waveIdleMix) * smoothRate;
+      // Frame-rate-independent smooth attack & soft decay on pause (consistent at 60Hz & 144Hz)
+      const smoothAlpha = 1 - Math.exp(-(currentlyPlaying ? 15 : 5) * dt);
+      bassSmooth += (targetBass - bassSmooth) * smoothAlpha;
+      midSmooth += (targetMid - midSmooth) * smoothAlpha;
+      highSmooth += (targetHigh - highSmooth) * smoothAlpha;
+      waveIdleMix += ((currentlyPlaying ? 0 : 1) - waveIdleMix) * smoothAlpha;
 
       const bassReaction = bassSmooth;
       const midReaction = midSmooth;
       const highReaction = highSmooth;
-      phase += currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012;
+      phase += (currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012) * frameScale;
       const { accent, accentRgb, secondary } = themeColorRef.current;
 
       if (visualizerMode === 'wave') {
@@ -334,8 +339,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         ctx.beginPath();
         for (let i = 0; i < particles.length; i++) {
           const pt = particles[i];
-          pt.x += pt.vx * speedMultiplier;
-          pt.y += pt.vy * speedMultiplier;
+          pt.x += pt.vx * speedMultiplier * frameScale;
+          pt.y += pt.vy * speedMultiplier * frameScale;
 
           if (pt.x < 0) pt.x = width;
           else if (pt.x > width) pt.x = 0;
@@ -362,13 +367,15 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const render = () => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      drawFrame();
+      drawFrame(performance.now());
       animId = requestAnimationFrame(render);
     };
 
     const syncLoop = () => {
       if (shouldRunLoop()) {
-        drawFrame();
+        const now = performance.now();
+        lastFrameTime = now;
+        drawFrame(now);
         if (!animId) {
           animId = requestAnimationFrame(render);
         }
@@ -380,7 +387,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           midSmooth = 0.06;
           highSmooth = 0.05;
           waveIdleMix = 1;
-          drawFrame();
+          const now = performance.now();
+          lastFrameTime = now;
+          drawFrame(now);
         }
       }
     };

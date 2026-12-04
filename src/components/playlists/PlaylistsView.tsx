@@ -232,37 +232,44 @@ export const PlaylistsView: React.FC = () => {
   const [isCollabSearching, setIsCollabSearching] = useState(false);
   const [collabAddedId, setCollabAddedId] = useState<string | null>(null);
 
-  const likedCount = Object.values(likedIds).filter(Boolean).length;
+  const likedCount = useMemo(
+    () => Object.values(likedIds).filter(Boolean).length,
+    [likedIds]
+  );
 
-  const defaultPlaylists = [
-    {
-      id: 'pl-dark-frequency',
-      name: 'DEEP NIGHT // FREQUENCY OVERRIDE',
-      description: 'Heavy 808s, Phonk, and industrial synth basslines.',
-      coverUrl: undefined as string | undefined,
-      tracks: library.filter((t) => t.tags.includes('dark') || t.tags.includes('aggressive')),
-      seed: 9482,
-      isSystem: true,
-    },
-    {
-      id: 'pl-ambient-void',
-      name: 'NEO-TOKYO LIMINAL DRIFT',
-      description: 'Hypnotic ambient soundscapes and atmospheric lo-fi beats.',
-      coverUrl: undefined as string | undefined,
-      tracks: library.filter((t) => t.tags.includes('atmospheric') || t.tags.includes('chill')),
-      seed: 1847,
-      isSystem: true,
-    },
-    {
-      id: 'pl-kinetic-overdrive',
-      name: 'HIGH VELOCITY OVERCLOCK',
-      description: '130+ BPM pure techno, breakbeat, and drum & bass.',
-      coverUrl: undefined as string | undefined,
-      tracks: library.filter((t) => t.bpm >= 130),
-      seed: 5291,
-      isSystem: true,
-    },
-  ].filter((pl) => pl.tracks.length > 0 && !hiddenSystemPlaylistIds.includes(pl.id));
+  const defaultPlaylists = useMemo(
+    () =>
+      [
+        {
+          id: 'pl-dark-frequency',
+          name: 'DEEP NIGHT // FREQUENCY OVERRIDE',
+          description: 'Heavy 808s, Phonk, and industrial synth basslines.',
+          coverUrl: undefined as string | undefined,
+          tracks: library.filter((tr) => tr.tags.includes('dark') || tr.tags.includes('aggressive')),
+          seed: 9482,
+          isSystem: true,
+        },
+        {
+          id: 'pl-ambient-void',
+          name: 'NEO-TOKYO LIMINAL DRIFT',
+          description: 'Hypnotic ambient soundscapes and atmospheric lo-fi beats.',
+          coverUrl: undefined as string | undefined,
+          tracks: library.filter((tr) => tr.tags.includes('atmospheric') || tr.tags.includes('chill')),
+          seed: 1847,
+          isSystem: true,
+        },
+        {
+          id: 'pl-kinetic-overdrive',
+          name: 'HIGH VELOCITY OVERCLOCK',
+          description: '130+ BPM pure techno, breakbeat, and drum & bass.',
+          coverUrl: undefined as string | undefined,
+          tracks: library.filter((tr) => tr.bpm >= 130),
+          seed: 5291,
+          isSystem: true,
+        },
+      ].filter((pl) => pl.tracks.length > 0 && !hiddenSystemPlaylistIds.includes(pl.id)),
+    [library, hiddenSystemPlaylistIds]
+  );
 
   const collabById = useMemo(() => {
     const map = new Map<string, CollabPlaylistDoc>();
@@ -270,66 +277,80 @@ export const PlaylistsView: React.FC = () => {
     return map;
   }, [collabPlaylists]);
 
-  const linkedCollabIds = new Set<string>();
+  const { userMappedPlaylists, externalCollabPlaylists, allPlaylists } = useMemo(() => {
+    const linkedCollabIds = new Set<string>();
 
-  const userMappedPlaylists = playlists.map((pl) => {
-    const collabDoc = pl.collabPlaylistId ? collabById.get(pl.collabPlaylistId) : undefined;
-    if (collabDoc) {
-      linkedCollabIds.add(collabDoc.id);
-    }
-    const resolvedTracks = collabDoc
-      ? collabDoc.tracks.map((ct) => hydrateSocialTrack(ct))
-      : pl.tracks;
+    const mappedUser = playlists.map((pl) => {
+      const collabDoc = pl.collabPlaylistId ? collabById.get(pl.collabPlaylistId) : undefined;
+      if (collabDoc) {
+        linkedCollabIds.add(collabDoc.id);
+      }
+      const resolvedTracks = collabDoc
+        ? collabDoc.tracks.map((ct) => hydrateSocialTrack(ct))
+        : pl.tracks;
+
+      return {
+        id: pl.id,
+        name: collabDoc?.name || pl.name,
+        description:
+          collabDoc?.description ||
+          pl.description ||
+          t('playlists.userVaultDesc', {
+            tracksLabel: formatTracksCount(resolvedTracks.length),
+          }),
+        coverUrl: collabDoc?.coverUrl || pl.coverUrl,
+        tracks: resolvedTracks,
+        seed: hashString(pl.id || pl.name),
+        isSystem: false,
+        collabDoc: collabDoc as CollabPlaylistDoc | undefined,
+        isJoinedCollab: false,
+      };
+    });
+
+    const mappedExternal = collabPlaylists
+      .filter((c) => !linkedCollabIds.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        description:
+          c.description ||
+          t('playlists.collabByDesc', {
+            name: c.ownerName,
+            tracksLabel: formatTracksCount(c.tracks.length),
+          }),
+        coverUrl: c.coverUrl,
+        tracks: c.tracks.map((ct) => hydrateSocialTrack(ct)),
+        seed: hashString(c.id || c.name),
+        isSystem: false,
+        collabDoc: c as CollabPlaylistDoc | undefined,
+        isJoinedCollab: c.ownerUid !== authUser?.uid,
+      }));
+
+    const combined = [
+      ...defaultPlaylists.map((d) => ({
+        ...d,
+        collabDoc: undefined as CollabPlaylistDoc | undefined,
+        isJoinedCollab: false,
+      })),
+      ...mappedUser,
+      ...mappedExternal,
+    ];
 
     return {
-      id: pl.id,
-      name: collabDoc?.name || pl.name,
-      description:
-        collabDoc?.description ||
-        pl.description ||
-        t('playlists.userVaultDesc', {
-          tracksLabel: formatTracksCount(resolvedTracks.length),
-        }),
-      coverUrl: collabDoc?.coverUrl || pl.coverUrl,
-      tracks: resolvedTracks,
-      seed: hashString(pl.id || pl.name),
-      isSystem: false,
-      collabDoc: collabDoc as CollabPlaylistDoc | undefined,
-      isJoinedCollab: false,
+      userMappedPlaylists: mappedUser,
+      externalCollabPlaylists: mappedExternal,
+      allPlaylists: combined,
     };
-  });
+  }, [defaultPlaylists, playlists, collabById, collabPlaylists, authUser?.uid, t, formatTracksCount]);
 
-  const externalCollabPlaylists = collabPlaylists
-    .filter((c) => !linkedCollabIds.has(c.id))
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      description:
-        c.description ||
-        t('playlists.collabByDesc', {
-          name: c.ownerName,
-          tracksLabel: formatTracksCount(c.tracks.length),
-        }),
-      coverUrl: c.coverUrl,
-      tracks: c.tracks.map((ct) => hydrateSocialTrack(ct)),
-      seed: hashString(c.id || c.name),
-      isSystem: false,
-      collabDoc: c as CollabPlaylistDoc | undefined,
-      isJoinedCollab: c.ownerUid !== authUser?.uid,
-    }));
-
-  const allPlaylists = [
-    ...defaultPlaylists.map((d) => ({
-      ...d,
-      collabDoc: undefined as CollabPlaylistDoc | undefined,
-      isJoinedCollab: false,
-    })),
-    ...userMappedPlaylists,
-    ...externalCollabPlaylists,
-  ];
-
-  const activePlaylist = allPlaylists.find((p) => p.id === selectedPlaylistId);
-  const editingPlaylist = allPlaylists.find((p) => p.id === editingPlaylistId);
+  const activePlaylist = useMemo(
+    () => allPlaylists.find((p) => p.id === selectedPlaylistId),
+    [allPlaylists, selectedPlaylistId]
+  );
+  const editingPlaylist = useMemo(
+    () => allPlaylists.find((p) => p.id === editingPlaylistId),
+    [allPlaylists, editingPlaylistId]
+  );
 
   const [playlistSort, setPlaylistSort] = useState<
     'manual' | 'dateAdded' | 'title' | 'artist' | 'bpm' | 'duration'

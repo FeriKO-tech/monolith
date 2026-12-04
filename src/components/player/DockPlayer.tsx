@@ -343,7 +343,6 @@ export const DockPlayer: React.FC = () => {
             {/* =================================================================== */}
             <motion.div
               key="desktop-dock-player"
-              layoutId={!isTheaterMode ? 'dock-player-container' : undefined}
               initial={{ opacity: 0, y: 36 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 36 }}
@@ -359,8 +358,7 @@ export const DockPlayer: React.FC = () => {
             >
         {/* LEFT: Track Info & Separated Quick Actions */}
         <div className="flex items-center gap-3 flex-[1.35] min-w-[230px] max-w-[400px]">
-          <motion.div
-            layoutId={!isTheaterMode ? 'player-cover' : undefined}
+          <div
             onClick={() => setTheaterMode(true)}
             className="cursor-pointer group relative shrink-0"
           >
@@ -374,17 +372,16 @@ export const DockPlayer: React.FC = () => {
             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
               <Maximize2 className="w-3.5 h-3.5 text-white" />
             </div>
-          </motion.div>
+          </div>
 
           {/* Primary Metadata Column (Cleanly isolated so artist name reads in full) */}
           <div className="flex flex-col min-w-0 flex-1">
-            <motion.div
-              layoutId={!isTheaterMode ? 'player-title' : undefined}
+            <div
               className="font-display font-semibold text-sm text-white truncate cursor-pointer hover:underline"
               onClick={() => setTheaterMode(true)}
             >
               {currentTrack.title}
-            </motion.div>
+            </div>
             <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
               <button
                 type="button"
@@ -560,7 +557,7 @@ export const DockPlayer: React.FC = () => {
           <div className="w-full flex items-center gap-3">
             <DockCurrentTime />
             <div className="flex-1">
-              <WaveformScrubber height={22} />
+              <WaveformScrubber height={22} paused={isTheaterMode} />
             </div>
             <span className="font-mono text-[10px] text-white/40 w-8">
               {formatDuration(totalDuration)}

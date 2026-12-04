@@ -1179,7 +1179,7 @@ export const DiscoverSearch: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Live Search & Provider Filter Bar */}
-      <div className="p-4 rounded-[var(--radius-lg)] glass-panel shadow-xl space-y-3.5 relative z-20">
+      <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-3.5 relative z-20">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           {/* Search Input + Dropdown */}
           <div ref={searchBoxRef} className="relative flex-1">

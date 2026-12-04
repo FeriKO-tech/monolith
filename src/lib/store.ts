@@ -86,6 +86,7 @@ import {
   recordPlayStart,
   recordPulsePlayStart,
   recordListenTimeChunk,
+  flushTasteProfileNow,
   recordCompletedListen,
   recordQuickSkip,
   recordLike,
@@ -1180,11 +1181,14 @@ function checkSleepTimer(): void {
   }
 }
 
-function flushPulseListenBuffer(track: TrackItem | null): void {
+function flushPulseListenBuffer(track: TrackItem | null, persistToDisk = true): void {
   if (track && pendingPulseListenSeconds >= 0.5) {
-    recordListenTimeChunk(track, pendingPulseListenSeconds);
+    recordListenTimeChunk(track, pendingPulseListenSeconds, persistToDisk);
   }
   pendingPulseListenSeconds = 0;
+  if (persistToDisk) {
+    flushTasteProfileNow();
+  }
 }
 
 let lastScrobbleCheckAt = 0;
@@ -3235,7 +3239,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { isPlaying, currentTrack, forYouSignalsSinceFetch, currentTime: prevTime } = get();
     if (isPlaying && currentTrack) {
       const now = Date.now();
-      if (now - lastSessionSaveAt >= 10000) {
+      if (now - lastSessionSaveAt >= 30000) {
         lastSessionSaveAt = now;
         persistCurrentPlaybackSessionNow();
       }
@@ -3265,8 +3269,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
       }
 
-      if (pendingPulseListenSeconds >= 5) {
-        flushPulseListenBuffer(currentTrack);
+      if (pendingPulseListenSeconds >= 15) {
+        flushPulseListenBuffer(currentTrack, false);
       }
 
       if (!hasRecordedPlayStart && (time >= 0.25 || activeListenSeconds >= 0.25)) {

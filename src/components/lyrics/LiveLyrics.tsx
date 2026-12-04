@@ -79,12 +79,20 @@ function readStoredOffset(trackId: string): number {
 
 function writeStoredOffset(trackId: string, val: number): void {
   if (typeof window === 'undefined' || !trackId) return;
+  const effective = Math.abs(val) < 0.01 ? 0 : val;
   try {
-    if (Math.abs(val) < 0.01) {
+    if (effective === 0) {
       localStorage.removeItem(`${LYRICS_OFFSET_PREFIX}${trackId}`);
     } else {
-      localStorage.setItem(`${LYRICS_OFFSET_PREFIX}${trackId}`, String(val));
+      localStorage.setItem(`${LYRICS_OFFSET_PREFIX}${trackId}`, String(effective));
     }
+  } catch {}
+  try {
+    window.dispatchEvent(
+      new CustomEvent('monolith-lyrics-offset-changed', {
+        detail: { trackId, offset: effective },
+      })
+    );
   } catch {}
 }
 
@@ -1015,7 +1023,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               onClick={handleReturnToActive}
-              className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-[var(--accent)] text-[11px] font-mono font-semibold shadow-xl backdrop-blur-md hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors"
+              className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-[var(--accent)] text-[11px] font-mono font-semibold shadow-xl hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t('lyrics.returnToActiveBtn')}</span>

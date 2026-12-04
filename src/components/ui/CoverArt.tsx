@@ -18,7 +18,7 @@ const MAX_FAILED_COVER_URLS = 500;
 const MAX_PROCEDURAL_SVG_CACHE = 120;
 const COVER_LOAD_TIMEOUT_MS = 6000;
 const HOST_COOLDOWN_MS = 3 * 60 * 1000;
-const HOST_TIMEOUT_STRIKE_LIMIT = 2;
+const HOST_TIMEOUT_STRIKE_LIMIT = 1;
 
 const SHARED_CDN_HOSTS = new Set([
   'i.ytimg.com',
@@ -138,12 +138,29 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
-  // List of validated candidate image URLs excluding already-failed / timed-out URLs & dead hosts
+  // List of validated candidate image URLs excluding already-failed / timed-out URLs & dead hosts,
+  // deduplicated by hostname for non-shared CDNs (prevents 480x480 -> 1000x1000 -> 150x150 cascade on dead nodes)
   const candidateUrls = useMemo(() => {
-    const list = [coverUrl, ...(coverFallbacks || [])]
+    const raw = [coverUrl, ...(coverFallbacks || [])]
       .map((u) => (typeof u === 'string' ? u.trim() : ''))
       .filter((u): u is string => isValidImageSrc(u) && !isCoverUrlBlocked(u));
-    return Array.from(new Set(list));
+
+    const seenUrls = new Set<string>();
+    const seenExternalHosts = new Set<string>();
+    const result: string[] = [];
+
+    for (const url of raw) {
+      if (seenUrls.has(url)) continue;
+      const host = extractCoverHost(url);
+      if (host && !SHARED_CDN_HOSTS.has(host)) {
+        if (seenExternalHosts.has(host)) continue;
+        seenExternalHosts.add(host);
+      }
+      seenUrls.add(url);
+      result.push(url);
+    }
+
+    return result;
   }, [coverUrl, coverFallbacks]);
   const candidateUrlsKey = candidateUrls.join('|');
 
@@ -177,13 +194,23 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
 
   const advanceToFallback = useCallback(
     (failedSrc: string | undefined, isTimeout: boolean) => {
+      const failedHost = failedSrc ? extractCoverHost(failedSrc) : null;
+      const skipSameHost = Boolean(
+        failedHost && (isTimeout || !SHARED_CDN_HOSTS.has(failedHost))
+      );
       if (failedSrc) {
         markCoverUrlFailed(failedSrc, isTimeout);
       }
       setIsLoaded(false);
       setUrlIndex((prev) => {
         let next = prev + 1;
-        while (next < candidateUrls.length && isCoverUrlBlocked(candidateUrls[next])) {
+        while (next < candidateUrls.length) {
+          const candidate = candidateUrls[next];
+          const sameFailedHost =
+            skipSameHost && extractCoverHost(candidate) === failedHost;
+          if (!isCoverUrlBlocked(candidate) && !sameFailedHost) {
+            break;
+          }
           next++;
         }
         if (next < candidateUrls.length) {

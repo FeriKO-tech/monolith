@@ -209,13 +209,15 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: !isMobileViewport,
+      antialias: fullscreen && !isMobileViewport,
       powerPreference: 'high-performance',
       stencil: false,
       depth: true,
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.25));
+    renderer.setPixelRatio(
+      fullscreen ? Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.25) : 1
+    );
     renderer.setClearColor(0x000000, 0);
 
     const canvas = renderer.domElement;
@@ -224,8 +226,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     canvas.style.height = '100%';
     container.appendChild(canvas);
 
-    // 2. Central Sphere Geometry & ShaderMaterial (balanced detail for steady 60+ FPS)
-    const detailLevel = mini ? 18 : isMobileViewport ? 22 : fullscreen ? 28 : 24;
+    // 2. Central Sphere Geometry & ShaderMaterial (lightweight polycount for smooth 144Hz WebView2)
+    const detailLevel = mini ? 14 : isMobileViewport ? 16 : fullscreen ? 20 : 16;
     const sphereRadius = mini ? 1.2 : 1.55;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
@@ -294,7 +296,9 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
       const mobileResize = w < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.25));
+      renderer.setPixelRatio(
+        fullscreen ? Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.25) : 1
+      );
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -303,13 +307,12 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    // 5. Audio-Reactive Animation Loop (halts completely when hidden, paused, or offscreen)
+    // 5. Audio-Reactive Animation Loop (dt-normalized for 60/144Hz; halts completely when hidden, paused, or offscreen)
     let animId = 0;
     let isDisposed = false;
     let isVisible = true;
     let elapsed = 0;
     let lastFrameTime = performance.now();
-    let lastIdleRenderAt = 0;
 
     let bassLerp = 0.08;
     let midLerp = 0.06;
@@ -329,25 +332,29 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const currentlyPlaying = isPlayingRef.current;
       const bands = currentlyPlaying ? audioEngine.getFrequencyBands() : IDLE_AUDIO_BANDS;
 
-      // Lerp smoothing to completely eliminate audio-reaction stuttering
-      bassLerp += (bands.bass - bassLerp) * 0.18;
-      midLerp += (bands.mid - midLerp) * 0.14;
-      highLerp += (bands.high - highLerp) * 0.18;
+      // Frame-rate-independent exponential smoothing (consistent response at 60Hz and 144Hz)
+      const bassAlpha = 1 - Math.exp(-12 * dt);
+      const midAlpha = 1 - Math.exp(-9 * dt);
+      const highAlpha = 1 - Math.exp(-12 * dt);
+      bassLerp += (bands.bass - bassLerp) * bassAlpha;
+      midLerp += (bands.mid - midLerp) * midAlpha;
+      highLerp += (bands.high - highLerp) * highAlpha;
 
       uniforms.uTime.value = elapsed;
       uniforms.uBass.value = bassLerp;
       uniforms.uMid.value = midLerp;
       uniforms.uHigh.value = highLerp;
 
-      // Rotate sphere and counter-rotate dual wireframe cages
-      sphereMesh.rotation.y += 0.0055 + bassLerp * 0.018;
-      sphereMesh.rotation.x += 0.0032 + midLerp * 0.009;
+      // Frame-rate-independent rotation normalized to 60 FPS baseline (dt * 60)
+      const frameScale = dt * 60;
+      sphereMesh.rotation.y += (0.0055 + bassLerp * 0.018) * frameScale;
+      sphereMesh.rotation.x += (0.0032 + midLerp * 0.009) * frameScale;
 
-      wireframeMesh.rotation.y -= 0.0045 + bassLerp * 0.015;
-      wireframeMesh.rotation.z += 0.0025 + midLerp * 0.006;
+      wireframeMesh.rotation.y -= (0.0045 + bassLerp * 0.015) * frameScale;
+      wireframeMesh.rotation.z += (0.0025 + midLerp * 0.006) * frameScale;
 
-      outerHaloMesh.rotation.y += 0.0028 + highLerp * 0.01;
-      outerHaloMesh.rotation.x -= 0.002 + bassLerp * 0.007;
+      outerHaloMesh.rotation.y += (0.0028 + highLerp * 0.01) * frameScale;
+      outerHaloMesh.rotation.x -= (0.002 + bassLerp * 0.007) * frameScale;
 
       // Always legible dynamic 0.35 - 0.85 opacity & punchy bass breathing scale
       wireframeMat.opacity = Math.max(
@@ -371,12 +378,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const render = () => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      const now = performance.now();
-      // Gently pace ambient idle drift (~30 FPS) when playback is paused; full refresh rate while playing
-      if (isPlayingRef.current || now - lastIdleRenderAt >= 33) {
-        lastIdleRenderAt = now;
-        drawScene(now);
-      }
+      drawScene(performance.now());
       animId = requestAnimationFrame(render);
     };
 
@@ -384,7 +386,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       if (shouldRunLoop()) {
         const now = performance.now();
         lastFrameTime = now;
-        lastIdleRenderAt = now;
         drawScene(now);
         if (!animId) {
           animId = requestAnimationFrame(render);

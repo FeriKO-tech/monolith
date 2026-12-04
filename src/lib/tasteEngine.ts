@@ -367,15 +367,56 @@ export function normalizeTasteProfile(raw: unknown): TasteProfile {
   return base;
 }
 
+let cachedTasteProfile: TasteProfile | null = null;
+let tasteProfileDirty = false;
+let lastTastePersistAt = 0;
+let unloadFlushHookRegistered = false;
+const LISTEN_CHUNK_PERSIST_INTERVAL_MS = 35_000;
+
+function ensureUnloadFlushHook(): void {
+  if (unloadFlushHookRegistered || !isBrowser()) return;
+  unloadFlushHookRegistered = true;
+  const onUnload = () => {
+    flushTasteProfileNow(true);
+  };
+  window.addEventListener('pagehide', onUnload);
+  window.addEventListener('beforeunload', onUnload);
+}
+
 export function loadTasteProfile(): TasteProfile {
   if (!isBrowser()) return createDefaultProfile();
+  if (cachedTasteProfile) return cachedTasteProfile;
   try {
     const raw = localStorage.getItem(TASTE_KEY);
-    if (!raw) return createDefaultProfile();
-    return normalizeTasteProfile(JSON.parse(raw));
+    const parsed = raw ? normalizeTasteProfile(JSON.parse(raw)) : createDefaultProfile();
+    cachedTasteProfile = parsed;
+    if (lastTastePersistAt === 0) {
+      lastTastePersistAt = Date.now();
+    }
+    return cachedTasteProfile;
   } catch (err) {
     console.warn('[TASTE ENGINE] Failed to parse profile from localStorage:', err);
-    return createDefaultProfile();
+    cachedTasteProfile = createDefaultProfile();
+    if (lastTastePersistAt === 0) {
+      lastTastePersistAt = Date.now();
+    }
+    return cachedTasteProfile;
+  }
+}
+
+export function flushTasteProfileNow(skipSyncEvent = false): void {
+  if (!isBrowser() || !cachedTasteProfile || !tasteProfileDirty) return;
+  try {
+    const normalized = normalizeTasteProfile(cachedTasteProfile);
+    cachedTasteProfile = normalized;
+    localStorage.setItem(TASTE_KEY, JSON.stringify(normalized));
+    tasteProfileDirty = false;
+    lastTastePersistAt = Date.now();
+    if (!skipSyncEvent) {
+      window.dispatchEvent(new CustomEvent('monolith-taste-updated'));
+    }
+  } catch (err) {
+    console.error('[TASTE ENGINE] Failed to flush profile to localStorage:', err);
   }
 }
 
@@ -383,7 +424,10 @@ export function saveTasteProfile(profile: TasteProfile, skipSyncEvent = false): 
   if (!isBrowser()) return;
   try {
     const normalized = normalizeTasteProfile(profile);
+    cachedTasteProfile = normalized;
     localStorage.setItem(TASTE_KEY, JSON.stringify(normalized));
+    tasteProfileDirty = false;
+    lastTastePersistAt = Date.now();
     if (!skipSyncEvent) {
       window.dispatchEvent(new CustomEvent('monolith-taste-updated'));
     }
@@ -393,6 +437,9 @@ export function saveTasteProfile(profile: TasteProfile, skipSyncEvent = false): 
 }
 
 export function resetTasteProfile(skipSyncEvent = true): void {
+  cachedTasteProfile = null;
+  tasteProfileDirty = false;
+  lastTastePersistAt = 0;
   if (!isBrowser()) return;
   try {
     localStorage.removeItem(TASTE_KEY);
@@ -1210,10 +1257,11 @@ export function recordListenTimeChunk(
     streamUrl?: string;
     duration?: number;
   } | null,
-  secondsDelta: number
+  secondsDelta: number,
+  persistImmediately = false
 ): void {
   if (!track?.id || !Number.isFinite(secondsDelta) || secondsDelta <= 0) return;
-  const clamped = Math.min(30, Math.max(0, Number(secondsDelta.toFixed(1))));
+  const clamped = Math.min(60, Math.max(0, Number(secondsDelta.toFixed(1))));
   if (clamped < 0.5) return;
 
   const profile = loadTasteProfile();
@@ -1258,7 +1306,11 @@ export function recordListenTimeChunk(
     };
   }
 
-  saveTasteProfile(profile);
+  tasteProfileDirty = true;
+  ensureUnloadFlushHook();
+  if (persistImmediately || Date.now() - lastTastePersistAt >= LISTEN_CHUNK_PERSIST_INTERVAL_MS) {
+    flushTasteProfileNow();
+  }
 }
 
 /**

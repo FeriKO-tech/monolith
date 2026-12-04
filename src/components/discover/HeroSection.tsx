@@ -100,7 +100,7 @@ export const HeroSection: React.FC = () => {
       {/* Top Meta Tag */}
       <div className="relative z-10 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[var(--radius-pill)] text-[9px] sm:text-[10px] font-mono tracking-widest uppercase bg-white/[0.06] backdrop-blur-md text-white/90 border border-[var(--border-subtle)]">
+          <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-[var(--radius-pill)] text-[9px] sm:text-[10px] font-mono tracking-widest uppercase bg-[var(--bg-surface)]/90 text-white/90 border border-[var(--border-subtle)]">
             <Radio
               className="w-3 h-3 animate-pulse"
               style={{ color: 'var(--accent)' }}

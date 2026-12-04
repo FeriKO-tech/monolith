@@ -320,8 +320,9 @@ export function listenTrayAction(onAction: (action: string) => void): () => void
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const isStateRequest = action === 'request_state' || action === 'request_mini_state';
-    // Deduplicate dual-channel delivery (Tauri emit_to + DOM eval fallback) within 120ms
-    if (!isStateRequest && action === lastAction && now - lastActionAt < 120) {
+    const dedupWindowMs = isStateRequest ? 150 : 120;
+    // Deduplicate dual-channel delivery (Tauri emit_to + DOM eval fallback)
+    if (action === lastAction && now - lastActionAt < dedupWindowMs) {
       return;
     }
     lastAction = action;

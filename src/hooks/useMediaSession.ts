@@ -53,7 +53,6 @@ function resolveCoverForNative(rawUrl?: string): string {
 export function useMediaSession() {
   const currentTrack = useMonolithStore((s) => s.currentTrack);
   const isPlaying = useMonolithStore((s) => s.isPlaying);
-  const currentTime = useMonolithStore((s) => s.currentTime);
   const playbackRate = useMonolithStore((s) => s.playbackRate);
   const setIsPlaying = useMonolithStore((s) => s.setIsPlaying);
   const playNext = useMonolithStore((s) => s.playNext);
@@ -443,50 +442,83 @@ export function useMediaSession() {
     };
   }, [playNext, playPrevious, setIsPlaying, syncAndroidPlaybackState, syncBrowserPositionState]);
 
-  // 4. Sync OS Scrubber Progress (Browser every ~900ms; Native Android only on real seek jump)
+  // 4. Sync OS Scrubber Progress without subscribing React to currentTime (zero 4Hz root re-renders):
+  //    - Immediate sync on user/remote seeks via audioEngine.addSeekListener
+  //    - 1000ms timer strictly while playing (0 timers when paused)
   useEffect(() => {
     if (!currentTrack) {
       return;
     }
 
-    const engineDur = audioEngine.duration;
-    const resolvedDuration =
-      Number.isFinite(engineDur) && engineDur > 0
-        ? engineDur
-        : Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
-        ? currentTrack.duration
+    const syncCurrentPosition = (forcedSec?: number) => {
+      const state = useMonolithStore.getState();
+      const activeTrack = state.currentTrack;
+      if (!activeTrack) return;
+
+      const engineDur = audioEngine.duration;
+      const resolvedDuration =
+        Number.isFinite(engineDur) && engineDur > 0
+          ? engineDur
+          : Number.isFinite(activeTrack.duration) && activeTrack.duration > 0
+          ? activeTrack.duration
+          : 0;
+
+      if (!Number.isFinite(resolvedDuration) || resolvedDuration <= 0) {
+        return;
+      }
+
+      const safeRate =
+        Number.isFinite(state.playbackRate) && state.playbackRate > 0
+          ? Math.max(0.25, Math.min(4, state.playbackRate))
+          : 1;
+      const rawPos =
+        typeof forcedSec === 'number' && Number.isFinite(forcedSec)
+          ? forcedSec
+          : audioEngine.hasActiveSource()
+          ? audioEngine.getCurrentTime()
+          : state.currentTime;
+      const safePos = Number.isFinite(rawPos)
+        ? Math.max(0, Math.min(rawPos, resolvedDuration))
         : 0;
 
-    if (!Number.isFinite(resolvedDuration) || resolvedDuration <= 0) {
-      return;
-    }
-
-    const now = Date.now();
-    const safeRate =
-      Number.isFinite(playbackRate) && playbackRate > 0
-        ? Math.max(0.25, Math.min(4, playbackRate))
-        : 1;
-    const safePos = Number.isFinite(currentTime)
-      ? Math.max(0, Math.min(currentTime, resolvedDuration))
-      : 0;
-
-    // Re-anchor Android PlaybackState only when timeline jumps by >1.8s (or >0.25s while paused)
-    const anchor = androidAnchorRef.current;
-    if (anchor.trackId === currentTrack.id && anchor.wallMs > 0) {
-      const elapsedSec = anchor.isPlaying ? ((now - anchor.wallMs) / 1000) * safeRate : 0;
-      const expectedPos = anchor.positionSec + elapsedSec;
-      const threshold = anchor.isPlaying ? 1.8 : 0.25;
-      if (Math.abs(safePos - expectedPos) > threshold) {
+      // Re-anchor Android PlaybackState on explicit seek or >1.8s timeline drift
+      const anchor = androidAnchorRef.current;
+      if (typeof forcedSec === 'number') {
         syncAndroidPlaybackState(safePos);
+      } else if (anchor.trackId === activeTrack.id && anchor.wallMs > 0) {
+        const now = Date.now();
+        const elapsedSec = anchor.isPlaying ? ((now - anchor.wallMs) / 1000) * safeRate : 0;
+        const expectedPos = anchor.positionSec + elapsedSec;
+        const threshold = anchor.isPlaying ? 1.8 : 0.25;
+        if (Math.abs(safePos - expectedPos) > threshold) {
+          syncAndroidPlaybackState(safePos);
+        }
       }
+
+      syncBrowserPositionState(safePos);
+    };
+
+    const unsubscribeSeek = audioEngine.addSeekListener((seekSec) => {
+      syncCurrentPosition(seekSec);
+    });
+
+    if (!isPlaying) {
+      return () => {
+        unsubscribeSeek();
+      };
     }
 
-    if (now - lastPositionUpdateRef.current < 900 && isPlaying) return;
-    syncBrowserPositionState(safePos);
+    const intervalId = setInterval(() => {
+      syncCurrentPosition();
+    }, 1000);
+
+    return () => {
+      unsubscribeSeek();
+      clearInterval(intervalId);
+    };
   }, [
-    currentTrack,
+    currentTrack?.id,
     isPlaying,
-    currentTime,
     playbackRate,
     syncAndroidPlaybackState,
     syncBrowserPositionState,

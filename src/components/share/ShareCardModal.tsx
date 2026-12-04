@@ -941,8 +941,8 @@ export const ShareCardModal: React.FC = () => {
           exit={{ opacity: 0 }}
           onClick={() => setShareCardModalOpen(false)}
           style={{
-            backdropFilter: 'blur(var(--glass-blur))',
-            WebkitBackdropFilter: 'blur(var(--glass-blur))',
+            backdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
+            WebkitBackdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
           }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-5 bg-black/75"
         >
