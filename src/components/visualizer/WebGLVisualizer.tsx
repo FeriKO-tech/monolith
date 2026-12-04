@@ -140,15 +140,19 @@ void main() {
   float spec = pow(NdotH, 30.0) * (0.45 + uMid * 0.75);
   color += mix(vec3(1.0), uAccent, 0.4) * spec;
 
-  // Subtle depth film grain
-  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-  color += (grain - 0.5) * 0.025;
-
-  gl_FragColor = vec4(color, 0.96);
+  gl_FragColor = vec4(color, 1.0);
 }
 `;
 
 const IDLE_AUDIO_BANDS = Object.freeze({ bass: 0.08, mid: 0.06, high: 0.05 });
+const FALLBACK_BG_HEX = '#06060a';
+
+function parseThreeColorSafe(cssColor: string, fallbackHex: number): THREE.Color {
+  try {
+    if (cssColor) return new THREE.Color(cssColor);
+  } catch {}
+  return new THREE.Color(fallbackHex);
+}
 
 export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   fullscreen = false,
@@ -166,11 +170,12 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   pausedRef.current = paused;
 
   const loopControlRef = useRef<{ sync: () => void } | null>(null);
-  const colorSyncRef = useRef<((accent: string, secondary: string) => void) | null>(null);
+  const colorSyncRef = useRef<((accent: string, secondary: string, bgBase: string) => void) | null>(null);
 
-  const themeColorsRef = useRef<{ accent: string; secondary: string }>({
+  const themeColorsRef = useRef<{ accent: string; secondary: string; bgBase: string }>({
     accent: '#ffffff',
     secondary: '#a1a1aa',
+    bgBase: FALLBACK_BG_HEX,
   });
 
   useEffect(() => {
@@ -185,8 +190,9 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
         st.getPropertyValue('--theme-accent').trim() ||
         '#ffffff';
       const secondary = st.getPropertyValue('--accent-secondary').trim() || '#a1a1aa';
-      themeColorsRef.current = { accent, secondary };
-      colorSyncRef.current?.(accent, secondary);
+      const bgBase = st.getPropertyValue('--bg-base').trim() || FALLBACK_BG_HEX;
+      themeColorsRef.current = { accent, secondary, bgBase };
+      colorSyncRef.current?.(accent, secondary, bgBase);
     };
     readCssHex();
     window.addEventListener('monolith-theme-applied', readCssHex);
@@ -202,23 +208,41 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const isMobileViewport =
       width < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
 
-    // 1. Scene, Camera, Renderer
+    // Dynamic Resolution Scaling state (fullscreen only: downshifts once to 0.75 if sustained < 75 FPS)
+    let drsApplied = false;
+    let drsWarmupFrames = 0;
+    let drsFrameCount = 0;
+    let drsFrameSumMs = 0;
+    let drsSlowWindows = 0;
+
+    const computePixelRatio = (viewW: number) => {
+      if (!fullscreen) return 1;
+      if (drsApplied) return 0.75;
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      const isWideViewport =
+        viewW >= 1600 || (typeof window !== 'undefined' && window.innerWidth >= 1600);
+      return Math.min(dpr, isWideViewport ? 0.9 : 1.0);
+    };
+
+    // 1. Scene, Camera, Renderer (opaque swap-chain in fullscreen eliminates DWM alpha-compositing cost)
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
     camera.position.z = mini ? 5.2 : fullscreen ? 4.4 : 4.8;
 
     const renderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: fullscreen && !isMobileViewport,
+      alpha: !fullscreen,
+      antialias: false,
       powerPreference: 'high-performance',
       stencil: false,
       depth: true,
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(
-      fullscreen ? Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.25) : 1
-    );
-    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(computePixelRatio(width));
+    if (fullscreen) {
+      renderer.setClearColor(parseThreeColorSafe(themeColorsRef.current.bgBase, 0x06060a), 1);
+    } else {
+      renderer.setClearColor(0x000000, 0);
+    }
 
     const canvas = renderer.domElement;
     canvas.style.display = 'block';
@@ -226,13 +250,13 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     canvas.style.height = '100%';
     container.appendChild(canvas);
 
-    // 2. Central Sphere Geometry & ShaderMaterial (lightweight polycount for smooth 144Hz WebView2)
-    const detailLevel = mini ? 14 : isMobileViewport ? 16 : fullscreen ? 20 : 16;
+    // 2. Central Sphere Geometry & ShaderMaterial (lean polycount tuned for 100-144 FPS in WebView2 iGPU)
+    const detailLevel = mini ? 12 : fullscreen ? 14 : isMobileViewport ? 12 : 14;
     const sphereRadius = mini ? 1.2 : 1.55;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
-    const initialAccent = new THREE.Color(themeColorsRef.current.accent);
-    const initialSecondary = new THREE.Color(themeColorsRef.current.secondary);
+    const initialAccent = parseThreeColorSafe(themeColorsRef.current.accent, 0xffffff);
+    const initialSecondary = parseThreeColorSafe(themeColorsRef.current.secondary, 0xa1a1aa);
 
     const uniforms = {
       uTime: { value: 0 },
@@ -247,7 +271,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
       uniforms,
-      transparent: true,
+      transparent: false,
       wireframe: false,
     });
 
@@ -257,7 +281,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     // 3. Vivid Outer Additive Wireframe Cage + Halo Grid (Dynamic 0.35 - 0.85 opacity)
     const wireframeGeo = new THREE.IcosahedronGeometry(
       sphereRadius * 1.18,
-      mini ? 6 : isMobileViewport ? 8 : 10
+      mini ? 5 : fullscreen ? 7 : 6
     );
     const wireframeMat = new THREE.MeshBasicMaterial({
       color: initialAccent.clone(),
@@ -270,7 +294,10 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const wireframeMesh = new THREE.Mesh(wireframeGeo, wireframeMat);
     scene.add(wireframeMesh);
 
-    const outerHaloGeo = new THREE.IcosahedronGeometry(sphereRadius * 1.42, mini ? 4 : 6);
+    const outerHaloGeo = new THREE.IcosahedronGeometry(
+      sphereRadius * 1.42,
+      mini ? 4 : fullscreen ? 5 : 4
+    );
     const outerHaloMat = new THREE.MeshBasicMaterial({
       color: initialSecondary.clone(),
       wireframe: true,
@@ -282,11 +309,14 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const outerHaloMesh = new THREE.Mesh(outerHaloGeo, outerHaloMat);
     scene.add(outerHaloMesh);
 
-    colorSyncRef.current = (accentHex: string, secondaryHex: string) => {
-      uniforms.uAccent.value.set(accentHex);
-      uniforms.uAccentSecondary.value.set(secondaryHex);
-      wireframeMat.color.set(accentHex);
-      outerHaloMat.color.set(secondaryHex);
+    colorSyncRef.current = (accentHex: string, secondaryHex: string, bgBaseHex: string) => {
+      uniforms.uAccent.value.copy(parseThreeColorSafe(accentHex, 0xffffff));
+      uniforms.uAccentSecondary.value.copy(parseThreeColorSafe(secondaryHex, 0xa1a1aa));
+      wireframeMat.color.copy(uniforms.uAccent.value);
+      outerHaloMat.color.copy(uniforms.uAccentSecondary.value);
+      if (fullscreen) {
+        renderer.setClearColor(parseThreeColorSafe(bgBaseHex, 0x06060a), 1);
+      }
     };
 
     // 4. Responsive Resize
@@ -295,10 +325,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
-      const mobileResize = w < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-      renderer.setPixelRatio(
-        fullscreen ? Math.min(window.devicePixelRatio || 1, mobileResize ? 1 : 1.25) : 1
-      );
+      renderer.setPixelRatio(computePixelRatio(w));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -326,9 +353,39 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     };
 
     const drawScene = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) * 0.001));
+      const rawDeltaMs = now - lastFrameTime;
+      const dt = Math.min(0.05, Math.max(0, rawDeltaMs * 0.001));
       lastFrameTime = now;
       elapsed += dt;
+
+      // Fullscreen Dynamic Resolution Scaling: check rolling 30-frame average frameDelta
+      if (fullscreen && !drsApplied && rawDeltaMs > 0 && rawDeltaMs < 100) {
+        if (drsWarmupFrames < 10) {
+          drsWarmupFrames++;
+        } else {
+          drsFrameSumMs += rawDeltaMs;
+          drsFrameCount++;
+          if (drsFrameCount >= 30) {
+            const avgMs = drsFrameSumMs / drsFrameCount;
+            drsFrameCount = 0;
+            drsFrameSumMs = 0;
+            if (avgMs > 13) {
+              drsSlowWindows++;
+              if (drsSlowWindows >= 2) {
+                drsApplied = true;
+                renderer.setPixelRatio(0.75);
+                const w = container.clientWidth || width;
+                const h = container.clientHeight || height;
+                if (w > 0 && h > 0) {
+                  renderer.setSize(w, h, false);
+                }
+              }
+            } else {
+              drsSlowWindows = 0;
+            }
+          }
+        }
+      }
       const currentlyPlaying = isPlayingRef.current;
       const bands = currentlyPlaying ? audioEngine.getFrequencyBands() : IDLE_AUDIO_BANDS;
 

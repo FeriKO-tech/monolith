@@ -62,6 +62,9 @@ declare global {
 
 const DEFAULT_YT_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const EMBED_RESTRICTED_CODES = new Set([100, 101, 150]);
+// 950ms of uninterrupted PLAYING ensures YouTube's native 600-800ms bezel (|| / ▶) finishes under the opaque cover mask
+const SETTLE_REVEAL_DELAY_MS = 950;
+const POST_SEEK_COOLDOWN_MS = 250;
 
 let ytApiPromise: Promise<YTNamespace> | null = null;
 
@@ -231,8 +234,13 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       return;
     }
 
+    // Never start the reveal countdown right after a seekTo; wait for YouTube to settle back into PLAYING
+    if (lastSeekAtRef.current > 0 && Date.now() - lastSeekAtRef.current < POST_SEEK_COOLDOWN_MS) {
+      return;
+    }
+
     if (settleTimerRef.current) return;
-    // Wait 600ms of continuous PLAYING so YouTube top header fades beneath the cover mask
+    // Wait 950ms of continuous PLAYING so YouTube's top bar and center bezel (||) fully vanish beneath the cover mask
     settleTimerRef.current = setTimeout(() => {
       settleTimerRef.current = null;
       const latest = useMonolithStore.getState();
@@ -244,7 +252,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       } else {
         setSettleReady(false);
       }
-    }, 600);
+    }, SETTLE_REVEAL_DELAY_MS);
   };
 
   const syncPlayerRate = (player: YTPlayerInstance, rawRate: number) => {
@@ -301,6 +309,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         if (cancelled || !hostRef.current) return;
 
         const initialTime = Math.max(0, audioEngine.getCurrentTime());
+        const initialStartSec = Math.max(0, Math.floor(initialTime));
         const safeOrigin =
           typeof window !== 'undefined' && window.location.origin.startsWith('http')
             ? window.location.origin
@@ -314,6 +323,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           playerVars: {
             autoplay: 1,
             mute: 1,
+            start: initialStartSec,
             controls: 0,
             disablekb: 1,
             fs: 0,
@@ -353,16 +363,24 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               try {
                 const vidDur = target.getDuration?.() ?? 0;
                 const beyondVideoEnd = vidDur > 1 && liveAudioTime >= vidDur - 0.5;
-                if (!beyondVideoEnd) {
+                if (!beyondVideoEnd && livePlaying) {
                   const seekPos = clampSeekTarget(target, liveAudioTime);
-                  if (seekPos > 0.35) {
+                  // Avoid redundant startup seekTo when playerVars.start already positioned playback closely
+                  const currentYtPos = target.getCurrentTime?.();
+                  const anchorPos =
+                    typeof currentYtPos === 'number' && Number.isFinite(currentYtPos) && currentYtPos > 0
+                      ? currentYtPos
+                      : initialStartSec;
+                  if (Math.abs(seekPos - anchorPos) > 1.2) {
                     performSeek(target, seekPos);
                   }
-                  if (livePlaying) {
+                  const curState = target.getPlayerState?.();
+                  if (curState !== 1 && curState !== 3) {
                     target.playVideo();
-                  } else {
-                    resetSettleState();
-                    target.pauseVideo();
+                  } else if (curState === 1) {
+                    ytStateRef.current = 1;
+                    setYtState(1);
+                    scheduleSettleReveal(target);
                   }
                 } else {
                   resetSettleState();
@@ -421,6 +439,8 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
                   Date.now() - lastSeekAtRef.current >= 2500
                 ) {
                   performSeek(target, audioTime);
+                  // Keep mask opaque until YouTube returns to steady PLAYING after this seek
+                  return;
                 }
 
                 scheduleSettleReveal(target);
@@ -510,17 +530,19 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       }
 
       const videoTime = player.getCurrentTime?.() ?? audioTime;
+      let didSeek = false;
       if (
         Math.abs(videoTime - audioTime) > 0.8 &&
         Date.now() - lastSeekAtRef.current >= 2500
       ) {
         performSeek(player, audioTime);
+        didSeek = true;
       }
 
       const currentYtState = player.getPlayerState?.();
       if (currentYtState !== 1 && currentYtState !== 3) {
         player.playVideo();
-      } else if (currentYtState === 1) {
+      } else if (currentYtState === 1 && !didSeek) {
         ytStateRef.current = 1;
         setYtState(1);
         scheduleSettleReveal(player);
@@ -640,7 +662,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         />
 
         {!cinema && isPlaying && !showVideo && (
-          <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 backdrop-blur-md text-[10px] font-mono text-white/85">
+          <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/80 border border-white/15 text-[10px] font-mono text-white/85">
             <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
             <span>{t('theater.bufferingVideo')}</span>
           </div>

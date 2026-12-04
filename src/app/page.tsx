@@ -1023,6 +1023,14 @@ function MonolithMainApp() {
     }))
   );
 
+  // Keep lazy TheaterMode chunk mounted after first open so AnimatePresence exit transition completes cleanly
+  const [hasMountedTheater, setHasMountedTheater] = useState(false);
+  useEffect(() => {
+    if (isTheaterMode && !hasMountedTheater) {
+      setHasMountedTheater(true);
+    }
+  }, [isTheaterMode, hasMountedTheater]);
+
   // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled ONLY in Tauri desktop shell)
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1296,8 +1304,8 @@ function MonolithMainApp() {
         <RightPanel />
       </ErrorBoundary>
 
-      {/* 6. Fullscreen Theater / Zen Mode (loaded on demand) */}
-      {isTheaterMode && (
+      {/* 6. Fullscreen Theater / Zen Mode (loaded on first open; kept mounted for smooth exit animation) */}
+      {(hasMountedTheater || isTheaterMode) && (
         <ErrorBoundary moduleName="Zen Theater">
           <TheaterMode />
         </ErrorBoundary>
