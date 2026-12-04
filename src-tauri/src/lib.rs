@@ -4,7 +4,7 @@ use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use futures_util::StreamExt;
@@ -38,6 +38,9 @@ fn has_valid_discord_client_id() -> bool {
 const ALLOWED_UPDATE_PREFIX: &str =
     "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
 const MONOLITH_WEB_URL: &str = "https://monolith-audio.web.app";
+const DISCORD_CONNECT_BACKOFF: Duration = Duration::from_secs(45);
+const WEBVIEW2_GPU_ARGS: &str =
+    "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion";
 
 enum DiscordRpcCommand {
     Update {
@@ -132,8 +135,12 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
     thread::spawn(move || {
         let mut client: Option<DiscordIpcClient> = None;
         let mut connected = false;
+        let mut last_connect_failed_at: Option<Instant> = None;
 
-        let ensure_connected = |client_slot: &mut Option<DiscordIpcClient>, is_conn: &mut bool| -> bool {
+        let ensure_connected = |client_slot: &mut Option<DiscordIpcClient>,
+                                is_conn: &mut bool,
+                                last_failed_at: &mut Option<Instant>|
+         -> bool {
             if !has_valid_discord_client_id() {
                 *is_conn = false;
                 return false;
@@ -141,19 +148,29 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
             if *is_conn && client_slot.is_some() {
                 return true;
             }
+            if let Some(failed_at) = *last_failed_at {
+                if failed_at.elapsed() < DISCORD_CONNECT_BACKOFF {
+                    return false;
+                }
+            }
             if client_slot.is_none() {
                 match DiscordIpcClient::new(DISCORD_CLIENT_ID) {
                     Ok(c) => *client_slot = Some(c),
-                    Err(_) => return false,
+                    Err(_) => {
+                        *last_failed_at = Some(Instant::now());
+                        return false;
+                    }
                 }
             }
             if let Some(c) = client_slot.as_mut() {
                 if c.connect().is_ok() {
                     *is_conn = true;
+                    *last_failed_at = None;
                     return true;
                 }
             }
             *is_conn = false;
+            *last_failed_at = Some(Instant::now());
             false
         };
 
@@ -193,7 +210,7 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         continue;
                     }
 
-                    if !ensure_connected(&mut client, &mut connected) {
+                    if !ensure_connected(&mut client, &mut connected, &mut last_connect_failed_at) {
                         continue;
                     }
 
@@ -308,15 +325,19 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         if c.send(packet.clone(), 1).is_ok() {
                             let _ = c.recv();
                         } else {
-                            // Try one silent reconnect before giving up until next track
+                            // Try one silent reconnect before backing off for 45 seconds
                             connected = false;
                             if c.reconnect().is_ok() {
                                 connected = true;
+                                last_connect_failed_at = None;
                                 if c.send(packet, 1).is_ok() {
                                     let _ = c.recv();
                                 } else {
                                     connected = false;
+                                    last_connect_failed_at = Some(Instant::now());
                                 }
+                            } else {
+                                last_connect_failed_at = Some(Instant::now());
                             }
                         }
                     }
@@ -329,7 +350,7 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
 }
 
 #[tauri::command]
-fn update_discord_rpc(
+async fn update_discord_rpc(
     state: State<'_, DiscordRpcState>,
     title: String,
     artist: String,
@@ -343,30 +364,37 @@ fn update_discord_rpc(
     duration_sec: Option<f64>,
     elapsed_sec: Option<f64>,
     is_playing: bool,
-) {
-    if let Ok(sender) = state.tx.lock() {
-        let _ = sender.send(DiscordRpcCommand::Update {
-            title,
-            artist,
-            album,
-            subtitle,
-            cover_url,
-            track_url,
-            jam_url,
-            jam_label,
-            track_label,
-            duration_sec,
-            elapsed_sec,
-            is_playing,
-        });
+) -> Result<(), String> {
+    let cmd = DiscordRpcCommand::Update {
+        title,
+        artist,
+        album,
+        subtitle,
+        cover_url,
+        track_url,
+        jam_url,
+        jam_label,
+        track_label,
+        duration_sec,
+        elapsed_sec,
+        is_playing,
+    };
+    {
+        if let Ok(sender) = state.tx.lock() {
+            let _ = sender.send(cmd);
+        }
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn clear_discord_rpc(state: State<'_, DiscordRpcState>) {
-    if let Ok(sender) = state.tx.lock() {
-        let _ = sender.send(DiscordRpcCommand::Clear);
+async fn clear_discord_rpc(state: State<'_, DiscordRpcState>) -> Result<(), String> {
+    {
+        if let Ok(sender) = state.tx.lock() {
+            let _ = sender.send(DiscordRpcCommand::Clear);
+        }
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -486,40 +514,16 @@ fn show_main_window(app: &AppHandle) {
 
 fn dispatch_tray_action(app: &AppHandle, action: &str) {
     let _ = app.emit_to("main", "monolith-tray-action", action);
-    if let Some(window) = app.get_webview_window("main") {
-        let script = format!(
-            "window.dispatchEvent(new CustomEvent('monolith-tray-action', {{ detail: '{}' }}));",
-            action
-        );
-        let _ = window.eval(&script);
-    }
 }
 
 fn emit_mini_visibility(app: &AppHandle, visible: bool) {
     let _ = app.emit_to("main", "monolith-mini-visibility", visible);
-    if let Some(window) = app.get_webview_window("main") {
-        let script = format!(
-            "window.dispatchEvent(new CustomEvent('monolith-mini-visibility', {{ detail: {} }}));",
-            if visible { "true" } else { "false" }
-        );
-        let _ = window.eval(&script);
-    }
 }
 
 fn push_state_to_mini_window(app: &AppHandle, payload: &serde_json::Value) {
     if let Some(mini) = app.get_webview_window("mini") {
         if mini.is_visible().unwrap_or(false) {
             let _ = app.emit_to("mini", "monolith-mini-state", payload.clone());
-            if let Ok(json_str) = serde_json::to_string(payload) {
-                let safe_json = json_str
-                    .replace('\u{2028}', "\\u2028")
-                    .replace('\u{2029}', "\\u2029");
-                let script = format!(
-                    "window.dispatchEvent(new CustomEvent('monolith-mini-state', {{ detail: {} }}));",
-                    safe_json
-                );
-                let _ = mini.eval(&script);
-            }
         }
     }
 }
@@ -558,6 +562,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
     let mini = WebviewWindowBuilder::new(app, "mini", mini_url)
         .title("MONOLITH Mini")
         .inner_size(368.0, 136.0)
+        .background_color(tauri::window::Color(9, 9, 13, 255))
+        .additional_browser_args(WEBVIEW2_GPU_ARGS)
         .decorations(false)
         .always_on_top(true)
         .resizable(false)
@@ -587,33 +593,41 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn toggle_mini_player(app: AppHandle) -> Result<(), String> {
+async fn toggle_mini_player(app: AppHandle) -> Result<(), String> {
     toggle_mini_player_window(&app)
 }
 
 #[tauri::command]
-fn broadcast_mini_state(
+async fn broadcast_mini_state(
     app: AppHandle,
     mini_state: State<'_, MiniPlayerState>,
     payload: serde_json::Value,
-) {
-    if let Ok(mut guard) = mini_state.last_mini_state.lock() {
-        *guard = Some(payload.clone());
+) -> Result<(), String> {
+    {
+        if let Ok(mut guard) = mini_state.last_mini_state.lock() {
+            *guard = Some(payload.clone());
+        }
     }
     push_state_to_mini_window(&app, &payload);
+    Ok(())
 }
 
 #[tauri::command]
-fn get_mini_state(mini_state: State<'_, MiniPlayerState>) -> Option<serde_json::Value> {
-    mini_state
-        .last_mini_state
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone())
+async fn get_mini_state(
+    mini_state: State<'_, MiniPlayerState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let cached = {
+        mini_state
+            .last_mini_state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    };
+    Ok(cached)
 }
 
 #[tauri::command]
-fn mini_player_action(app: AppHandle, action: String) {
+async fn mini_player_action(app: AppHandle, action: String) -> Result<(), String> {
     match action.as_str() {
         "show_main" => {
             show_main_window(&app);
@@ -630,6 +644,7 @@ fn mini_player_action(app: AppHandle, action: String) {
         }
         _ => {}
     }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -731,7 +746,10 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
                     "mini-player" => {
-                        let _ = toggle_mini_player_window(app);
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = toggle_mini_player_window(&app_handle);
+                        });
                     }
                     "toggle-play" => dispatch_tray_action(app, "toggle-play"),
                     "next" => dispatch_tray_action(app, "next"),

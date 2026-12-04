@@ -17,7 +17,8 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "backgroundColor": "#09090d"
+        "backgroundColor": "#09090d",
+        "additionalBrowserArgs": "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion"
       }
     ],
     "security": {
