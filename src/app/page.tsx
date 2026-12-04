@@ -313,104 +313,41 @@ export default function Home() {
   );
 }
 
-function MonolithMainApp() {
-  const {
-    activePage,
-    tracksLoaded,
-    setTracksLoaded,
-    setLibrary,
-    addToLibrary,
-    addToQueue,
-    hasCurrentTrack,
-    currentCoverUrl,
-    adaptiveCover,
-    setDynamicCoverColors,
-    authUser,
-    shareActivityPublicly,
-    currentTrack,
-    isPlaying,
-    isCurrentLiked,
-    playlists,
-    openFriendProfile,
-    supporterTier,
-    isTheaterMode,
-    isAuthModalOpen,
-    isNodeModalOpen,
-    isAdminModalOpen,
-    isThemeStudioOpen,
-    isPulseModalOpen,
-    isShortcutsModalOpen,
-    isShareCardModalOpen,
-    isJamModalOpen,
-    tasteOnboardingDone,
-    isFriendsModalOpen,
-    isSupportModalOpen,
-    isFeedbackModalOpen,
-    isScrobbleModalOpen,
-    isCarModeOpen,
-    isOnline,
-    locale,
-    activeJamRoomId,
-    activeDspLabel,
-    currentTrackVerifiedBpm,
-  } = useMonolithStore(
-    useShallow((s) => ({
-      activePage: s.activePage,
-      tracksLoaded: s.tracksLoaded,
-      setTracksLoaded: s.setTracksLoaded,
-      setLibrary: s.setLibrary,
-      addToLibrary: s.addToLibrary,
-      addToQueue: s.addToQueue,
-      hasCurrentTrack: Boolean(s.currentTrack),
-      currentCoverUrl: s.currentTrack?.coverUrl,
-      adaptiveCover: s.themeConfig.adaptiveCover,
-      setDynamicCoverColors: s.setDynamicCoverColors,
-      authUser: s.authUser,
-      shareActivityPublicly: s.shareActivityPublicly,
-      currentTrack: s.currentTrack,
-      isPlaying: s.isPlaying,
-      isCurrentLiked: Boolean(s.currentTrack && s.likedIds[s.currentTrack.id]),
-      playlists: s.playlists,
-      openFriendProfile: s.openFriendProfile,
-      supporterTier: s.supporterTier,
-      isTheaterMode: s.isTheaterMode,
-      isAuthModalOpen: s.isAuthModalOpen,
-      isNodeModalOpen: s.isNodeModalOpen,
-      isAdminModalOpen: s.isAdminModalOpen,
-      isThemeStudioOpen: s.isThemeStudioOpen,
-      isPulseModalOpen: s.isPulseModalOpen,
-      isShortcutsModalOpen: s.isShortcutsModalOpen,
-      isShareCardModalOpen: s.isShareCardModalOpen,
-      isJamModalOpen: s.isJamModalOpen,
-      tasteOnboardingDone: s.tasteOnboardingDone,
-      isFriendsModalOpen: s.isFriendsModalOpen,
-      isSupportModalOpen: s.isSupportModalOpen,
-      isFeedbackModalOpen: s.isFeedbackModalOpen,
-      isScrobbleModalOpen: s.isScrobbleModalOpen,
-      isCarModeOpen: s.isCarModeOpen,
-      isOnline: s.isOnline,
-      locale: s.locale,
-      activeJamRoomId:
-        s.jamRoom?.active && s.jamRoom.roomId?.trim() ? s.jamRoom.roomId.trim() : null,
-      activeDspLabel: resolveActiveDspModeLabel({
-        dspPreset: s.dspPreset,
-        playbackRate: s.playbackRate,
-        reverbWet: s.reverbWet,
-        is8D: s.is8D,
-        vocalCutEnabled: s.vocalCutEnabled,
-        eqGains: s.eqGains,
-      }),
-      currentTrackVerifiedBpm: s.currentTrack
-        ? getTrackMetaFromMap(s.trackMetaById, s.currentTrack.id)?.bpm ||
-          resolveVerifiedTrackBpm(s.currentTrack)
-        : 0,
-    }))
-  );
-
-  // System OS integration: Media Session API, hardware keys, Global Hotkeys & Usage Telemetry
+const SystemIntegrations: React.FC = React.memo(() => {
+  // Isolated leaf so useMediaSession's currentTime subscription never re-renders MonolithMainApp
   useMediaSession();
   useKeyboardShortcuts();
   useUsageTracker();
+  return null;
+});
+SystemIntegrations.displayName = 'SystemIntegrations';
+
+const CloudSocialBridges: React.FC = React.memo(() => {
+  const {
+    authUser,
+    isOnline,
+    shareActivityPublicly,
+    currentTrackId,
+    isPlaying,
+    playlistsCount,
+    supporterTier,
+    adaptiveCover,
+    currentCoverUrl,
+    setDynamicCoverColors,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      authUser: s.authUser,
+      isOnline: s.isOnline,
+      shareActivityPublicly: s.shareActivityPublicly,
+      currentTrackId: s.currentTrack?.id ?? null,
+      isPlaying: s.isPlaying,
+      playlistsCount: s.playlists.length,
+      supporterTier: s.supporterTier,
+      adaptiveCover: s.themeConfig.adaptiveCover,
+      currentCoverUrl: s.currentTrack?.coverUrl,
+      setDynamicCoverColors: s.setDynamicCoverColors,
+    }))
+  );
 
   // MONOLITH Connect: Cross-device presence heartbeat & incoming remote command listener
   useEffect(() => {
@@ -556,7 +493,120 @@ function MonolithMainApp() {
       currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
       volume: s.isMuted ? 0 : s.volume,
     });
-  }, [authUser?.uid, currentTrack?.id, isPlaying]);
+  }, [authUser?.uid, currentTrackId, isPlaying, isOnline]);
+
+  // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
+  const lastPublishedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOnline) return;
+    if (!authUser) {
+      if (lastPublishedUidRef.current) {
+        void clearNowPlayingPublicProfile(lastPublishedUidRef.current);
+        lastPublishedUidRef.current = null;
+      }
+      return;
+    }
+    const uid = authUser.uid;
+    lastPublishedUidRef.current = uid;
+
+    const publishTimer = setTimeout(() => {
+      const liveState = useMonolithStore.getState();
+      const liveUser = liveState.authUser;
+      if (!liveUser || liveUser.uid !== uid) return;
+      const payload = buildForYouPayloadFromStore();
+      void publishPublicProfile({
+        uid: liveUser.uid,
+        displayName:
+          liveUser.displayName || liveUser.email?.split('@')[0] || 'MONOLITH Listener',
+        photoURL: liveUser.photoURL,
+        supporterTier: liveState.supporterTier,
+        shareActivity: liveState.shareActivityPublicly,
+        currentTrack: liveState.currentTrack,
+        isPlaying: liveState.isPlaying,
+        topArtists: payload.favoriteArtists,
+        topSeedIds: payload.seeds.map((s) => s.id),
+        playlists: liveState.playlists,
+      });
+    }, 4000);
+
+    let pauseClearTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!isPlaying) {
+      pauseClearTimer = setTimeout(() => {
+        if (!useMonolithStore.getState().isPlaying) {
+          void clearNowPlayingPublicProfile(uid);
+        }
+      }, 60_000);
+    }
+
+    return () => {
+      clearTimeout(publishTimer);
+      if (pauseClearTimer) clearTimeout(pauseClearTimer);
+    };
+  }, [authUser, isOnline, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount, supporterTier]);
+
+  // Adaptive Cover Sync: dynamically extract cover colors when enabled
+  useEffect(() => {
+    let isCancelled = false;
+
+    if (!adaptiveCover || !currentCoverUrl) {
+      setDynamicCoverColors(null);
+      return;
+    }
+
+    extractDominantCoverColors(currentCoverUrl)
+      .then((colors) => {
+        if (!isCancelled) {
+          setDynamicCoverColors(colors);
+        }
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setDynamicCoverColors(null);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [adaptiveCover, currentCoverUrl, setDynamicCoverColors]);
+
+  return null;
+});
+CloudSocialBridges.displayName = 'CloudSocialBridges';
+
+const DesktopPresenceBridges: React.FC = React.memo(() => {
+  const {
+    currentTrack,
+    isPlaying,
+    isCurrentLiked,
+    openFriendProfile,
+    locale,
+    activeJamRoomId,
+    activeDspLabel,
+    currentTrackVerifiedBpm,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      isCurrentLiked: Boolean(s.currentTrack && s.likedIds[s.currentTrack.id]),
+      openFriendProfile: s.openFriendProfile,
+      locale: s.locale,
+      activeJamRoomId:
+        s.jamRoom?.active && s.jamRoom.roomId?.trim() ? s.jamRoom.roomId.trim() : null,
+      activeDspLabel: resolveActiveDspModeLabel({
+        dspPreset: s.dspPreset,
+        playbackRate: s.playbackRate,
+        reverbWet: s.reverbWet,
+        is8D: s.is8D,
+        vocalCutEnabled: s.vocalCutEnabled,
+        eqGains: s.eqGains,
+      }),
+      currentTrackVerifiedBpm: s.currentTrack
+        ? getTrackMetaFromMap(s.trackMetaById, s.currentTrack.id)?.bpm ||
+          resolveVerifiedTrackBpm(s.currentTrack)
+        : 0,
+    }))
+  );
 
   // Deep-link ?profile=<uid> + Windows Tauri Tray action listener
   useEffect(() => {
@@ -678,13 +728,12 @@ function MonolithMainApp() {
   }, []);
 
   // Keep Rust's last_mini_state snapshot fresh on track/playback/like changes even when mini is hidden
-  // (Rust caches the snapshot and skips IPC emission to "mini" when the mini window is hidden)
   useEffect(() => {
     if (!isTauri()) return;
     pushMiniStateRef.current();
   }, [currentTrack?.id, currentTrack?.duration, currentTrack?.coverUrl, isPlaying, isCurrentLiked]);
 
-  // Fetch synced lyrics once per track when mini-player is visible (strict cache prevents redundant fetches)
+  // Fetch synced lyrics once per track when mini-player is visible
   useEffect(() => {
     if (!isTauri() || !isMiniPlayerVisible || !currentTrack) return;
     let cancelled = false;
@@ -893,82 +942,60 @@ function MonolithMainApp() {
     };
   }, []);
 
-  // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
-  const lastPublishedUidRef = useRef<string | null>(null);
-  const currentTrackId = currentTrack?.id ?? null;
-  const playlistsCount = playlists.length;
-  useEffect(() => {
-    if (!isOnline) return;
-    if (!authUser) {
-      if (lastPublishedUidRef.current) {
-        void clearNowPlayingPublicProfile(lastPublishedUidRef.current);
-        lastPublishedUidRef.current = null;
-      }
-      return;
-    }
-    const uid = authUser.uid;
-    lastPublishedUidRef.current = uid;
+  return null;
+});
+DesktopPresenceBridges.displayName = 'DesktopPresenceBridges';
 
-    const publishTimer = setTimeout(() => {
-      const liveState = useMonolithStore.getState();
-      const liveUser = liveState.authUser;
-      if (!liveUser || liveUser.uid !== uid) return;
-      const payload = buildForYouPayloadFromStore();
-      void publishPublicProfile({
-        uid: liveUser.uid,
-        displayName:
-          liveUser.displayName || liveUser.email?.split('@')[0] || 'MONOLITH Listener',
-        photoURL: liveUser.photoURL,
-        supporterTier: liveState.supporterTier,
-        shareActivity: liveState.shareActivityPublicly,
-        currentTrack: liveState.currentTrack,
-        isPlaying: liveState.isPlaying,
-        topArtists: payload.favoriteArtists,
-        topSeedIds: payload.seeds.map((s) => s.id),
-        playlists: liveState.playlists,
-      });
-    }, 4000);
-
-    let pauseClearTimer: ReturnType<typeof setTimeout> | null = null;
-    if (!isPlaying) {
-      pauseClearTimer = setTimeout(() => {
-        if (!useMonolithStore.getState().isPlaying) {
-          void clearNowPlayingPublicProfile(uid);
-        }
-      }, 60_000);
-    }
-
-    return () => {
-      clearTimeout(publishTimer);
-      if (pauseClearTimer) clearTimeout(pauseClearTimer);
-    };
-  }, [authUser, isOnline, shareActivityPublicly, currentTrackId, isPlaying, playlistsCount, supporterTier]);
-
-  // Adaptive Cover Sync: dynamically extract cover colors when enabled
-  useEffect(() => {
-    let isCancelled = false;
-
-    if (!adaptiveCover || !currentCoverUrl) {
-      setDynamicCoverColors(null);
-      return;
-    }
-
-    extractDominantCoverColors(currentCoverUrl)
-      .then((colors) => {
-        if (!isCancelled) {
-          setDynamicCoverColors(colors);
-        }
-      })
-      .catch(() => {
-        if (!isCancelled) {
-          setDynamicCoverColors(null);
-        }
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [adaptiveCover, currentCoverUrl, setDynamicCoverColors]);
+function MonolithMainApp() {
+  const {
+    activePage,
+    tracksLoaded,
+    setTracksLoaded,
+    setLibrary,
+    addToLibrary,
+    addToQueue,
+    hasCurrentTrack,
+    showTasteOnboarding,
+    isTheaterMode,
+    isAuthModalOpen,
+    isNodeModalOpen,
+    isAdminModalOpen,
+    isThemeStudioOpen,
+    isPulseModalOpen,
+    isShortcutsModalOpen,
+    isShareCardModalOpen,
+    isJamModalOpen,
+    isFriendsModalOpen,
+    isSupportModalOpen,
+    isFeedbackModalOpen,
+    isScrobbleModalOpen,
+    isCarModeOpen,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      activePage: s.activePage,
+      tracksLoaded: s.tracksLoaded,
+      setTracksLoaded: s.setTracksLoaded,
+      setLibrary: s.setLibrary,
+      addToLibrary: s.addToLibrary,
+      addToQueue: s.addToQueue,
+      hasCurrentTrack: Boolean(s.currentTrack),
+      showTasteOnboarding: Boolean(s.authUser && !s.tasteOnboardingDone),
+      isTheaterMode: s.isTheaterMode,
+      isAuthModalOpen: s.isAuthModalOpen,
+      isNodeModalOpen: s.isNodeModalOpen,
+      isAdminModalOpen: s.isAdminModalOpen,
+      isThemeStudioOpen: s.isThemeStudioOpen,
+      isPulseModalOpen: s.isPulseModalOpen,
+      isShortcutsModalOpen: s.isShortcutsModalOpen,
+      isShareCardModalOpen: s.isShareCardModalOpen,
+      isJamModalOpen: s.isJamModalOpen,
+      isFriendsModalOpen: s.isFriendsModalOpen,
+      isSupportModalOpen: s.isSupportModalOpen,
+      isFeedbackModalOpen: s.isFeedbackModalOpen,
+      isScrobbleModalOpen: s.isScrobbleModalOpen,
+      isCarModeOpen: s.isCarModeOpen,
+    }))
+  );
 
   // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled ONLY in Tauri desktop shell)
   useEffect(() => {
@@ -1120,10 +1147,15 @@ function MonolithMainApp() {
 
   return (
     <div className="relative flex h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
+      {/* Isolated headless background hooks (0 root re-renders on currentTime / RPC / cloud updates) */}
+      <SystemIntegrations />
+      <CloudSocialBridges />
+      <DesktopPresenceBridges />
+
       {/* 0. Theme Ambient Gradient Backdrop */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 transition-all duration-700"
+        className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-500"
         style={{ backgroundImage: 'var(--ambient-gradient)' }}
       />
 
@@ -1239,7 +1271,7 @@ function MonolithMainApp() {
       {isShortcutsModalOpen && <KeyboardShortcutsModal />}
       {isShareCardModalOpen && <ShareCardModal />}
       {isJamModalOpen && <JamModal />}
-      {Boolean(authUser && !tasteOnboardingDone) && <TasteOnboardingModal />}
+      {showTasteOnboarding && <TasteOnboardingModal />}
       {isFriendsModalOpen && <FriendsModal />}
       {isSupportModalOpen && <SupportModal />}
       {isFeedbackModalOpen && <FeedbackModal />}

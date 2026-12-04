@@ -917,7 +917,7 @@ const TrackRow = React.memo<TrackRowProps>(
 
 TrackRow.displayName = 'TrackRow';
 
-export const TrackTable: React.FC<TrackTableProps> = ({
+export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   tracks,
   title,
   showFilters = false,
@@ -1476,6 +1476,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
       />
     </div>
   );
-};
+});
+
+TrackTable.displayName = 'TrackTable';
 
 export default TrackTable;

@@ -88,13 +88,46 @@ function writeStoredOffset(trackId: string, val: number): void {
   } catch {}
 }
 
+function computeSyncedActiveIndex(
+  syncedLines: SyncedLyricLine[] | null,
+  timeSec: number,
+  syncOffsetSec: number
+): number {
+  if (!syncedLines || syncedLines.length === 0) return -1;
+  const effectiveTime = Math.max(0, timeSec + 0.18 + syncOffsetSec);
+  let found = -1;
+  for (let i = 0; i < syncedLines.length; i++) {
+    if (syncedLines[i].time <= effectiveTime) {
+      found = i;
+    } else {
+      break;
+    }
+  }
+  return found;
+}
+
+function computeApproxPlainIndex(
+  hasSynced: boolean,
+  nonEmptyPlainIndices: number[],
+  timeSec: number,
+  durationSec: number
+): number {
+  if (hasSynced || nonEmptyPlainIndices.length === 0) return -1;
+  if (durationSec <= 5) return nonEmptyPlainIndices[0];
+  const spanRatio =
+    durationSec > 12 ? (timeSec / durationSec - 0.05) / (1 - 0.05 - 0.07) : timeSec / durationSec;
+  const clamped = Math.max(0, Math.min(1, spanRatio));
+  const bucketIdx = Math.round(clamped * (nonEmptyPlainIndices.length - 1));
+  return nonEmptyPlainIndices[bucketIdx] ?? -1;
+}
+
 export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
-  const { currentTrack, currentTime, isPlaying, setCurrentTime, setShareCardModalOpen } =
+  const { currentTrack, isPlaying, isPanelActive, setCurrentTime, setShareCardModalOpen } =
     useMonolithStore(
       useShallow((s) => ({
         currentTrack: s.currentTrack,
-        currentTime: s.currentTime,
         isPlaying: s.isPlaying,
+        isPanelActive: compact ? s.isTheaterMode : s.rightPanel === 'lyrics',
         setCurrentTime: s.setCurrentTime,
         setShareCardModalOpen: s.setShareCardModalOpen,
       }))
@@ -110,8 +143,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
-  // High-precision playback clock + manual Sync Offset
-  const [liveTime, setLiveTime] = useState<number>(currentTime);
+  // Line-index-only state (re-renders only when the active line actually changes, not every tick)
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [approxPlainIndex, setApproxPlainIndex] = useState<number>(-1);
   const [syncOffsetSec, setSyncOffsetSec] = useState<number>(0);
 
   // Manual scroll pause (5s) + quick Return pill
@@ -146,6 +180,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef<number>(0);
   const candidateSeqRef = useRef<number>(0);
+  const loadedTrackIdRef = useRef<string | null>(null);
 
   const clearManualPause = () => {
     if (manualPauseTimerRef.current) {
@@ -176,25 +211,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       }
     };
   }, []);
-
-  // Keep high-resolution 80ms sync clock while track is actively playing
-  useEffect(() => {
-    if (!isPlaying) {
-      setLiveTime(currentTime);
-      return;
-    }
-
-    const sampleTime = () => {
-      const next = audioEngine.isPlaying
-        ? audioEngine.getCurrentTime()
-        : useMonolithStore.getState().currentTime;
-      setLiveTime((prev) => (Math.abs(next - prev) > 0.01 ? next : prev));
-    };
-
-    sampleTime();
-    const timer = setInterval(sampleTime, 80);
-    return () => clearInterval(timer);
-  }, [isPlaying, currentTime]);
 
   const loadLyrics = async (opts?: {
     bypassCache?: boolean;
@@ -277,6 +293,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   };
 
   useEffect(() => {
+    loadedTrackIdRef.current = null;
     setShowRefineForm(false);
     setCandidates([]);
     setHasSearchedCandidates(false);
@@ -289,6 +306,8 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     setInstrumental(false);
     setResolvedMeta(null);
     setNotFound(false);
+    setActiveIndex(-1);
+    setApproxPlainIndex(-1);
 
     if (!currentTrack) {
       setSyncOffsetSec(0);
@@ -297,14 +316,20 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     }
 
     setSyncOffsetSec(readStoredOffset(currentTrack.id));
-    setLiveTime(useMonolithStore.getState().currentTime);
 
     const cleaned = normalizeTrackQuery(currentTrack.title, currentTrack.artist);
     setCandidateQuery(`${cleaned.artist} ${cleaned.title}`.trim() || currentTrack.title);
-
-    loadLyrics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id]);
+
+  // Fetch lyrics lazily only when the lyrics panel is actually open/visible
+  useEffect(() => {
+    if (!isPanelActive || !currentTrack) return;
+    if (loadedTrackIdRef.current === currentTrack.id) return;
+    loadedTrackIdRef.current = currentTrack.id;
+    void loadLyrics();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id, isPanelActive]);
 
   const updateSyncOffset = (nextVal: number) => {
     if (!currentTrack) return;
@@ -443,21 +468,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     }
   };
 
-  // Synchronized line index using +0.18s visual lead + per-track user sync offset
-  const activeIndex = useMemo(() => {
-    if (!syncedLines || syncedLines.length === 0) return -1;
-    const effectiveTime = Math.max(0, liveTime + 0.18 + syncOffsetSec);
-    let found = -1;
-    for (let i = 0; i < syncedLines.length; i++) {
-      if (syncedLines[i].time <= effectiveTime) {
-        found = i;
-      } else {
-        break;
-      }
-    }
-    return found;
-  }, [syncedLines, liveTime, syncOffsetSec]);
-
   const plainLines = useMemo(
     () => (plainLyrics ? plainLyrics.split(/\r?\n/) : []),
     [plainLyrics]
@@ -471,21 +481,88 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     return indices;
   }, [plainLines]);
 
-  // Proportional auto-scroll target for plainLyrics (5% intro padding, 7% outro padding)
-  const approxPlainIndex = useMemo(() => {
-    if (syncedLines?.length || nonEmptyPlainIndices.length === 0) return -1;
-    const dur = currentTrack?.duration || audioEngine.duration || 0;
-    if (dur <= 5) return nonEmptyPlainIndices[0];
-    const spanRatio =
-      dur > 12 ? (liveTime / dur - 0.05) / (1 - 0.05 - 0.07) : liveTime / dur;
-    const clamped = Math.max(0, Math.min(1, spanRatio));
-    const bucketIdx = Math.round(clamped * (nonEmptyPlainIndices.length - 1));
-    return nonEmptyPlainIndices[bucketIdx] ?? -1;
-  }, [syncedLines, nonEmptyPlainIndices, liveTime, currentTrack?.duration]);
+  // Active-line tracker: 0 work when lyrics panel is hidden/collapsed or tab is hidden;
+  // only updates React state when the highlighted line index actually changes.
+  useEffect(() => {
+    if (!isPanelActive) return;
+
+    const hasSynced = Boolean(syncedLines && syncedLines.length > 0);
+    if (!hasSynced && nonEmptyPlainIndices.length === 0) {
+      setActiveIndex(-1);
+      setApproxPlainIndex(-1);
+      return;
+    }
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const syncLineIndex = (overrideTime?: number) => {
+      const nowTime =
+        typeof overrideTime === 'number'
+          ? overrideTime
+          : audioEngine.isPlaying
+          ? audioEngine.getCurrentTime()
+          : useMonolithStore.getState().currentTime;
+
+      if (hasSynced) {
+        const nextActive = computeSyncedActiveIndex(syncedLines, nowTime, syncOffsetSec);
+        setActiveIndex((prev) => (prev === nextActive ? prev : nextActive));
+        setApproxPlainIndex((prev) => (prev === -1 ? prev : -1));
+      } else {
+        const dur = currentTrack?.duration || audioEngine.duration || 0;
+        const nextPlain = computeApproxPlainIndex(false, nonEmptyPlainIndices, nowTime, dur);
+        setApproxPlainIndex((prev) => (prev === nextPlain ? prev : nextPlain));
+        setActiveIndex((prev) => (prev === -1 ? prev : -1));
+      }
+    };
+
+    const stopTimer = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const startTimer = () => {
+      if (!isPlaying || document.hidden || timer !== null) return;
+      syncLineIndex();
+      timer = setInterval(() => {
+        if (!document.hidden) {
+          syncLineIndex();
+        }
+      }, 150);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else if (isPlaying) {
+        startTimer();
+      } else {
+        syncLineIndex();
+      }
+    };
+
+    syncLineIndex();
+    startTimer();
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Sync immediately on manual seeks while paused (without subscribing whole component to currentTime)
+    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
+      if (!state.isPlaying && state.currentTime !== prev.currentTime && !document.hidden) {
+        syncLineIndex(state.currentTime);
+      }
+    });
+
+    return () => {
+      stopTimer();
+      unsubSeek();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isPanelActive, isPlaying, syncedLines, nonEmptyPlainIndices, syncOffsetSec, currentTrack?.duration]);
 
   // Smooth auto-scroll on active line change (paused for 5s if user scrolled manually)
   useEffect(() => {
-    if (isAutoScrollPaused) return;
+    if (!isPanelActive || isAutoScrollPaused) return;
     if (syncedLines && syncedLines.length > 0 && activeIndex >= 0) {
       activeLineRef.current?.scrollIntoView({
         behavior: 'smooth',
@@ -502,7 +579,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         block: 'center',
       });
     }
-  }, [activeIndex, approxPlainIndex, isPlaying, isAutoScrollPaused, syncedLines, plainLines.length]);
+  }, [isPanelActive, activeIndex, approxPlainIndex, isPlaying, isAutoScrollPaused, syncedLines, plainLines.length]);
 
   const handleReturnToActive = () => {
     clearManualPause();
@@ -520,7 +597,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     const targetAudioTime = Math.max(0, time - syncOffsetSec);
     audioEngine.seek(targetAudioTime, currentTrack.buffer);
     setCurrentTime(targetAudioTime);
-    setLiveTime(targetAudioTime);
+    setActiveIndex(computeSyncedActiveIndex(syncedLines, targetAudioTime, syncOffsetSec));
     clearManualPause();
   };
 

@@ -237,6 +237,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     let animId = 0;
     let isDisposed = false;
+    let isVisible = true;
     let lastProgressPx = -1;
     let lastHoverPx = -1;
     let lastWidth = 0;
@@ -357,7 +358,10 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
     };
 
     const shouldAnimate = () =>
-      !isDisposed && !document.hidden && (isPlayingRef.current || isDraggingRef.current);
+      !isDisposed &&
+      !document.hidden &&
+      isVisible &&
+      (isPlayingRef.current || isDraggingRef.current);
 
     const tick = () => {
       animId = 0;
@@ -377,7 +381,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         }
       } else {
         stopLoop();
-        if (!document.hidden) {
+        if (!document.hidden && isVisible) {
           drawFrame(true);
         }
       }
@@ -393,7 +397,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
         state.loopA !== prev.loopA ||
         state.loopB !== prev.loopB
       ) {
-        if (!isPlayingRef.current && !isDraggingRef.current && !document.hidden) {
+        if (!isPlayingRef.current && !isDraggingRef.current && !document.hidden && isVisible) {
           drawFrame(false);
         }
       }
@@ -404,9 +408,24 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
     const resizeObserver = new ResizeObserver(() => {
       containerRectRef.current = null;
-      drawFrame(true);
+      if (isVisible) drawFrame(true);
     });
     resizeObserver.observe(container);
+
+    const intersectionObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const nextVisible = entries.some((entry) => entry.isIntersecting);
+              if (nextVisible !== isVisible) {
+                isVisible = nextVisible;
+                syncLoop();
+              }
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    intersectionObserver?.observe(container);
 
     syncLoop();
 
@@ -415,6 +434,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       drawControllerRef.current = null;
       stopLoop();
       unsubStore();
+      intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };

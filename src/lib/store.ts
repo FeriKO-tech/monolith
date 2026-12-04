@@ -1187,11 +1187,14 @@ function flushPulseListenBuffer(track: TrackItem | null): void {
   pendingPulseListenSeconds = 0;
 }
 
+let lastScrobbleCheckAt = 0;
+
 function resetSessionListenTracking(startedPlaying = false): void {
   activeListenSeconds = 0;
   pendingPulseListenSeconds = 0;
   lastListenTickAt = 0;
   lastTrackAudioTime = 0;
+  lastScrobbleCheckAt = 0;
   startedPlayingCurrentSession = startedPlaying;
   hasRecordedPlayStart = false;
   hasRecordedCompletionForSession = false;
@@ -3227,11 +3230,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
   },
   setCurrentTime: (time) => {
+    if (!Number.isFinite(time) || time < 0) return;
     checkSleepTimer();
-    const { isPlaying, currentTrack, forYouSignalsSinceFetch } = get();
+    const { isPlaying, currentTrack, forYouSignalsSinceFetch, currentTime: prevTime } = get();
     if (isPlaying && currentTrack) {
       const now = Date.now();
-      if (now - lastSessionSaveAt >= 5000) {
+      if (now - lastSessionSaveAt >= 10000) {
         lastSessionSaveAt = now;
         persistCurrentPlaybackSessionNow();
       }
@@ -3252,11 +3256,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         }
       }
 
-      processPlaybackForScrobble({
-        track: currentTrack,
-        activeListenSec: activeListenSeconds,
-        durationSec: currentTrack.duration || audioEngine.duration || 0,
-      });
+      if (now - lastScrobbleCheckAt >= 2000) {
+        lastScrobbleCheckAt = now;
+        processPlaybackForScrobble({
+          track: currentTrack,
+          activeListenSec: activeListenSeconds,
+          durationSec: currentTrack.duration || audioEngine.duration || 0,
+        });
+      }
 
       if (pendingPulseListenSeconds >= 5) {
         flushPulseListenBuffer(currentTrack);
@@ -3298,7 +3305,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     } else {
       lastListenTickAt = 0;
     }
-    set({ currentTime: time });
+    if (Math.abs(time - prevTime) >= 0.04) {
+      set({ currentTime: time });
+    }
   },
 
   updateCurrentTrackDuration: (durationSec) => {

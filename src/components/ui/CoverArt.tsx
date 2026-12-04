@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { coverToDataURL, isValidImageSrc } from '@/lib/utils';
 import { useMonolithStore } from '@/lib/store';
 
@@ -14,6 +14,117 @@ interface CoverArtProps {
   forceMonochrome?: boolean;
 }
 
+const MAX_FAILED_COVER_URLS = 500;
+const MAX_PROCEDURAL_SVG_CACHE = 120;
+const COVER_LOAD_TIMEOUT_MS = 6000;
+const HOST_COOLDOWN_MS = 3 * 60 * 1000;
+const HOST_TIMEOUT_STRIKE_LIMIT = 2;
+
+const SHARED_CDN_HOSTS = new Set([
+  'i.ytimg.com',
+  'img.youtube.com',
+  'lh3.googleusercontent.com',
+  'yt3.ggpht.com',
+  'yt3.googleusercontent.com',
+]);
+
+// Process-wide negative caches so broken/timed-out external covers are never re-requested
+const failedCoverUrls = new Set<string>();
+const failedCoverHosts = new Map<string, { strikes: number; cooldownUntil: number }>();
+const proceduralSvgCache = new Map<string, string>();
+
+// Single shared IntersectionObserver so lazy below-the-fold covers never falsely time out
+let sharedCoverObserver: IntersectionObserver | null = null;
+const coverVisibilityCallbacks = new WeakMap<Element, () => void>();
+
+function observeCoverVisibility(el: Element, onVisible: () => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') {
+    onVisible();
+    return () => {};
+  }
+  if (!sharedCoverObserver) {
+    sharedCoverObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = coverVisibilityCallbacks.get(entry.target);
+            if (cb) {
+              coverVisibilityCallbacks.delete(entry.target);
+              sharedCoverObserver?.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+  }
+  coverVisibilityCallbacks.set(el, onVisible);
+  sharedCoverObserver.observe(el);
+  return () => {
+    coverVisibilityCallbacks.delete(el);
+    sharedCoverObserver?.unobserve(el);
+  };
+}
+
+function extractCoverHost(url: string): string | null {
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return null;
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isCoverUrlBlocked(url: string): boolean {
+  if (failedCoverUrls.has(url)) return true;
+  const host = extractCoverHost(url);
+  if (!host || SHARED_CDN_HOSTS.has(host)) return false;
+  const entry = failedCoverHosts.get(host);
+  if (!entry) return false;
+  if (entry.cooldownUntil > 0) {
+    if (Date.now() < entry.cooldownUntil) return true;
+    failedCoverHosts.delete(host);
+  }
+  return false;
+}
+
+function markCoverUrlFailed(url: string, isTimeout: boolean): void {
+  if (!url) return;
+  if (failedCoverUrls.size >= MAX_FAILED_COVER_URLS) {
+    const oldest = failedCoverUrls.values().next().value;
+    if (oldest) failedCoverUrls.delete(oldest);
+  }
+  failedCoverUrls.add(url);
+
+  if (isTimeout) {
+    const host = extractCoverHost(url);
+    if (host && !SHARED_CDN_HOSTS.has(host)) {
+      const prev = failedCoverHosts.get(host) || { strikes: 0, cooldownUntil: 0 };
+      const strikes = prev.strikes + 1;
+      failedCoverHosts.set(host, {
+        strikes,
+        cooldownUntil: strikes >= HOST_TIMEOUT_STRIKE_LIMIT ? Date.now() + HOST_COOLDOWN_MS : 0,
+      });
+    }
+  }
+}
+
+function getCachedProceduralCover(seed: number, px: number): string {
+  const key = `${seed}:${px}`;
+  const hit = proceduralSvgCache.get(key);
+  if (hit) return hit;
+  const url = coverToDataURL(seed, px);
+  if (url) {
+    if (proceduralSvgCache.size >= MAX_PROCEDURAL_SVG_CACHE) {
+      const oldest = proceduralSvgCache.keys().next().value;
+      if (oldest) proceduralSvgCache.delete(oldest);
+    }
+    proceduralSvgCache.set(key, url);
+  }
+  return url;
+}
+
 export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   seed = 0,
   coverUrl,
@@ -24,17 +135,14 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   forceMonochrome = false,
 }) => {
   const isMonochrome = useMonolithStore((s) => s.isMonochromeCover);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
-  // Procedural SVG background data URL is always available as permanent base layer
-  const proceduralSvgUrl = useMemo(() => {
-    return coverToDataURL(seed, Math.min(size * 2, 400));
-  }, [seed, size]);
-
-  // List of validated candidate image URLs to try in order
+  // List of validated candidate image URLs excluding already-failed / timed-out URLs & dead hosts
   const candidateUrls = useMemo(() => {
     const list = [coverUrl, ...(coverFallbacks || [])]
       .map((u) => (typeof u === 'string' ? u.trim() : ''))
-      .filter((u): u is string => isValidImageSrc(u));
+      .filter((u): u is string => isValidImageSrc(u) && !isCoverUrlBlocked(u));
     return Array.from(new Set(list));
   }, [coverUrl, coverFallbacks]);
   const candidateUrlsKey = candidateUrls.join('|');
@@ -43,10 +151,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
   const [svgFailed, setSvgFailed] = useState(false);
-
-  useEffect(() => {
-    setSvgFailed(false);
-  }, [proceduralSvgUrl]);
+  const [isInView, setIsInView] = useState(false);
 
   // Reset state whenever candidate image URLs change
   useEffect(() => {
@@ -55,27 +160,95 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     setHasFailed(false);
   }, [candidateUrlsKey]);
 
-  const currentImgSrc = candidateUrls[urlIndex];
-  const shouldRenderImg = isValidImageSrc(currentImgSrc) && !hasFailed;
+  // Track viewport visibility once via shared observer so timeout only guards actively loading covers
+  useEffect(() => {
+    if (isInView) return;
+    const el = rootRef.current;
+    if (!el) return;
+    return observeCoverVisibility(el, () => setIsInView(true));
+  }, [isInView]);
 
-  const handleImgError = () => {
-    if (urlIndex + 1 < candidateUrls.length) {
-      setUrlIndex((prev) => prev + 1);
+  const currentImgSrc = candidateUrls[urlIndex];
+  const shouldRenderImg =
+    Boolean(currentImgSrc) &&
+    isValidImageSrc(currentImgSrc) &&
+    !hasFailed &&
+    !isCoverUrlBlocked(currentImgSrc);
+
+  const advanceToFallback = useCallback(
+    (failedSrc: string | undefined, isTimeout: boolean) => {
+      if (failedSrc) {
+        markCoverUrlFailed(failedSrc, isTimeout);
+      }
       setIsLoaded(false);
-    } else {
-      setHasFailed(true);
+      setUrlIndex((prev) => {
+        let next = prev + 1;
+        while (next < candidateUrls.length && isCoverUrlBlocked(candidateUrls[next])) {
+          next++;
+        }
+        if (next < candidateUrls.length) {
+          return next;
+        }
+        setHasFailed(true);
+        return prev;
+      });
+    },
+    [candidateUrls]
+  );
+
+  // Handle already-complete cached images + guard visible loads against ERR_CONNECTION_TIMED_OUT hangs
+  useEffect(() => {
+    if (!shouldRenderImg || isLoaded || !currentImgSrc) return;
+    const img = imgRef.current;
+    if (img && img.complete) {
+      if (img.naturalWidth > 0) {
+        setIsLoaded(true);
+        return;
+      }
+      if (isInView) {
+        advanceToFallback(currentImgSrc, false);
+        return;
+      }
     }
-  };
+
+    if (!isInView) return;
+    if (!currentImgSrc.startsWith('http://') && !currentImgSrc.startsWith('https://')) return;
+
+    const timer = setTimeout(() => {
+      const liveImg = imgRef.current;
+      if (liveImg && liveImg.complete && liveImg.naturalWidth > 0) {
+        setIsLoaded(true);
+        return;
+      }
+      advanceToFallback(currentImgSrc, true);
+    }, COVER_LOAD_TIMEOUT_MS);
+
+    return () => clearTimeout(timer);
+  }, [shouldRenderImg, isLoaded, isInView, currentImgSrc, advanceToFallback]);
+
+  // Generate & render procedural fallback SVG ONLY when needed (zero hidden <feTurbulence> SVGs under loaded covers)
+  const needsProceduralFallback = !shouldRenderImg;
+  const proceduralSvgUrl = useMemo(() => {
+    if (!needsProceduralFallback) return '';
+    return getCachedProceduralCover(seed, Math.min(size * 2, 400));
+  }, [needsProceduralFallback, seed, size]);
+
+  useEffect(() => {
+    if (proceduralSvgUrl) {
+      setSvgFailed(false);
+    }
+  }, [proceduralSvgUrl]);
 
   return (
     <div
+      ref={rootRef}
       role="img"
       aria-label={alt}
       className={`relative overflow-hidden rounded-md bg-[#0a0a0a] border border-white/[0.08] select-none ${className}`}
       style={{ width: size, height: size }}
     >
-      {/* 1. Procedural SVG base layer */}
-      {proceduralSvgUrl && !svgFailed && (
+      {/* 1. Cached local procedural cover (rendered immediately on missing/failed/timed-out external art) */}
+      {needsProceduralFallback && proceduralSvgUrl && !svgFailed && (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
           src={proceduralSvgUrl}
@@ -92,10 +265,11 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
         />
       )}
 
-      {/* 2. External cover image layer with graceful fallback */}
+      {/* 2. External cover image layer with negative-cached instant failover */}
       {shouldRenderImg && (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
+          ref={imgRef}
           key={currentImgSrc}
           src={currentImgSrc}
           alt=""
@@ -104,8 +278,8 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
           decoding="async"
           loading="lazy"
           onLoad={() => setIsLoaded(true)}
-          onError={handleImgError}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+          onError={() => advanceToFallback(currentImgSrc, false)}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
             isLoaded ? 'opacity-100' : 'opacity-0'
           } ${
             isMonochrome || forceMonochrome
@@ -115,7 +289,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
         />
       )}
 
-      {/* 3. Subtle overlay grain/gradient */}
+      {/* 3. Subtle overlay gradient */}
       <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black/40 via-transparent to-white/[0.03]" />
     </div>
   );
