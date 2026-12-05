@@ -35,6 +35,7 @@ import {
   recordProxyConnectFailure,
   recordStreamError,
   recordYtdlpFallback,
+  type ResolvedYtStream,
   resolveYtStream,
   rotateStickyCookieSlot,
 } from '@/lib/yt-stream-resolver';
@@ -780,64 +781,105 @@ export async function GET(req: NextRequest) {
       }
 
       if (resolved?.url) {
-        const fetchHeaders: HeadersInit = clientRange
-          ? { ...resolved.headers, Range: clientRange }
-          : { ...resolved.headers };
+        const tryProxyResolvedStream = async (
+          stream: ResolvedYtStream,
+          targetId: string
+        ): Promise<{ response: Response } | { is403: boolean }> => {
+          const fetchHeaders: HeadersInit = clientRange
+            ? { ...stream.headers, Range: clientRange }
+            : { ...stream.headers };
 
-        try {
-          const upstreamRes = await ytFetch(
-            resolved.url,
-            {
-              headers: fetchHeaders,
-              redirect: 'follow',
-              signal: req.signal,
-            },
-            { useProxy: Boolean(resolved.viaProxy) }
-          );
-
-          const prepared = await prepareValidatedAudioProxyResponse(
-            upstreamRes,
-            resolved.mimeType || 'audio/mp4',
-            corsHeaders
-          );
-          if ('response' in prepared) {
-            return prepared.response;
-          }
-
-          console.warn(
-            `[YT STREAM] Rejected upstream payload for ${effectiveId}: ${prepared.invalidReason}`
-          );
-          if (
-            !resolved.viaProxy &&
-            getStickyCookieSlot() &&
-            /\b403\b/.test(prepared.invalidReason)
-          ) {
-            recordCookieAuthDegradation(
-              `googlevideo 403 on cookie stream ${effectiveId}: ${prepared.invalidReason}`
+          try {
+            const upstreamRes = await ytFetch(
+              stream.url,
+              {
+                headers: fetchHeaders,
+                redirect: 'follow',
+                signal: req.signal,
+              },
+              { useProxy: Boolean(stream.viaProxy) }
             );
+
+            const prepared = await prepareValidatedAudioProxyResponse(
+              upstreamRes,
+              stream.mimeType || 'audio/mp4',
+              corsHeaders
+            );
+            if ('response' in prepared) {
+              return { response: prepared.response };
+            }
+
+            const is403 = /\b403\b/.test(prepared.invalidReason);
+            console.warn(
+              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${prepared.invalidReason}`
+            );
+            if (stream.usedCookies === true && is403) {
+              recordCookieAuthDegradation(
+                `googlevideo 403 on cookie stream ${targetId}: ${prepared.invalidReason}`
+              );
+            }
+            invalidateYtStream(targetId);
+            if (targetId !== id) {
+              invalidateYtStream(id);
+            }
+            return { is403 };
+          } catch (fetchErr: any) {
+            if (req.signal.aborted) {
+              throw fetchErr;
+            }
+            const errMsg =
+              [
+                fetchErr?.code,
+                fetchErr?.message,
+                fetchErr?.cause?.code,
+                fetchErr?.cause?.message,
+              ]
+                .filter(Boolean)
+                .join(' | ') || String(fetchErr || '');
+            if (stream.viaProxy && isProxyConnectionError(errMsg)) {
+              recordProxyConnectFailure(errMsg);
+            }
+            invalidateYtStream(targetId);
+            if (targetId !== id) {
+              invalidateYtStream(id);
+            }
+            console.warn(
+              `[YT STREAM] Direct fetch error for ${targetId}:`,
+              errMsg
+            );
+            return { is403: false };
           }
-          invalidateYtStream(effectiveId);
-        } catch (fetchErr: any) {
-          if (req.signal.aborted) {
-            throw fetchErr;
+        };
+
+        const firstTry = await tryProxyResolvedStream(resolved, effectiveId);
+        if ('response' in firstTry) {
+          return firstTry.response;
+        }
+
+        // If an anonymous ANDROID_VR / WARP stream hit HTTP 403 on googlevideo.com,
+        // cache is already invalidated above — fall back ONCE to the next layer (cookies.txt -> yt-dlp)
+        // without firing a false Telegram cookie-refresh alert.
+        if (firstTry.is403 && resolved.usedCookies !== true && !req.signal.aborted) {
+          const fallbackResolved = await resolveYtStream(effectiveId, {
+            title,
+            artist,
+            quality,
+            signal: req.signal,
+            skipAnonymous: true,
+          });
+          if (fallbackResolved?.isLive) {
+            return liveStreamResponse();
           }
-          const errMsg =
-            [
-              fetchErr?.code,
-              fetchErr?.message,
-              fetchErr?.cause?.code,
-              fetchErr?.cause?.message,
-            ]
-              .filter(Boolean)
-              .join(' | ') || String(fetchErr || '');
-          if (resolved.viaProxy && isProxyConnectionError(errMsg)) {
-            recordProxyConnectFailure(errMsg);
+          if (fallbackResolved?.unavailable) {
+            return unavailableResponse();
           }
-          invalidateYtStream(effectiveId);
-          console.warn(
-            `[YT STREAM] Direct fetch error for ${effectiveId}:`,
-            errMsg
-          );
+          if (fallbackResolved?.url) {
+            effectiveId = fallbackResolved.mirrorId || effectiveId;
+            const retryTry = await tryProxyResolvedStream(fallbackResolved, effectiveId);
+            if ('response' in retryTry) {
+              return retryTry.response;
+            }
+          }
         }
       }
 
