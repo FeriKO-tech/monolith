@@ -22,16 +22,23 @@ import {
   getMirrorVideoId,
   getStickyCookieSlot,
   invalidateYtStream,
+  isAnonAuthGateError,
+  isAnonPassAllowedNow,
   isFatalVideoUnavailableError,
+  isProxyConnectionError,
   isValidYtVideoId,
+  isYtProxyUsableNow,
   isYtVideoLive,
   isYtVideoUnavailable,
   markYtVideoUnavailable,
+  recordCookieAuthDegradation,
+  recordProxyConnectFailure,
   recordStreamError,
   recordYtdlpFallback,
   resolveYtStream,
   rotateStickyCookieSlot,
 } from '@/lib/yt-stream-resolver';
+import { getYtProxyUrl, ytFetch } from '@/lib/ytProxy';
 
 class VideoUnavailableError extends Error {
   readonly videoId: string;
@@ -237,42 +244,86 @@ async function downloadAndCacheYtAudio(
         watchUrl,
       ];
 
-      const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
+      let downloadedAnon = false;
       let lastError: unknown = null;
 
-      for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-        if (sharedController.signal.aborted) {
-          throw new Error('Request aborted during download');
+      // Try anonymous download via YT_PROXY (WARP) first without cookies
+      if (isYtProxyUsableNow() && isAnonPassAllowedNow()) {
+        const proxyUrl = getYtProxyUrl();
+        if (proxyUrl) {
+          try {
+            await runYtDlp(baseArgs, {
+              timeoutMs: getDefaultYtDlpTimeoutMs(),
+              skipCookies: true,
+              proxyUrl,
+              signal: sharedController.signal,
+            });
+            downloadedAnon = true;
+          } catch (err) {
+            if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
+              throw err;
+            }
+            if (isYtDlpBusyError(err)) {
+              throw err;
+            }
+            lastError = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (isProxyConnectionError(msg)) {
+              recordProxyConnectFailure(msg);
+            } else if (!isAnonAuthGateError(msg) && isFatalVideoUnavailableError(msg)) {
+              markYtVideoUnavailable(id);
+              throw new VideoUnavailableError(id, msg);
+            }
+            cleanupPartFilesForId(id);
+          }
         }
-        const slot = getStickyCookieSlot();
+      }
 
-        try {
-          await runYtDlp(baseArgs, {
-            timeoutMs: getDefaultYtDlpTimeoutMs(),
-            slotOverride: slot,
-            signal: sharedController.signal,
-          });
-          reportCookieSlotSuccess(slot?.id);
-          break;
-        } catch (err) {
-          if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
+      if (!downloadedAnon) {
+        const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
+
+        for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+          if (sharedController.signal.aborted) {
+            throw new Error('Request aborted during download');
+          }
+          const slot = getStickyCookieSlot();
+
+          try {
+            await runYtDlp(baseArgs, {
+              timeoutMs: getDefaultYtDlpTimeoutMs(),
+              slotOverride: slot,
+              skipCookies: !slot,
+              signal: sharedController.signal,
+            });
+            if (slot) {
+              reportCookieSlotSuccess(slot.id);
+            }
+            break;
+          } catch (err) {
+            if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
+              throw err;
+            }
+            if (isYtDlpBusyError(err)) {
+              throw err;
+            }
+            lastError = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (isFatalVideoUnavailableError(msg)) {
+              markYtVideoUnavailable(id);
+              throw new VideoUnavailableError(id, msg);
+            }
+            const severity = classifyCookieError(msg);
+            if (severity && slot) {
+              if (!slot.isLegacy) {
+                rotateStickyCookieSlot(slot, msg, severity);
+              }
+              recordCookieAuthDegradation(`yt-dlp disk download cookie failure on ${id}: ${msg}`);
+              if (!slot.isLegacy) {
+                continue;
+              }
+            }
             throw err;
           }
-          if (isYtDlpBusyError(err)) {
-            throw err;
-          }
-          lastError = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (isFatalVideoUnavailableError(msg)) {
-            markYtVideoUnavailable(id);
-            throw new VideoUnavailableError(id, msg);
-          }
-          const severity = classifyCookieError(msg);
-          if (severity && slot && !slot.isLegacy) {
-            rotateStickyCookieSlot(slot, msg, severity);
-            continue;
-          }
-          throw err;
         }
       }
 
@@ -734,11 +785,15 @@ export async function GET(req: NextRequest) {
           : { ...resolved.headers };
 
         try {
-          const upstreamRes = await fetch(resolved.url, {
-            headers: fetchHeaders,
-            redirect: 'follow',
-            signal: req.signal,
-          });
+          const upstreamRes = await ytFetch(
+            resolved.url,
+            {
+              headers: fetchHeaders,
+              redirect: 'follow',
+              signal: req.signal,
+            },
+            { useProxy: Boolean(resolved.viaProxy) }
+          );
 
           const prepared = await prepareValidatedAudioProxyResponse(
             upstreamRes,
@@ -752,15 +807,36 @@ export async function GET(req: NextRequest) {
           console.warn(
             `[YT STREAM] Rejected upstream payload for ${effectiveId}: ${prepared.invalidReason}`
           );
+          if (
+            !resolved.viaProxy &&
+            getStickyCookieSlot() &&
+            /\b403\b/.test(prepared.invalidReason)
+          ) {
+            recordCookieAuthDegradation(
+              `googlevideo 403 on cookie stream ${effectiveId}: ${prepared.invalidReason}`
+            );
+          }
           invalidateYtStream(effectiveId);
         } catch (fetchErr: any) {
           if (req.signal.aborted) {
             throw fetchErr;
           }
+          const errMsg =
+            [
+              fetchErr?.code,
+              fetchErr?.message,
+              fetchErr?.cause?.code,
+              fetchErr?.cause?.message,
+            ]
+              .filter(Boolean)
+              .join(' | ') || String(fetchErr || '');
+          if (resolved.viaProxy && isProxyConnectionError(errMsg)) {
+            recordProxyConnectFailure(errMsg);
+          }
           invalidateYtStream(effectiveId);
           console.warn(
             `[YT STREAM] Direct fetch error for ${effectiveId}:`,
-            fetchErr?.message || fetchErr
+            errMsg
           );
         }
       }
@@ -773,7 +849,7 @@ export async function GET(req: NextRequest) {
       if (isYtVideoUnavailable(effectiveId)) {
         return unavailableResponse();
       }
-      recordYtdlpFallback(true);
+      recordYtdlpFallback(false);
       return await downloadWithMirrorFallback(effectiveId);
     }
 

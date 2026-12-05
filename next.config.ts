@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
         output: 'standalone',
         cacheComponents: true,
         partialPrefetching: true,
-        serverExternalPackages: ['yt-search', 'cheerio', 'youtubei.js'],
+        serverExternalPackages: ['yt-search', 'cheerio', 'youtubei.js', 'undici'],
       }),
   turbopack: {
     rules: {

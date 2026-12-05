@@ -275,6 +275,7 @@ const FLAGS_WITH_VALUE = new Set([
   '--output',
   '--user-agent',
   '--referer',
+  '--proxy',
   '--max-filesize',
   '--playlist-end',
 ]);
@@ -285,7 +286,12 @@ const FLAGS_WITH_VALUE = new Set([
 export function buildYtDlpArgs(
   baseArgs: string[],
   slotOverride?: SelectedCookieSlot | null,
-  options?: { allowPlaylist?: boolean; skipYouTubeExtras?: boolean }
+  options?: {
+    allowPlaylist?: boolean;
+    skipYouTubeExtras?: boolean;
+    proxyUrl?: string;
+    skipCookies?: boolean;
+  }
 ): { args: string[]; slot: SelectedCookieSlot | null } {
   const sanitizedBaseArgs: string[] = [];
   let expectFlagValue = false;
@@ -328,6 +334,11 @@ export function buildYtDlpArgs(
     prefixArgs.push('--no-warnings');
   }
 
+  const cleanProxy = options?.proxyUrl?.trim();
+  if (cleanProxy && !sanitizedBaseArgs.includes('--proxy')) {
+    prefixArgs.push('--proxy', cleanProxy);
+  }
+
   if (options?.skipYouTubeExtras) {
     return {
       args: [...prefixArgs, ...sanitizedBaseArgs],
@@ -338,6 +349,13 @@ export function buildYtDlpArgs(
   const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim();
   if (potBaseUrl) {
     prefixArgs.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${potBaseUrl}`);
+  }
+
+  if (options?.skipCookies) {
+    return {
+      args: [...prefixArgs, ...sanitizedBaseArgs],
+      slot: null,
+    };
   }
 
   const slot = slotOverride !== undefined ? slotOverride : selectNextCookieSlot();
@@ -366,6 +384,8 @@ export async function runYtDlp(
     signal?: AbortSignal;
     allowPlaylist?: boolean;
     skipYouTubeExtras?: boolean;
+    proxyUrl?: string;
+    skipCookies?: boolean;
   }
 ): Promise<{ stdout: string; stderr: string; slotUsed: SelectedCookieSlot | null }> {
   await acquireYtDlpSlot(options?.signal);
@@ -378,6 +398,8 @@ export async function runYtDlp(
     const { args, slot } = buildYtDlpArgs(baseArgs, options?.slotOverride, {
       allowPlaylist: options?.allowPlaylist,
       skipYouTubeExtras: options?.skipYouTubeExtras,
+      proxyUrl: options?.proxyUrl,
+      skipCookies: options?.skipCookies,
     });
     const timeoutMs = Math.max(2000, options?.timeoutMs ?? getDefaultYtDlpTimeoutMs());
     const maxBuffer = options?.maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES;
