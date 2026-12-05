@@ -388,8 +388,10 @@ export async function runYtDlp(
         return;
       }
 
+      const useDetachedGroup = process.platform !== 'win32';
       const child = spawn(/*turbopackIgnore: true*/ ytDlp, args, {
         windowsHide: true,
+        detached: useDetachedGroup,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
@@ -418,8 +420,24 @@ export async function runYtDlp(
       };
 
       const forceKill = () => {
+        if (useDetachedGroup && typeof child.pid === 'number' && child.pid > 0) {
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+          } catch {
+            try {
+              child.kill('SIGKILL');
+            } catch {}
+          }
+        } else {
+          try {
+            child.kill('SIGKILL');
+          } catch {}
+        }
         try {
-          child.kill('SIGKILL');
+          child.stdout?.destroy();
+        } catch {}
+        try {
+          child.stderr?.destroy();
         } catch {}
       };
 
@@ -436,6 +454,7 @@ export async function runYtDlp(
         timedOut = true;
         state.totalTimeouts += 1;
         forceKill();
+        finish(new Error(`yt-dlp timed out after ${Math.round(timeoutMs / 1000)}s (SIGKILL)`));
       }, timeoutMs);
 
       child.stdout?.on('data', (chunk: Buffer) => {

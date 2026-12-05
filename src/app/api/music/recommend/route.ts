@@ -320,13 +320,18 @@ export async function GET(req: NextRequest) {
 
       try {
         const rawSeeds = searchParams.get('seeds');
-        if (rawSeeds) seeds = JSON.parse(rawSeeds);
+        if (rawSeeds) {
+          const parsedSeeds = JSON.parse(rawSeeds);
+          if (Array.isArray(parsedSeeds)) {
+            seeds = parsedSeeds.filter(
+              (item): item is { id?: string; artist?: string; genre?: string; title?: string } =>
+                Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+            );
+          }
+        }
       } catch {}
 
-      try {
-        const rawExclude = searchParams.get('excludeIds');
-        if (rawExclude) excludeIds = JSON.parse(rawExclude);
-      } catch {}
+      excludeIds = Array.from(parseIdFilterParam(searchParams.get('excludeIds'))).slice(0, 200);
 
       if (!Array.isArray(seeds) || seeds.length === 0) {
         seeds = [

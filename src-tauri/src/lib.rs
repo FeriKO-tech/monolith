@@ -1,5 +1,7 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
@@ -40,7 +42,7 @@ const ALLOWED_UPDATE_PREFIX: &str =
 const MONOLITH_WEB_URL: &str = "https://monolith-audio.web.app";
 const DISCORD_CONNECT_BACKOFF: Duration = Duration::from_secs(45);
 const WEBVIEW2_GPU_ARGS: &str =
-    "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion";
+    "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 enum DiscordRpcCommand {
     Update {
@@ -416,12 +418,15 @@ async fn download_and_install_update(
     }
 
     let client = reqwest::Client::builder()
-        .user_agent("MONOLITH-Desktop-Updater/2.0")
+        .user_agent("MONOLITH-Desktop-Updater/2.3")
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
 
     let response = client
         .get(trimmed)
+        .header(reqwest::header::ACCEPT, "application/octet-stream")
         .send()
         .await
         .map_err(|e| format!("Failed to download update: {}", e))?;
@@ -435,8 +440,10 @@ async fn download_and_install_update(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let part_path =
+        std::env::temp_dir().join(format!("monolith-setup-update-{}.exe.part", update_ts));
     let file_path = std::env::temp_dir().join(format!("monolith-setup-update-{}.exe", update_ts));
-    let mut file = File::create(&file_path)
+    let mut file = File::create(&part_path)
         .map_err(|e| format!("Failed to create temporary installer file: {}", e))?;
 
     let mut downloaded_bytes: u64 = 0;
@@ -454,9 +461,19 @@ async fn download_and_install_update(
     );
 
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("Download interrupted: {}", e))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("Failed to write update file: {}", e))?;
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                return Err(format!("Download interrupted: {}", e));
+            }
+        };
+        if let Err(e) = file.write_all(&chunk) {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            return Err(format!("Failed to write update file: {}", e));
+        }
         downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
 
         let percent = if total_bytes > 0 {
@@ -479,9 +496,36 @@ async fn download_and_install_update(
         }
     }
 
-    file.flush()
-        .map_err(|e| format!("Failed to flush installer file: {}", e))?;
+    if let Err(e) = file.flush() {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(format!("Failed to flush installer file: {}", e));
+    }
     drop(file);
+
+    let mut rename_err: Option<std::io::Error> = None;
+    for attempt in 0..4 {
+        match fs::rename(&part_path, &file_path) {
+            Ok(()) => {
+                rename_err = None;
+                break;
+            }
+            Err(e) => {
+                let is_sharing_violation = e.raw_os_error() == Some(32);
+                if is_sharing_violation && attempt < 3 {
+                    thread::sleep(Duration::from_millis(250));
+                    rename_err = Some(e);
+                } else {
+                    rename_err = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(e) = rename_err {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!("Failed to finalize installer file: {}", e));
+    }
 
     let _ = app.emit(
         "monolith-update-progress",
@@ -496,11 +540,107 @@ async fn download_and_install_update(
         let _ = sender.send(DiscordRpcCommand::Clear);
     }
 
-    Command::new(&file_path)
-        .spawn()
-        .map_err(|e| format!("Failed to launch installer: {}", e))?;
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        let clean_path = file_path.to_string_lossy().replace('"', "");
+        let cmd_line = format!(
+            "\"ping 127.0.0.1 -n 3 >nul && start \"\" \"{}\"\"",
+            clean_path
+        );
+        Command::new("cmd")
+            .raw_arg("/C")
+            .raw_arg(&cmd_line)
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+            .map_err(|e| format!("Failed to launch installer: {}", e))?;
+    }
 
-    app.exit(0);
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(&file_path)
+            .spawn()
+            .map_err(|e| format!("Failed to launch installer: {}", e))?;
+    }
+
+    let app_for_exit = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(150));
+        thread::spawn(|| {
+            thread::sleep(Duration::from_millis(500));
+            std::process::exit(0);
+        });
+        app_for_exit.exit(0);
+    });
+
+    Ok(())
+}
+
+fn tray_labels(
+    locale: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    match locale.trim().to_ascii_lowercase().as_str() {
+        "ru" => (
+            "Открыть MONOLITH",
+            "Мини-плеер",
+            "Пауза / Воспроизведение",
+            "Следующий трек",
+            "Выход",
+        ),
+        "uk" => (
+            "Відкрити MONOLITH",
+            "Міні-плеєр",
+            "Пауза / Відтворення",
+            "Наступний трек",
+            "Вихід",
+        ),
+        _ => (
+            "Open MONOLITH",
+            "Mini Player",
+            "Play / Pause",
+            "Next Track",
+            "Quit",
+        ),
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    let (open_lbl, mini_lbl, toggle_lbl, next_lbl, quit_lbl) = tray_labels(locale);
+    let open_item = MenuItem::with_id(app, "open", open_lbl, true, None::<&str>)?;
+    let mini_item = MenuItem::with_id(app, "mini-player", mini_lbl, true, None::<&str>)?;
+    let toggle_play_item =
+        MenuItem::with_id(app, "toggle-play", toggle_lbl, true, None::<&str>)?;
+    let next_item = MenuItem::with_id(app, "next", next_lbl, true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
+    Menu::with_items(
+        app,
+        &[
+            &open_item,
+            &mini_item,
+            &toggle_play_item,
+            &next_item,
+            &separator,
+            &quit_item,
+        ],
+    )
+}
+
+#[tauri::command]
+async fn set_tray_locale(app: AppHandle, locale: String) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("monolith-tray") {
+        let menu = build_tray_menu(&app, locale.as_str())
+            .map_err(|e| format!("Failed to build tray menu: {}", e))?;
+        tray.set_menu(Some(menu))
+            .map_err(|e| format!("Failed to update tray menu: {}", e))?;
+    }
     Ok(())
 }
 
@@ -695,7 +835,8 @@ pub fn run() {
             toggle_mini_player,
             broadcast_mini_state,
             get_mini_state,
-            mini_player_action
+            mini_player_action,
+            set_tray_locale
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -715,29 +856,7 @@ pub fn run() {
                 ));
             }
 
-            let open_item = MenuItem::with_id(app, "open", "Открыть MONOLITH", true, None::<&str>)?;
-            let mini_item = MenuItem::with_id(app, "mini-player", "Мини-плеер", true, None::<&str>)?;
-            let toggle_play_item = MenuItem::with_id(
-                app,
-                "toggle-play",
-                "Пауза / Воспроизведение",
-                true,
-                None::<&str>,
-            )?;
-            let next_item = MenuItem::with_id(app, "next", "Следующий трек", true, None::<&str>)?;
-            let separator = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &open_item,
-                    &mini_item,
-                    &toggle_play_item,
-                    &next_item,
-                    &separator,
-                    &quit_item,
-                ],
-            )?;
+            let menu = build_tray_menu(app.handle(), "ru")?;
 
             let mut tray_builder = TrayIconBuilder::with_id("monolith-tray")
                 .menu(&menu)

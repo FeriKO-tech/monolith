@@ -44,12 +44,10 @@ export async function POST(req: NextRequest) {
   };
 
   if (Array.isArray(payload.updates) && payload.updates.length > 0) {
-    const validUpdates: Array<{
+    const candidateItems: Array<{
       id: string;
       bpm?: number;
       duration?: number;
-      verified?: boolean;
-      analyzed?: boolean;
     }> = [];
 
     for (const rawItem of payload.updates.slice(0, MAX_BATCH_ITEMS)) {
@@ -68,17 +66,49 @@ export async function POST(req: NextRequest) {
 
       if (validDuration === undefined && validBpm === undefined) continue;
 
-      validUpdates.push({
+      candidateItems.push({
         id: rawId,
         ...(validBpm !== undefined ? { bpm: validBpm } : {}),
         ...(validDuration !== undefined ? { duration: validDuration } : {}),
-        verified: item.verified === true,
-        analyzed: item.analyzed === true,
       });
     }
 
-    if (validUpdates.length > 0) {
-      upsertTrackMetaUpdates(validUpdates);
+    if (candidateItems.length > 0) {
+      const { items: existingItems } = getTrackMetaBatchSnapshot(
+        candidateItems.map((c) => c.id)
+      );
+      const validUpdates: Array<{
+        id: string;
+        bpm?: number;
+        duration?: number;
+        verified: false;
+        analyzed: false;
+      }> = [];
+
+      for (const candidate of candidateItems) {
+        const existing = existingItems[candidate.id];
+        const nextBpm =
+          candidate.bpm !== undefined && !(existing && existing.bpm > 0)
+            ? candidate.bpm
+            : undefined;
+        const nextDuration =
+          candidate.duration !== undefined && !(existing && existing.duration > 0)
+            ? candidate.duration
+            : undefined;
+        if (nextBpm === undefined && nextDuration === undefined) continue;
+        validUpdates.push({
+          id: candidate.id,
+          ...(nextBpm !== undefined ? { bpm: nextBpm } : {}),
+          ...(nextDuration !== undefined ? { duration: nextDuration } : {}),
+          // Never trust client-supplied verified/analyzed flags or overwrite existing BPM/duration
+          verified: false,
+          analyzed: false,
+        });
+      }
+
+      if (validUpdates.length > 0) {
+        upsertTrackMetaUpdates(validUpdates);
+      }
     }
   }
 

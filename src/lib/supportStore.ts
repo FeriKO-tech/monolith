@@ -210,10 +210,11 @@ async function readSupportStoreUnsafe(): Promise<SupportConfig> {
     return normalizeSupportConfig(JSON.parse(raw));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== 'ENOENT') {
-      console.warn('[SUPPORT STORE] Failed reading support.json, using defaults:', err);
+    if (code === 'ENOENT') {
+      return createDefaultSupportConfig();
     }
-    return createDefaultSupportConfig();
+    console.error('[SUPPORT STORE] Refusing to reset support.json after read/parse error:', err);
+    throw err;
   }
 }
 

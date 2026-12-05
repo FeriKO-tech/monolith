@@ -186,6 +186,7 @@ import {
   getLastActiveJamRoomId,
   joinJamRoomSession,
   leaveJamRoomSession,
+  normalizeJamRoomCode,
   pushJamPlaybackState,
   saveLastActiveJamRoomId,
   scheduleJamSeekBroadcast,
@@ -1686,6 +1687,76 @@ function resolvePlaybackQueueUpdate(
   return { queue: [track], targetIndex: 0, didReplaceQueue: true };
 }
 
+const PENDING_JAM_SESSION_KEY = 'monolith_pending_jam_room_id';
+const PENDING_COLLAB_SESSION_KEY = 'monolith_pending_collab_id';
+
+function readPendingSessionKey(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.sessionStorage.getItem(key)?.trim();
+    return val || null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingSessionKey(key: string, value: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = (value || '').trim();
+    if (clean) {
+      window.sessionStorage.setItem(key, clean);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+function stripUrlQueryParams(keys: string[], stripShareHash = false): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of keys) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    let nextHash = url.hash;
+    if (stripShareHash && nextHash.includes('share=')) {
+      nextHash = '';
+      changed = true;
+    }
+    if (!changed) return;
+    const nextUrl = `${url.pathname}${url.search}${nextHash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+  } catch {}
+}
+
+function isAutoplayBlockedError(err: unknown): boolean {
+  const name = String((err as { name?: unknown })?.name || '').toLowerCase();
+  const msg = String((err as { message?: unknown })?.message || err || '').toLowerCase();
+  return (
+    name === 'notallowederror' ||
+    msg.includes('notallowederror') ||
+    msg.includes("user didn't interact") ||
+    msg.includes('autoplay') ||
+    msg.includes('user gesture')
+  );
+}
+
+function formatAutoplayBlockedToast(locale: Locale, trackTitle?: string): string {
+  const suffix = trackTitle ? ` «${trackTitle}»` : '';
+  if (locale === 'ru') {
+    return `Трек${suffix} загружен — нажмите Play, чтобы начать воспроизведение`;
+  }
+  if (locale === 'uk') {
+    return `Трек${suffix} завантажено — натисніть Play, щоб почати відтворення`;
+  }
+  return `Track${suffix} loaded — press Play to start playback`;
+}
+
 function buildPreservedJamQueue(
   tracks: TrackItem[],
   existingJamQueue: JamTrackItem[],
@@ -2742,6 +2813,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           return;
         } catch (err) {
           if (reqId !== playbackRequestToken) return;
+          if (isAutoplayBlockedError(err)) {
+            set({
+              currentTrack: activeTrack,
+              queueIndex: targetIndex,
+              isPlaying: false,
+              isBuffering: false,
+              playbackError: null,
+            });
+            get().showPlaylistToast(formatAutoplayBlockedToast(get().locale, activeTrack.title));
+            return;
+          }
           console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
           revokeActiveOfflineAudioUrl();
         }
@@ -2813,6 +2895,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       } catch (err: any) {
         if (reqId !== playbackRequestToken) return;
         if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
+        if (isAutoplayBlockedError(err)) {
+          set({
+            currentTrack: activeTrack,
+            queueIndex: targetIndex,
+            isPlaying: false,
+            isBuffering: false,
+            playbackError: null,
+          });
+          get().showPlaylistToast(formatAutoplayBlockedToast(get().locale, activeTrack.title));
+          return;
+        }
         console.error('Streaming playback error:', err);
         handleAudioPlaybackFailure(err?.message || '', reqId);
       }
@@ -4614,8 +4707,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (typeof window === 'undefined') return;
     const search = window.location.search;
     const hash = window.location.hash;
-    if (!search && !hash) return;
-
     const params = new URLSearchParams(search);
     const sharedTrackParam = params.get('track')?.trim();
     const sharedPlaylistParam = params.get('playlist')?.trim();
@@ -4624,18 +4715,40 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const inviteParam = params.get('invite')?.trim();
     const hasHashShare = hash.includes('share=');
 
-    if (sharedTrackParam || sharedPlaylistParam || jamParam || collabParam || hasHashShare) {
+    const sessionJamFallback = !jamParam ? readPendingSessionKey(PENDING_JAM_SESSION_KEY) : null;
+    const sessionCollabFallback = !collabParam ? readPendingSessionKey(PENDING_COLLAB_SESSION_KEY) : null;
+
+    if (
+      !sharedTrackParam &&
+      !sharedPlaylistParam &&
+      !jamParam &&
+      !collabParam &&
+      !inviteParam &&
+      !hasHashShare &&
+      !sessionJamFallback &&
+      !sessionCollabFallback
+    ) {
+      return;
+    }
+
+    if (
+      sharedTrackParam ||
+      sharedPlaylistParam ||
+      jamParam ||
+      collabParam ||
+      hasHashShare ||
+      sessionJamFallback ||
+      sessionCollabFallback
+    ) {
       hasDirectShareLaunchParam = true;
     }
 
     if (inviteParam) {
       const normalizedCode = inviteParam.toUpperCase();
-      setPendingInviteCode(normalizedCode);
       set({ pendingInviteCode: normalizedCode, authRestrictedError: null });
-      window.history.replaceState({}, '', window.location.pathname);
-
       const signedEmail = get().authUser?.email;
       if (signedEmail) {
+        setPendingInviteCode(normalizedCode);
         const res = await redeemInviteWithNode(normalizedCode, signedEmail);
         if (res.ok) {
           setPendingInviteCode(null);
@@ -4643,35 +4756,70 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         }
       } else {
         set({ isAuthModalOpen: true });
+        setPendingInviteCode(normalizedCode);
       }
-      if (!jamParam && !collabParam && !sharedPlaylistParam && !sharedTrackParam && !hasHashShare) {
+      if (
+        !jamParam &&
+        !sessionJamFallback &&
+        !collabParam &&
+        !sessionCollabFallback &&
+        !sharedPlaylistParam &&
+        !sharedTrackParam &&
+        !hasHashShare
+      ) {
         return;
       }
     }
 
-    if (jamParam) {
-      window.history.replaceState({}, '', window.location.pathname);
+    const effectiveJamRaw = jamParam || sessionJamFallback;
+    if (effectiveJamRaw) {
+      const normalizedJam = normalizeJamRoomCode(effectiveJamRaw) || effectiveJamRaw;
+      writePendingSessionKey(PENDING_JAM_SESSION_KEY, normalizedJam);
+      set({
+        pendingJamRoomId: normalizedJam,
+        jamError: null,
+        isJamModalOpen: true,
+      });
+      if (jamParam) {
+        stripUrlQueryParams(['jam']);
+      }
       if (get().authUser) {
-        set({ isJamModalOpen: true });
-        await get().joinJamRoom(jamParam);
-      } else {
-        set({ pendingJamRoomId: jamParam, isJamModalOpen: true });
+        await get().joinJamRoom(normalizedJam);
       }
       return;
     }
 
-    if (collabParam) {
-      window.history.replaceState({}, '', window.location.pathname);
-      set({ activePage: 'playlists', pendingCollabId: collabParam, collabError: null });
+    const effectiveCollabId = collabParam || sessionCollabFallback;
+    if (effectiveCollabId) {
+      writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, effectiveCollabId);
+      set({ activePage: 'playlists', pendingCollabId: effectiveCollabId, collabError: null });
+      if (collabParam) {
+        stripUrlQueryParams(['collab']);
+      }
       try {
-        const preview = await fetchCollabPlaylistPreview(collabParam);
+        const preview = await fetchCollabPlaylistPreview(effectiveCollabId);
         if (preview) {
           set({ incomingCollabPlaylist: preview });
-        } else {
-          set({ collabError: 'Collaborative playlist not found or sharing was closed.' });
+          const signedUid = get().authUser?.uid;
+          if (signedUid && preview.memberUids.includes(signedUid)) {
+            const linkedPl = get().playlists.find((p) => p.collabPlaylistId === preview.id);
+            const openId = linkedPl?.id || preview.id;
+            try {
+              window.sessionStorage.setItem('monolith_open_playlist_id', openId);
+            } catch {}
+            window.dispatchEvent(new CustomEvent('monolith-open-playlist', { detail: openId }));
+          }
+        } else if (get().authUser) {
+          writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, null);
+          set({
+            pendingCollabId: null,
+            collabError: 'Collaborative playlist not found or sharing was closed.',
+          });
         }
       } catch (err) {
-        set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+        if (get().authUser) {
+          set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+        }
       }
       return;
     }
@@ -4681,29 +4829,42 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       if (snapshot && snapshot.tracks.length > 0) {
         set({ incomingSharedPlaylist: snapshot, activePage: 'playlists' });
       }
-      window.history.replaceState({}, '', window.location.pathname);
+      stripUrlQueryParams(['playlist'], hasHashShare);
       return;
     }
 
     if (sharedTrackParam) {
       const cleanParam = sharedTrackParam;
-      const inVault =
-        get().library.find((t) => t.id === cleanParam) ||
-        get().playlists.flatMap((p) => p.tracks).find((t) => t.id === cleanParam);
-
-      if (inVault) {
-        get().playTrack(inVault);
-        window.history.replaceState({}, '', window.location.pathname);
-        return;
-      }
-
       const sharedTitle = params.get('title')?.trim();
       const sharedArtist = params.get('artist')?.trim();
       const ytVid = extractYtVideoId(cleanParam);
+      const canonicalYtId = ytVid ? `yt-${ytVid}` : null;
+
+      const inVault =
+        get().library.find(
+          (t) => t.id === cleanParam || (canonicalYtId ? t.id === canonicalYtId : false)
+        ) ||
+        get()
+          .playlists.flatMap((p) => p.tracks)
+          .find((t) => t.id === cleanParam || (canonicalYtId ? t.id === canonicalYtId : false));
+
+      if (inVault) {
+        if (
+          !isLocalOrigin() &&
+          (inVault.source === 'youtube' || inVault.id.startsWith('yt-')) &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine
+        ) {
+          await awaitStreamNodeResolution(3500);
+        }
+        stripUrlQueryParams(['track', 'title', 'artist']);
+        await get().playTrack(inVault);
+        return;
+      }
 
       if (ytVid) {
         const trackId = `yt-${ytVid}`;
-        let resolvedTrack: TrackItem = {
+        const resolvedTrack: TrackItem = {
           id: trackId,
           title: sharedTitle || `YouTube Stream (${ytVid})`,
           artist: sharedArtist || 'Shared Track',
@@ -4722,8 +4883,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           bitrate: '160 kbps OPUS',
           sampleRate: '48.0 kHz',
         };
-        get().playTrack(resolvedTrack);
-        window.history.replaceState({}, '', window.location.pathname);
+
+        // Ensure currentTrack is immediately visible in DockPlayer while stream node resolves
+        set({ currentTrack: resolvedTrack, queue: [resolvedTrack], queueIndex: 0 });
+        if (!isLocalOrigin() && typeof navigator !== 'undefined' && navigator.onLine) {
+          await awaitStreamNodeResolution(3500);
+        }
+        stripUrlQueryParams(['track', 'title', 'artist']);
+        void get().playTrack(resolvedTrack);
 
         // Enrich shared track metadata async if query didn't specify title
         if (!sharedTitle && (isLocalOrigin() || get().streamNodeStatus !== 'offline')) {
@@ -4744,7 +4911,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       if (cleanParam.startsWith('audius-')) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          window.history.replaceState({}, '', window.location.pathname);
+          stripUrlQueryParams(['track', 'title', 'artist']);
           return;
         }
         const rawAudiusId = cleanParam.replace(/^audius-/, '');
@@ -4772,10 +4939,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               bitrate: '320 kbps MP3',
               sampleRate: '48.0 kHz',
             };
-            get().playTrack(trackObj);
+            stripUrlQueryParams(['track', 'title', 'artist']);
+            void get().playTrack(trackObj);
+            return;
           }
         } catch {}
-        window.history.replaceState({}, '', window.location.pathname);
+        stripUrlQueryParams(['track', 'title', 'artist']);
       }
     }
   },
@@ -6058,21 +6227,24 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isShareCardModalOpen: false,
           shareCardLinesSnapshot: null,
           incomingSharedPlaylist: null,
-          isJamModalOpen: false,
+          isJamModalOpen: Boolean(readPendingSessionKey(PENDING_JAM_SESSION_KEY)),
           jamRoom: null,
           jamError: null,
           jamAutoplayBlocked: false,
-          pendingJamRoomId: null,
+          pendingJamRoomId: readPendingSessionKey(PENDING_JAM_SESSION_KEY),
           rejoinableJamRoom: null,
           collabPlaylists: [],
           collabError: null,
-          incomingCollabPlaylist: null,
-          pendingCollabId: null,
+          incomingCollabPlaylist: s.incomingCollabPlaylist,
+          pendingCollabId: readPendingSessionKey(PENDING_COLLAB_SESSION_KEY),
           artistTarget: null,
           albumTargetId: null,
           entityHistory: [],
-          activePage:
-            s.activePage === 'artist' || s.activePage === 'album' ? 'discover' : s.activePage,
+          activePage: readPendingSessionKey(PENDING_COLLAB_SESSION_KEY)
+            ? 'playlists'
+            : s.activePage === 'artist' || s.activePage === 'album'
+            ? 'discover'
+            : s.activePage,
           handoffCandidate: null,
           handoffDismissedAt: 0,
           activeAudioMeta: null,
@@ -6142,10 +6314,22 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           }
 
           if (onlineNow) {
-            const queuedJamCode = get().pendingJamRoomId;
+            const pendingInvite = get().pendingInviteCode || getPendingInviteCode();
+            if (pendingInvite && user.email) {
+              void redeemInviteWithNode(pendingInvite, user.email).then((res) => {
+                if (res.ok) {
+                  setPendingInviteCode(null);
+                  set({ pendingInviteCode: null });
+                }
+              });
+            }
+
+            const queuedJamCode =
+              get().pendingJamRoomId || readPendingSessionKey(PENDING_JAM_SESSION_KEY);
             if (queuedJamCode) {
-              set({ pendingJamRoomId: null });
-              get().joinJamRoom(queuedJamCode);
+              writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
+              set({ pendingJamRoomId: null, isJamModalOpen: true, jamError: null });
+              void get().joinJamRoom(queuedJamCode);
             } else if (!get().jamRoom) {
               const lastSessionJamId = getLastActiveJamRoomId();
               if (lastSessionJamId) {
@@ -6159,15 +6343,39 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               }
             }
 
-            const queuedCollabId = get().pendingCollabId;
-            if (queuedCollabId && !get().incomingCollabPlaylist) {
-              fetchCollabPlaylistPreview(queuedCollabId)
-                .then((preview) => {
-                  if (preview) set({ incomingCollabPlaylist: preview });
-                })
-                .catch((err) => {
-                  set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
-                });
+            const queuedCollabId =
+              get().pendingCollabId || readPendingSessionKey(PENDING_COLLAB_SESSION_KEY);
+            if (queuedCollabId) {
+              set({ activePage: 'playlists', pendingCollabId: queuedCollabId, collabError: null });
+              if (!get().incomingCollabPlaylist) {
+                fetchCollabPlaylistPreview(queuedCollabId)
+                  .then((preview) => {
+                    if (preview) {
+                      set({ incomingCollabPlaylist: preview });
+                      if (preview.memberUids.includes(user.uid)) {
+                        const linkedPl = get().playlists.find(
+                          (p) => p.collabPlaylistId === preview.id
+                        );
+                        const openId = linkedPl?.id || preview.id;
+                        try {
+                          window.sessionStorage.setItem('monolith_open_playlist_id', openId);
+                        } catch {}
+                        window.dispatchEvent(
+                          new CustomEvent('monolith-open-playlist', { detail: openId })
+                        );
+                      }
+                    } else {
+                      writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, null);
+                      set({
+                        pendingCollabId: null,
+                        collabError: 'Collaborative playlist not found or sharing was closed.',
+                      });
+                    }
+                  })
+                  .catch((err) => {
+                    set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+                  });
+              }
             }
           }
         };
@@ -6525,7 +6733,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     set({ isJamModalOpen: open });
   },
   clearJamError: () => set({ jamError: null }),
-  clearPendingJamRoom: () => set({ pendingJamRoomId: null }),
+  clearPendingJamRoom: () => {
+    writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
+    set({ pendingJamRoomId: null });
+  },
   dismissRejoinJam: () => {
     clearLastActiveJamRoomId();
     set({ rejoinableJamRoom: null });
@@ -6578,20 +6789,23 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   joinJamRoom: async (roomCode) => {
+    const normalizedCode = normalizeJamRoomCode(roomCode) || roomCode.trim();
     const { authUser } = get();
     if (!authUser) {
+      writePendingSessionKey(PENDING_JAM_SESSION_KEY, normalizedCode);
       set({
-        pendingJamRoomId: roomCode.trim(),
+        pendingJamRoomId: normalizedCode,
+        isJamModalOpen: true,
         isAuthModalOpen: true,
         jamError: 'Sign in first to join this MONOLITH Jam room.',
       });
       return;
     }
 
-    set({ jamError: null });
+    set({ jamError: null, isJamModalOpen: true });
     try {
       const room = await joinJamRoomSession({
-        roomCode,
+        roomCode: normalizedCode,
         participant: {
           uid: authUser.uid,
           name: getDisplayNameForUser(authUser),
@@ -6606,17 +6820,24 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           resyncActiveJamOnForeground();
         },
       });
+      writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
       saveLastActiveJamRoomId(room.roomId);
       set({ jamRoom: room, pendingJamRoomId: null, rejoinableJamRoom: null });
       await applyRemoteJamRoomUpdate(room);
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
+      set({
+        pendingJamRoomId: null,
+        isJamModalOpen: true,
+        jamError: formatFirestoreSocialError(err, 'MONOLITH Jam'),
+      });
     }
   },
 
   leaveJamRoom: async () => {
     const { jamRoom, authUser } = get();
     clearLastActiveJamRoomId();
+    writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
     if (jamRoom && authUser) {
       await leaveJamRoomSession(jamRoom.roomId, authUser.uid);
     } else {
@@ -6848,14 +7069,17 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         uid: authUser.uid,
         name: getDisplayNameForUser(authUser),
       });
+      writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, null);
       set({ incomingCollabPlaylist: null, pendingCollabId: null, collabError: null });
     } catch (err) {
       set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
     }
   },
 
-  dismissIncomingCollabPlaylist: () =>
-    set({ incomingCollabPlaylist: null, pendingCollabId: null }),
+  dismissIncomingCollabPlaylist: () => {
+    writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, null);
+    set({ incomingCollabPlaylist: null, pendingCollabId: null });
+  },
 
   addTrackToCollab: async (collabId, track) => {
     const { authUser, collabPlaylists } = get();

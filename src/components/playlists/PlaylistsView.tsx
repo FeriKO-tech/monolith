@@ -106,6 +106,7 @@ export const PlaylistsView: React.FC = () => {
     collabPlaylists,
     collabError,
     incomingCollabPlaylist,
+    pendingCollabId,
     makePlaylistCollaborative,
     joinIncomingCollabPlaylist,
     dismissIncomingCollabPlaylist,
@@ -148,6 +149,7 @@ export const PlaylistsView: React.FC = () => {
       collabPlaylists: s.collabPlaylists,
       collabError: s.collabError,
       incomingCollabPlaylist: s.incomingCollabPlaylist,
+      pendingCollabId: s.pendingCollabId,
       makePlaylistCollaborative: s.makePlaylistCollaborative,
       joinIncomingCollabPlaylist: s.joinIncomingCollabPlaylist,
       dismissIncomingCollabPlaylist: s.dismissIncomingCollabPlaylist,
@@ -370,6 +372,18 @@ export const PlaylistsView: React.FC = () => {
     () => allPlaylists.find((p) => p.id === selectedPlaylistId),
     [allPlaylists, selectedPlaylistId]
   );
+
+  // Auto-open deep-linked collaborative playlist (?collab=...) once it is present in user's synced playlists
+  useEffect(() => {
+    if (!pendingCollabId) return;
+    const matched = allPlaylists.find(
+      (p) => p.id === pendingCollabId || p.collabDoc?.id === pendingCollabId
+    );
+    if (matched) {
+      setSelectedPlaylistId(matched.id);
+      dismissIncomingCollabPlaylist();
+    }
+  }, [pendingCollabId, allPlaylists, dismissIncomingCollabPlaylist]);
   const editingPlaylist = useMemo(
     () => allPlaylists.find((p) => p.id === editingPlaylistId),
     [allPlaylists, editingPlaylistId]

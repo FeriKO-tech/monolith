@@ -9,9 +9,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref_name }}-${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -60,7 +65,7 @@ jobs:
             const fs = require("fs");
             const ref = (process.env.GITHUB_REF_NAME || "").trim();
             const tagMatch = ref.match(/^v(\d+)\.(\d+)\.(\d+)$/);
-            const pkgVer = JSON.parse(fs.readFileSync("package.json", "utf8")).version || "2.2.1";
+            const pkgVer = JSON.parse(fs.readFileSync("package.json", "utf8")).version || "2.3.4";
             const verStr = tagMatch ? `${tagMatch[1]}.${tagMatch[2]}.${tagMatch[3]}` : pkgVer;
             const [major = 0, minor = 0, patch = 0] = verStr.split(".").map((n) => parseInt(n, 10) || 0);
             const versionCode = major * 10000 + minor * 100 + patch;

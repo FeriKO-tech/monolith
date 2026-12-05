@@ -103,13 +103,19 @@ interface PotSemaphoreWaiter {
   reject: (err: Error) => void;
 }
 
+interface InflightDirectJob {
+  promise: Promise<DirectResolveOutcome>;
+  controller: AbortController;
+  waiters: number;
+}
+
 interface MonolithYtState {
   cache: Map<string, ResolvedYtStream>;
   unavailableCache: Map<string, number>;
   liveCache: Map<string, number>;
   nonLiveCache: Map<string, number>;
   mirrorMap: Map<string, MirrorCacheEntry>;
-  inflight: Map<string, Promise<DirectResolveOutcome>>;
+  inflight: Map<string, InflightDirectJob>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
   lightInnertubePromise: Promise<Innertube> | null;
@@ -158,6 +164,8 @@ const MIN_MIRROR_DURATION_SEC = 25;
 const MAX_MIRROR_DURATION_SEC = 12 * 60;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 const POT_TIMEOUT_MS = 15_000;
+const POT_WAIT_TIMEOUT_MS = 5000;
+const MAX_POT_QUEUE = 6;
 const POT_CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
 const MAX_POT_CACHE_ENTRIES = 300;
 const MAX_CONCURRENT_POT_REQUESTS = 2;
@@ -236,7 +244,7 @@ function getYtState(): MonolithYtState {
       liveCache: new Map<string, number>(),
       nonLiveCache: new Map<string, number>(),
       mirrorMap: new Map<string, MirrorCacheEntry>(),
-      inflight: new Map<string, Promise<DirectResolveOutcome>>(),
+      inflight: new Map<string, InflightDirectJob>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
       lightInnertubePromise: null,
@@ -852,23 +860,51 @@ async function acquirePotSlot(signal?: AbortSignal): Promise<void> {
     state.potActiveCount += 1;
     return;
   }
+  if (state.potQueue.length >= MAX_POT_QUEUE) {
+    throw new Error('PO-token semaphore queue is full');
+  }
 
   await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(waitTimer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
     const waiter: PotSemaphoreWaiter = {
       resolve: () => {
-        if (signal) signal.removeEventListener('abort', onAbort);
+        if (settled) {
+          releasePotSlot();
+          return;
+        }
+        settled = true;
+        cleanup();
         resolve();
       },
       reject: (err: Error) => {
-        if (signal) signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(err);
       },
     };
-    const onAbort = () => {
+    const removeFromQueue = () => {
       const idx = state.potQueue.indexOf(waiter);
       if (idx !== -1) state.potQueue.splice(idx, 1);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      removeFromQueue();
       reject(new Error('Request aborted while waiting for PO-token slot'));
     };
+    const waitTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      removeFromQueue();
+      reject(new Error(`PO-token slot wait timed out after ${POT_WAIT_TIMEOUT_MS}ms`));
+    }, POT_WAIT_TIMEOUT_MS);
     if (signal) {
       signal.addEventListener('abort', onAbort, { once: true });
     }
@@ -996,6 +1032,50 @@ function waitForNullableWithAbort<T>(
   });
 }
 
+function waitForNullableWithTimeoutAndAbort<T>(
+  job: Promise<T | null>,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<T | null> {
+  if (signal?.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }, timeoutMs);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    job.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      }
+    );
+  });
+}
+
 async function fetchPoToken(
   videoId: string,
   potBaseUrl: string,
@@ -1007,11 +1087,11 @@ async function fetchPoToken(
   const cached = getCachedPoToken(videoId);
   if (cached) return cached;
 
-  // 2. In-flight deduplication per videoId (decoupled from any single caller's AbortSignal)
+  // 2. In-flight deduplication per videoId (bounded by 5s total wait timeout)
   const state = getYtState();
   const existing = state.poTokenInflight.get(videoId);
   if (existing) {
-    return waitForNullableWithAbort(existing, signal);
+    return waitForNullableWithTimeoutAndAbort(existing, POT_WAIT_TIMEOUT_MS, signal);
   }
 
   const job = (async (): Promise<string | null> => {
@@ -1059,7 +1139,7 @@ async function fetchPoToken(
     })
     .catch(() => {});
 
-  return waitForNullableWithAbort(job, signal);
+  return waitForNullableWithTimeoutAndAbort(job, POT_WAIT_TIMEOUT_MS, signal);
 }
 
 function inferMimeAndExt(rawMime?: string, extHint?: string): { mimeType: string; ext: string } {
@@ -1317,8 +1397,12 @@ async function resolveViaInnertube(
 
 async function resolveViaYtDlp(
   videoId: string,
-  quality: YtStreamQuality = 'high'
+  quality: YtStreamQuality = 'high',
+  signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
   const formatSelector =
     quality === 'low'
       ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
@@ -1344,12 +1428,16 @@ async function resolveViaYtDlp(
   // Try active sticky slot first (1 attempt); only switch to next slot on explicit cookie/bot error
   const maxAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
     const slot = getStickyCookieSlot();
     try {
       const { stdout } = await runYtDlp(baseArgs, {
         timeoutMs: getDefaultYtDlpTimeoutMs(),
         maxBuffer: YTDLP_MAX_BUFFER,
         slotOverride: slot,
+        signal,
       });
 
       const firstLine = stdout
@@ -1416,34 +1504,44 @@ async function resolveViaYtDlp(
   return { stream: null, unavailable: false };
 }
 
-function waitForOutcomeWithAbort(
-  job: Promise<DirectResolveOutcome>,
+function attachToInflightDirectJob(
+  entry: InflightDirectJob,
   signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
-  if (!signal) return job;
-  if (signal.aborted) {
+  if (signal?.aborted) {
     return Promise.resolve({ stream: null, unavailable: false });
   }
+  entry.waiters += 1;
+  let released = false;
+  const release = (abortedByCaller: boolean) => {
+    if (released) return;
+    released = true;
+    entry.waiters = Math.max(0, entry.waiters - 1);
+    if (abortedByCaller && entry.waiters === 0 && !entry.controller.signal.aborted) {
+      entry.controller.abort();
+    }
+  };
+
+  if (!signal) {
+    return entry.promise.finally(() => release(false));
+  }
+
   return new Promise<DirectResolveOutcome>((resolve, reject) => {
-    let settled = false;
     const onAbort = () => {
-      if (settled) return;
-      settled = true;
       signal.removeEventListener('abort', onAbort);
+      release(true);
       resolve({ stream: null, unavailable: false });
     };
     signal.addEventListener('abort', onAbort, { once: true });
-    job.then(
+    entry.promise.then(
       (val) => {
-        if (settled) return;
-        settled = true;
         signal.removeEventListener('abort', onAbort);
+        release(false);
         resolve(val);
       },
       (err) => {
-        if (settled) return;
-        settled = true;
         signal.removeEventListener('abort', onAbort);
+        release(false);
         reject(err);
       }
     );
@@ -1480,19 +1578,19 @@ async function resolveDirectYtStream(
   // Coalesce onto an already-running full playback resolve (prevents duplicate yt-dlp across Range requests)
   const existingFullJob = inflight.get(cacheKey);
   if (existingFullJob) {
-    return waitForOutcomeWithAbort(existingFullJob, signal);
+    return attachToInflightDirectJob(existingFullJob, signal);
   }
 
   const prefetchKey = `${cacheKey}:no-ytdlp`;
   const existingPrefetchJob = inflight.get(prefetchKey);
   if (existingPrefetchJob) {
-    const preResult = await waitForOutcomeWithAbort(existingPrefetchJob, signal);
+    const preResult = await attachToInflightDirectJob(existingPrefetchJob, signal);
     if (!allowYtDlp || signal?.aborted || preResult.stream || preResult.unavailable || preResult.isLive) {
       return preResult;
     }
     const joinedFull = inflight.get(cacheKey);
     if (joinedFull) {
-      return waitForOutcomeWithAbort(joinedFull, signal);
+      return attachToInflightDirectJob(joinedFull, signal);
     }
   }
 
@@ -1503,8 +1601,9 @@ async function resolveDirectYtStream(
 
   const inflightKey = allowYtDlp ? cacheKey : prefetchKey;
 
-  // Decouple shared in-flight resolution from any single Range request's abort signal
-  const job = (async (): Promise<DirectResolveOutcome> => {
+  // Ref-counted AbortController: stays alive while any Range waiter is active, aborts yt-dlp once all waiters disconnect
+  const jobController = new AbortController();
+  const jobPromise = (async (): Promise<DirectResolveOutcome> => {
     const stats = getStatsState();
     if (isYtVideoLive(videoId)) {
       return { stream: null, unavailable: false, isLive: true };
@@ -1531,11 +1630,11 @@ async function resolveDirectYtStream(
     }
 
     // Background prefetch mode: never spawn yt-dlp on weak 1/8 OCPU VPS
-    if (!allowYtDlp) {
+    if (!allowYtDlp || jobController.signal.aborted) {
       return { stream: null, unavailable: false, transientNetwork: primary.transientNetwork };
     }
 
-    const fallback = await resolveViaYtDlp(videoId, quality);
+    const fallback = await resolveViaYtDlp(videoId, quality, jobController.signal);
     if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       if (!primary.transientNetwork) {
@@ -1551,6 +1650,9 @@ async function resolveDirectYtStream(
       stats.lastErrorAt = Date.now();
       return { stream: null, unavailable: true };
     }
+    if (jobController.signal.aborted) {
+      return { stream: null, unavailable: false };
+    }
 
     stats.streamErrors += 1;
     stats.lastError = `Stream resolution returned empty for ${videoId}`;
@@ -1560,18 +1662,23 @@ async function resolveDirectYtStream(
   })();
 
   // Always attach a silent rejection handler before storing in Map & on cleanup chain
-  job.catch(() => {});
-  inflight.set(inflightKey, job);
-  job
+  jobPromise.catch(() => {});
+  const jobEntry: InflightDirectJob = {
+    promise: jobPromise,
+    controller: jobController,
+    waiters: 0,
+  };
+  inflight.set(inflightKey, jobEntry);
+  jobPromise
     .finally(() => {
-      if (inflight.get(inflightKey) === job) {
+      if (inflight.get(inflightKey) === jobEntry) {
         inflight.delete(inflightKey);
       }
     })
     .catch(() => {});
 
   checkMemoryThresholdAndAlert();
-  return waitForOutcomeWithAbort(job, signal);
+  return attachToInflightDirectJob(jobEntry, signal);
 }
 
 async function runMirrorSearchWithTimeout(query: string): Promise<ytSearch.SearchResult | null> {

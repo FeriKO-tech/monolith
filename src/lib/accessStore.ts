@@ -162,8 +162,9 @@ async function readStoreUnlocked(): Promise<AccessStoreData> {
       await writeStoreUnlocked(initial);
       return initial;
     }
-    console.warn('[ACCESS STORE] Failed reading access.json, using defaults:', err);
-    return createEmptyStore();
+    globalAccessStore.__monolithAccessCache = null;
+    console.error('[ACCESS STORE] Refusing to reset access.json after read/parse error:', err);
+    throw err;
   }
 }
 

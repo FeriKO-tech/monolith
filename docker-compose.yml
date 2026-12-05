@@ -21,6 +21,7 @@ services:
 
   monolith:
     image: ${MONOLITH_IMAGE:-ghcr.io/feriko-tech/monolith-node:latest}
+    init: true
     pull_policy: missing
     depends_on:
       bgutil-provider:
@@ -40,6 +41,7 @@ services:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       - NEXT_PUBLIC_ALLOWED_EMAILS=${NEXT_PUBLIC_ALLOWED_EMAILS:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
     logging:
       driver: json-file
       options:

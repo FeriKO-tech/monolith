@@ -299,10 +299,9 @@ async function readUsageStoreUnlocked(): Promise<UsageStoreData> {
       mem.loaded = true;
       return mem.store;
     }
-    console.warn('[USAGE STORE] Failed reading usage.json, starting empty:', err);
-    mem.store = createEmptyUsageStore();
-    mem.loaded = true;
-    return mem.store;
+    mem.loaded = false;
+    console.error('[USAGE STORE] Refusing to reset usage.json after read/parse error:', err);
+    throw err;
   }
 }
 

@@ -110,6 +110,16 @@ export async function getDesktopAppVersion(): Promise<string | null> {
   }
 }
 
+export async function setDesktopTrayLocale(locale: 'ru' | 'uk' | 'en'): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  try {
+    await invoke('set_tray_locale', { locale });
+  } catch {
+    // Silent no-op outside Tauri or on older native binaries
+  }
+}
+
 export async function syncDiscordPresence(payload: DiscordPresencePayload): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;

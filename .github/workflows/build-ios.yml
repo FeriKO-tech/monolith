@@ -9,9 +9,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref_name }}-${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   build-ios:
     runs-on: macos-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -45,13 +50,41 @@ jobs:
           cp public/icons/icon-512.png assets/splash-dark.png
           npx --yes @capacitor/assets generate --ios --iconBackgroundColor '#09090d' --splashBackgroundColor '#09090d'
 
+      - name: Sync iOS MARKETING_VERSION from git tag or package.json
+        id: iosver
+        shell: bash
+        run: |
+          REF="${GITHUB_REF_NAME:-}"
+          if [[ "$REF" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            VER="${BASH_REMATCH[1]}"
+          else
+            VER=$(node -p "require('./package.json').version || '2.3.4'")
+          fi
+          IFS='.' read -r MAJ MIN PAT <<< "$VER"
+          BUILD_NUM=$(( ${MAJ:-0} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
+          PBX="ios/App/App.xcodeproj/project.pbxproj"
+          if [ -f "$PBX" ]; then
+            if grep -q 'MARKETING_VERSION' "$PBX"; then
+              sed -i '' -E "s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${VER};/g" "$PBX"
+            fi
+            if grep -q 'CURRENT_PROJECT_VERSION' "$PBX"; then
+              sed -i '' -E "s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = ${BUILD_NUM};/g" "$PBX"
+            fi
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Synced iOS MARKETING_VERSION=$VER, CURRENT_PROJECT_VERSION=$BUILD_NUM"
+
       - name: Build unsigned iOS Release app
+        env:
+          IOS_MARKETING_VERSION: ${{ steps.iosver.outputs.version }}
+          IOS_BUILD_NUMBER: ${{ steps.iosver.outputs.build }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
-            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" MARKETING_VERSION="$IOS_MARKETING_VERSION" CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" build
           else
-            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" MARKETING_VERSION="$IOS_MARKETING_VERSION" CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" build
           fi
 
       - name: Package unsigned IPA

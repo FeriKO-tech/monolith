@@ -1,7 +1,7 @@
 // MONOLITH — Native Shell Platform Detection & Release Version Comparison
 'use client';
 
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.3.4';
 
 type CapacitorWindow = Window & {
   Capacitor?: {

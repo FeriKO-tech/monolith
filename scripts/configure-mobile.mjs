@@ -121,7 +121,6 @@ public class AudioKeepAliveService extends Service {
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
 
         createNotificationChannel();
-        acquireWakeLock();
         initMediaSession();
         updateMediaMetadata();
         updatePlaybackState();
@@ -199,6 +198,7 @@ public class AudioKeepAliveService extends Service {
             @Override
             public void onPlay() {
                 currentIsPlaying = true;
+                acquireWakeLock();
                 updatePlaybackState();
                 postMediaNotification(false);
                 dispatchCommand("play", -1.0);
@@ -207,6 +207,7 @@ public class AudioKeepAliveService extends Service {
             @Override
             public void onPause() {
                 currentIsPlaying = false;
+                releaseWakeLock();
                 updatePlaybackState();
                 postMediaNotification(false);
                 dispatchCommand("pause", -1.0);
@@ -232,6 +233,7 @@ public class AudioKeepAliveService extends Service {
             @Override
             public void onStop() {
                 currentIsPlaying = false;
+                releaseWakeLock();
                 updatePlaybackState();
                 postMediaNotification(false);
                 dispatchCommand("pause", -1.0);
@@ -274,6 +276,12 @@ public class AudioKeepAliveService extends Service {
         float rate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1.0f);
         currentPlaybackRate = rate > 0f ? rate : 1.0f;
 
+        if (currentIsPlaying) {
+            acquireWakeLock();
+        } else {
+            releaseWakeLock();
+        }
+
         updatePlaybackState();
         postMediaNotification(false);
     }
@@ -293,15 +301,44 @@ public class AudioKeepAliveService extends Service {
             HttpURLConnection conn = null;
             InputStream stream = null;
             try {
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "MONOLITH/Android");
-                conn.connect();
+                String targetUrl = urlStr;
+                for (int hop = 0; hop < 4; hop++) {
+                    URL url = new URL(targetUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(5000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", "MONOLITH/Android");
+                    conn.connect();
 
-                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 400) {
+                    int status = conn.getResponseCode();
+                    if (status == HttpURLConnection.HTTP_MOVED_PERM
+                        || status == HttpURLConnection.HTTP_MOVED_TEMP
+                        || status == HttpURLConnection.HTTP_SEE_OTHER
+                        || status == 307
+                        || status == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (location == null || location.trim().isEmpty()) {
+                            return;
+                        }
+                        URL resolved = new URL(url, location.trim());
+                        String proto = resolved.getProtocol();
+                        if (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto)) {
+                            return;
+                        }
+                        targetUrl = resolved.toString();
+                        continue;
+                    }
+
+                    if (status < 200 || status >= 300) {
+                        return;
+                    }
+                    break;
+                }
+
+                if (conn == null) {
                     return;
                 }
 
@@ -809,6 +846,7 @@ import java.net.URL;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "MonolithUpdater")
 public class MonolithUpdaterPlugin extends Plugin {
@@ -817,6 +855,7 @@ public class MonolithUpdaterPlugin extends Plugin {
     private static final int MAX_REDIRECTS = 6;
     private static final ExecutorService DOWNLOAD_EXECUTOR =
         Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean isDownloading = new AtomicBoolean(false);
 
     private void emitProgress(int percent) {
         JSObject data = new JSObject();
@@ -878,6 +917,12 @@ public class MonolithUpdaterPlugin extends Plugin {
             return;
         }
 
+        if (!isDownloading.compareAndSet(false, true)) {
+            call.reject("An APK update download is already in progress");
+            return;
+        }
+
+        try {
         DOWNLOAD_EXECUTOR.execute(() -> {
             HttpURLConnection connection = null;
             File cacheDir = ctx.getCacheDir();
@@ -1001,8 +1046,13 @@ public class MonolithUpdaterPlugin extends Plugin {
                         connection.disconnect();
                     } catch (Throwable ignored) {}
                 }
+                isDownloading.set(false);
             }
         });
+        } catch (Throwable submitErr) {
+            isDownloading.set(false);
+            call.reject("Failed to schedule APK download: " + submitErr.getMessage());
+        }
     }
 }
 `;

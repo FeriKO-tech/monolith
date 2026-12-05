@@ -249,10 +249,18 @@ export async function GET(req: NextRequest) {
     debugHeader = 'init=0,music=0,video=0,fallback=0'
   ) => {
     const elapsedMs = Math.max(0, Math.round(performance.now() - reqStartedAt));
-    const enrichedPayload =
-      Array.isArray(payload.tracks) && payload.tracks.length > 0
-        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+    // provider=youtube must return strictly YouTube tracks (cached `all` slices may contain Audius items)
+    const providerScopedPayload =
+      source === 'youtube' && Array.isArray(payload.tracks)
+        ? (() => {
+            const ytOnly = payload.tracks.filter((t) => t?.source === 'youtube');
+            return { ...payload, tracks: ytOnly, count: ytOnly.length };
+          })()
         : payload;
+    const enrichedPayload =
+      Array.isArray(providerScopedPayload.tracks) && providerScopedPayload.tracks.length > 0
+        ? { ...providerScopedPayload, tracks: enrichTracksFromMetaCache(providerScopedPayload.tracks) }
+        : providerScopedPayload;
     return corsJson(
       enrichedPayload,
       {
@@ -367,7 +375,10 @@ export async function GET(req: NextRequest) {
 
       jobDebug = `init=${ytFastResult.debug.initMs},music=${ytFastResult.debug.musicMs},video=${ytFastResult.debug.videoMs},fallback=${fallbackMs}`;
 
-      const tracks = [...audiusTracks, ...ytTracks];
+      const tracks =
+        source === 'youtube'
+          ? ytTracks.filter((t) => t?.source === 'youtube')
+          : [...audiusTracks, ...ytTracks];
       return {
         tracks,
         artists: needArtists ? ytFastResult.artists : [],

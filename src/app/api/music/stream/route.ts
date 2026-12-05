@@ -132,6 +132,20 @@ function cleanOldCacheFiles(
   }
 }
 
+function cleanupPartFilesForId(id: string): void {
+  try {
+    const files = fs.readdirSync(CACHE_DIR);
+    const prefix = `${id}.`;
+    for (const name of files) {
+      if (name.startsWith(prefix) && (name.endsWith('.part') || name.includes('.part-'))) {
+        try {
+          fs.unlinkSync(path.join(CACHE_DIR, name));
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
 async function downloadAndCacheYtAudio(
   id: string,
   watchUrl: string,
@@ -167,6 +181,9 @@ async function downloadAndCacheYtAudio(
         signal.removeEventListener('abort', onAbort);
         shared.waiters = Math.max(0, shared.waiters - 1);
         if (shared.waiters <= 0 && !shared.controller.signal.aborted) {
+          if (downloadJobs.get(id) === shared) {
+            downloadJobs.delete(id);
+          }
           shared.controller.abort();
         }
       };
@@ -205,68 +222,73 @@ async function downloadAndCacheYtAudio(
 
   const sharedController = new AbortController();
   const jobPromise = (async () => {
-    const outTemplate = path.join(CACHE_DIR, `${id}.%(ext)s`);
-    const baseArgs = [
-      '--force-ipv4',
-      '--no-playlist',
-      '--no-warnings',
-      '--max-filesize',
-      '50M',
-      '-f',
-      'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
-      '-o',
-      outTemplate,
-      watchUrl,
-    ];
+    try {
+      const outTemplate = path.join(CACHE_DIR, `${id}.%(ext)s`);
+      const baseArgs = [
+        '--force-ipv4',
+        '--no-playlist',
+        '--no-warnings',
+        '--max-filesize',
+        '50M',
+        '-f',
+        'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
+        '-o',
+        outTemplate,
+        watchUrl,
+      ];
 
-    const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
-    let lastError: unknown = null;
+      const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
+      let lastError: unknown = null;
 
-    for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-      if (sharedController.signal.aborted) {
-        throw new Error('Request aborted during download');
-      }
-      const slot = getStickyCookieSlot();
+      for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
+        if (sharedController.signal.aborted) {
+          throw new Error('Request aborted during download');
+        }
+        const slot = getStickyCookieSlot();
 
-      try {
-        await runYtDlp(baseArgs, {
-          timeoutMs: getDefaultYtDlpTimeoutMs(),
-          slotOverride: slot,
-          signal: sharedController.signal,
-        });
-        reportCookieSlotSuccess(slot?.id);
-        break;
-      } catch (err) {
-        if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
+        try {
+          await runYtDlp(baseArgs, {
+            timeoutMs: getDefaultYtDlpTimeoutMs(),
+            slotOverride: slot,
+            signal: sharedController.signal,
+          });
+          reportCookieSlotSuccess(slot?.id);
+          break;
+        } catch (err) {
+          if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
+            throw err;
+          }
+          if (isYtDlpBusyError(err)) {
+            throw err;
+          }
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isFatalVideoUnavailableError(msg)) {
+            markYtVideoUnavailable(id);
+            throw new VideoUnavailableError(id, msg);
+          }
+          const severity = classifyCookieError(msg);
+          if (severity && slot && !slot.isLegacy) {
+            rotateStickyCookieSlot(slot, msg, severity);
+            continue;
+          }
           throw err;
         }
-        if (isYtDlpBusyError(err)) {
-          throw err;
-        }
-        lastError = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (isFatalVideoUnavailableError(msg)) {
-          markYtVideoUnavailable(id);
-          throw new VideoUnavailableError(id, msg);
-        }
-        const severity = classifyCookieError(msg);
-        if (severity && slot && !slot.isLegacy) {
-          rotateStickyCookieSlot(slot, msg, severity);
-          continue;
-        }
-        throw err;
       }
-    }
 
-    const downloaded = findCachedFile(id);
-    if (!downloaded) {
-      throw lastError instanceof Error
-        ? lastError
-        : new Error(`Failed to find downloaded file for ${id} in ${CACHE_DIR}`);
-    }
+      const downloaded = findCachedFile(id);
+      if (!downloaded) {
+        throw lastError instanceof Error
+          ? lastError
+          : new Error(`Failed to find downloaded file for ${id} in ${CACHE_DIR}`);
+      }
 
-    cleanOldCacheFiles(MAX_DISK_CACHE_FILES, MAX_DISK_CACHE_BYTES);
-    return downloaded;
+      cleanOldCacheFiles(MAX_DISK_CACHE_FILES, MAX_DISK_CACHE_BYTES);
+      return downloaded;
+    } catch (err) {
+      cleanupPartFilesForId(id);
+      throw err;
+    }
   })();
 
   // Prevent unhandledRejection if all waiters abort and sharedController kills yt-dlp

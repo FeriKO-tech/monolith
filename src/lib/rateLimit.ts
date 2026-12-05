@@ -1,4 +1,5 @@
 // MONOLITH — Lightweight Sliding-Window IP Rate Limiter (globalThis-backed)
+import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import { corsJson, enforceCors } from './cors';
 
@@ -41,6 +42,8 @@ interface RateLimitStore {
 const DEFAULT_WINDOW_MS = 60_000;
 const STALE_BUCKET_MS = 5 * 60_000;
 const PRUNE_INTERVAL_MS = 120_000;
+const SIZE_PRUNE_COOLDOWN_MS = 10_000;
+const MAX_IP_LENGTH = 45;
 const SOFT_MAX_BUCKETS = 2000;
 const HARD_MAX_BUCKETS = 4000;
 
@@ -67,13 +70,29 @@ function isLoopbackIp(ip: string): boolean {
   return false;
 }
 
+function extractValidIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (!cleaned || cleaned.length > 64) return null;
+  if (cleaned.startsWith('[')) {
+    const closeIdx = cleaned.indexOf(']');
+    if (closeIdx > 1) {
+      cleaned = cleaned.slice(1, closeIdx);
+    }
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(cleaned)) {
+    cleaned = cleaned.slice(0, cleaned.lastIndexOf(':'));
+  }
+  if (cleaned.length > MAX_IP_LENGTH) return null;
+  return net.isIP(cleaned) !== 0 ? cleaned : null;
+}
+
 export function getClientIp(req: NextRequest | Request): string {
   // 1) Trusted reverse-proxy header explicitly injected by Caddy
-  const caddyIp = req.headers.get('x-monolith-client-ip')?.trim();
+  const caddyIp = extractValidIp(req.headers.get('x-monolith-client-ip'));
   if (caddyIp) return caddyIp;
 
   // 2) Standard reverse-proxy real IP header
-  const realIp = req.headers.get('x-real-ip')?.trim();
+  const realIp = extractValidIp(req.headers.get('x-real-ip'));
   if (realIp && !isLoopbackIp(realIp)) return realIp;
 
   // 3) Rightmost non-loopback IP in X-Forwarded-For (appended by Caddy from real TCP peer;
@@ -82,8 +101,8 @@ export function getClientIp(req: NextRequest | Request): string {
   if (forwarded) {
     const parts = forwarded
       .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean);
+      .map((part) => extractValidIp(part))
+      .filter((ip): ip is string => Boolean(ip));
     for (let i = parts.length - 1; i >= 0; i -= 1) {
       if (!isLoopbackIp(parts[i])) {
         return parts[i];
@@ -99,16 +118,21 @@ export function getClientIp(req: NextRequest | Request): string {
 }
 
 function pruneStoreIfNeeded(store: RateLimitStore, now: number): void {
-  const needsTimePrune = now - store.lastPruneAt >= PRUNE_INTERVAL_MS;
-  const needsSizePrune = store.entries.size > SOFT_MAX_BUCKETS;
-  if (!needsTimePrune && !needsSizePrune) return;
+  const elapsed = now - store.lastPruneAt;
+  const needsTimePrune = elapsed >= PRUNE_INTERVAL_MS;
+  const needsSizePrune =
+    store.entries.size > SOFT_MAX_BUCKETS && elapsed >= SIZE_PRUNE_COOLDOWN_MS;
+  const needsHardTrim = store.entries.size > HARD_MAX_BUCKETS;
+  if (!needsTimePrune && !needsSizePrune && !needsHardTrim) return;
 
-  store.lastPruneAt = now;
-  const expireBefore = now - STALE_BUCKET_MS;
+  if (needsTimePrune || needsSizePrune) {
+    store.lastPruneAt = now;
+    const expireBefore = now - STALE_BUCKET_MS;
 
-  for (const [key, entry] of store.entries.entries()) {
-    if (entry.lastSeen < expireBefore || entry.timestamps.length === 0) {
-      store.entries.delete(key);
+    for (const [key, entry] of store.entries.entries()) {
+      if (entry.lastSeen < expireBefore || entry.timestamps.length === 0) {
+        store.entries.delete(key);
+      }
     }
   }
 

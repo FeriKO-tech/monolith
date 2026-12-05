@@ -1,4 +1,5 @@
 // MONOLITH — Live Lyrics Line-by-Line Translation Proxy (LRU Cached)
+import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
@@ -16,17 +17,23 @@ interface CachedTranslation {
   detectedLang?: string;
 }
 
+interface CachedTranslationEntry {
+  payload: CachedTranslation;
+  expiresAt: number;
+}
+
 const MAX_LINES = 180;
 const MAX_TOTAL_CHARS = 12_000;
 const MAX_CACHE_ENTRIES = 200;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const BATCH_CHAR_LIMIT = 2800;
 const ALLOWED_LANGS = new Set<TargetLang>(['ru', 'uk', 'en']);
 
 const globalTrCache = globalThis as typeof globalThis & {
-  __monolithLyricsTranslateCache?: Map<string, CachedTranslation>;
+  __monolithLyricsTranslateCache?: Map<string, CachedTranslationEntry>;
 };
 
-function getCache(): Map<string, CachedTranslation> {
+function getCache(): Map<string, CachedTranslationEntry> {
   if (!globalTrCache.__monolithLyricsTranslateCache) {
     globalTrCache.__monolithLyricsTranslateCache = new Map();
   }
@@ -37,16 +44,23 @@ function cacheGet(key: string): CachedTranslation | undefined {
   const cache = getCache();
   const hit = cache.get(key);
   if (!hit) return undefined;
+  if (typeof hit.expiresAt !== 'number' || hit.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return undefined;
+  }
   // Refresh LRU order
   cache.delete(key);
   cache.set(key, hit);
-  return hit;
+  return hit.payload;
 }
 
 function cacheSet(key: string, value: CachedTranslation): void {
   const cache = getCache();
   if (cache.has(key)) cache.delete(key);
-  cache.set(key, value);
+  cache.set(key, {
+    payload: value,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
   while (cache.size > MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (!oldest) break;
@@ -150,7 +164,12 @@ export async function POST(req: NextRequest) {
     typeof body?.trackKey === 'string' && body.trackKey.trim()
       ? body.trackKey.trim().slice(0, 120)
       : '';
-  const cacheKey = trackKey ? `${trackKey}:${targetLang}:${lines.length}` : '';
+  const linesSha1 = crypto
+    .createHash('sha1')
+    .update(lines.join('\n'))
+    .digest('hex')
+    .slice(0, 16);
+  const cacheKey = `${trackKey || 'anon'}:${targetLang}:${lines.length}:${linesSha1}`;
 
   if (cacheKey) {
     const cached = cacheGet(cacheKey);

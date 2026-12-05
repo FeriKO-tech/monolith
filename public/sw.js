@@ -1,6 +1,6 @@
 // MONOLITH — Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
-const CACHE_NAME = 'monolith-shell-v10';
+const CACHE_NAME = 'monolith-shell-v11';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 2500;
@@ -228,24 +228,25 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 1. HTML Navigation: Network-First with short 2500ms timeout & guaranteed cached shell fallback
+  // Normalize cache key strictly to url.pathname so deep links (/?jam=..., /?track=..., /?invite=...) never pollute cache or overwrite '/'
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
+    const navCacheKey = url.pathname || '/';
     event.respondWith(
       fetchWithTimeout(req, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res && res.status === 200) {
-            const copyForReq = res.clone();
-            const copyForRoot = res.clone();
-            const copyForIndex = res.clone();
+            const copyForPath = res.clone();
+            const copyForIndex = navCacheKey === '/' ? res.clone() : null;
             const copyForHtmlScan = res.clone();
             event.waitUntil(
               caches
                 .open(CACHE_NAME)
                 .then(async (cache) => {
-                  await Promise.allSettled([
-                    cache.put(req, copyForReq),
-                    cache.put('/', copyForRoot),
-                    cache.put('/index.html', copyForIndex),
-                  ]);
+                  const puts = [cache.put(navCacheKey, copyForPath)];
+                  if (copyForIndex) {
+                    puts.push(cache.put('/index.html', copyForIndex));
+                  }
+                  await Promise.allSettled(puts);
                   try {
                     const htmlText = await copyForHtmlScan.text();
                     await warmShellAssetsFromHtml(cache, htmlText);
@@ -258,7 +259,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
-          const exact = await cache.match(req, { ignoreSearch: true });
+          const exact = await cache.match(navCacheKey);
           if (exact) return exact;
           const rootShell = await cache.match('/');
           if (rootShell) return rootShell;

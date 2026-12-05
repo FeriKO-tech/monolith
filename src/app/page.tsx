@@ -138,6 +138,7 @@ import {
   broadcastMiniPlayerState,
   listenMiniPlayerVisibility,
   listenTrayAction,
+  setDesktopTrayLocale,
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
@@ -612,11 +613,6 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('invite')?.trim();
-    if (inviteCode && !useMonolithStore.getState().authUser) {
-      useMonolithStore.getState().setPendingInviteCodeState(inviteCode.toUpperCase());
-      useMonolithStore.getState().setAuthModalOpen(true);
-    }
     const profileUid = params.get('profile')?.trim();
     if (profileUid && profileUid.length > 4) {
       openFriendProfile(profileUid);
@@ -624,7 +620,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       const nextUrl = `${window.location.pathname}${
         params.toString() ? `?${params.toString()}` : ''
       }${window.location.hash}`;
-      window.history.replaceState({}, '', nextUrl);
+      window.history.replaceState(window.history.state, '', nextUrl);
     }
 
     const unsubTray = listenTrayAction((detail) => {
@@ -961,6 +957,11 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   ]);
 
   useEffect(() => {
+    if (!isTauri()) return;
+    void setDesktopTrayLocale(locale);
+  }, [locale]);
+
+  useEffect(() => {
     return () => {
       if (isTauri()) {
         void clearDiscordPresence();
@@ -1132,12 +1133,25 @@ function MonolithMainApp() {
         setTracksLoaded(true);
 
         if (!isCancelled) {
-          useMonolithStore.getState().restoreLastSession();
+          let hasPendingSessionDeepLink = false;
+          if (typeof window !== 'undefined') {
+            try {
+              hasPendingSessionDeepLink = Boolean(
+                window.sessionStorage.getItem('monolith_pending_jam_room_id') ||
+                  window.sessionStorage.getItem('monolith_pending_collab_id')
+              );
+            } catch {}
+          }
           const hasShareParams =
             typeof window !== 'undefined' &&
-            (Boolean(window.location.search) || Boolean(window.location.hash));
+            (Boolean(window.location.search) ||
+              Boolean(window.location.hash) ||
+              hasPendingSessionDeepLink);
           if (hasShareParams) {
             await withBootTimeout(useMonolithStore.getState().handleUrlShareParams(), undefined);
+          }
+          if (!isCancelled && !useMonolithStore.getState().currentTrack) {
+            useMonolithStore.getState().restoreLastSession();
           }
         }
       } catch (err) {

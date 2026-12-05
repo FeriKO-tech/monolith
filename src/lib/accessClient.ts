@@ -30,7 +30,6 @@ export function getPendingInviteCode(): string | null {
       const upper = urlInvite.toUpperCase();
       sessionStorage.setItem(PENDING_INVITE_KEY, upper);
       localStorage.setItem(PENDING_INVITE_KEY, upper);
-      stripInviteQueryParamFromUrl();
       return upper;
     }
     const val = (
