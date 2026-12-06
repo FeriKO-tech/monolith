@@ -17,8 +17,8 @@ const WINDOWS_YTDLP_CANDIDATES = [
 
 export const MAX_CONCURRENT_YTDLP = 1;
 const MAX_QUEUED_YTDLP = 4;
-const YTDLP_QUEUE_WAIT_TIMEOUT_MS = 8_000;
-const DEFAULT_YTDLP_TIMEOUT_MS = 25_000;
+const YTDLP_QUEUE_WAIT_TIMEOUT_MS = 30_000;
+const DEFAULT_YTDLP_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export class YtDlpBusyError extends Error {
@@ -361,6 +361,16 @@ export function buildYtDlpArgs(
     };
   }
 
+  if (!sanitizedBaseArgs.includes('--js-runtimes')) {
+    prefixArgs.push('--js-runtimes', 'node');
+  }
+  if (!sanitizedBaseArgs.includes('--cache-dir')) {
+    prefixArgs.push(
+      '--cache-dir',
+      process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache'
+    );
+  }
+
   const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim();
   if (potBaseUrl) {
     prefixArgs.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${potBaseUrl}`);
@@ -388,7 +398,7 @@ export function buildYtDlpArgs(
 }
 
 /**
- * Execute yt-dlp inside the concurrency semaphore (MAX_CONCURRENT_YTDLP = 1) with configurable timeout (default 25s) + process-group SIGKILL protection.
+ * Execute yt-dlp inside the concurrency semaphore (MAX_CONCURRENT_YTDLP = 1) with configurable timeout (default 45s) + process-group SIGKILL protection.
  */
 export async function runYtDlp(
   baseArgs: string[],

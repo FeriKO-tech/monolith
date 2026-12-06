@@ -796,12 +796,14 @@ function recordAnonLoginRequiredHit(): void {
 }
 
 export function isInnertubeReady(): boolean {
+  if (!isYtProxyEnabled()) return false;
+  const useProxy = isYtProxyUsableNow();
+  if (!useProxy) return false;
   const state = getYtState();
   const now = Date.now();
-  const useProxy = isYtProxyUsableNow();
   return (
     state.anonInnertubeReady &&
-    state.anonInnertubeViaProxy === useProxy &&
+    state.anonInnertubeViaProxy === true &&
     Boolean(state.anonInnertubePromise) &&
     state.anonInnertubeCooldownUntil <= now &&
     state.anonLoginCooldownUntil <= now
@@ -1757,23 +1759,28 @@ async function resolveViaInnertube(
   onlyIfReady = false,
   skipAnonymous = false
 ): Promise<DirectResolveOutcome> {
+  // When YT_PROXY is disabled (default: off), skip anonymous ANDROID_VR immediately —
+  // direct datacenter IPs hit LOGIN_REQUIRED, so go straight to yt-dlp + bgutil + cookiePool.
+  if (!isYtProxyEnabled() || !isYtProxyUsableNow()) {
+    return { stream: null, unavailable: false };
+  }
+
   const state = getYtState();
   if (onlyIfReady && !isInnertubeReady()) {
     return { stream: null, unavailable: false };
   }
 
-  // Primary layer: Anonymous ANDROID_VR via WARP proxy (zero cookies, no bgutil stall).
+  // Primary layer (when YT_PROXY is enabled & healthy): Anonymous ANDROID_VR via proxy (zero cookies).
   // Innertube WEB + cookies.txt is intentionally omitted because googlevideo.com rejects those URLs with HTTP 403;
   // any fallback immediately proceeds to yt-dlp (anon proxy -> cookiePool + bgutil-provider).
   if (!skipAnonymous && isAnonPassAllowedNow()) {
-    const useProxy = isYtProxyUsableNow();
     const canRunAnon =
       !onlyIfReady ||
       (state.anonInnertubeReady &&
-        state.anonInnertubeViaProxy === useProxy &&
+        state.anonInnertubeViaProxy === true &&
         Boolean(state.anonInnertubePromise));
     if (canRunAnon) {
-      return resolveViaAnonAndroidVr(videoId, quality, useProxy);
+      return resolveViaAnonAndroidVr(videoId, quality, true);
     }
   }
 
@@ -1802,8 +1809,6 @@ async function resolveViaYtDlp(
     '--force-ipv4',
     '--no-playlist',
     '--no-warnings',
-    '--extractor-args',
-    'youtube:player_client=web_creator,mweb,web',
     '-f',
     formatSelector,
     '--print',
@@ -1869,8 +1874,8 @@ async function resolveViaYtDlp(
         if (isProxyConnectionError(errMsg)) {
           recordProxyConnectFailure(errMsg);
         } else if (errMsg.toLowerCase().includes('timed out')) {
-          // Do not immediately spawn a second 25s yt-dlp + Node JS solver on a choked 1/8 OCPU VPS
-          console.warn(`[YT RESOLVER] Anon yt-dlp (WARP) timed out for ${videoId}; aborting retry`);
+          // Do not immediately spawn a second yt-dlp + Node JS solver on a choked 1/8 OCPU VPS
+          console.warn(`[YT RESOLVER] Anon yt-dlp (proxy) timed out for ${videoId}; aborting retry`);
           return { stream: null, unavailable: false, transientNetwork: true };
         } else if (isAnonIpBotBlockError(errMsg)) {
           recordAnonLoginRequiredHit();

@@ -21,6 +21,7 @@ services:
 
   warp:
     image: caomingjun/warp:latest
+    profiles: ["warp"]
     restart: unless-stopped
     device_cgroup_rules:
       - 'c 10:200 rwm'
@@ -63,7 +64,7 @@ services:
       - PORT=3000
       - YTDLP_POT_BASE_URL=http://bgutil-provider:4416
       - YTDLP_COOKIES_PATH=/app/cookies.txt
-      - YT_PROXY=${YT_PROXY:-http://warp:1080}
+      - YT_PROXY=${YT_PROXY:-off}
       - MONOLITH_ADMIN_TOKEN=${MONOLITH_ADMIN_TOKEN:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
