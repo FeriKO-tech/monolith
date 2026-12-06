@@ -282,6 +282,7 @@ async function downloadAndCacheYtAudio(
 
       if (!downloadedAnon) {
         const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
+        let deferredCookieAlert: string | null = null;
 
         for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
           if (sharedController.signal.aborted) {
@@ -299,6 +300,8 @@ async function downloadAndCacheYtAudio(
             if (slot) {
               reportCookieSlotSuccess(slot.id);
             }
+            // Recovered via yt-dlp — suppress any deferred cookie alert from an earlier slot
+            deferredCookieAlert = null;
             break;
           } catch (err) {
             if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
@@ -318,13 +321,20 @@ async function downloadAndCacheYtAudio(
               if (!slot.isLegacy) {
                 rotateStickyCookieSlot(slot, msg, severity);
               }
-              recordCookieAuthDegradation(`yt-dlp disk download cookie failure on ${id}: ${msg}`);
-              if (!slot.isLegacy) {
+              deferredCookieAlert = `yt-dlp disk download cookie failure on ${id}: ${msg}`;
+              if (!slot.isLegacy && attempt + 1 < maxSlotAttempts) {
                 continue;
               }
             }
+            if (deferredCookieAlert) {
+              recordCookieAuthDegradation(deferredCookieAlert);
+            }
             throw err;
           }
+        }
+
+        if (deferredCookieAlert) {
+          recordCookieAuthDegradation(deferredCookieAlert);
         }
       }
 
@@ -780,6 +790,8 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      let pendingCookieAlertReason: string | null = null;
+
       if (resolved?.url) {
         const tryProxyResolvedStream = async (
           stream: ResolvedYtStream,
@@ -813,10 +825,10 @@ export async function GET(req: NextRequest) {
             console.warn(
               `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${prepared.invalidReason}`
             );
+            // Defer cookie degradation alert: NEVER alert for anonymous streams (usedCookies !== true),
+            // and suppress the alert if fallback yt-dlp subsequently recovers the audio stream.
             if (stream.usedCookies === true && is403) {
-              recordCookieAuthDegradation(
-                `googlevideo 403 on cookie stream ${targetId}: ${prepared.invalidReason}`
-              );
+              pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${prepared.invalidReason}`;
             }
             invalidateYtStream(targetId);
             if (targetId !== id) {
@@ -856,16 +868,21 @@ export async function GET(req: NextRequest) {
           return firstTry.response;
         }
 
-        // If an anonymous ANDROID_VR / WARP stream hit HTTP 403 on googlevideo.com,
-        // cache is already invalidated above — fall back ONCE to the next layer (cookies.txt -> yt-dlp)
+        // Self-heal once on HTTP 403 from Innertube (anonymous ANDROID_VR) or any anonymous stream:
+        // cache is already invalidated above — force yt-dlp fallback so the user gets audio on the first try
         // without firing a false Telegram cookie-refresh alert.
-        if (firstTry.is403 && resolved.usedCookies !== true && !req.signal.aborted) {
+        if (
+          firstTry.is403 &&
+          (resolved.source === 'innertube' || resolved.usedCookies !== true) &&
+          !req.signal.aborted
+        ) {
           const fallbackResolved = await resolveYtStream(effectiveId, {
             title,
             artist,
             quality,
             signal: req.signal,
-            skipAnonymous: true,
+            bypassCache: true,
+            forceYtDlp: true,
           });
           if (fallbackResolved?.isLive) {
             return liveStreamResponse();
@@ -892,7 +909,20 @@ export async function GET(req: NextRequest) {
         return unavailableResponse();
       }
       recordYtdlpFallback(false);
-      return await downloadWithMirrorFallback(effectiveId);
+      try {
+        return await downloadWithMirrorFallback(effectiveId);
+      } catch (diskErr) {
+        if (
+          pendingCookieAlertReason &&
+          !req.signal.aborted &&
+          !isYtDlpAbortError(diskErr) &&
+          !isYtDlpBusyError(diskErr) &&
+          !isVideoUnavailableErr(diskErr)
+        ) {
+          recordCookieAuthDegradation(pendingCookieAlertReason);
+        }
+        throw diskErr;
+      }
     }
 
     return corsJson({ error: `Unsupported provider: ${provider}` }, { status: 400 }, req);
