@@ -84,3 +84,7 @@ services:
     volumes:
       - ./cookies.txt:/app/cookies.txt
       - ./data:/app/data
+      - ytdlp-cache:/tmp/yt-dlp-cache
+
+volumes:
+  ytdlp-cache:

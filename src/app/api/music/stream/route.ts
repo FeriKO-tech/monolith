@@ -14,11 +14,11 @@ import {
 } from '@/lib/ytdlp';
 import {
   classifyCookieError,
-  getAvailableCookieSlotCount,
   reportCookieSlotSuccess,
 } from '@/lib/cookiePool';
 import {
   checkYtVideoIsLive,
+  getCachedYtStream,
   getMirrorVideoId,
   getStickyCookieSlot,
   invalidateYtStream,
@@ -281,60 +281,43 @@ async function downloadAndCacheYtAudio(
       }
 
       if (!downloadedAnon) {
-        const maxSlotAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
-        let deferredCookieAlert: string | null = null;
+        // Strictly max 1 cookie slot attempt per request to protect MAX_CONCURRENT_YTDLP = 1
+        if (sharedController.signal.aborted) {
+          throw new Error('Request aborted during download');
+        }
+        const slot = getStickyCookieSlot();
 
-        for (let attempt = 0; attempt < maxSlotAttempts; attempt++) {
-          if (sharedController.signal.aborted) {
-            throw new Error('Request aborted during download');
+        try {
+          await runYtDlp(baseArgs, {
+            timeoutMs: getDefaultYtDlpTimeoutMs(),
+            slotOverride: slot,
+            skipCookies: !slot,
+            signal: sharedController.signal,
+          });
+          if (slot) {
+            reportCookieSlotSuccess(slot.id);
           }
-          const slot = getStickyCookieSlot();
-
-          try {
-            await runYtDlp(baseArgs, {
-              timeoutMs: getDefaultYtDlpTimeoutMs(),
-              slotOverride: slot,
-              skipCookies: !slot,
-              signal: sharedController.signal,
-            });
-            if (slot) {
-              reportCookieSlotSuccess(slot.id);
-            }
-            // Recovered via yt-dlp — suppress any deferred cookie alert from an earlier slot
-            deferredCookieAlert = null;
-            break;
-          } catch (err) {
-            if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
-              throw err;
-            }
-            if (isYtDlpBusyError(err)) {
-              throw err;
-            }
-            lastError = err;
-            const msg = err instanceof Error ? err.message : String(err);
-            if (isFatalVideoUnavailableError(msg)) {
-              markYtVideoUnavailable(id);
-              throw new VideoUnavailableError(id, msg);
-            }
-            const severity = classifyCookieError(msg);
-            if (severity && slot) {
-              if (!slot.isLegacy) {
-                rotateStickyCookieSlot(slot, msg, severity);
-              }
-              deferredCookieAlert = `yt-dlp disk download cookie failure on ${id}: ${msg}`;
-              if (!slot.isLegacy && attempt + 1 < maxSlotAttempts) {
-                continue;
-              }
-            }
-            if (deferredCookieAlert) {
-              recordCookieAuthDegradation(deferredCookieAlert);
-            }
+        } catch (err) {
+          if (sharedController.signal.aborted || isYtDlpAbortError(err)) {
             throw err;
           }
-        }
-
-        if (deferredCookieAlert) {
-          recordCookieAuthDegradation(deferredCookieAlert);
+          if (isYtDlpBusyError(err)) {
+            throw err;
+          }
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isFatalVideoUnavailableError(msg)) {
+            markYtVideoUnavailable(id);
+            throw new VideoUnavailableError(id, msg);
+          }
+          const severity = classifyCookieError(msg);
+          if (severity && slot) {
+            if (!slot.isLegacy) {
+              rotateStickyCookieSlot(slot, msg, severity);
+            }
+            recordCookieAuthDegradation(`yt-dlp disk download cookie failure on ${id}: ${msg}`);
+          }
+          throw err;
         }
       }
 
@@ -391,6 +374,52 @@ function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): voi
   fileStream.once('error', cleanup);
 }
 
+const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
+
+function mergeVaryRange(baseHeaders: Headers): void {
+  const existing = baseHeaders.get('Vary') || '';
+  const parts = existing
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.some((p) => p.toLowerCase() === 'range')) {
+    parts.push('Range');
+  }
+  baseHeaders.set('Vary', parts.join(', '));
+}
+
+function parseSingleByteRange(
+  rangeHeader: string,
+  fileSize: number
+): { start: number; end: number } | null {
+  if (fileSize <= 0) return null;
+  const match = rangeHeader.trim().match(/^bytes\s*=\s*(\d*)\s*-\s*(\d*)$/i);
+  if (!match) return null;
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+
+  let start: number;
+  let end: number;
+
+  if (!rawStart && rawEnd) {
+    // Suffix byte range: e.g. `bytes=-500`
+    const suffixLength = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) return null;
+    start = Math.max(0, fileSize - suffixLength);
+    end = fileSize - 1;
+  } else {
+    start = Number.parseInt(rawStart, 10);
+    end = rawEnd ? Number.parseInt(rawEnd, 10) : fileSize - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= fileSize) {
+      return null;
+    }
+    if (end < start) return null;
+    end = Math.min(end, fileSize - 1);
+  }
+
+  return { start, end };
+}
+
 async function streamFile(filePath: string, req: NextRequest): Promise<Response> {
   const stat = fs.statSync(filePath);
   const fileSize = stat.size;
@@ -405,35 +434,31 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
   const range = req.headers.get('range');
 
   if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-
-    if (isNaN(start) || start >= fileSize) {
-      return new Response(null, {
-        status: 416,
-        headers: {
-          ...corsHeaders,
-          'Content-Range': `bytes */${fileSize}`,
-        },
-      });
+    const parsedRange = parseSingleByteRange(range, fileSize);
+    if (!parsedRange) {
+      const errHeaders = new Headers(corsHeaders);
+      errHeaders.set('Content-Range', `bytes */${fileSize}`);
+      mergeVaryRange(errHeaders);
+      return new Response(null, { status: 416, headers: errHeaders });
     }
 
-    const chunkEnd = Math.min(end, fileSize - 1);
+    const { start, end: chunkEnd } = parsedRange;
     const chunkSize = chunkEnd - start + 1;
     const fileStream = fs.createReadStream(filePath, { start, end: chunkEnd });
     attachAbortCleanup(fileStream, req.signal);
 
+    const headers = new Headers(corsHeaders);
+    headers.set('Content-Range', `bytes ${start}-${chunkEnd}/${fileSize}`);
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Content-Length', chunkSize.toString());
+    headers.set('Content-Type', contentType);
+    headers.set('Content-Encoding', 'identity');
+    headers.set('Cache-Control', 'public, max-age=86400, no-transform');
+    mergeVaryRange(headers);
+
     return new Response(Readable.toWeb(fileStream) as ReadableStream, {
       status: 206,
-      headers: {
-        ...corsHeaders,
-        'Content-Range': `bytes ${start}-${chunkEnd}/${fileSize}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': chunkSize.toString(),
-        'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=86400, no-transform',
-      },
+      headers,
     });
   }
 
@@ -441,16 +466,17 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
   const fileStream = fs.createReadStream(filePath);
   attachAbortCleanup(fileStream, req.signal);
 
+  const headers = new Headers(corsHeaders);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Content-Length', fileSize.toString());
+  headers.set('Content-Type', contentType);
+  headers.set('Content-Encoding', 'identity');
+  headers.set('Cache-Control', 'public, max-age=86400, no-transform');
+  mergeVaryRange(headers);
+
   return new Response(Readable.toWeb(fileStream) as ReadableStream, {
     status: 200,
-    headers: {
-      ...corsHeaders,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': fileSize.toString(),
-      'Content-Type': contentType,
-      'Content-Encoding': 'identity',
-      'Cache-Control': 'public, max-age=86400, no-transform',
-    },
+    headers,
   });
 }
 
@@ -480,14 +506,60 @@ function looksLikeTextOrMarkupPayload(chunk: Uint8Array): boolean {
   );
 }
 
+async function readFirstNonEmptyChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number
+): Promise<Uint8Array | null | 'timeout'> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  const timeoutPromise = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve('timeout');
+    }, timeoutMs);
+  });
+
+  const readLoop = (async (): Promise<Uint8Array | null> => {
+    while (!timedOut) {
+      const { done, value } = await reader.read();
+      if (done) return null;
+      if (value && value.byteLength > 0) return value;
+    }
+    return null;
+  })();
+  readLoop.catch(() => {});
+
+  try {
+    return await Promise.race([readLoop, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function prepareValidatedAudioProxyResponse(
   upstreamRes: Response,
   fallbackContentType: string,
   corsHeaders: Record<string, string>
-): Promise<{ response: Response } | { invalidReason: string }> {
+): Promise<
+  | { response: Response }
+  | { invalidReason: string; status?: number; contentRange?: string | null }
+> {
+  if (upstreamRes.status === 416) {
+    const contentRange = upstreamRes.headers.get('content-range');
+    upstreamRes.body?.cancel().catch(() => {});
+    return {
+      invalidReason: 'Upstream status 416',
+      status: 416,
+      contentRange,
+    };
+  }
+
   if (!upstreamRes.ok && upstreamRes.status !== 206) {
     upstreamRes.body?.cancel().catch(() => {});
-    return { invalidReason: `Upstream status ${upstreamRes.status}` };
+    return {
+      invalidReason: `Upstream status ${upstreamRes.status}`,
+      status: upstreamRes.status,
+    };
   }
 
   const rawContentType = upstreamRes.headers.get('content-type');
@@ -509,31 +581,49 @@ async function prepareValidatedAudioProxyResponse(
   }
 
   const reader = upstreamRes.body.getReader();
-  const firstRead = await reader.read();
-  if (firstRead.done || !firstRead.value || firstRead.value.byteLength === 0) {
+  let firstChunk: Uint8Array | null | 'timeout';
+  try {
+    firstChunk = await readFirstNonEmptyChunkWithTimeout(reader, FIRST_CHUNK_READ_TIMEOUT_MS);
+  } catch (readErr) {
+    reader.cancel().catch(() => {});
+    const detail = readErr instanceof Error ? readErr.message : String(readErr || 'read error');
+    return { invalidReason: `Upstream first-chunk read failed: ${detail}` };
+  }
+
+  if (firstChunk === 'timeout') {
+    reader.cancel().catch(() => {});
+    return {
+      invalidReason: `Upstream first-chunk read timed out after ${Math.round(FIRST_CHUNK_READ_TIMEOUT_MS / 1000)}s`,
+    };
+  }
+
+  if (!firstChunk || firstChunk.byteLength === 0) {
     reader.cancel().catch(() => {});
     return { invalidReason: 'Upstream returned 0-byte audio stream' };
   }
 
-  if (looksLikeTextOrMarkupPayload(firstRead.value)) {
+  if (looksLikeTextOrMarkupPayload(firstChunk)) {
     reader.cancel().catch(() => {});
     return { invalidReason: 'Upstream returned non-audio text/HTML/JSON payload' };
   }
 
-  const firstChunk = firstRead.value;
+  const initialChunk = firstChunk;
   const validatedStream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(firstChunk);
+      controller.enqueue(initialChunk);
     },
     async pull(controller) {
       try {
-        const { done, value } = await reader.read();
-        if (done) {
-          controller.close();
-          return;
-        }
-        if (value && value.byteLength > 0) {
-          controller.enqueue(value);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            controller.close();
+            return;
+          }
+          if (value && value.byteLength > 0) {
+            controller.enqueue(value);
+            return;
+          }
         }
       } catch (err) {
         controller.error(err);
@@ -554,8 +644,13 @@ async function prepareValidatedAudioProxyResponse(
   responseHeaders.set('Accept-Ranges', 'bytes');
   responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
   responseHeaders.set('Content-Type', finalContentType);
+  mergeVaryRange(responseHeaders);
 
-  if (contentLengthHeader) responseHeaders.set('Content-Length', contentLengthHeader);
+  const upstreamEncoding = upstreamRes.headers.get('content-encoding')?.trim().toLowerCase();
+  if (!upstreamEncoding || upstreamEncoding === 'identity') {
+    responseHeaders.set('Content-Encoding', 'identity');
+    if (contentLengthHeader) responseHeaders.set('Content-Length', contentLengthHeader);
+  }
 
   const contentRange = upstreamRes.headers.get('content-range');
   if (contentRange) responseHeaders.set('Content-Range', contentRange);
@@ -749,20 +844,86 @@ export async function GET(req: NextRequest) {
         return await streamFile(cachedDiskFile, req);
       }
 
-      // Explicit Offline Download Mode (?download=1 only — normal GET without Range proxies directly)
+      const timeoutResponse = () =>
+        corsJson(
+          { error: 'Upstream resolver timed out. Please retry shortly.', code: 'RESOLVER_TIMEOUT' },
+          { status: 504, headers: { 'Retry-After': '5' } },
+          req
+        );
+
+      // Explicit Offline Download Mode (?download=1): reuse cached/resolved direct URL as 200 OK
+      // first so auto-cache never spawns a redundant full disk yt-dlp alongside active playback.
       if (isDownload) {
-        if (await checkYtVideoIsLive(effectiveId)) {
-          return liveStreamResponse();
-        }
-        if (effectiveId === id && isYtVideoUnavailable(id)) {
-          const mirrorRes = await resolveYtStream(id, { title, artist, signal: req.signal });
-          if (mirrorRes?.isLive) {
+        const cachedDirect =
+          getCachedYtStream(effectiveId, quality) ||
+          (effectiveId !== id ? getCachedYtStream(id, quality) : null);
+
+        let directForDownload: ResolvedYtStream | null = cachedDirect;
+        if (!directForDownload) {
+          if (await checkYtVideoIsLive(effectiveId)) {
             return liveStreamResponse();
           }
-          if (mirrorRes?.unavailable || !mirrorRes?.mirrorId) {
+          const resolvedForDl = await resolveYtStream(id, {
+            title,
+            artist,
+            quality,
+            signal: req.signal,
+          });
+          if (resolvedForDl?.isLive) {
+            return liveStreamResponse();
+          }
+          if (resolvedForDl?.unavailable) {
             return unavailableResponse();
           }
-          effectiveId = mirrorRes.mirrorId;
+          if (resolvedForDl?.timedOut) {
+            return timeoutResponse();
+          }
+          if (resolvedForDl?.url) {
+            effectiveId = resolvedForDl.mirrorId || effectiveId;
+            directForDownload = resolvedForDl;
+          }
+        }
+
+        if (directForDownload?.url && !req.signal.aborted) {
+          try {
+            const upstreamRes = await ytFetch(
+              directForDownload.url,
+              {
+                headers: {
+                  ...directForDownload.headers,
+                  'Accept-Encoding': 'identity',
+                },
+                redirect: 'follow',
+                signal: req.signal,
+              },
+              { useProxy: Boolean(directForDownload.viaProxy) }
+            );
+            const prepared = await prepareValidatedAudioProxyResponse(
+              upstreamRes,
+              directForDownload.mimeType || 'audio/mp4',
+              corsHeaders
+            );
+            if ('response' in prepared && prepared.response.status === 200) {
+              return prepared.response;
+            }
+            if ('response' in prepared) {
+              prepared.response.body?.cancel().catch(() => {});
+            } else {
+              invalidateYtStream(effectiveId);
+            }
+          } catch (dlProxyErr) {
+            if (req.signal.aborted) {
+              throw dlProxyErr;
+            }
+            invalidateYtStream(effectiveId);
+          }
+        }
+
+        if (req.signal.aborted) {
+          return new Response(null, { status: 499, headers: corsHeaders });
+        }
+        if (await checkYtVideoIsLive(effectiveId)) {
+          return liveStreamResponse();
         }
         recordYtdlpFallback();
         return await downloadWithMirrorFallback(effectiveId);
@@ -780,6 +941,10 @@ export async function GET(req: NextRequest) {
       }
       if (resolved?.unavailable) {
         return unavailableResponse();
+      }
+      if (resolved?.timedOut) {
+        // Do NOT fall through to Step C disk download when yt-dlp already timed out
+        return timeoutResponse();
       }
 
       effectiveId = resolved?.mirrorId || effectiveId;
@@ -819,6 +984,16 @@ export async function GET(req: NextRequest) {
             );
             if ('response' in prepared) {
               return { response: prepared.response };
+            }
+
+            // Upstream 416 (out-of-bounds seek): forward directly without evicting a healthy cached URL or running Step C
+            if (prepared.status === 416) {
+              const rangeErrHeaders = new Headers(corsHeaders);
+              if (prepared.contentRange) {
+                rangeErrHeaders.set('Content-Range', prepared.contentRange);
+              }
+              mergeVaryRange(rangeErrHeaders);
+              return { response: new Response(null, { status: 416, headers: rangeErrHeaders }) };
             }
 
             const is403 = /\b403\b/.test(prepared.invalidReason);
@@ -883,12 +1058,16 @@ export async function GET(req: NextRequest) {
             signal: req.signal,
             bypassCache: true,
             forceYtDlp: true,
+            skipAnonymous: true,
           });
           if (fallbackResolved?.isLive) {
             return liveStreamResponse();
           }
           if (fallbackResolved?.unavailable) {
             return unavailableResponse();
+          }
+          if (fallbackResolved?.timedOut) {
+            return timeoutResponse();
           }
           if (fallbackResolved?.url) {
             effectiveId = fallbackResolved.mirrorId || effectiveId;
@@ -907,6 +1086,9 @@ export async function GET(req: NextRequest) {
       invalidateYtStream(effectiveId);
       if (isYtVideoUnavailable(effectiveId)) {
         return unavailableResponse();
+      }
+      if (await checkYtVideoIsLive(effectiveId)) {
+        return liveStreamResponse();
       }
       recordYtdlpFallback(false);
       try {

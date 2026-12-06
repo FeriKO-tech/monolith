@@ -14,8 +14,9 @@ try {
 }
 import {
   getDefaultYtDlpTimeoutMs,
+  getWritableCookiesPath,
   isYtDlpBusyError,
-  runYtDlp,
+  resolveYtStreamViaDaemon,
 } from './ytdlp';
 import {
   classifyCookieError,
@@ -66,11 +67,13 @@ export interface ResolvedYtStream {
   mirrorId?: string;
   unavailable?: false;
   isLive?: false;
+  timedOut?: false;
 }
 
 export interface UnavailableYtStream {
   unavailable: true;
   isLive?: false;
+  timedOut?: false;
   url?: undefined;
   source?: undefined;
   mirrorId?: string;
@@ -79,12 +82,26 @@ export interface UnavailableYtStream {
 export interface LiveYtStream {
   isLive: true;
   unavailable?: false;
+  timedOut?: false;
   url?: undefined;
   source?: undefined;
   mirrorId?: undefined;
 }
 
-export type ResolveYtStreamResult = ResolvedYtStream | UnavailableYtStream | LiveYtStream;
+export interface TimedOutYtStream {
+  timedOut: true;
+  unavailable?: false;
+  isLive?: false;
+  url?: undefined;
+  source?: undefined;
+  mirrorId?: undefined;
+}
+
+export type ResolveYtStreamResult =
+  | ResolvedYtStream
+  | UnavailableYtStream
+  | LiveYtStream
+  | TimedOutYtStream;
 
 interface MirrorCacheEntry {
   targetId: string;
@@ -95,6 +112,7 @@ interface DirectResolveOutcome {
   stream: ResolvedYtStream | null;
   unavailable: boolean;
   isLive?: boolean;
+  timedOut?: boolean;
   transientNetwork?: boolean;
   anonHitLoginRequired?: boolean;
 }
@@ -110,9 +128,12 @@ interface PotSemaphoreWaiter {
 }
 
 interface InflightDirectJob {
+  key: string;
   promise: Promise<DirectResolveOutcome>;
   controller: AbortController;
   waiters: number;
+  graceAbortTimer: ReturnType<typeof setTimeout> | null;
+  settled: boolean;
 }
 
 interface MonolithYtState {
@@ -182,6 +203,7 @@ const MIRROR_SEARCH_TIMEOUT_MS = 5000;
 const MIN_MIRROR_DURATION_SEC = 25;
 const MAX_MIRROR_DURATION_SEC = 12 * 60;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
+const INFLIGHT_ABORT_GRACE_MS = 6_000; // Wait 6s after last waiter disconnects before SIGKILLing yt-dlp
 const POT_TIMEOUT_MS = 15_000;
 const POT_WAIT_TIMEOUT_MS = 5000;
 const MAX_POT_QUEUE = 6;
@@ -694,20 +716,29 @@ function withInitTimeout<T>(promise: Promise<T>, ms: number, label: string): Pro
   });
 }
 
+export function getCachedYtStream(
+  videoId: string,
+  quality: YtStreamQuality = 'high'
+): ResolvedYtStream | null {
+  if (!isValidYtVideoId(videoId)) return null;
+  const { cache } = getYtState();
+  const key = `${videoId}:${quality}`;
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
 export function hasCachedYtStream(
   videoId: string,
   quality: YtStreamQuality = 'high'
 ): boolean {
-  if (!isValidYtVideoId(videoId)) return false;
-  const { cache } = getYtState();
-  const key = `${videoId}:${quality}`;
-  const entry = cache.get(key);
-  if (!entry) return false;
-  if (Date.now() >= entry.expiresAt) {
-    cache.delete(key);
-    return false;
-  }
-  return true;
+  return Boolean(getCachedYtStream(videoId, quality));
 }
 
 export function isYtProxyUsableNow(): boolean {
@@ -1801,32 +1832,64 @@ async function resolveViaYtDlp(
       ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
       : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
 
-  const baseArgs: string[] = [
-    '--js-runtimes',
-    'node',
-    '--cache-dir',
-    process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache',
-    '--force-ipv4',
-    '--no-playlist',
-    '--no-warnings',
-    '-f',
-    formatSelector,
-    '--print',
-    '%(url)s\t%(ext)s',
-    `https://www.youtube.com/watch?v=${videoId}`,
-  ];
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim() || null;
 
-  const parseYtDlpStdout = (
-    stdout: string,
+  const sanitizeYtDlpHeaders = (
+    rawHeaders?: Record<string, unknown> | string | null
+  ): Record<string, string> => {
+    const defaults: Record<string, string> = {
+      'User-Agent': DEFAULT_USER_AGENT,
+      Accept: '*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+    if (!rawHeaders) {
+      return defaults;
+    }
+    let parsed: Record<string, unknown> | null = null;
+    if (typeof rawHeaders === 'string') {
+      const trimmed = rawHeaders.trim();
+      if (!trimmed || trimmed === 'NA' || trimmed === 'null' || !trimmed.startsWith('{')) {
+        return defaults;
+      }
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          parsed = obj as Record<string, unknown>;
+        }
+      } catch {
+        return defaults;
+      }
+    } else if (typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)) {
+      parsed = rawHeaders;
+    }
+    if (!parsed) {
+      return defaults;
+    }
+
+    const allowed = new Set(['user-agent', 'accept', 'accept-language', 'origin', 'referer']);
+    const merged: Record<string, string> = { ...defaults };
+    for (const [k, v] of Object.entries(parsed)) {
+      const lower = k.trim().toLowerCase();
+      if (!allowed.has(lower) || typeof v !== 'string') continue;
+      const cleanVal = v.replace(/[\r\n]+/g, ' ').trim();
+      if (!cleanVal || cleanVal.length > 512) continue;
+      if (lower === 'user-agent') merged['User-Agent'] = cleanVal;
+      else if (lower === 'accept') merged['Accept'] = cleanVal;
+      else if (lower === 'accept-language') merged['Accept-Language'] = cleanVal;
+      else if (lower === 'origin') merged['Origin'] = cleanVal;
+      else if (lower === 'referer') merged['Referer'] = cleanVal;
+    }
+    return merged;
+  };
+
+  const buildResolvedStream = (
+    rawUrl: string,
+    extRaw: string,
+    rawHeaders: Record<string, unknown> | undefined,
     viaProxy: boolean,
     usedCookies: boolean
   ): ResolvedYtStream | null => {
-    const firstLine = stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith('http'));
-    if (!firstLine) return null;
-    const [rawUrl, extRaw] = firstLine.split('\t');
     const finalUrl = rawUrl?.trim();
     if (!finalUrl || !finalUrl.startsWith('http')) return null;
     const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
@@ -1834,11 +1897,7 @@ async function resolveViaYtDlp(
       url: finalUrl,
       ext,
       mimeType,
-      headers: {
-        'User-Agent': DEFAULT_USER_AGENT,
-        Accept: '*/*',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
+      headers: sanitizeYtDlpHeaders(rawHeaders),
       expiresAt: computeExpiresAt(finalUrl),
       source: 'yt-dlp',
       viaProxy,
@@ -1846,19 +1905,28 @@ async function resolveViaYtDlp(
     };
   };
 
-  // Step 3a: Try yt-dlp anonymously via YT_PROXY (WARP) + bgutil-provider WITHOUT --cookies
+  // Step 2a: Try yt-dlp anonymously via YT_PROXY + bgutil-provider WITHOUT --cookies
   if (!skipAnonymous && isYtProxyUsableNow() && isAnonPassAllowedNow()) {
     const proxyUrl = getYtProxyUrl();
     if (proxyUrl) {
       try {
-        const { stdout } = await runYtDlp(baseArgs, {
-          timeoutMs: getDefaultYtDlpTimeoutMs(),
-          maxBuffer: YTDLP_MAX_BUFFER,
+        const res = await resolveYtStreamViaDaemon({
+          url: watchUrl,
+          cookieFile: null,
           skipCookies: true,
+          potBaseUrl,
           proxyUrl,
+          format: formatSelector,
+          timeoutMs: getDefaultYtDlpTimeoutMs(),
           signal,
         });
-        const parsed = parseYtDlpStdout(stdout, true, false);
+        if (res?.isLive) {
+          markYtVideoLive(videoId);
+          return { stream: null, unavailable: false, isLive: true };
+        }
+        const parsed = res?.url
+          ? buildResolvedStream(res.url, res.ext, res.http_headers, true, false)
+          : null;
         if (parsed) {
           getYtState().anonLoginRequiredStreak = 0;
           return { stream: parsed, unavailable: false };
@@ -1876,7 +1944,7 @@ async function resolveViaYtDlp(
         } else if (errMsg.toLowerCase().includes('timed out')) {
           // Do not immediately spawn a second yt-dlp + Node JS solver on a choked 1/8 OCPU VPS
           console.warn(`[YT RESOLVER] Anon yt-dlp (proxy) timed out for ${videoId}; aborting retry`);
-          return { stream: null, unavailable: false, transientNetwork: true };
+          return { stream: null, unavailable: false, timedOut: true, transientNetwork: true };
         } else if (isAnonIpBotBlockError(errMsg)) {
           recordAnonLoginRequiredHit();
         } else if (!isAnonAgeOrVideoGateError(errMsg) && isFatalVideoUnavailableError(errMsg)) {
@@ -1890,21 +1958,34 @@ async function resolveViaYtDlp(
   }
 
   // Step 2b: Fallback yt-dlp with ONE healthy slot from cookiePool + bgutil-provider (direct IP, viaProxy: false).
+  // Uses warm persistent Python daemon on Linux (transparently falls back to CLI on Windows/dev).
   // Strictly max 1 attempt per track request to prevent CPU/RAM swap thrashing on 1/8 OCPU VPS.
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
   }
   const slot = getStickyCookieSlot();
+  const cookieFile = slot ? getWritableCookiesPath(slot.filePath) : null;
   try {
-    const { stdout } = await runYtDlp(baseArgs, {
-      timeoutMs: getDefaultYtDlpTimeoutMs(),
-      maxBuffer: YTDLP_MAX_BUFFER,
+    const res = await resolveYtStreamViaDaemon({
+      url: watchUrl,
+      cookieFile,
       slotOverride: slot,
       skipCookies: !slot,
+      potBaseUrl,
+      proxyUrl: null,
+      format: formatSelector,
+      timeoutMs: getDefaultYtDlpTimeoutMs(),
       signal,
     });
 
-    const parsed = parseYtDlpStdout(stdout, false, Boolean(slot));
+    if (res?.isLive) {
+      markYtVideoLive(videoId);
+      return { stream: null, unavailable: false, isLive: true };
+    }
+
+    const parsed = res?.url
+      ? buildResolvedStream(res.url, res.ext, res.http_headers, false, Boolean(slot))
+      : null;
     if (!parsed) {
       return { stream: null, unavailable: false };
     }
@@ -1938,8 +2019,9 @@ async function resolveViaYtDlp(
       }
       recordCookieAuthDegradation(`yt-dlp cookie failure on ${videoId}: ${errMsg}`);
     }
-    if (isTransientNetworkError(errMsg)) {
-      return { stream: null, unavailable: false, transientNetwork: true };
+    const isTimeout = errMsg.toLowerCase().includes('timed out');
+    if (isTimeout || isTransientNetworkError(errMsg)) {
+      return { stream: null, unavailable: false, timedOut: isTimeout, transientNetwork: true };
     }
     return { stream: null, unavailable: false };
   }
@@ -1952,14 +2034,35 @@ function attachToInflightDirectJob(
   if (signal?.aborted) {
     return Promise.resolve({ stream: null, unavailable: false });
   }
+  // A new waiter joined within the 6s grace period — keep the warm yt-dlp job running!
+  if (entry.graceAbortTimer) {
+    clearTimeout(entry.graceAbortTimer);
+    entry.graceAbortTimer = null;
+  }
   entry.waiters += 1;
   let released = false;
   const release = (abortedByCaller: boolean) => {
     if (released) return;
     released = true;
     entry.waiters = Math.max(0, entry.waiters - 1);
-    if (abortedByCaller && entry.waiters === 0 && !entry.controller.signal.aborted) {
-      entry.controller.abort();
+    if (
+      abortedByCaller &&
+      entry.waiters === 0 &&
+      !entry.settled &&
+      !entry.controller.signal.aborted &&
+      !entry.graceAbortTimer
+    ) {
+      entry.graceAbortTimer = setTimeout(() => {
+        entry.graceAbortTimer = null;
+        if (entry.waiters === 0 && !entry.settled && !entry.controller.signal.aborted) {
+          // Synchronously remove from inflight BEFORE aborting so incoming requests never attach to an aborted job
+          const { inflight } = getYtState();
+          if (inflight.get(entry.key) === entry) {
+            inflight.delete(entry.key);
+          }
+          entry.controller.abort();
+        }
+      }, INFLIGHT_ABORT_GRACE_MS);
     }
   };
 
@@ -2037,7 +2140,7 @@ async function resolveDirectYtStream(
   // Coalesce onto an already-running full playback resolve (prevents duplicate yt-dlp across Range requests)
   if (!bypassCache || forceYtDlp) {
     const existingFullJob = inflight.get(fullJobKey);
-    if (existingFullJob) {
+    if (existingFullJob && !existingFullJob.controller.signal.aborted) {
       return attachToInflightDirectJob(existingFullJob, signal);
     }
   }
@@ -2045,13 +2148,13 @@ async function resolveDirectYtStream(
   const prefetchKey = `${cacheKey}:no-ytdlp`;
   if (!skipAnonymous && !bypassCache && !forceYtDlp) {
     const existingPrefetchJob = inflight.get(prefetchKey);
-    if (existingPrefetchJob) {
+    if (existingPrefetchJob && !existingPrefetchJob.controller.signal.aborted) {
       const preResult = await attachToInflightDirectJob(existingPrefetchJob, signal);
       if (!effectiveAllowYtDlp || signal?.aborted || preResult.stream || preResult.unavailable || preResult.isLive) {
         return preResult;
       }
       const joinedFull = inflight.get(fullJobKey);
-      if (joinedFull) {
+      if (joinedFull && !joinedFull.controller.signal.aborted) {
         return attachToInflightDirectJob(joinedFull, signal);
       }
     }
@@ -2114,6 +2217,11 @@ async function resolveDirectYtStream(
       jobController.signal,
       skipAnonYtDlp
     );
+    if (fallback.isLive) {
+      markYtVideoLive(videoId);
+      // Rejecting live streams is expected protection, NOT a server error
+      return { stream: null, unavailable: false, isLive: true };
+    }
     if (fallback.stream) {
       stats.ytdlpFallbacks += 1;
       if (getYtState().cacheGeneration === startGen) {
@@ -2131,6 +2239,12 @@ async function resolveDirectYtStream(
     if (jobController.signal.aborted) {
       return { stream: null, unavailable: false };
     }
+    if (fallback.timedOut) {
+      stats.streamErrors += 1;
+      stats.lastError = `yt-dlp timed out resolving ${videoId}`;
+      stats.lastErrorAt = Date.now();
+      return { stream: null, unavailable: false, timedOut: true, transientNetwork: true };
+    }
 
     stats.streamErrors += 1;
     stats.lastError = `Stream resolution returned empty for ${videoId}`;
@@ -2141,13 +2255,21 @@ async function resolveDirectYtStream(
   // Always attach a silent rejection handler before storing in Map & on cleanup chain
   jobPromise.catch(() => {});
   const jobEntry: InflightDirectJob = {
+    key: inflightKey,
     promise: jobPromise,
     controller: jobController,
     waiters: 0,
+    graceAbortTimer: null,
+    settled: false,
   };
   inflight.set(inflightKey, jobEntry);
   jobPromise
     .finally(() => {
+      jobEntry.settled = true;
+      if (jobEntry.graceAbortTimer) {
+        clearTimeout(jobEntry.graceAbortTimer);
+        jobEntry.graceAbortTimer = null;
+      }
       if (inflight.get(inflightKey) === jobEntry) {
         inflight.delete(inflightKey);
       }
@@ -2301,6 +2423,9 @@ export async function resolveYtStream(
   if (directOutcome.isLive) {
     return { isLive: true };
   }
+  if (directOutcome.timedOut) {
+    return { timedOut: true };
+  }
   if (directOutcome.stream) {
     return {
       ...directOutcome.stream,
@@ -2384,6 +2509,15 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
   state.cache.clear();
   state.unavailableCache.clear();
   state.mirrorMap.clear();
+  for (const job of state.inflight.values()) {
+    if (job.graceAbortTimer) {
+      clearTimeout(job.graceAbortTimer);
+      job.graceAbortTimer = null;
+    }
+    if (!job.controller.signal.aborted) {
+      job.controller.abort();
+    }
+  }
   state.inflight.clear();
   state.mirrorInflight.clear();
 }

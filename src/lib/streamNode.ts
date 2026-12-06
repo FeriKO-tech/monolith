@@ -21,7 +21,31 @@ const CUSTOM_NODE_KEY = 'monolith_custom_node_url';
 const LAST_NODE_URL_KEY = 'monolith_last_node_url';
 const AUDIUS_FALLBACK_HOST = 'https://discoveryprovider.audius.co';
 const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
-const prefetchedYtIds = new Set<string>();
+const PREFETCH_DEDUPE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const prefetchedYtIds = new Map<string, number>();
+const inflightPrefetchKeys = new Set<string>();
+
+function hasFreshPrefetchEntry(key: string): boolean {
+  const expiresAt = prefetchedYtIds.get(key);
+  if (!expiresAt) return false;
+  if (Date.now() >= expiresAt) {
+    prefetchedYtIds.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markPrefetchedKey(key: string): void {
+  if (prefetchedYtIds.has(key)) {
+    prefetchedYtIds.delete(key);
+  }
+  while (prefetchedYtIds.size >= 300) {
+    const oldest = prefetchedYtIds.keys().next().value;
+    if (!oldest) break;
+    prefetchedYtIds.delete(oldest);
+  }
+  prefetchedYtIds.set(key, Date.now() + PREFETCH_DEDUPE_TTL_MS);
+}
 
 // In-memory cached Data Saver preference (avoids repeated JSON.parse(localStorage) on every resolveStreamUrl)
 let cachedSettingsRaw: string | null = null;
@@ -104,7 +128,7 @@ export function extractYoutubeId(track?: { id?: string; source?: string } | null
 export function isYoutubePrefetched(idOrVideoId: string): boolean {
   const cleanId = idOrVideoId.replace(/^yt-/, '');
   const quality = isDataSaverActive() ? 'low' : 'high';
-  return prefetchedYtIds.has(`${cleanId}:${quality}`);
+  return hasFreshPrefetchEntry(`${cleanId}:${quality}`);
 }
 
 const PREFETCH_DELAY_MS = 2500;
@@ -136,26 +160,25 @@ export async function prefetchYoutubeTrackNow(
 
   const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
   const prefetchKey = `${videoId}:${quality}`;
-  if (prefetchedYtIds.has(prefetchKey)) return false;
+  if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return false;
 
-  prefetchedYtIds.add(prefetchKey);
-  if (prefetchedYtIds.size > 300) {
-    const oldest = prefetchedYtIds.values().next().value;
-    if (oldest) prefetchedYtIds.delete(oldest);
-  }
-
+  inflightPrefetchKeys.add(prefetchKey);
   const params = new URLSearchParams({ id: videoId, quality });
   appendYoutubeMetaParams(params, track?.title, track?.artist);
   const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
 
   try {
     const res = await fetch(prefetchUrl, { method: 'GET', signal: externalSignal });
-    return res.ok;
-  } catch {
-    if (externalSignal?.aborted) {
-      prefetchedYtIds.delete(prefetchKey);
+    // Only cache dedupe entry when server actually warmed the stream (NOT on 204 skipped/busy)
+    if (res.ok && res.status !== 204) {
+      markPrefetchedKey(prefetchKey);
+      return true;
     }
     return false;
+  } catch {
+    return false;
+  } finally {
+    inflightPrefetchKeys.delete(prefetchKey);
   }
 }
 
@@ -171,7 +194,7 @@ export function prefetchYoutubeTrack(
 
   const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
   const prefetchKey = `${videoId}:${quality}`;
-  if (prefetchedYtIds.has(prefetchKey)) return;
+  if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
 
   // Single-slot debounced prefetch: max 1 upcoming track at a time after a 2500ms delay
   if (pendingPrefetchTimer) {
@@ -186,7 +209,7 @@ export function prefetchYoutubeTrack(
     pendingPrefetchTimer = null;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (!isLocalOrigin() && nodeState.status !== 'online') return;
-    if (prefetchedYtIds.has(prefetchKey)) return;
+    if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
 
     // Abort any older in-flight background prefetch so at most 1 request is ever active
     if (activePrefetchController) {
@@ -194,12 +217,7 @@ export function prefetchYoutubeTrack(
       activePrefetchController = null;
     }
 
-    prefetchedYtIds.add(prefetchKey);
-    if (prefetchedYtIds.size > 300) {
-      const oldest = prefetchedYtIds.values().next().value;
-      if (oldest) prefetchedYtIds.delete(oldest);
-    }
-
+    inflightPrefetchKeys.add(prefetchKey);
     const params = new URLSearchParams({ id: videoId, quality });
     appendYoutubeMetaParams(params, title, artist);
 
@@ -208,13 +226,16 @@ export function prefetchYoutubeTrack(
     const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
 
     fetch(prefetchUrl, { method: 'GET', signal: controller.signal })
-      .catch(() => {
-        // Allow retry later if canceled or failed before warming
-        if (controller.signal.aborted) {
-          prefetchedYtIds.delete(prefetchKey);
+      .then((res) => {
+        if (res.ok && res.status !== 204) {
+          markPrefetchedKey(prefetchKey);
         }
       })
+      .catch(() => {
+        // Leave unmarked on failure/abort so track can retry later
+      })
       .finally(() => {
+        inflightPrefetchKeys.delete(prefetchKey);
         if (activePrefetchController === controller) {
           activePrefetchController = null;
         }
@@ -1010,6 +1031,12 @@ export function resolveStreamUrl(
     }
   }
 
+  // Stream Audius directly from public discovery nodes even when the stream node is online
+  // so 320 kbps MP3 traffic never consumes Oracle VPS CPU/bandwidth.
+  if (provider === 'audius' && id) {
+    return `${activeAudiusHostCache}/v1/tracks/${encodeURIComponent(id)}/stream?app_name=MONOLITH`;
+  }
+
   // If on localhost, use relative Next.js route directly
   if (isLocalOrigin()) {
     return resolved;
@@ -1018,11 +1045,6 @@ export function resolveStreamUrl(
   // On remote domain (e.g. monolith-audio.web.app)
   if (nodeState.status === 'online' && nodeState.activeUrl) {
     return `${nodeState.activeUrl}${resolved}`;
-  }
-
-  // Home Stream Node is offline: route Audius directly via public discovery gateway 24/7!
-  if (provider === 'audius' && id) {
-    return `${activeAudiusHostCache}/v1/tracks/${encodeURIComponent(id)}/stream?app_name=MONOLITH`;
   }
 
   // Return empty or resolved if offline and YouTube (caller checks nodeState.status for toast)

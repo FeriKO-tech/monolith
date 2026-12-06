@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import {
   getLegacyCookiesPath,
   SelectedCookieSlot,
@@ -51,9 +51,52 @@ interface YtDlpSemaphoreState {
   totalTimeouts: number;
 }
 
+const DAEMON_PYTHON_PATH = '/opt/ytdlp/bin/python3';
+const DAEMON_SCRIPT_DOCKER_PATH = '/app/scripts/ytdlp-daemon.py';
+const DAEMON_MAX_REQUESTS = 40;
+const DAEMON_MAX_RSS_MB = 130;
+const DAEMON_MAX_LINE_BYTES = 4 * 1024 * 1024;
+const DAEMON_GRACEFUL_KILL_MS = 1_500;
+
+interface YtDlpDaemonInstance {
+  child: ChildProcessWithoutNullStreams;
+  pid: number | null;
+  detached: boolean;
+  requestCount: number;
+  lineBuffer: string;
+  stderrTail: string;
+  alive: boolean;
+  onLine: ((line: string) => void) | null;
+  onExit: ((err: Error) => void) | null;
+}
+
 const globalYtDlpState = globalThis as typeof globalThis & {
   __monolithYtDlpSemaphore?: YtDlpSemaphoreState;
+  __monolithYtDlpDaemon?: YtDlpDaemonInstance | null;
+  __monolithYtDlpDaemonSeq?: number;
 };
+
+function killProcessGroup(
+  child: { kill: (signal?: NodeJS.Signals | number) => boolean },
+  childPid: number | null,
+  useDetachedGroup: boolean
+): void {
+  // Kill the entire process group (-pid) on Linux/macOS so spawned JS challenge solvers
+  // (e.g. `node --experimental-permission`) never survive after yt-dlp times out, aborts, or exits.
+  if (useDetachedGroup && childPid !== null && childPid > 0) {
+    try {
+      process.kill(-childPid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+    }
+  } else {
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+  }
+}
 
 function getSemaphoreState(): YtDlpSemaphoreState {
   if (!globalYtDlpState.__monolithYtDlpSemaphore) {
@@ -467,26 +510,12 @@ export async function runYtDlp(
         }
       };
 
-      const killProcessGroup = () => {
-        // Kill the entire process group (-pid) on Linux/macOS so spawned JS challenge solvers
-        // (e.g. `node --experimental-permission`) never survive after yt-dlp times out, aborts, or exits.
-        if (useDetachedGroup && childPid !== null) {
-          try {
-            process.kill(-childPid, 'SIGKILL');
-          } catch {
-            try {
-              child.kill('SIGKILL');
-            } catch {}
-          }
-        } else {
-          try {
-            child.kill('SIGKILL');
-          } catch {}
-        }
+      const killChildGroup = () => {
+        killProcessGroup(child, childPid, useDetachedGroup);
       };
 
       const forceKill = () => {
-        killProcessGroup();
+        killChildGroup();
         try {
           child.stdout?.destroy();
         } catch {}
@@ -536,13 +565,13 @@ export async function runYtDlp(
       child.on('exit', () => {
         // Reap any lingering descendant processes (e.g. `node --experimental-permission`) left in the PGID
         if (useDetachedGroup) {
-          killProcessGroup();
+          killChildGroup();
         }
       });
 
       child.on('close', (code) => {
         if (useDetachedGroup) {
-          killProcessGroup();
+          killChildGroup();
         }
         if (settled) return;
         const stderrText = Buffer.concat(stderrChunks).toString('utf8');
@@ -563,6 +592,429 @@ export async function runYtDlp(
       stdout: result.stdout,
       stderr: result.stderr,
       slotUsed: slot,
+    };
+  } finally {
+    releaseYtDlpSlot();
+  }
+}
+
+export interface ResolveYtStreamViaDaemonOptions {
+  url: string;
+  cookieFile?: string | null;
+  potBaseUrl?: string | null;
+  proxyUrl?: string | null;
+  format: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  slotOverride?: SelectedCookieSlot | null;
+  skipCookies?: boolean;
+}
+
+export interface DaemonResolvedYtStream {
+  url: string;
+  ext: string;
+  http_headers: Record<string, unknown>;
+  rssMb: number;
+  viaDaemon: boolean;
+  isLive?: false;
+}
+
+export interface DaemonLiveYtStream {
+  isLive: true;
+  url?: undefined;
+  ext?: undefined;
+  http_headers?: undefined;
+  rssMb: number;
+  viaDaemon: boolean;
+}
+
+export type ResolveYtStreamViaDaemonResult = DaemonResolvedYtStream | DaemonLiveYtStream | null;
+
+function resolveDaemonBinaries(): { pythonBin: string; scriptPath: string } | null {
+  if (process.platform === 'win32') {
+    return null;
+  }
+  const pythonBin = process.env.YTDLP_DAEMON_PYTHON?.trim() || DAEMON_PYTHON_PATH;
+  const scriptCandidates = [
+    process.env.YTDLP_DAEMON_SCRIPT?.trim(),
+    DAEMON_SCRIPT_DOCKER_PATH,
+    path.join(process.cwd(), 'scripts', 'ytdlp-daemon.py'),
+  ].filter((p): p is string => Boolean(p));
+
+  try {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ pythonBin)) {
+      return null;
+    }
+    for (const candidate of scriptCandidates) {
+      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
+        return { pythonBin, scriptPath: candidate };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function destroyDaemonHard(daemon: YtDlpDaemonInstance | null | undefined): void {
+  if (!daemon) return;
+  daemon.alive = false;
+  daemon.onLine = null;
+  daemon.onExit = null;
+  if (globalYtDlpState.__monolithYtDlpDaemon === daemon) {
+    globalYtDlpState.__monolithYtDlpDaemon = null;
+  }
+  killProcessGroup(daemon.child, daemon.pid, daemon.detached);
+  try {
+    daemon.child.stdin.destroy();
+  } catch {}
+  try {
+    daemon.child.stdout.destroy();
+  } catch {}
+  try {
+    daemon.child.stderr.destroy();
+  } catch {}
+}
+
+function recycleDaemonBetweenRequests(daemon: YtDlpDaemonInstance, reason: string): void {
+  if (globalYtDlpState.__monolithYtDlpDaemon === daemon) {
+    globalYtDlpState.__monolithYtDlpDaemon = null;
+  }
+  if (!daemon.alive) return;
+  daemon.alive = false;
+  daemon.onLine = null;
+  daemon.onExit = null;
+  console.log(`[YTDLP DAEMON] Recycling worker (${reason})`);
+  try {
+    daemon.child.stdin.end();
+  } catch {}
+  const timer = setTimeout(() => {
+    killProcessGroup(daemon.child, daemon.pid, daemon.detached);
+  }, DAEMON_GRACEFUL_KILL_MS);
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+}
+
+function getOrSpawnDaemon(pythonBin: string, scriptPath: string): YtDlpDaemonInstance {
+  const existing = globalYtDlpState.__monolithYtDlpDaemon;
+  if (existing && existing.alive && !existing.child.killed && existing.child.exitCode === null) {
+    return existing;
+  }
+  if (existing) {
+    destroyDaemonHard(existing);
+  }
+
+  const useDetachedGroup = process.platform !== 'win32';
+  const child = spawn(/*turbopackIgnore: true*/ pythonBin, ['-u', scriptPath], {
+    windowsHide: true,
+    detached: useDetachedGroup,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const pid = typeof child.pid === 'number' && child.pid > 0 ? child.pid : null;
+
+  const instance: YtDlpDaemonInstance = {
+    child,
+    pid,
+    detached: useDetachedGroup,
+    requestCount: 0,
+    lineBuffer: '',
+    stderrTail: '',
+    alive: true,
+    onLine: null,
+    onExit: null,
+  };
+
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => {
+    if (!instance.alive) return;
+    instance.lineBuffer += chunk;
+    if (instance.lineBuffer.length > DAEMON_MAX_LINE_BYTES) {
+      const handler = instance.onExit;
+      destroyDaemonHard(instance);
+      handler?.(new Error('yt-dlp daemon protocol line exceeded max buffer'));
+      return;
+    }
+    let nlIdx = instance.lineBuffer.indexOf('\n');
+    while (nlIdx !== -1) {
+      const line = instance.lineBuffer.slice(0, nlIdx).trim();
+      instance.lineBuffer = instance.lineBuffer.slice(nlIdx + 1);
+      if (line && instance.onLine) {
+        instance.onLine(line);
+      }
+      nlIdx = instance.lineBuffer.indexOf('\n');
+    }
+  });
+
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => {
+    instance.stderrTail = (instance.stderrTail + chunk).slice(-2048);
+  });
+
+  child.stdin.on('error', (err) => {
+    const handler = instance.onExit;
+    destroyDaemonHard(instance);
+    handler?.(err);
+  });
+
+  child.on('error', (err) => {
+    const handler = instance.onExit;
+    destroyDaemonHard(instance);
+    handler?.(err);
+  });
+
+  child.on('exit', (code, sig) => {
+    const tail = instance.stderrTail.trim().slice(-300);
+    const handler = instance.onExit;
+    instance.alive = false;
+    instance.onLine = null;
+    instance.onExit = null;
+    if (globalYtDlpState.__monolithYtDlpDaemon === instance) {
+      globalYtDlpState.__monolithYtDlpDaemon = null;
+    }
+    if (useDetachedGroup) {
+      killProcessGroup(child, pid, useDetachedGroup);
+    }
+    handler?.(
+      new Error(
+        `yt-dlp daemon exited unexpectedly (code=${code ?? 'null'}, signal=${sig ?? 'null'})${tail ? `: ${tail}` : ''}`
+      )
+    );
+  });
+
+  globalYtDlpState.__monolithYtDlpDaemon = instance;
+  return instance;
+}
+
+async function resolveViaCliFallback(
+  options: ResolveYtStreamViaDaemonOptions
+): Promise<ResolveYtStreamViaDaemonResult> {
+  const cliArgs: string[] = [
+    '--js-runtimes',
+    'node',
+    '--cache-dir',
+    process.platform === 'win32' ? path.join(os.tmpdir(), 'yt-dlp-cache') : '/tmp/yt-dlp-cache',
+    '--force-ipv4',
+    '--no-playlist',
+    '--no-warnings',
+    '-f',
+    options.format,
+    '--print',
+    '%(url)s\t%(ext)s\t%(http_headers)j',
+    options.url,
+  ];
+  const { stdout } = await runYtDlp(cliArgs, {
+    timeoutMs: options.timeoutMs ?? getDefaultYtDlpTimeoutMs(),
+    maxBuffer: 4 * 1024 * 1024,
+    slotOverride: options.slotOverride,
+    skipCookies: options.skipCookies ?? !options.cookieFile,
+    proxyUrl: options.proxyUrl || undefined,
+    signal: options.signal,
+  });
+
+  const firstLine = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('http'));
+  if (!firstLine) return null;
+
+  const parts = firstLine.split('\t');
+  const finalUrl = parts[0]?.trim();
+  if (!finalUrl || !finalUrl.startsWith('http')) return null;
+  const ext = parts[1]?.trim() || 'm4a';
+  const rawHeaders = parts.length > 2 ? parts.slice(2).join('\t').trim() : '';
+  let httpHeaders: Record<string, unknown> = {};
+  if (rawHeaders && rawHeaders !== 'NA' && rawHeaders !== 'null' && rawHeaders.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawHeaders);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        httpHeaders = parsed as Record<string, unknown>;
+      }
+    } catch {
+      httpHeaders = {};
+    }
+  }
+  return {
+    url: finalUrl,
+    ext,
+    http_headers: httpHeaders,
+    rssMb: 0,
+    viaDaemon: false,
+  };
+}
+
+/**
+ * Resolve a direct YouTube stream URL using the persistent warm Python yt-dlp daemon
+ * under the shared MAX_CONCURRENT_YTDLP = 1 semaphore.
+ * Transparently falls back to CLI runYtDlp() when the daemon binary/script is unavailable (e.g. Windows dev).
+ */
+export async function resolveYtStreamViaDaemon(
+  options: ResolveYtStreamViaDaemonOptions
+): Promise<ResolveYtStreamViaDaemonResult> {
+  const binaries = resolveDaemonBinaries();
+  if (!binaries) {
+    return resolveViaCliFallback(options);
+  }
+
+  await acquireYtDlpSlot(options.signal);
+
+  const state = getSemaphoreState();
+  state.totalExecuted += 1;
+
+  try {
+    if (options.signal?.aborted) {
+      throw new Error('Aborted before yt-dlp daemon request');
+    }
+
+    const timeoutMs = Math.max(2000, options.timeoutMs ?? getDefaultYtDlpTimeoutMs());
+    const cookieFile = options.skipCookies
+      ? null
+      : options.cookieFile
+        ? getWritableCookiesPath(options.cookieFile)
+        : options.slotOverride?.filePath
+          ? getWritableCookiesPath(options.slotOverride.filePath)
+          : getWritableCookiesPath();
+    const potBaseUrl =
+      options.potBaseUrl !== undefined
+        ? options.potBaseUrl?.trim() || null
+        : process.env.YTDLP_POT_BASE_URL?.trim() || null;
+    const proxyUrl = options.proxyUrl?.trim() || null;
+
+    const reqId = (globalYtDlpState.__monolithYtDlpDaemonSeq =
+      ((globalYtDlpState.__monolithYtDlpDaemonSeq || 0) % 1_000_000_000) + 1);
+    const daemon = getOrSpawnDaemon(binaries.pythonBin, binaries.scriptPath);
+
+    interface DaemonWireResponse {
+      id?: unknown;
+      ok?: unknown;
+      url?: unknown;
+      ext?: unknown;
+      http_headers?: unknown;
+      error?: unknown;
+      isLive?: unknown;
+      rssMb?: unknown;
+    }
+
+    const wire = await new Promise<DaemonWireResponse>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(killTimer);
+        if (options.signal) {
+          options.signal.removeEventListener('abort', onAbort);
+        }
+        if (daemon.onLine === onLine) daemon.onLine = null;
+        if (daemon.onExit === onExit) daemon.onExit = null;
+      };
+      const finish = (err?: Error, response?: DaemonWireResponse) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (err) {
+          reject(err);
+        } else {
+          resolve(response || {});
+        }
+      };
+
+      const onAbort = () => {
+        destroyDaemonHard(daemon);
+        finish(new Error('Request aborted during yt-dlp daemon execution'));
+      };
+
+      const onExit = (err: Error) => {
+        finish(err);
+      };
+
+      const onLine = (line: string) => {
+        let parsed: DaemonWireResponse;
+        try {
+          parsed = JSON.parse(line) as DaemonWireResponse;
+        } catch {
+          destroyDaemonHard(daemon);
+          finish(new Error(`yt-dlp daemon protocol error: invalid JSON (${line.slice(0, 120)})`));
+          return;
+        }
+        if (parsed.id !== reqId) {
+          destroyDaemonHard(daemon);
+          finish(
+            new Error(
+              `yt-dlp daemon protocol error: mismatched response id (expected ${reqId}, got ${String(parsed.id)})`
+            )
+          );
+          return;
+        }
+        finish(undefined, parsed);
+      };
+
+      daemon.onLine = onLine;
+      daemon.onExit = onExit;
+
+      if (options.signal) {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      const killTimer = setTimeout(() => {
+        state.totalTimeouts += 1;
+        destroyDaemonHard(daemon);
+        finish(new Error(`yt-dlp timed out after ${Math.round(timeoutMs / 1000)}s (SIGKILL)`));
+      }, timeoutMs);
+
+      const payload = JSON.stringify({
+        id: reqId,
+        url: options.url,
+        cookieFile,
+        potBaseUrl,
+        proxyUrl,
+        format: options.format,
+      });
+
+      try {
+        daemon.child.stdin.write(`${payload}\n`);
+      } catch (writeErr) {
+        destroyDaemonHard(daemon);
+        finish(writeErr instanceof Error ? writeErr : new Error(String(writeErr)));
+      }
+    });
+
+    const rssMb = typeof wire.rssMb === 'number' && Number.isFinite(wire.rssMb) ? wire.rssMb : 0;
+    daemon.requestCount += 1;
+
+    // Preventive worker recycle BETWEEN requests (never aborts the completed response)
+    if (daemon.requestCount >= DAEMON_MAX_REQUESTS) {
+      recycleDaemonBetweenRequests(daemon, `requests=${daemon.requestCount}, rssMb=${rssMb}`);
+    } else if (rssMb > DAEMON_MAX_RSS_MB) {
+      recycleDaemonBetweenRequests(daemon, `rssMb=${rssMb} > ${DAEMON_MAX_RSS_MB}`);
+    }
+
+    if (wire.isLive === true) {
+      return { isLive: true, rssMb, viaDaemon: true };
+    }
+
+    if (wire.ok !== true) {
+      const errDetail =
+        typeof wire.error === 'string' && wire.error.trim()
+          ? wire.error.trim()
+          : 'yt-dlp daemon extraction failed';
+      throw new Error(`yt-dlp failed: ${errDetail}`);
+    }
+
+    const streamUrl = typeof wire.url === 'string' ? wire.url.trim() : '';
+    if (!streamUrl.startsWith('http')) {
+      return null;
+    }
+
+    const ext = typeof wire.ext === 'string' && wire.ext.trim() ? wire.ext.trim() : 'm4a';
+    const httpHeaders =
+      wire.http_headers && typeof wire.http_headers === 'object' && !Array.isArray(wire.http_headers)
+        ? (wire.http_headers as Record<string, unknown>)
+        : {};
+
+    return {
+      url: streamUrl,
+      ext,
+      http_headers: httpHeaders,
+      rssMb,
+      viaDaemon: true,
     };
   } finally {
     releaseYtDlpSlot();

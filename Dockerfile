@@ -36,12 +36,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && printf '%s\n' \
       '--js-runtimes node' \
       '--cache-dir /tmp/yt-dlp-cache' \
-      '--extractor-args youtubepot-bgutilhttp:base_url=http://bgutil-provider:4416' \
       > /etc/yt-dlp.conf
 
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/scripts/ytdlp-daemon.py ./scripts/ytdlp-daemon.py
 
 RUN mkdir -p /tmp/yts /app/data \
     && chmod 777 /app/data \

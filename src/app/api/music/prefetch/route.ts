@@ -7,6 +7,8 @@ import {
   isValidYtVideoId,
   resolveYtStream,
 } from '@/lib/yt-stream-resolver';
+import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
+import { isYtProxyEnabled } from '@/lib/ytProxy';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -37,9 +39,23 @@ export async function GET(req: NextRequest) {
     return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
   }
 
-  // Never trigger cold Innertube.create or yt-dlp from background prefetch on 1/8 OCPU VPS
-  if (!isInnertubeReady()) {
-    return new Response(null, { status: 204, headers: corsHeaders });
+  const innertubeReady = isInnertubeReady();
+  let allowIdleYtDlp = false;
+
+  if (!innertubeReady) {
+    // When YT_PROXY=off (direct yt-dlp mode), permit strictly idle-only prefetch
+    // ONLY while the single-worker yt-dlp pool is completely free (active === 0 && queued === 0).
+    if (!isYtProxyEnabled()) {
+      const pool = getYtDlpPoolTelemetry();
+      if (pool.active === 0 && pool.queued === 0) {
+        allowIdleYtDlp = true;
+      } else {
+        return new Response(null, { status: 204, headers: corsHeaders });
+      }
+    } else {
+      // Never trigger cold Innertube.create or yt-dlp from background prefetch while proxy mode is cold
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
   }
 
   try {
@@ -48,8 +64,8 @@ export async function GET(req: NextRequest) {
       artist,
       quality,
       signal: req.signal,
-      allowYtDlp: false,
-      onlyIfInnertubeReady: true,
+      allowYtDlp: allowIdleYtDlp,
+      onlyIfInnertubeReady: !allowIdleYtDlp,
     });
     if (!resolved?.url) {
       return new Response(null, { status: 204, headers: corsHeaders });

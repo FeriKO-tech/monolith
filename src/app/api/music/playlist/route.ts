@@ -84,6 +84,8 @@ export async function GET(req: NextRequest) {
           {
             maxBuffer: 20 * 1024 * 1024,
             timeoutMs: getDefaultYtDlpTimeoutMs(),
+            signal: req.signal,
+            skipYouTubeExtras: true,
           }
         );
 

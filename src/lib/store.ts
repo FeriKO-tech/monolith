@@ -745,24 +745,49 @@ function resolveMetadataBatchUrl(): string | null {
 }
 
 const PLAYBACK_START_PRIORITY_WINDOW_MS = 3_000;
+const PLAYBACK_BUFFERING_PRIORITY_MAX_MS = 35_000;
+const PLAYBACK_BUFFERING_RECHECK_MS = 1_500;
 
 export function getPlaybackStartPriorityRemainingMs(): number {
   if (lastLocalPlaybackStartedAt <= 0) return 0;
   const elapsed = Date.now() - lastLocalPlaybackStartedAt;
-  if (elapsed < 0 || elapsed >= PLAYBACK_START_PRIORITY_WINDOW_MS) return 0;
-  return PLAYBACK_START_PRIORITY_WINDOW_MS - elapsed;
+  if (elapsed < 0) return 0;
+  if (elapsed < PLAYBACK_START_PRIORITY_WINDOW_MS) {
+    return PLAYBACK_START_PRIORITY_WINDOW_MS - elapsed;
+  }
+  if (elapsed < PLAYBACK_BUFFERING_PRIORITY_MAX_MS && useMonolithStore.getState().isBuffering) {
+    return Math.min(PLAYBACK_BUFFERING_RECHECK_MS, PLAYBACK_BUFFERING_PRIORITY_MAX_MS - elapsed);
+  }
+  return 0;
 }
 
 export function isPlaybackStartingOrRecent(): boolean {
-  const s = useMonolithStore.getState();
-  return Boolean(s.isBuffering) || getPlaybackStartPriorityRemainingMs() > 0;
+  return getPlaybackStartPriorityRemainingMs() > 0;
+}
+
+function scheduleAfterPlaybackPriority(task: () => void, isStillValid?: () => boolean): void {
+  const attempt = () => {
+    if (isStillValid && !isStillValid()) return;
+    const deferMs = getPlaybackStartPriorityRemainingMs();
+    if (deferMs > 0) {
+      setTimeout(attempt, deferMs + 120);
+      return;
+    }
+    task();
+  };
+  const initialDefer = getPlaybackStartPriorityRemainingMs();
+  if (initialDefer > 0) {
+    setTimeout(attempt, initialDefer + 120);
+    return;
+  }
+  task();
 }
 
 function postTrackMetaUpdatesToNode(
   updates: Array<{ id: string; bpm?: number; duration?: number; verified?: boolean }>
 ): void {
   if (!updates.length) return;
-  const sendNow = () => {
+  scheduleAfterPlaybackPriority(() => {
     const batchUrl = resolveMetadataBatchUrl();
     if (!batchUrl) return;
     fetch(batchUrl, {
@@ -771,13 +796,7 @@ function postTrackMetaUpdatesToNode(
       body: JSON.stringify({ updates }),
       keepalive: true,
     }).catch(() => {});
-  };
-  const deferMs = getPlaybackStartPriorityRemainingMs();
-  if (deferMs > 0) {
-    setTimeout(sendNow, deferMs + 120);
-    return;
-  }
-  sendNow();
+  });
 }
 
 export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
@@ -1523,10 +1542,8 @@ function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
     if (!s.isPlaying || s.isBuffering || !audioEngine.isPlaying) return;
     if (!Array.isArray(s.queue) || s.queue.length === 0) return;
 
-    const nextIndex = s.queueIndex >= 0 ? s.queueIndex + 1 : 0;
-    if (nextIndex < 0 || nextIndex >= s.queue.length) return;
-
-    const nextTrack = s.queue[nextIndex];
+    const upcoming = resolveUpcomingQueueTarget();
+    const nextTrack = upcoming?.track;
     if (!nextTrack || nextTrack.id === s.currentTrack?.id) return;
 
     lastPrefetchedForPlaybackToken = activeToken;
@@ -2117,7 +2134,8 @@ function formatFriendlyPlaybackError(
 function finalizeAudioPlaybackFailure(
   rawMessage: string,
   capturedToken: number,
-  failedTrack: TrackItem | null
+  failedTrack: TrackItem | null,
+  suppressAutoSkip = false
 ): void {
   if (capturedToken !== playbackRequestToken) {
     return;
@@ -2132,7 +2150,9 @@ function finalizeAudioPlaybackFailure(
   const locale = state.locale;
   const atPlaybackStart = activeListenSeconds < 3 && (state.currentTime || 0) < 3;
   const nextTarget =
-    !isApplyingRemoteJamUpdate && atPlaybackStart ? resolveUpcomingQueueTarget() : null;
+    !suppressAutoSkip && !isApplyingRemoteJamUpdate && atPlaybackStart
+      ? resolveUpcomingQueueTarget()
+      : null;
   const hasDistinctNext = Boolean(
     nextTarget && failedTrack && nextTarget.track.id !== failedTrack.id
   );
@@ -2263,6 +2283,11 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
     lowerMsg.includes('offline') ||
     lowerMsg.includes('timeout') ||
     lowerMsg.includes('timed out') ||
+    lowerMsg.includes('503') ||
+    lowerMsg.includes('server busy') ||
+    lowerMsg.includes('service unavailable') ||
+    lowerMsg.includes('recovery exhausted') ||
+    lowerMsg.includes('reconnect') ||
     lowerMsg.includes('network');
 
   // Instant offline fallback: never hang spinner or attempt online mirror search when offline
@@ -2271,9 +2296,17 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
     return;
   }
 
+  // On network timeout or 503 busy, do NOT trigger /api/music/search mirror fallback
+  // or cascade auto-skip onto an already busy single-worker yt-dlp queue.
+  if (isNetworkOrTimeoutFailure) {
+    finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack, true);
+    return;
+  }
+
   const isEligibleForMirror = Boolean(
     failedTrack &&
       !isOfflineNow &&
+      !isNetworkOrTimeoutFailure &&
       !failedTrack.isLocal &&
       failedTrack.source !== 'local' &&
       !failedTrack.hasStoredAudio &&
@@ -2293,17 +2326,13 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
           handleOfflineUncachedFallback(failedTrack, latest.queue, latest.queueIndex, true);
           return;
         }
-        finalizeAudioPlaybackFailure(
-          isNetworkOrTimeoutFailure ? rawMessage : rawMessage,
-          capturedToken,
-          failedTrack
-        );
+        finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack, false);
       }
     });
     return;
   }
 
-  finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack);
+  finalizeAudioPlaybackFailure(rawMessage, capturedToken, failedTrack, false);
 }
 
 async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | null> {
@@ -2698,8 +2727,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     pendingShufflePick = null;
     cancelStandbyAndPendingRadio();
-    audioEngine.cancelActiveTransition(true);
-    audioEngine.clearStandbyDeck();
+    const expectedStandbyUrl =
+      activeTrack.streamUrl && !activeTrack.isLocal && activeTrack.source !== 'local'
+        ? resolveStreamUrl(activeTrack.streamUrl, {
+            title: activeTrack.title,
+            artist: activeTrack.artist,
+          })
+        : '';
+    const keepMatchingStandby = Boolean(
+      expectedStandbyUrl && audioEngine.hasStandbyForUrl(expectedStandbyUrl)
+    );
+    audioEngine.cancelActiveTransition(!keepMatchingStandby);
+    if (!keepMatchingStandby) {
+      audioEngine.clearStandbyDeck();
+    }
 
     const { queue, currentTrack, jamRoom, authUser } = get();
     const { queue: resolvedQueue, targetIndex } = resolvePlaybackQueueUpdate(
@@ -2769,14 +2810,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     };
 
-    // Proactively fill Up Next radio queue when <= 2 tracks remain (only when online, strict in-flight guard)
+    // Defer radio expansion until active track finishes buffering (capped at 35s)
+    // so /api/music/recommend does not compete with cold yt-dlp on Oracle 1/8 OCPU.
     if (
       get().autoRadio &&
       resolvedQueue.length - (targetIndex + 1) <= 2 &&
       !isAutoRadioFetching &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
-      get().autoFillRadioQueue(activeTrack);
+      scheduleAfterPlaybackPriority(
+        () => {
+          const latest = get();
+          if (
+            latest.autoRadio &&
+            latest.queue.length - (latest.queueIndex + 1) <= 2 &&
+            !isAutoRadioFetching
+          ) {
+            void latest.autoFillRadioQueue(activeTrack);
+          }
+        },
+        () => reqId === playbackRequestToken
+      );
     }
 
     // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
@@ -3366,8 +3420,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         lastListenTickAt = now;
         lastTrackAudioTime = time;
 
-        // Ignore large manual seeks so scrubbing doesn't forge a 30s listen
-        if (Math.abs(audioDelta) <= 10 && wallDelta > 0) {
+        // Count listen time ONLY when audio is actually advancing (ignore stalled 0:00 buffering & large seeks)
+        if (audioDelta > 0.01 && Math.abs(audioDelta) <= 10 && wallDelta > 0) {
           const delta = Math.min(wallDelta, 10);
           activeListenSeconds += delta;
           pendingPulseListenSeconds += delta;
@@ -4120,51 +4174,46 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
       return;
     }
+    const nextResolvedUrl =
+      nextTrack.streamUrl && !nextTrack.isLocal && nextTrack.source !== 'local'
+        ? resolveStreamUrl(nextTrack.streamUrl, {
+            title: nextTrack.title,
+            artist: nextTrack.artist,
+          })
+        : '';
     if (crossfadeDuration > 0) {
       get().crossfadeToTrack(nextTrack, nextIndex, 'crossfade');
-    } else if (fromNaturalEnd && audioEngine.isStandbyReady()) {
+    } else if (
+      fromNaturalEnd &&
+      (audioEngine.isStandbyReady(nextResolvedUrl || undefined) ||
+        Boolean(nextResolvedUrl && audioEngine.hasStandbyForUrl(nextResolvedUrl)))
+    ) {
       get().crossfadeToTrack(nextTrack, nextIndex, 'gapless');
     } else {
       get().playTrack(nextTrack, nextIndex);
     }
 
-    // Proactive background expansion if approaching the end of queue (<= 2 tracks left)
+    // Defer proactive background radio expansion until track startup buffering finishes (capped at 35s)
     if (
       autoRadio &&
       queue.length - (nextIndex + 1) <= 2 &&
       !isAutoRadioFetching &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
-      const radioGen = ++autoRadioRequestToken;
-      isAutoRadioFetching = true;
-      const expandPromise =
-        get().streamNodeStatus === 'offline'
-          ? fetchAudiusRelatedDirect(nextTrack.artist || nextTrack.genre, nextTrack.id, 8).then((list) => ({
-              tracks: list,
-            }))
-          : fetch(buildRelatedRecommendUrl(nextTrack, get().likedIds)).then((r) => r.json());
-
-      expandPromise
-        .then((data) => {
-          if (radioGen !== autoRadioRequestToken) return;
-          if (data?.tracks && Array.isArray(data.tracks)) {
-            const currentQ = get().queue;
-            const fresh = filterAndSpaceRadioCandidates(data.tracks, nextTrack, 8, {
-              baseQueue: currentQ,
-            });
-            if (fresh.length > 0) {
-              const updatedQueue = [...currentQ, ...fresh];
-              set({ queue: updatedQueue });
-              prefetchNextInQueue(updatedQueue, get().queueIndex);
-            }
+      const capturedNextToken = playbackRequestToken;
+      scheduleAfterPlaybackPriority(
+        () => {
+          const latest = get();
+          if (
+            latest.autoRadio &&
+            latest.queue.length - (latest.queueIndex + 1) <= 2 &&
+            !isAutoRadioFetching
+          ) {
+            void latest.autoFillRadioQueue(nextTrack);
           }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (radioGen === autoRadioRequestToken) {
-            isAutoRadioFetching = false;
-          }
-        });
+        },
+        () => playbackRequestToken === capturedNextToken
+      );
     }
   },
 
