@@ -42,10 +42,28 @@ export function isYtProxyEnabled(): boolean {
   return Boolean(getYtProxyUrl());
 }
 
+const PROXY_CONNECT_TIMEOUT_MS = 8_000;
+const PROXY_HEADERS_TIMEOUT_MS = 12_000;
+const PROXY_BODY_TIMEOUT_MS = 30_000;
+const PROXY_KEEPALIVE_TIMEOUT_MS = 5_000;
+const PROXY_KEEPALIVE_MAX_TIMEOUT_MS = 15_000;
+
+/**
+ * Gracefully close and discard the cached ProxyAgent so the next YouTube request
+ * opens a fresh TCP connection to YT_PROXY (e.g. after a Cloudflare WARP restart).
+ */
+export function resetYtProxyAgent(): void {
+  const cached = globalYtProxy.__monolithYtProxy;
+  globalYtProxy.__monolithYtProxy = null;
+  if (cached?.agent) {
+    void cached.agent.close().catch(() => {});
+  }
+}
+
 function getCachedProxyAgent(): ProxyAgent | undefined {
   const proxyUrl = getYtProxyUrl();
   if (!proxyUrl) {
-    globalYtProxy.__monolithYtProxy = null;
+    resetYtProxyAgent();
     return undefined;
   }
 
@@ -54,9 +72,19 @@ function getCachedProxyAgent(): ProxyAgent | undefined {
     return cached.agent;
   }
 
+  if (cached?.agent) {
+    void cached.agent.close().catch(() => {});
+  }
+
   const agent = new ProxyAgent({
     uri: proxyUrl,
-    connectTimeout: 10_000,
+    connectTimeout: PROXY_CONNECT_TIMEOUT_MS,
+    headersTimeout: PROXY_HEADERS_TIMEOUT_MS,
+    bodyTimeout: PROXY_BODY_TIMEOUT_MS,
+    keepAliveTimeout: PROXY_KEEPALIVE_TIMEOUT_MS,
+    keepAliveMaxTimeout: PROXY_KEEPALIVE_MAX_TIMEOUT_MS,
+    proxyTls: { timeout: PROXY_CONNECT_TIMEOUT_MS },
+    requestTls: { timeout: PROXY_CONNECT_TIMEOUT_MS },
   });
   globalYtProxy.__monolithYtProxy = { url: proxyUrl, agent };
   return agent;

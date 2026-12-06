@@ -15,9 +15,10 @@ const WINDOWS_YTDLP_CANDIDATES = [
   'yt-dlp',
 ];
 
-const DEFAULT_MAX_CONCURRENT_YTDLP = 1;
-const MAX_QUEUED_YTDLP = 8;
-const DEFAULT_YTDLP_TIMEOUT_MS = 50_000;
+export const MAX_CONCURRENT_YTDLP = 1;
+const MAX_QUEUED_YTDLP = 4;
+const YTDLP_QUEUE_WAIT_TIMEOUT_MS = 8_000;
+const DEFAULT_YTDLP_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export class YtDlpBusyError extends Error {
@@ -68,11 +69,7 @@ function getSemaphoreState(): YtDlpSemaphoreState {
 }
 
 export function getMaxConcurrentYtDlp(): number {
-  const parsed = Number.parseInt(process.env.YTDLP_MAX_CONCURRENCY || '', 10);
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return Math.min(8, parsed);
-  }
-  return DEFAULT_MAX_CONCURRENT_YTDLP;
+  return MAX_CONCURRENT_YTDLP;
 }
 
 export function getDefaultYtDlpTimeoutMs(): number {
@@ -135,13 +132,21 @@ async function acquireYtDlpSlot(signal?: AbortSignal): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const cleanupListener = () => {
+      clearTimeout(waitTimer);
       if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const removeFromQueue = () => {
+      const idx = state.queue.indexOf(waiter);
+      if (idx !== -1) {
+        state.queue.splice(idx, 1);
+      }
     };
 
     const waiter: SemaphoreWaiter = {
       resolve: () => {
         if (settled) {
-          // Waiter already aborted right as slot was transferred — hand it back cleanly
+          // Waiter already aborted/timed out right as slot was transferred — hand it back cleanly
           releaseYtDlpSlot();
           return;
         }
@@ -161,12 +166,22 @@ async function acquireYtDlpSlot(signal?: AbortSignal): Promise<void> {
       if (settled) return;
       settled = true;
       cleanupListener();
-      const idx = state.queue.indexOf(waiter);
-      if (idx !== -1) {
-        state.queue.splice(idx, 1);
-      }
+      removeFromQueue();
       reject(new Error('Request aborted while waiting in yt-dlp queue'));
     };
+
+    const waitTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanupListener();
+      removeFromQueue();
+      state.totalRejectedBusy += 1;
+      reject(
+        new YtDlpBusyError(
+          `Server busy: yt-dlp worker queue wait timed out after ${Math.round(YTDLP_QUEUE_WAIT_TIMEOUT_MS / 1000)}s.`
+        )
+      );
+    }, YTDLP_QUEUE_WAIT_TIMEOUT_MS);
 
     if (signal) {
       signal.addEventListener('abort', onAbort, { once: true });
@@ -373,7 +388,7 @@ export function buildYtDlpArgs(
 }
 
 /**
- * Execute yt-dlp inside the concurrency semaphore with configurable timeout (default 50s) + SIGKILL protection.
+ * Execute yt-dlp inside the concurrency semaphore (MAX_CONCURRENT_YTDLP = 1) with configurable timeout (default 25s) + process-group SIGKILL protection.
  */
 export async function runYtDlp(
   baseArgs: string[],
@@ -416,6 +431,7 @@ export async function runYtDlp(
         detached: useDetachedGroup,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      const childPid = typeof child.pid === 'number' && child.pid > 0 ? child.pid : null;
 
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
@@ -441,10 +457,12 @@ export async function runYtDlp(
         }
       };
 
-      const forceKill = () => {
-        if (useDetachedGroup && typeof child.pid === 'number' && child.pid > 0) {
+      const killProcessGroup = () => {
+        // Kill the entire process group (-pid) on Linux/macOS so spawned JS challenge solvers
+        // (e.g. `node --experimental-permission`) never survive after yt-dlp times out, aborts, or exits.
+        if (useDetachedGroup && childPid !== null) {
           try {
-            process.kill(-child.pid, 'SIGKILL');
+            process.kill(-childPid, 'SIGKILL');
           } catch {
             try {
               child.kill('SIGKILL');
@@ -455,6 +473,10 @@ export async function runYtDlp(
             child.kill('SIGKILL');
           } catch {}
         }
+      };
+
+      const forceKill = () => {
+        killProcessGroup();
         try {
           child.stdout?.destroy();
         } catch {}
@@ -497,10 +519,21 @@ export async function runYtDlp(
       });
 
       child.on('error', (err) => {
+        forceKill();
         finish(err);
       });
 
+      child.on('exit', () => {
+        // Reap any lingering descendant processes (e.g. `node --experimental-permission`) left in the PGID
+        if (useDetachedGroup) {
+          killProcessGroup();
+        }
+      });
+
       child.on('close', (code) => {
+        if (useDetachedGroup) {
+          killProcessGroup();
+        }
         if (settled) return;
         const stderrText = Buffer.concat(stderrChunks).toString('utf8');
         if (timedOut) {

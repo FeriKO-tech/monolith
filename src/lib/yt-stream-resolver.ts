@@ -19,7 +19,6 @@ import {
 } from './ytdlp';
 import {
   classifyCookieError,
-  getAvailableCookieSlotCount,
   getLegacyCookiesPath,
   isAbortLikeError,
   isTransientNetworkError,
@@ -33,7 +32,7 @@ import {
   notifyTelegramAlert,
   recordYtDegradationEvent,
 } from './telegramAlerts';
-import { getYtProxyUrl, isYtProxyEnabled, ytFetch } from './ytProxy';
+import { getYtProxyUrl, isYtProxyEnabled, resetYtProxyAgent, ytFetch } from './ytProxy';
 
 export const YT_VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -170,9 +169,11 @@ const MAX_MIRROR_ENTRIES = 500;
 const MAX_INNERTUBE_INSTANCES = 2;
 const INNERTUBE_LIGHT_INIT_TIMEOUT_MS = 5000;
 const INNERTUBE_PLAYER_INIT_TIMEOUT_MS = 25_000;
+const ANON_INNERTUBE_INIT_TIMEOUT_MS = 14_000;
+const ANON_INNERTUBE_FETCH_TIMEOUT_MS = 12_000;
 const INNERTUBE_INIT_FAILURE_COOLDOWN_MS = 30_000;
 const PROXY_FAILURE_COOLDOWN_MS = 30_000;
-const ANON_LOGIN_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes
+const ANON_LOGIN_COOLDOWN_MS = 60 * 1000; // 60 seconds (also reset immediately by warp-watchdog)
 const ANON_LOGIN_STREAK_THRESHOLD = 5;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -718,6 +719,50 @@ export function isAnonPassAllowedNow(): boolean {
   return Date.now() >= getYtState().anonLoginCooldownUntil;
 }
 
+function isAnonTimeoutOrAbortError(err: unknown, message: string): boolean {
+  const name =
+    err && typeof err === 'object' && typeof (err as { name?: unknown }).name === 'string'
+      ? (err as { name: string }).name.toLowerCase()
+      : '';
+  const msg = message.toLowerCase();
+  return (
+    name === 'timeouterror' ||
+    name === 'aborterror' ||
+    msg.includes('timeouterror') ||
+    msg.includes('aborterror') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('und_err_headers_timeout') ||
+    msg.includes('und_err_body_timeout') ||
+    msg.includes('und_err_connect_timeout')
+  );
+}
+
+function isAnonNetworkOrTimeoutError(err: unknown, message: string): boolean {
+  const msg = message.toLowerCase();
+  if (!msg && !err) return false;
+  return (
+    isProxyConnectionError(msg) ||
+    isTransientNetworkError(msg) ||
+    isAnonTimeoutOrAbortError(err, msg) ||
+    msg.includes('und_err_socket') ||
+    msg.includes('other side closed') ||
+    msg.includes('econnrefused') ||
+    msg.includes('fetch failed') ||
+    msg.includes('terminated')
+  );
+}
+
+function resetAnonSessionAndProxyAgent(useProxy: boolean): void {
+  const state = getYtState();
+  state.anonInnertubePromise = null;
+  state.anonInnertubeReady = false;
+  if (useProxy) {
+    resetYtProxyAgent();
+  }
+}
+
 export function recordProxyConnectFailure(detail?: string): void {
   const state = getYtState();
   const now = Date.now();
@@ -727,6 +772,7 @@ export function recordProxyConnectFailure(detail?: string): void {
     state.anonInnertubePromise = null;
     state.anonInnertubeReady = false;
   }
+  resetYtProxyAgent();
   if (!wasCoolingDown) {
     console.warn(
       `[YT RESOLVER] YT_PROXY unreachable (${(detail || 'connection error').slice(0, 120)}), bypassing proxy for 30s`
@@ -744,7 +790,7 @@ function recordAnonLoginRequiredHit(): void {
     state.anonLoginCooldownUntil = Date.now() + ANON_LOGIN_COOLDOWN_MS;
     state.anonLoginRequiredStreak = 0;
     console.warn(
-      `[YT RESOLVER] Anonymous pass hit IP-level LOGIN_REQUIRED ${ANON_LOGIN_STREAK_THRESHOLD}x in a row; pausing anonymous pass for 2m`
+      `[YT RESOLVER] Anonymous pass hit IP-level LOGIN_REQUIRED ${ANON_LOGIN_STREAK_THRESHOLD}x in a row; pausing anonymous pass for 60s`
     );
   }
 }
@@ -873,16 +919,22 @@ async function getAnonInnertube(useProxy: boolean): Promise<Innertube> {
   }
 
   Log.setLevel(Log.Level.ERROR);
-  ensureYoutubeJsEvaluator();
 
   const creationPromise = withInitTimeout(
     Innertube.create({
       client_type: ClientType.ANDROID_VR,
-      fetch: (input, init) => ytFetch(input, init, { useProxy }),
-      retrieve_player: true,
+      fetch: (input, init) =>
+        ytFetch(
+          input,
+          init?.signal
+            ? init
+            : { ...init, signal: AbortSignal.timeout(ANON_INNERTUBE_FETCH_TIMEOUT_MS) },
+          { useProxy }
+        ),
+      retrieve_player: false,
       generate_session_locally: true,
     }),
-    INNERTUBE_PLAYER_INIT_TIMEOUT_MS,
+    ANON_INNERTUBE_INIT_TIMEOUT_MS,
     'Anonymous ANDROID_VR Innertube init'
   ).then(
     (yt) => {
@@ -900,15 +952,9 @@ async function getAnonInnertube(useProxy: boolean): Promise<Innertube> {
       const errMsg = extractErrorMessage(err);
       if (useProxy && isProxyConnectionError(errMsg)) {
         recordProxyConnectFailure(errMsg);
-      } else {
-        const lower = errMsg.toLowerCase();
-        if (
-          isTransientNetworkError(errMsg) ||
-          lower.includes('timed out') ||
-          lower.includes('timeout')
-        ) {
-          state.anonInnertubeCooldownUntil = Date.now() + INNERTUBE_INIT_FAILURE_COOLDOWN_MS;
-        }
+      } else if (isAnonNetworkOrTimeoutError(err, errMsg)) {
+        resetAnonSessionAndProxyAgent(useProxy);
+        state.anonInnertubeCooldownUntil = Date.now() + INNERTUBE_INIT_FAILURE_COOLDOWN_MS;
       }
       throw err;
     }
@@ -1468,6 +1514,10 @@ async function decipherFormatUrl(
   format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>,
   player: Innertube['session']['player']
 ): Promise<string> {
+  // Prefer direct format.url (ANDROID_VR with retrieve_player: false returns ready HTTP URLs without base.js)
+  if (isPlayableHttpAudioUrl(format.url)) {
+    return format.url;
+  }
   if (player) {
     try {
       const deciphered = await format.decipher(player);
@@ -1475,10 +1525,10 @@ async function decipherFormatUrl(
         return deciphered;
       }
     } catch {
-      // Fall back to direct format.url below when decipher() is unnecessary or fails
+      // No playable URL available
     }
   }
-  return isPlayableHttpAudioUrl(format.url) ? format.url : '';
+  return '';
 }
 
 async function pickAndDecipherAudioFormat(
@@ -1567,7 +1617,7 @@ async function resolveViaAnonAndroidVr(
   let sawTransientNetwork = false;
 
   try {
-    const yt = await getAnonInnertube(useProxy);
+    let yt = await getAnonInnertube(useProxy);
 
     let info: Awaited<ReturnType<Innertube['getBasicInfo']>> | null = null;
     for (let netTry = 0; netTry < 2; netTry++) {
@@ -1576,17 +1626,27 @@ async function resolveViaAnonAndroidVr(
         break;
       } catch (clientErr) {
         const msg = extractErrorMessage(clientErr);
-        if (isAbortLikeError(msg)) {
-          return { stream: null, unavailable: false };
-        }
         if (useProxy && isProxyConnectionError(msg)) {
+          resetAnonSessionAndProxyAgent(useProxy);
           recordProxyConnectFailure(msg);
           return { stream: null, unavailable: false, transientNetwork: true };
         }
-        if (netTry === 0 && isTransientNetworkError(msg)) {
+        if (isAnonNetworkOrTimeoutError(clientErr, msg)) {
           sawTransientNetwork = true;
-          await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS);
-          continue;
+          const isTimeout = isAnonTimeoutOrAbortError(clientErr, msg);
+          resetAnonSessionAndProxyAgent(useProxy);
+          // Retry once on fast dead keep-alive socket drops (e.g. right after WARP restart) using a fresh ProxyAgent;
+          // skip retry on a full 12s timeout so the request fails over immediately.
+          if (netTry === 0 && !isTimeout) {
+            await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS);
+            yt = await getAnonInnertube(useProxy);
+            continue;
+          }
+          console.warn(
+            `[YT RESOLVER] Anonymous ANDROID_VR ${useProxy ? '(WARP)' : '(direct)'} ${isTimeout ? 'timeout' : 'network error'} for ${videoId}:`,
+            msg
+          );
+          return { stream: null, unavailable: false, transientNetwork: true };
         }
         if (isAnonIpBotBlockError(msg)) {
           recordAnonLoginRequiredHit();
@@ -1595,7 +1655,7 @@ async function resolveViaAnonAndroidVr(
         return {
           stream: null,
           unavailable: false,
-          transientNetwork: sawTransientNetwork || isTransientNetworkError(msg),
+          transientNetwork: sawTransientNetwork,
           anonHitLoginRequired: isAnonAuthGateError(msg),
         };
       }
@@ -1658,18 +1718,23 @@ async function resolveViaAnonAndroidVr(
     };
   } catch (err) {
     const errMsg = extractErrorMessage(err);
-    if (isAbortLikeError(errMsg)) {
-      return { stream: null, unavailable: false };
-    }
     if (useProxy && isProxyConnectionError(errMsg)) {
+      resetAnonSessionAndProxyAgent(useProxy);
       recordProxyConnectFailure(errMsg);
+      return { stream: null, unavailable: false, transientNetwork: true };
+    }
+    if (isAnonNetworkOrTimeoutError(err, errMsg)) {
+      resetAnonSessionAndProxyAgent(useProxy);
+      console.warn(
+        `[YT RESOLVER] Anonymous ANDROID_VR ${useProxy ? '(WARP)' : '(direct)'} network/timeout error for ${videoId}:`,
+        errMsg
+      );
       return { stream: null, unavailable: false, transientNetwork: true };
     }
     if (isAnonIpBotBlockError(errMsg)) {
       recordAnonLoginRequiredHit();
       return { stream: null, unavailable: false, anonHitLoginRequired: true };
     }
-    const isTransient = isTransientNetworkError(errMsg);
     const isCooldown = errMsg.toLowerCase().includes('cooldown');
     if (!isCooldown && !isAnonAgeOrVideoGateError(errMsg)) {
       console.warn(
@@ -1680,7 +1745,7 @@ async function resolveViaAnonAndroidVr(
     return {
       stream: null,
       unavailable: false,
-      transientNetwork: isTransient || isCooldown,
+      transientNetwork: isCooldown,
       anonHitLoginRequired: isAnonAuthGateError(errMsg),
     };
   }
@@ -1803,6 +1868,10 @@ async function resolveViaYtDlp(
         }
         if (isProxyConnectionError(errMsg)) {
           recordProxyConnectFailure(errMsg);
+        } else if (errMsg.toLowerCase().includes('timed out')) {
+          // Do not immediately spawn a second 25s yt-dlp + Node JS solver on a choked 1/8 OCPU VPS
+          console.warn(`[YT RESOLVER] Anon yt-dlp (WARP) timed out for ${videoId}; aborting retry`);
+          return { stream: null, unavailable: false, transientNetwork: true };
         } else if (isAnonIpBotBlockError(errMsg)) {
           recordAnonLoginRequiredHit();
         } else if (!isAnonAgeOrVideoGateError(errMsg) && isFatalVideoUnavailableError(errMsg)) {
@@ -1815,77 +1884,60 @@ async function resolveViaYtDlp(
     }
   }
 
-  // Step 2b: Fallback yt-dlp with cookies.txt slot + bgutil-provider (direct IP, viaProxy: false)
-  const maxAttempts = getAvailableCookieSlotCount() > 1 ? 2 : 1;
-  let deferredCookieAlert: string | null = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (signal?.aborted) {
+  // Step 2b: Fallback yt-dlp with ONE healthy slot from cookiePool + bgutil-provider (direct IP, viaProxy: false).
+  // Strictly max 1 attempt per track request to prevent CPU/RAM swap thrashing on 1/8 OCPU VPS.
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
+  const slot = getStickyCookieSlot();
+  try {
+    const { stdout } = await runYtDlp(baseArgs, {
+      timeoutMs: getDefaultYtDlpTimeoutMs(),
+      maxBuffer: YTDLP_MAX_BUFFER,
+      slotOverride: slot,
+      skipCookies: !slot,
+      signal,
+    });
+
+    const parsed = parseYtDlpStdout(stdout, false, Boolean(slot));
+    if (!parsed) {
       return { stream: null, unavailable: false };
     }
-    const slot = getStickyCookieSlot();
-    try {
-      const { stdout } = await runYtDlp(baseArgs, {
-        timeoutMs: getDefaultYtDlpTimeoutMs(),
-        maxBuffer: YTDLP_MAX_BUFFER,
-        slotOverride: slot,
-        skipCookies: !slot,
-        signal,
-      });
 
-      const parsed = parseYtDlpStdout(stdout, false, Boolean(slot));
-      if (!parsed) {
-        if (deferredCookieAlert) {
-          recordCookieAuthDegradation(deferredCookieAlert);
-        }
-        return { stream: null, unavailable: false };
-      }
-
-      if (slot) {
-        reportCookieSlotSuccess(slot.id);
-      }
-      // Recovered cleanly via yt-dlp — suppress any deferred alert from an earlier rotated slot
-      return { stream: parsed, unavailable: false };
-    } catch (err) {
-      const errMsg = extractErrorMessage(err);
-      if (isAbortLikeError(errMsg)) {
-        return { stream: null, unavailable: false };
-      }
-      if (isYtDlpBusyError(err)) {
-        throw err;
-      }
-      if (isFatalVideoUnavailableError(errMsg)) {
-        console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
-        return { stream: null, unavailable: true };
-      }
-      console.warn(
-        `[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`,
-        errMsg
-      );
-
-      const severity = classifyCookieError(errMsg);
-      if (severity && slot) {
-        if (!slot.isLegacy) {
-          rotateStickyCookieSlot(slot, errMsg, severity);
-        }
-        deferredCookieAlert = `yt-dlp cookie failure on ${videoId}: ${errMsg}`;
-        if (!slot.isLegacy && attempt + 1 < maxAttempts) {
-          continue; // Retry once on the newly promoted sticky slot before alerting
-        }
-      }
-      if (deferredCookieAlert) {
-        recordCookieAuthDegradation(deferredCookieAlert);
-      }
-      if (isTransientNetworkError(errMsg)) {
-        return { stream: null, unavailable: false, transientNetwork: true };
-      }
+    if (slot) {
+      reportCookieSlotSuccess(slot.id);
+    }
+    return { stream: parsed, unavailable: false };
+  } catch (err) {
+    const errMsg = extractErrorMessage(err);
+    if (isAbortLikeError(errMsg)) {
       return { stream: null, unavailable: false };
     }
-  }
+    if (isYtDlpBusyError(err)) {
+      throw err;
+    }
+    if (isFatalVideoUnavailableError(errMsg)) {
+      console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
+      return { stream: null, unavailable: true };
+    }
+    console.warn(
+      `[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`,
+      errMsg
+    );
 
-  if (deferredCookieAlert) {
-    recordCookieAuthDegradation(deferredCookieAlert);
+    const severity = classifyCookieError(errMsg);
+    if (severity && slot) {
+      if (!slot.isLegacy) {
+        // Rotate sticky slot for the NEXT request without retrying another slot on this track
+        rotateStickyCookieSlot(slot, errMsg, severity);
+      }
+      recordCookieAuthDegradation(`yt-dlp cookie failure on ${videoId}: ${errMsg}`);
+    }
+    if (isTransientNetworkError(errMsg)) {
+      return { stream: null, unavailable: false, transientNetwork: true };
+    }
+    return { stream: null, unavailable: false };
   }
-  return { stream: null, unavailable: false };
 }
 
 function attachToInflightDirectJob(
@@ -2298,7 +2350,8 @@ export function resetAnonymousResolver(): void {
   state.proxyCooldownUntil = 0;
   state.cacheGeneration += 1;
   state.cache.clear();
-  console.log('[YT RESOLVER] Anonymous resolver state and stream cache reset');
+  resetYtProxyAgent();
+  console.log('[YT RESOLVER] Anonymous resolver state, proxy agent, and stream cache reset');
 }
 
 export function resetInnertubeAndStreamCache(slotId?: string): void {
@@ -2316,6 +2369,7 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
   state.anonLoginRequiredStreak = 0;
   state.anonLoginCooldownUntil = 0;
   state.cacheGeneration += 1;
+  resetYtProxyAgent();
   state.lightInnertubePromise = null;
   state.innertubeInitLock = null;
   state.innertubeInitCooldownUntil = 0;
