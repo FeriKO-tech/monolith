@@ -69,9 +69,19 @@ export function getLegacyCookiesPath(): string {
   return process.env.YTDLP_COOKIES_PATH?.trim() || '/app/cookies.txt';
 }
 
-export function validateNetscapeCookies(raw: string): { valid: boolean; cookieCount: number } {
-  let validYoutubeCount = 0;
-  let validTotalCount = 0;
+const STRICT_YOUTUBE_COOKIE_DOMAINS = new Set(['.youtube.com', 'www.youtube.com']);
+
+function isStrictYoutubeCookieDomain(rawDomain: string): boolean {
+  return STRICT_YOUTUBE_COOKIE_DOMAINS.has(rawDomain.trim().toLowerCase());
+}
+
+/**
+ * Parse a Netscape cookies.txt payload into deduplicated YouTube cookies
+ * restricted strictly to `.youtube.com` and `www.youtube.com` (keeping the last
+ * valid non-expired value for each cookie name).
+ */
+export function parseYoutubeCookiesFromNetscape(raw: string, nowSec = Math.floor(Date.now() / 1000)): Map<string, string> {
+  const deduped = new Map<string, string>();
 
   for (const rawLine of raw.split(/\r?\n/)) {
     let line = rawLine.trim();
@@ -87,18 +97,90 @@ export function validateNetscapeCookies(raw: string): { valid: boolean; cookieCo
     if (parts.length < 7) continue;
 
     const domain = (parts[0] || '').trim().toLowerCase();
+    const expiry = Number.parseInt(parts[4], 10);
     const name = (parts[5] || '').trim();
-    if (!domain || !name) continue;
+    const value = (parts[6] ?? '').replace(/[\r\n]+/g, '');
 
-    validTotalCount += 1;
-    if (domain.includes('youtube.com')) {
-      validYoutubeCount += 1;
-    }
+    if (!name || name.includes(';') || name.includes('=')) continue;
+    if (!isStrictYoutubeCookieDomain(domain)) continue;
+    if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSec) continue;
+
+    // Keep the last valid non-expired value per cookie name
+    deduped.delete(name);
+    deduped.set(name, value);
   }
 
+  return deduped;
+}
+
+/**
+ * Parse an HTTP `Cookie` header into a deduplicated name -> value map
+ * (retaining the last non-empty entry for each cookie name).
+ */
+export function parseCookieHeaderMap(cookieHeader: string): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!cookieHeader) return map;
+
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    const value = part.slice(eqIdx + 1).trim();
+    if (!name) continue;
+    map.delete(name);
+    map.set(name, value);
+  }
+
+  return map;
+}
+
+/**
+ * Build the full YouTube `Authorization` header (`SAPISIDHASH`, `SAPISID1PHASH`, `SAPISID3PHASH`)
+ * from a `Cookie` header string for the given origin (`https://www.youtube.com` or `https://music.youtube.com`).
+ */
+export function buildYoutubeAuthorizationHeader(
+  cookieHeader: string,
+  origin: 'https://www.youtube.com' | 'https://music.youtube.com' | string = 'https://www.youtube.com'
+): string | null {
+  if (!cookieHeader) return null;
+  const cookies = parseCookieHeaderMap(cookieHeader);
+  const sapisid = cookies.get('SAPISID') || cookies.get('__Secure-3PAPISID') || '';
+  const sapisid1p = cookies.get('__Secure-1PAPISID') || '';
+  const sapisid3p = cookies.get('__Secure-3PAPISID') || '';
+
+  if (!sapisid && !sapisid1p && !sapisid3p) {
+    return null;
+  }
+
+  const normalizedOrigin = origin.trim().replace(/\/+$/, '') || 'https://www.youtube.com';
+  const timestamp = Math.floor(Date.now() / 1000);
+  const makeHash = (sid: string): string => {
+    const digest = crypto
+      .createHash('sha1')
+      .update(`${timestamp} ${sid} ${normalizedOrigin}`)
+      .digest('hex');
+    return `${timestamp}_${digest}`;
+  };
+
+  const schemes: string[] = [];
+  if (sapisid) {
+    schemes.push(`SAPISIDHASH ${makeHash(sapisid)}`);
+  }
+  if (sapisid1p) {
+    schemes.push(`SAPISID1PHASH ${makeHash(sapisid1p)}`);
+  }
+  if (sapisid3p) {
+    schemes.push(`SAPISID3PHASH ${makeHash(sapisid3p)}`);
+  }
+
+  return schemes.length > 0 ? schemes.join(' ') : null;
+}
+
+export function validateNetscapeCookies(raw: string): { valid: boolean; cookieCount: number } {
+  const youtubeCookies = parseYoutubeCookiesFromNetscape(raw);
   return {
-    valid: validTotalCount > 0 && validYoutubeCount > 0,
-    cookieCount: validYoutubeCount,
+    valid: youtubeCookies.size > 0,
+    cookieCount: youtubeCookies.size,
   };
 }
 
@@ -112,34 +194,9 @@ export function parseYoutubeCookieHeaderFromFile(filePath: string): string {
       return '';
     }
     const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, 'utf8');
-    const nowSec = Math.floor(Date.now() / 1000);
-    const pairs: string[] = [];
-
-    for (const rawLine of raw.split(/\r?\n/)) {
-      let line = rawLine.trim();
-      if (!line) continue;
-
-      if (line.startsWith('#HttpOnly_')) {
-        line = line.slice('#HttpOnly_'.length);
-      } else if (line.startsWith('#')) {
-        continue;
-      }
-
-      const parts = line.split('\t');
-      if (parts.length < 7) continue;
-
-      const domain = parts[0].toLowerCase();
-      const expiry = Number.parseInt(parts[4], 10);
-      const name = parts[5]?.trim();
-      const value = parts[6] ?? '';
-
-      if (!name || !domain.includes('youtube.com')) continue;
-      if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSec) continue;
-
-      pairs.push(`${name}=${value}`);
-    }
-
-    return pairs.join('; ');
+    const deduped = parseYoutubeCookiesFromNetscape(raw);
+    if (deduped.size === 0) return '';
+    return Array.from(deduped.entries(), ([name, value]) => `${name}=${value}`).join('; ');
   } catch {
     return '';
   }

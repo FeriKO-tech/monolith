@@ -1,7 +1,6 @@
+import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import vm from 'node:vm';
 import { ClientType, Innertube, Log, Platform, Types } from 'youtubei.js';
 import ytSearch from 'yt-search';
@@ -19,10 +18,12 @@ import {
   resolveYtStreamViaDaemon,
 } from './ytdlp';
 import {
+  buildYoutubeAuthorizationHeader,
   classifyCookieError,
   getLegacyCookiesPath,
   isAbortLikeError,
   isTransientNetworkError,
+  parseYoutubeCookieHeaderFromFile,
   reportCookieSlotFailure,
   reportCookieSlotSuccess,
   SelectedCookieSlot,
@@ -122,6 +123,13 @@ interface PoTokenCacheEntry {
   expiresAt: number;
 }
 
+interface AuthSessionMetaEntry {
+  dataSyncId: string | null;
+  visitorData: string | null;
+  cookieFingerprint: string;
+  expiresAt: number;
+}
+
 interface PotSemaphoreWaiter {
   resolve: () => void;
   reject: (err: Error) => void;
@@ -145,6 +153,11 @@ interface MonolithYtState {
   inflight: Map<string, InflightDirectJob>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
   innertubeBySlot: Map<string, Promise<Innertube>>;
+  innertubeCookieFingerprintBySlot: Map<string, string>;
+  authSessionMetaBySlot: Map<string, AuthSessionMetaEntry>;
+  authSessionMetaInflight: Map<string, Promise<AuthSessionMetaEntry>>;
+  authInnertubeFailureStreak: number;
+  authInnertubeCooldownUntil: number;
   anonInnertubePromise: Promise<Innertube> | null;
   anonInnertubeReady: boolean;
   anonInnertubeViaProxy: boolean;
@@ -187,15 +200,27 @@ export interface MonolithResolverTelemetry extends MonolithResolverStats {
 const MAX_CACHE_ENTRIES = 300;
 const MAX_UNAVAILABLE_ENTRIES = 500;
 const MAX_MIRROR_ENTRIES = 500;
+// Strict RAM cap for 1 GB VPS: 1 anonymous ANDROID_VR + 1 authorized base.js parser = 2 max total
 const MAX_INNERTUBE_INSTANCES = 2;
+const MAX_AUTH_INNERTUBE_INSTANCES = Math.max(1, MAX_INNERTUBE_INSTANCES - 1);
 const INNERTUBE_LIGHT_INIT_TIMEOUT_MS = 5000;
 const INNERTUBE_PLAYER_INIT_TIMEOUT_MS = 25_000;
 const ANON_INNERTUBE_INIT_TIMEOUT_MS = 14_000;
 const ANON_INNERTUBE_FETCH_TIMEOUT_MS = 12_000;
+const AUTH_INNERTUBE_FETCH_TIMEOUT_MS = 12_000;
+const AUTH_SESSION_META_TIMEOUT_MS = 8_000;
+const AUTH_SESSION_META_SWITCHER_TIMEOUT_MS = 5_000;
+const AUTH_SESSION_META_MAX_BYTES = 384 * 1024;
+const AUTH_SESSION_META_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours when dataSyncId is resolved
+const AUTH_SESSION_META_PARTIAL_TTL_MS = 30 * 60 * 1000; // 30 minutes when only visitorData is found
+const AUTH_SESSION_META_EMPTY_TTL_MS = 10 * 60 * 1000; // 10 minutes on empty HTTP 200
+const AUTH_STREAM_PROBE_TIMEOUT_MS = 4_000; // Fast first-byte probe before caching Layer 2 URL
+const AUTH_INNERTUBE_FAILURE_THRESHOLD = 3;
+const AUTH_INNERTUBE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes pause after 3 consecutive Layer 2 failures
 const INNERTUBE_INIT_FAILURE_COOLDOWN_MS = 30_000;
 const PROXY_FAILURE_COOLDOWN_MS = 30_000;
-const ANON_LOGIN_COOLDOWN_MS = 60 * 1000; // 60 seconds (also reset immediately by warp-watchdog)
-const ANON_LOGIN_STREAK_THRESHOLD = 5;
+const ANON_LOGIN_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes pause after 2 consecutive WARP LOGIN_REQUIRED hits
+const ANON_LOGIN_STREAK_THRESHOLD = 2;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -205,19 +230,41 @@ const MAX_MIRROR_DURATION_SEC = 12 * 60;
 const EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 const INFLIGHT_ABORT_GRACE_MS = 6_000; // Wait 6s after last waiter disconnects before SIGKILLing yt-dlp
 const POT_TIMEOUT_MS = 15_000;
-const POT_WAIT_TIMEOUT_MS = 5000;
+const POT_WAIT_TIMEOUT_MS = 10_000;
 const MAX_POT_QUEUE = 6;
 const POT_CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
 const MAX_POT_CACHE_ENTRIES = 300;
 const MAX_CONCURRENT_POT_REQUESTS = 2;
 const POT_RETRY_DELAY_MS = 800;
 const BGUTIL_ALERT_CONSECUTIVE_THRESHOLD = 3;
-const YTDLP_MAX_BUFFER = 4 * 1024 * 1024;
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const IOS_USER_AGENT =
-  'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)';
-const INNERTUBE_CLIENT_CANDIDATES: Types.InnerTubeClient[] = ['YTMUSIC', 'IOS', 'WEB', 'TV'];
+const TV_USER_AGENT = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
+// Layer 2 clients: web/TV clients that accept web cookies + SAPISIDHASH and prefer non-SABR streams.
+// Mobile clients (ANDROID, ANDROID_VR, IOS) MUST NEVER receive web cookies.
+const AUTH_INNERTUBE_CLIENT_CANDIDATES: Types.InnerTubeClient[] = [
+  'TV',
+  'MWEB',
+  'WEB_CREATOR',
+  'WEB',
+];
+const MOBILE_CLIENTS_NO_COOKIES = new Set<string>([
+  'ANDROID',
+  'ANDROID_VR',
+  'IOS',
+  'YTMUSIC_ANDROID',
+  'ANDROID_MUSIC',
+  'YTSTUDIO_ANDROID',
+  'ANDROID_CREATOR',
+  'VISIONOS',
+]);
+const MOBILE_CLIENT_NAME_IDS_NO_COOKIES = new Set<string>(['3', '5', '14', '21', '28', '101']);
+const AUTH_ALLOWED_YT_HOSTS = new Set<string>([
+  'www.youtube.com',
+  'music.youtube.com',
+  'm.youtube.com',
+  'youtubei.googleapis.com',
+]);
 
 const HARD_UNAVAILABLE_PATTERNS = [
   'private video',
@@ -363,17 +410,153 @@ function ensureYoutubeJsEvaluator(): void {
   isEvaluatorRegistered = true;
 
   Platform.shim.eval = (data) => {
-    const sandbox = {
+    // Only pass pure primitive/string/URL helpers across the realm boundary.
+    // Typed arrays (Uint8Array / ArrayBuffer), location, navigator, crypto, performance,
+    // TextEncoder, and TextDecoder are instantiated inside the VM realm so `instanceof`
+    // checks inside YouTube's decipher script never fail across realms.
+    const sandbox: Record<string, unknown> = {
       URL,
       URLSearchParams,
-      TextDecoder,
-      TextEncoder,
-      atob,
-      btoa,
+      atob: (input: string) => Buffer.from(String(input ?? ''), 'base64').toString('latin1'),
+      btoa: (input: string) => Buffer.from(String(input ?? ''), 'latin1').toString('base64'),
+      __encodeUtf8: (input: string): number[] =>
+        Array.from(Buffer.from(String(input ?? ''), 'utf8')),
+      __decodeUtf8: (bytes: number[]): string => Buffer.from(bytes).toString('utf8'),
+      __randomBytes: (len: number): number[] => {
+        const safeLen = Math.max(0, Math.min(65_536, Math.trunc(Number(len) || 0)));
+        return Array.from(crypto.randomBytes(safeLen));
+      },
+      __randomUUID: () => crypto.randomUUID(),
+      __perfNow: () => performance.now(),
+      __perfOrigin: performance.timeOrigin,
+      __userAgent: DEFAULT_USER_AGENT,
     };
-    return vm.runInNewContext(`(function() {\n${data.output}\n})()`, sandbox, {
-      timeout: 2000,
+
+    const wrapped = `(function() {
+  const _g = globalThis;
+  const _enc = _g.__encodeUtf8;
+  const _dec = _g.__decodeUtf8;
+  const _rnd = _g.__randomBytes;
+  const _uuid = _g.__randomUUID;
+  const _now = _g.__perfNow;
+  const _origin = _g.__perfOrigin;
+  const _ua = _g.__userAgent;
+  delete _g.__encodeUtf8;
+  delete _g.__decodeUtf8;
+  delete _g.__randomBytes;
+  delete _g.__randomUUID;
+  delete _g.__perfNow;
+  delete _g.__perfOrigin;
+  delete _g.__userAgent;
+
+  const _location = {
+    href: 'https://www.youtube.com/watch',
+    protocol: 'https:',
+    host: 'www.youtube.com',
+    hostname: 'www.youtube.com',
+    port: '',
+    pathname: '/watch',
+    search: '',
+    hash: '',
+    origin: 'https://www.youtube.com',
+    toString() { return this.href; }
+  };
+  const _navigator = {
+    userAgent: _ua,
+    language: 'en-US',
+    languages: ['en-US', 'en'],
+    platform: 'Win32',
+    vendor: 'Google Inc.',
+    hardwareConcurrency: 4
+  };
+  const _crypto = {
+    getRandomValues(typedArray) {
+      if (!typedArray || !ArrayBuffer.isView(typedArray)) {
+        throw new TypeError('Expected an ArrayBufferView');
+      }
+      if (typedArray.byteLength > 65536) {
+        throw new RangeError('QuotaExceededError: requested byteLength exceeds 65536');
+      }
+      const view = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+      const bytes = _rnd(view.length);
+      for (let i = 0; i < view.length; i++) view[i] = bytes[i];
+      return typedArray;
+    },
+    randomUUID() { return _uuid(); }
+  };
+  const _performance = {
+    now() { return _now(); },
+    timeOrigin: _origin
+  };
+  class _TextEncoder {
+    constructor() { this.encoding = 'utf-8'; }
+    encode(input = '') {
+      const bytes = _enc(String(input));
+      const out = new Uint8Array(bytes.length);
+      for (let i = 0; i < bytes.length; i++) out[i] = bytes[i];
+      return out;
+    }
+    encodeInto(source = '', destination) {
+      const encoded = this.encode(source);
+      const written = Math.min(encoded.length, destination ? destination.length : 0);
+      for (let i = 0; i < written; i++) destination[i] = encoded[i];
+      return { read: String(source).length, written };
+    }
+  }
+  class _TextDecoder {
+    constructor(label = 'utf-8') { this.encoding = String(label || 'utf-8').toLowerCase(); }
+    decode(input) {
+      if (input == null) return '';
+      const view = input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : ArrayBuffer.isView(input)
+          ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+          : null;
+      if (!view) {
+        throw new TypeError('Expected ArrayBuffer or ArrayBufferView');
+      }
+      const bytes = new Array(view.length);
+      for (let i = 0; i < view.length; i++) bytes[i] = view[i];
+      return _dec(bytes);
+    }
+  }
+  const _noop = function() {};
+  _g.location = _location;
+  _g.navigator = _navigator;
+  _g.crypto = _crypto;
+  _g.performance = _performance;
+  _g.TextEncoder = _TextEncoder;
+  _g.TextDecoder = _TextDecoder;
+  _g.document = { location: _location, URL: _location.href, cookie: '' };
+  _g.console = { log: _noop, warn: _noop, error: _noop, info: _noop, debug: _noop };
+  _g.window = _g;
+  _g.self = _g;
+
+  return (function() {
+${data.output}
+  })();
+})()`;
+
+    const raw = vm.runInNewContext(wrapped, sandbox, {
+      timeout: 2500,
     });
+    // Clone primitives into host object so the VM context can be garbage-collected immediately
+    if (raw && typeof raw === 'object') {
+      const result: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+        if (
+          typeof val === 'string' ||
+          typeof val === 'number' ||
+          typeof val === 'boolean' ||
+          val === null ||
+          val === undefined
+        ) {
+          result[key] = val;
+        }
+      }
+      return result;
+    }
+    return raw;
   };
 }
 
@@ -393,6 +576,11 @@ function getYtState(): MonolithYtState {
       inflight: new Map<string, InflightDirectJob>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
       innertubeBySlot: new Map<string, Promise<Innertube>>(),
+      innertubeCookieFingerprintBySlot: new Map<string, string>(),
+      authSessionMetaBySlot: new Map<string, AuthSessionMetaEntry>(),
+      authSessionMetaInflight: new Map<string, Promise<AuthSessionMetaEntry>>(),
+      authInnertubeFailureStreak: 0,
+      authInnertubeCooldownUntil: 0,
       anonInnertubePromise: null,
       anonInnertubeReady: false,
       anonInnertubeViaProxy: false,
@@ -488,6 +676,24 @@ function getYtState(): MonolithYtState {
     }
     if (typeof globalStore.__monolithYt.cacheGeneration !== 'number') {
       globalStore.__monolithYt.cacheGeneration = 0;
+    }
+    if (!globalStore.__monolithYt.innertubeCookieFingerprintBySlot) {
+      globalStore.__monolithYt.innertubeCookieFingerprintBySlot = new Map<string, string>();
+    }
+    if (!globalStore.__monolithYt.authSessionMetaBySlot) {
+      globalStore.__monolithYt.authSessionMetaBySlot = new Map<string, AuthSessionMetaEntry>();
+    }
+    if (!globalStore.__monolithYt.authSessionMetaInflight) {
+      globalStore.__monolithYt.authSessionMetaInflight = new Map<
+        string,
+        Promise<AuthSessionMetaEntry>
+      >();
+    }
+    if (typeof globalStore.__monolithYt.authInnertubeFailureStreak !== 'number') {
+      globalStore.__monolithYt.authInnertubeFailureStreak = 0;
+    }
+    if (typeof globalStore.__monolithYt.authInnertubeCooldownUntil !== 'number') {
+      globalStore.__monolithYt.authInnertubeCooldownUntil = 0;
     }
   }
   return globalStore.__monolithYt;
@@ -750,6 +956,10 @@ export function isAnonPassAllowedNow(): boolean {
   return Date.now() >= getYtState().anonLoginCooldownUntil;
 }
 
+export function isAuthInnertubeAllowedNow(): boolean {
+  return Date.now() >= getYtState().authInnertubeCooldownUntil;
+}
+
 function isAnonTimeoutOrAbortError(err: unknown, message: string): boolean {
   const name =
     err && typeof err === 'object' && typeof (err as { name?: unknown }).name === 'string'
@@ -821,15 +1031,31 @@ function recordAnonLoginRequiredHit(): void {
     state.anonLoginCooldownUntil = Date.now() + ANON_LOGIN_COOLDOWN_MS;
     state.anonLoginRequiredStreak = 0;
     console.warn(
-      `[YT RESOLVER] Anonymous pass hit IP-level LOGIN_REQUIRED ${ANON_LOGIN_STREAK_THRESHOLD}x in a row; pausing anonymous pass for 60s`
+      `[YT RESOLVER] Layer 1 anonymous pass hit IP-level LOGIN_REQUIRED ${ANON_LOGIN_STREAK_THRESHOLD}x in a row; pausing Layer 1 for ${Math.round(ANON_LOGIN_COOLDOWN_MS / 60_000)}m`
     );
   }
 }
 
-export function isInnertubeReady(): boolean {
-  if (!isYtProxyEnabled()) return false;
-  const useProxy = isYtProxyUsableNow();
-  if (!useProxy) return false;
+function recordAuthInnertubeSuccess(): void {
+  const state = getYtState();
+  state.authInnertubeFailureStreak = 0;
+  state.authInnertubeCooldownUntil = 0;
+}
+
+function recordAuthInnertubeFailure(reason: string): void {
+  const state = getYtState();
+  state.authInnertubeFailureStreak += 1;
+  if (state.authInnertubeFailureStreak >= AUTH_INNERTUBE_FAILURE_THRESHOLD) {
+    state.authInnertubeCooldownUntil = Date.now() + AUTH_INNERTUBE_COOLDOWN_MS;
+    state.authInnertubeFailureStreak = 0;
+    console.warn(
+      `[YT RESOLVER] Layer 2 (cookie Innertube) failed ${AUTH_INNERTUBE_FAILURE_THRESHOLD}x in a row (${reason.slice(0, 140)}); pausing Layer 2 for ${Math.round(AUTH_INNERTUBE_COOLDOWN_MS / 60_000)}m`
+    );
+  }
+}
+
+function isAnonLayerReady(): boolean {
+  if (!isYtProxyEnabled() || !isYtProxyUsableNow()) return false;
   const state = getYtState();
   const now = Date.now();
   return (
@@ -839,6 +1065,23 @@ export function isInnertubeReady(): boolean {
     state.anonInnertubeCooldownUntil <= now &&
     state.anonLoginCooldownUntil <= now
   );
+}
+
+function isAuthLayerReady(): boolean {
+  const state = getYtState();
+  const now = Date.now();
+  const readyKey = state.innertubeReadySlotKey;
+  return Boolean(
+    readyKey &&
+      readyKey !== 'anonymous' &&
+      state.innertubeBySlot.has(readyKey) &&
+      state.innertubeInitCooldownUntil <= now &&
+      state.authInnertubeCooldownUntil <= now
+  );
+}
+
+export function isInnertubeReady(): boolean {
+  return isAnonLayerReady() || isAuthLayerReady();
 }
 
 /**
@@ -913,6 +1156,13 @@ export function invalidateInnertubeSlot(slotId?: string): void {
   const state = getYtState();
   if (slotId) {
     state.innertubeBySlot.delete(slotId);
+    state.innertubeCookieFingerprintBySlot.delete(slotId);
+    state.authSessionMetaBySlot.delete(slotId);
+    for (const key of state.authSessionMetaInflight.keys()) {
+      if (key.startsWith(`${slotId}:`)) {
+        state.authSessionMetaInflight.delete(key);
+      }
+    }
     if (state.innertubeReadySlotKey === slotId) {
       state.innertubeReadySlotKey = null;
     }
@@ -922,9 +1172,348 @@ export function invalidateInnertubeSlot(slotId?: string): void {
     return;
   }
   state.innertubeBySlot.clear();
+  state.innertubeCookieFingerprintBySlot.clear();
+  state.authSessionMetaBySlot.clear();
+  state.authSessionMetaInflight.clear();
   state.lightInnertubePromise = null;
   state.innertubeReadySlotKey = null;
   state.stickySlot = null;
+}
+
+function hashCookieHeader(cookieHeader: string): string {
+  return crypto.createHash('sha1').update(cookieHeader).digest('hex');
+}
+
+function getFreshStickyCookieSlot(): SelectedCookieSlot | null {
+  const slot = getStickyCookieSlot();
+  if (!slot) return null;
+  const latestHeader = parseYoutubeCookieHeaderFromFile(slot.filePath);
+  if (!latestHeader) {
+    return slot.cookieHeader ? slot : null;
+  }
+  if (latestHeader !== slot.cookieHeader) {
+    slot.cookieHeader = latestHeader;
+    const state = getYtState();
+    state.innertubeBySlot.delete(slot.id);
+    state.innertubeCookieFingerprintBySlot.delete(slot.id);
+    state.authSessionMetaBySlot.delete(slot.id);
+    if (state.innertubeReadySlotKey === slot.id) {
+      state.innertubeReadySlotKey = null;
+    }
+  }
+  return slot;
+}
+
+function decodeJsonStringEscapes(raw: string): string {
+  try {
+    return JSON.parse(`"${raw.replace(/[\r\n]/g, '')}"`) as string;
+  } catch {
+    return raw;
+  }
+}
+
+function extractDataSyncIdPrefix(raw?: string | null): string | null {
+  if (!raw) return null;
+  const prefix = raw.split('||')[0]?.trim() || '';
+  return prefix.length > 0 ? prefix : null;
+}
+
+function isMobileClientRequest(headers: Headers, body: BodyInit | null | undefined): boolean {
+  const clientNameId = headers.get('x-youtube-client-name')?.trim();
+  if (clientNameId && MOBILE_CLIENT_NAME_IDS_NO_COOKIES.has(clientNameId)) {
+    return true;
+  }
+  if (typeof body === 'string' && body.length > 0 && body.includes('"clientName"')) {
+    const match = body.match(/"clientName"\s*:\s*"([^"]+)"/);
+    if (match?.[1] && MOBILE_CLIENTS_NO_COOKIES.has(match[1].toUpperCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Custom direct-IP fetch for Layer 2 authorized Innertube:
+ * - Never routes cookies through YT_PROXY / WARP (`useProxy: false`).
+ * - Never leaks web cookies or Authorization headers to mobile clients (ANDROID/ANDROID_VR/IOS).
+ * - Injects deduplicated `Cookie`, full `Authorization` (`SAPISIDHASH` / `1PHASH` / `3PHASH`),
+ *   matching `Origin` (`www.youtube.com` or `music.youtube.com`), and `X-Goog-AuthUser: 0`.
+ */
+function createAuthorizedYoutubeFetch(cookieHeader: string): typeof fetch {
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+    const mergedHeaders = new Headers(
+      input instanceof Request ? input.headers : undefined
+    );
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        mergedHeaders.set(key, value);
+      });
+    }
+
+    const body = init?.body;
+    let parsedUrl: URL | null = null;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      parsedUrl = null;
+    }
+
+    const hostname = parsedUrl?.hostname.toLowerCase() || '';
+    const pathname = parsedUrl?.pathname || '';
+    const isStaticAsset =
+      pathname.startsWith('/s/player/') || pathname === '/iframe_api';
+    const isAuthEligibleHost =
+      Boolean(hostname) && AUTH_ALLOWED_YT_HOSTS.has(hostname) && !isStaticAsset;
+
+    if (isAuthEligibleHost && !isMobileClientRequest(mergedHeaders, body)) {
+      const origin =
+        hostname === 'music.youtube.com'
+          ? 'https://music.youtube.com'
+          : 'https://www.youtube.com';
+      mergedHeaders.set('Cookie', cookieHeader);
+      const authHeader = buildYoutubeAuthorizationHeader(cookieHeader, origin);
+      if (authHeader) {
+        mergedHeaders.set('Authorization', authHeader);
+      }
+      mergedHeaders.set('Origin', origin);
+      mergedHeaders.set('X-Origin', origin);
+      mergedHeaders.set('X-Goog-AuthUser', '0');
+    } else if (isMobileClientRequest(mergedHeaders, body) || isStaticAsset) {
+      mergedHeaders.delete('Cookie');
+      mergedHeaders.delete('Authorization');
+      mergedHeaders.delete('X-Goog-AuthUser');
+      mergedHeaders.delete('X-Goog-PageId');
+    }
+
+    const signal = init?.signal ?? AbortSignal.timeout(AUTH_INNERTUBE_FETCH_TIMEOUT_MS);
+    const nextInit: RequestInit = {
+      method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
+      ...init,
+      headers: mergedHeaders,
+      signal,
+    };
+
+    return ytFetch(parsedUrl ? parsedUrl.toString() : rawUrl, nextInit, { useProxy: false });
+  };
+}
+
+async function readResponseTextPrefix(res: Response, maxBytes: number, stopPredicate?: (text: string) => boolean): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let totalBytes = 0;
+  let text = '';
+  try {
+    while (totalBytes < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = maxBytes - totalBytes;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      totalBytes += slice.byteLength;
+      text += decoder.decode(slice, { stream: true });
+      if (stopPredicate?.(text)) {
+        break;
+      }
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+async function fetchAuthSessionMetaOnce(
+  cookieHeader: string,
+  cookieFingerprint: string
+): Promise<{ entry: AuthSessionMetaEntry; cacheable: boolean }> {
+  const origin = 'https://www.youtube.com';
+  const authHeader = buildYoutubeAuthorizationHeader(cookieHeader, origin);
+  const baseHeaders: Record<string, string> = {
+    'User-Agent': DEFAULT_USER_AGENT,
+    'Accept-Language': 'en-US,en;q=0.9',
+    Cookie: cookieHeader,
+    Origin: origin,
+    'X-Goog-AuthUser': '0',
+    ...(authHeader ? { Authorization: authHeader } : {}),
+  };
+
+  let dataSyncId: string | null = null;
+  let visitorData: string | null = null;
+  let sawOkResponse = false;
+
+  const extractFromSnippet = (snippet: string): void => {
+    if (!dataSyncId) {
+      const dsidMatch = snippet.match(/"DATASYNC_ID"\s*:\s*"((?:[^"\\]|\\.)+)"/);
+      if (dsidMatch?.[1]) {
+        dataSyncId = extractDataSyncIdPrefix(decodeJsonStringEscapes(dsidMatch[1]));
+      }
+    }
+    if (!visitorData) {
+      const vdMatch =
+        snippet.match(/"VISITOR_DATA"\s*:\s*"((?:[^"\\]|\\.)+)"/) ||
+        snippet.match(/"visitorData"\s*:\s*"((?:[^"\\]|\\.)+)"/);
+      if (vdMatch?.[1]) {
+        const decoded = decodeJsonStringEscapes(vdMatch[1]).trim();
+        if (decoded) visitorData = decoded;
+      }
+    }
+  };
+
+  try {
+    const res = await ytFetch(
+      `${origin}/`,
+      {
+        method: 'GET',
+        headers: {
+          ...baseHeaders,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(AUTH_SESSION_META_TIMEOUT_MS),
+      },
+      { useProxy: false }
+    );
+    if (res.ok) {
+      sawOkResponse = true;
+      const headChunk = await readResponseTextPrefix(
+        res,
+        AUTH_SESSION_META_MAX_BYTES,
+        (acc) => {
+          extractFromSnippet(acc);
+          if (dataSyncId && visitorData) return true;
+          return Boolean(visitorData && acc.includes('</head>'));
+        }
+      );
+      extractFromSnippet(headChunk);
+    } else {
+      void res.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to lightweight fallback / caller fallback
+  }
+
+  // Lightweight JSON fallback for dataSyncId if homepage <head> omitted DATASYNC_ID
+  if (!dataSyncId && authHeader) {
+    try {
+      const swRes = await ytFetch(
+        `${origin}/getAccountSwitcherEndpoint`,
+        {
+          method: 'GET',
+          headers: {
+            ...baseHeaders,
+            Accept: 'application/json, text/plain, */*',
+            Referer: `${origin}/`,
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(AUTH_SESSION_META_SWITCHER_TIMEOUT_MS),
+        },
+        { useProxy: false }
+      );
+      if (swRes.ok) {
+        sawOkResponse = true;
+        const jsonPrefix = await readResponseTextPrefix(swRes, 128 * 1024, (acc) =>
+          acc.includes('"datasyncIdToken"')
+        );
+        const tokenMatch = jsonPrefix.match(/"datasyncIdToken"\s*:\s*"((?:[^"\\]|\\.)+)"/);
+        if (tokenMatch?.[1]) {
+          dataSyncId = extractDataSyncIdPrefix(decodeJsonStringEscapes(tokenMatch[1]));
+        }
+      } else {
+        void swRes.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Non-fatal: bgutil will fall back to content_binding: videoId
+    }
+  }
+
+  const now = Date.now();
+  const ttl = dataSyncId
+    ? AUTH_SESSION_META_TTL_MS
+    : visitorData
+      ? AUTH_SESSION_META_PARTIAL_TTL_MS
+      : AUTH_SESSION_META_EMPTY_TTL_MS;
+
+  return {
+    entry: {
+      dataSyncId,
+      visitorData,
+      cookieFingerprint,
+      expiresAt: sawOkResponse ? now + ttl : 0,
+    },
+    cacheable: sawOkResponse,
+  };
+}
+
+async function getAuthSessionMeta(
+  slot: SelectedCookieSlot,
+  signal?: AbortSignal
+): Promise<AuthSessionMetaEntry> {
+  const fingerprint = hashCookieHeader(slot.cookieHeader);
+  const emptyEntry: AuthSessionMetaEntry = {
+    dataSyncId: null,
+    visitorData: null,
+    cookieFingerprint: fingerprint,
+    expiresAt: 0,
+  };
+
+  if (!slot.cookieHeader || signal?.aborted) {
+    return emptyEntry;
+  }
+
+  const state = getYtState();
+  const cached = state.authSessionMetaBySlot.get(slot.id);
+  if (cached && cached.cookieFingerprint === fingerprint && Date.now() < cached.expiresAt) {
+    return cached;
+  }
+
+  const inflightKey = `${slot.id}:${fingerprint}`;
+  const existing = state.authSessionMetaInflight.get(inflightKey);
+  if (existing) {
+    return (await waitForNullableWithAbort(existing, signal)) ?? emptyEntry;
+  }
+
+  const job = (async (): Promise<AuthSessionMetaEntry> => {
+    const { entry, cacheable } = await fetchAuthSessionMetaOnce(slot.cookieHeader, fingerprint);
+    if (cacheable) {
+      evictIfNeeded(state.authSessionMetaBySlot, 8);
+      state.authSessionMetaBySlot.set(slot.id, entry);
+    }
+    return entry;
+  })();
+
+  job.catch(() => {});
+  state.authSessionMetaInflight.set(inflightKey, job);
+  job
+    .finally(() => {
+      if (state.authSessionMetaInflight.get(inflightKey) === job) {
+        state.authSessionMetaInflight.delete(inflightKey);
+      }
+    })
+    .catch(() => {});
+
+  return (await waitForNullableWithAbort(job, signal)) ?? emptyEntry;
+}
+
+function enforceAuthInnertubeCapacity(state: MonolithYtState, maxAllowed: number): void {
+  while (state.innertubeBySlot.size > maxAllowed) {
+    const oldestKey = state.innertubeBySlot.keys().next().value;
+    if (!oldestKey) break;
+    state.innertubeBySlot.delete(oldestKey);
+    state.innertubeCookieFingerprintBySlot.delete(oldestKey);
+    if (state.innertubeReadySlotKey === oldestKey) {
+      state.innertubeReadySlotKey = null;
+    }
+  }
 }
 
 async function waitForInnertubeInitLock(): Promise<void> {
@@ -994,6 +1583,7 @@ async function getAnonInnertube(useProxy: boolean): Promise<Innertube> {
   );
 
   creationPromise.catch(() => {});
+  enforceAuthInnertubeCapacity(state, MAX_AUTH_INNERTUBE_INSTANCES);
   state.anonInnertubePromise = creationPromise;
   state.anonInnertubeReady = false;
   state.anonInnertubeViaProxy = useProxy;
@@ -1009,20 +1599,34 @@ async function getAnonInnertube(useProxy: boolean): Promise<Innertube> {
   return creationPromise;
 }
 
-export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Promise<Innertube> {
+export async function getInnertube(
+  slotOverride?: SelectedCookieSlot | null,
+  sessionMetaOverride?: AuthSessionMetaEntry | null
+): Promise<Innertube> {
   const state = getYtState();
-  const slot = slotOverride !== undefined ? slotOverride : getStickyCookieSlot();
+  const slot = slotOverride !== undefined ? slotOverride : getFreshStickyCookieSlot();
   const slotKey = slot?.id || 'anonymous';
+  const cookieHeader = slot?.cookieHeader || undefined;
+  const cookieFingerprint = cookieHeader ? hashCookieHeader(cookieHeader) : '';
 
   const existing = state.innertubeBySlot.get(slotKey);
-  if (existing) {
+  const existingFp = state.innertubeCookieFingerprintBySlot.get(slotKey) || '';
+  if (existing && existingFp === cookieFingerprint) {
     return existing;
+  }
+  if (existing && existingFp !== cookieFingerprint) {
+    state.innertubeBySlot.delete(slotKey);
+    state.innertubeCookieFingerprintBySlot.delete(slotKey);
+    if (state.innertubeReadySlotKey === slotKey) {
+      state.innertubeReadySlotKey = null;
+    }
   }
 
   // Global init lock: never run more than 1 Innertube.create concurrently on 1/8 OCPU
   await waitForInnertubeInitLock();
   const afterWait = state.innertubeBySlot.get(slotKey);
-  if (afterWait) {
+  const afterWaitFp = state.innertubeCookieFingerprintBySlot.get(slotKey) || '';
+  if (afterWait && afterWaitFp === cookieFingerprint) {
     return afterWait;
   }
 
@@ -1032,27 +1636,41 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
     throw new Error(`Innertube init cooldown active (${remSec}s remaining)`);
   }
 
+  // Resolve real authenticated visitorData before creating session so we never pair a random
+  // locally-generated visitorData with a real logged-in cookie session.
+  const sessionMeta =
+    slot && cookieHeader
+      ? (sessionMetaOverride ?? (await getAuthSessionMeta(slot)))
+      : null;
+  const hasRealVisitorData = Boolean(sessionMeta?.visitorData);
+
   Log.setLevel(Log.Level.ERROR);
   ensureYoutubeJsEvaluator();
 
-  const cookieHeader = slot?.cookieHeader || undefined;
   const creationPromise = withInitTimeout(
     Innertube.create({
       cookie: cookieHeader,
+      visitor_data: sessionMeta?.visitorData || undefined,
+      user_agent: DEFAULT_USER_AGENT,
+      fetch: cookieHeader ? createAuthorizedYoutubeFetch(cookieHeader) : undefined,
       retrieve_player: true,
-      generate_session_locally: true,
+      retrieve_innertube_config: false,
+      generate_session_locally: cookieHeader ? hasRealVisitorData : true,
     }),
     INNERTUBE_PLAYER_INIT_TIMEOUT_MS,
     'Innertube init'
   ).then(
     (yt) => {
-      state.innertubeReadySlotKey = slotKey;
-      state.innertubeInitCooldownUntil = 0;
+      if (state.innertubeBySlot.get(slotKey) === creationPromise) {
+        state.innertubeReadySlotKey = slotKey;
+        state.innertubeInitCooldownUntil = 0;
+      }
       return yt;
     },
     (err) => {
       if (state.innertubeBySlot.get(slotKey) === creationPromise) {
         state.innertubeBySlot.delete(slotKey);
+        state.innertubeCookieFingerprintBySlot.delete(slotKey);
       }
       if (state.innertubeReadySlotKey === slotKey) {
         state.innertubeReadySlotKey = null;
@@ -1073,16 +1691,11 @@ export async function getInnertube(slotOverride?: SelectedCookieSlot | null): Pr
   // Attach silent handler before caching to prevent unhandledRejection when callers abort/detach
   creationPromise.catch(() => {});
 
-  while (state.innertubeBySlot.size >= MAX_INNERTUBE_INSTANCES) {
-    const oldestKey = state.innertubeBySlot.keys().next().value;
-    if (!oldestKey) break;
-    state.innertubeBySlot.delete(oldestKey);
-    if (state.innertubeReadySlotKey === oldestKey) {
-      state.innertubeReadySlotKey = null;
-    }
-  }
+  // Keep strictly at most 1 authorized base.js parser (+ 1 anonymous ANDROID_VR <= MAX_INNERTUBE_INSTANCES = 2)
+  enforceAuthInnertubeCapacity(state, MAX_AUTH_INNERTUBE_INSTANCES - 1);
 
   state.innertubeBySlot.set(slotKey, creationPromise);
+  state.innertubeCookieFingerprintBySlot.set(slotKey, cookieFingerprint);
   state.innertubeInitLock = creationPromise;
   creationPromise
     .finally(() => {
@@ -1299,7 +1912,7 @@ function isRetryablePotError(detail: string): boolean {
 }
 
 async function fetchPoTokenOnce(
-  videoId: string,
+  contentBinding: string,
   potBaseUrl: string,
   signal?: AbortSignal
 ): Promise<{ token: string | null; retryable: boolean; aborted: boolean; detail: string }> {
@@ -1322,7 +1935,7 @@ async function fetchPoTokenOnce(
     const res = await fetch(`${potBaseUrl}/get_pot`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content_binding: videoId }),
+      body: JSON.stringify({ content_binding: contentBinding }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -1438,19 +2051,22 @@ function waitForNullableWithTimeoutAndAbort<T>(
 }
 
 async function fetchPoToken(
-  videoId: string,
+  contentBinding: string,
   potBaseUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  cachePrefix = ''
 ): Promise<string | null> {
-  if (signal?.aborted) return null;
+  if (!contentBinding || signal?.aborted) return null;
+
+  const cacheKey = cachePrefix ? `${cachePrefix}${contentBinding}` : contentBinding;
 
   // 1. In-memory PO-token cache (25-minute TTL)
-  const cached = getCachedPoToken(videoId);
+  const cached = getCachedPoToken(cacheKey);
   if (cached) return cached;
 
-  // 2. In-flight deduplication per videoId (bounded by 5s total wait timeout)
+  // 2. In-flight deduplication per binding (bounded by 10s total wait timeout)
   const state = getYtState();
-  const existing = state.poTokenInflight.get(videoId);
+  const existing = state.poTokenInflight.get(cacheKey);
   if (existing) {
     return waitForNullableWithTimeoutAndAbort(existing, POT_WAIT_TIMEOUT_MS, signal);
   }
@@ -1465,13 +2081,13 @@ async function fetchPoToken(
     try {
       let lastDetail = 'Connection failed';
       for (let attempt = 0; attempt < 2; attempt++) {
-        const res = await fetchPoTokenOnce(videoId, potBaseUrl);
+        const res = await fetchPoTokenOnce(contentBinding, potBaseUrl);
         if (res.aborted) {
           return null;
         }
         if (res.token) {
           state.consecutiveBgutilFailures = 0;
-          setCachedPoToken(videoId, res.token);
+          setCachedPoToken(cacheKey, res.token);
           return res.token;
         }
         lastDetail = res.detail;
@@ -1491,11 +2107,11 @@ async function fetchPoToken(
   })();
 
   job.catch(() => {});
-  state.poTokenInflight.set(videoId, job);
+  state.poTokenInflight.set(cacheKey, job);
   job
     .finally(() => {
-      if (state.poTokenInflight.get(videoId) === job) {
-        state.poTokenInflight.delete(videoId);
+      if (state.poTokenInflight.get(cacheKey) === job) {
+        state.poTokenInflight.delete(cacheKey);
       }
     })
     .catch(() => {});
@@ -1543,38 +2159,84 @@ function isPlayableHttpAudioUrl(rawUrl?: string | null): rawUrl is string {
   );
 }
 
+function getInvalidAudioStreamUrlReason(rawUrl?: string | null): string | null {
+  if (!isPlayableHttpAudioUrl(rawUrl)) return 'non_playable_url';
+  if (rawUrl.includes('sabr=1')) return 'sabr=1';
+  if (rawUrl.includes('enhanced_except_')) return 'enhanced_except_';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.get('sabr') === '1') return 'sabr=1';
+    const nParam = parsed.searchParams.get('n');
+    if (nParam && nParam.includes('enhanced_except_')) return 'enhanced_except_';
+  } catch {
+    return 'malformed_url';
+  }
+  return null;
+}
+
+function rawFormatLooksSabr(format: {
+  url?: string;
+  signature_cipher?: string;
+  cipher?: string;
+}): boolean {
+  const combined = `${format.url || ''}|${format.signature_cipher || ''}|${format.cipher || ''}`;
+  return combined.includes('sabr=1') || combined.includes('sabr%3D1') || combined.includes('sabr%3d1');
+}
+
 async function decipherFormatUrl(
   format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>,
   player: Innertube['session']['player']
-): Promise<string> {
-  // Prefer direct format.url (ANDROID_VR with retrieve_player: false returns ready HTTP URLs without base.js)
-  if (isPlayableHttpAudioUrl(format.url)) {
-    return format.url;
+): Promise<{ url: string; reason?: string }> {
+  // Layer 1 (ANDROID_VR with retrieve_player: false): no player -> use direct format.url
+  if (!player) {
+    const invalid = getInvalidAudioStreamUrlReason(format.url);
+    return !invalid && format.url ? { url: format.url } : { url: '', reason: invalid || 'missing_url' };
   }
-  if (player) {
-    try {
-      const deciphered = await format.decipher(player);
-      if (isPlayableHttpAudioUrl(deciphered)) {
-        return deciphered;
-      }
-    } catch {
-      // No playable URL available
+
+  // Layer 2 (retrieve_player: true): ALWAYS invoke player.decipher when a cipher OR `n=` param exists,
+  // because skipping `n` decipher on direct format.url triggers googlevideo HTTP 403 / throttling.
+  const rawUrl = format.url || '';
+  const needsDecipher =
+    Boolean(format.signature_cipher || format.cipher) || /[?&]n=/.test(rawUrl);
+
+  if (!needsDecipher && isPlayableHttpAudioUrl(rawUrl)) {
+    const invalid = getInvalidAudioStreamUrlReason(rawUrl);
+    return invalid ? { url: '', reason: invalid } : { url: rawUrl };
+  }
+
+  try {
+    const deciphered = await format.decipher(player);
+    const invalid = getInvalidAudioStreamUrlReason(deciphered);
+    if (invalid) {
+      return { url: '', reason: invalid };
     }
+    return { url: deciphered };
+  } catch (err) {
+    return { url: '', reason: extractErrorMessage(err) };
   }
-  return '';
+}
+
+interface PickAudioFormatResult {
+  hit: {
+    format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>;
+    url: string;
+  } | null;
+  sawEnhancedExcept: boolean;
+  sawSabr: boolean;
+  lastError?: string;
 }
 
 async function pickAndDecipherAudioFormat(
   info: Awaited<ReturnType<Innertube['getBasicInfo']>>,
   player: Innertube['session']['player'],
   quality: YtStreamQuality
-): Promise<{
-  format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>;
-  url: string;
-} | null> {
+): Promise<PickAudioFormatResult> {
   type AudioFormat = ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>;
   const targetQuality = quality === 'low' ? 'bestefficiency' : 'best';
   const tried = new Set<AudioFormat>();
+  let sawEnhancedExcept = false;
+  let sawSabr = false;
+  let lastError: string | undefined;
 
   const tryFormat = async (
     candidate: AudioFormat | null | undefined
@@ -1584,11 +2246,26 @@ async function pickAndDecipherAudioFormat(
     if (!candidate.url && !candidate.signature_cipher && !candidate.cipher) {
       return null;
     }
-    const url = await decipherFormatUrl(candidate, player);
-    return url ? { format: candidate, url } : null;
+    if (rawFormatLooksSabr(candidate)) {
+      sawSabr = true;
+      return null;
+    }
+    const res = await decipherFormatUrl(candidate, player);
+    if (res.url) {
+      return { format: candidate, url: res.url };
+    }
+    if (res.reason === 'sabr=1') {
+      sawSabr = true;
+    } else if (res.reason === 'enhanced_except_') {
+      sawEnhancedExcept = true;
+      lastError = 'enhanced_except_';
+    } else if (res.reason) {
+      lastError = res.reason;
+    }
+    return null;
   };
 
-  // 1. Prefer widely compatible audio containers: mp4 (itag 140) first, then webm (itag 251), then any audio
+  // 1. Prefer widely compatible non-SABR audio containers: mp4 (itag 140) first, then webm (itag 251), then any audio
   const preferredContainers = ['mp4', 'webm', 'any'] as const;
   for (const preferredFmt of preferredContainers) {
     try {
@@ -1597,14 +2274,18 @@ async function pickAndDecipherAudioFormat(
         quality: targetQuality,
         format: preferredFmt,
       });
+      if (candidate?.is_type_otf) continue;
       const hit = await tryFormat(candidate);
-      if (hit) return hit;
+      if (hit) return { hit, sawEnhancedExcept, sawSabr };
+      if (sawEnhancedExcept) {
+        return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+      }
     } catch {
       // Try next container
     }
   }
 
-  // 2. Direct scan fallback over adaptive_formats + formats (prioritizing itag 140 / 251 / audio-only)
+  // 2. Direct scan fallback over adaptive_formats + formats (prioritizing non-SABR, non-OTF, itag 140 / 251 / audio-only)
   const allFormats = [
     ...(info.streaming_data?.adaptive_formats || []),
     ...(info.streaming_data?.formats || []),
@@ -1614,14 +2295,31 @@ async function pickAndDecipherAudioFormat(
   );
 
   if (allFormats.length === 0) {
-    return null;
+    return { hit: null, sawEnhancedExcept, sawSabr, lastError };
   }
 
   const audioOnly = allFormats.filter((f) => !f.has_video);
-  const pool = audioOnly.length > 0 ? audioOnly : allFormats;
+  const nonSabrAudio = (audioOnly.length > 0 ? audioOnly : allFormats).filter((f) => {
+    if (rawFormatLooksSabr(f)) {
+      sawSabr = true;
+      return false;
+    }
+    return true;
+  });
+  if (nonSabrAudio.length === 0) {
+    return { hit: null, sawEnhancedExcept, sawSabr: true, lastError: 'sabr=1' };
+  }
+
+  const nonOtf = nonSabrAudio.filter((f) => !f.is_type_otf);
+  const pool = nonOtf.length > 0 ? nonOtf : nonSabrAudio;
   const preferredItags = quality === 'low' ? [249, 250, 139, 140, 251] : [140, 251, 250, 249];
 
   pool.sort((a, b) => {
+    // Prefer direct URLs over ciphered formats when audio preference is equal
+    const aOrig = a.is_dubbed ? 1 : 0;
+    const bOrig = b.is_dubbed ? 1 : 0;
+    if (aOrig !== bOrig) return aOrig - bOrig;
+
     const aPref = preferredItags.indexOf(a.itag);
     const bPref = preferredItags.indexOf(b.itag);
     if (aPref !== -1 || bPref !== -1) {
@@ -1629,6 +2327,9 @@ async function pickAndDecipherAudioFormat(
       if (bPref === -1) return -1;
       if (aPref !== bPref) return aPref - bPref;
     }
+    const aDirect = a.url && !a.signature_cipher && !a.cipher ? 0 : 1;
+    const bDirect = b.url && !b.signature_cipher && !b.cipher ? 0 : 1;
+    if (aDirect !== bDirect) return aDirect - bDirect;
     return quality === 'low'
       ? (a.bitrate || 0) - (b.bitrate || 0)
       : (b.bitrate || 0) - (a.bitrate || 0);
@@ -1636,28 +2337,147 @@ async function pickAndDecipherAudioFormat(
 
   for (const candidate of pool.slice(0, 6)) {
     const hit = await tryFormat(candidate);
-    if (hit) return hit;
+    if (hit) return { hit, sawEnhancedExcept, sawSabr };
+    if (sawEnhancedExcept) {
+      return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+    }
   }
 
-  return null;
+  return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+}
+
+function buildAuthStreamHeaders(client: Types.InnerTubeClient): Record<string, string> {
+  if (client === 'TV') {
+    return {
+      'User-Agent': TV_USER_AGENT,
+      Accept: '*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Origin: 'https://www.youtube.com',
+      Referer: 'https://www.youtube.com/tv',
+    };
+  }
+  return {
+    'User-Agent': DEFAULT_USER_AGENT,
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Origin: 'https://www.youtube.com',
+    Referer: 'https://www.youtube.com/',
+  };
+}
+
+/**
+ * Fast first-byte probe (`Range: bytes=0-0`, 4000ms timeout) so Layer 2 never caches
+ * or returns a silent HTTP 403 / non-audio googlevideo URL.
+ */
+async function probeAudioStreamUrl(
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; status: number; aborted?: boolean; reason?: string }> {
+  if (signal?.aborted) {
+    return { ok: false, status: 0, aborted: true, reason: 'aborted' };
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AUTH_STREAM_PROBE_TIMEOUT_MS);
+
+  try {
+    const res = await ytFetch(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          ...headers,
+          Range: 'bytes=0-0',
+          'Accept-Encoding': 'identity',
+        },
+        redirect: 'follow',
+        signal: controller.signal,
+      },
+      { useProxy: false }
+    );
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    void res.body?.cancel().catch(() => {});
+
+    if (res.status !== 206 && res.status !== 200) {
+      return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
+    }
+    if (contentType && !contentType.startsWith('audio/') && contentType !== 'application/octet-stream') {
+      return { ok: false, status: res.status, reason: `unexpected content-type ${contentType}` };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    if (signal?.aborted && !timedOut) {
+      return { ok: false, status: 0, aborted: true, reason: 'aborted' };
+    }
+    return {
+      ok: false,
+      status: 0,
+      reason: timedOut
+        ? `probe timeout (${AUTH_STREAM_PROBE_TIMEOUT_MS}ms)`
+        : extractErrorMessage(err),
+    };
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new Error('Request aborted'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('Request aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 async function resolveViaAnonAndroidVr(
   videoId: string,
   quality: YtStreamQuality,
-  useProxy: boolean
+  useProxy: boolean,
+  signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
+  const layerStart = Date.now();
   let sawTransientNetwork = false;
 
   try {
-    let yt = await getAnonInnertube(useProxy);
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
+    let yt = await raceWithAbort(getAnonInnertube(useProxy), signal);
 
     let info: Awaited<ReturnType<Innertube['getBasicInfo']>> | null = null;
     for (let netTry = 0; netTry < 2; netTry++) {
       try {
-        info = await yt.getBasicInfo(videoId);
+        info = await raceWithAbort(yt.getBasicInfo(videoId), signal);
         break;
       } catch (clientErr) {
+        if (signal?.aborted) {
+          return { stream: null, unavailable: false };
+        }
         const msg = extractErrorMessage(clientErr);
         if (useProxy && isProxyConnectionError(msg)) {
           resetAnonSessionAndProxyAgent(useProxy);
@@ -1671,8 +2491,9 @@ async function resolveViaAnonAndroidVr(
           // Retry once on fast dead keep-alive socket drops (e.g. right after WARP restart) using a fresh ProxyAgent;
           // skip retry on a full 12s timeout so the request fails over immediately.
           if (netTry === 0 && !isTimeout) {
-            await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS);
-            yt = await getAnonInnertube(useProxy);
+            const ok = await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, signal);
+            if (!ok) return { stream: null, unavailable: false };
+            yt = await raceWithAbort(getAnonInnertube(useProxy), signal);
             continue;
           }
           console.warn(
@@ -1711,16 +2532,17 @@ async function resolveViaAnonAndroidVr(
       .filter((s): s is string => Boolean(s && s !== 'OK'))
       .join(': ');
 
-    const picked = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
-    if (picked) {
-      const { mimeType, ext } = inferMimeAndExt(picked.format.mime_type);
+    const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
+    if (pickResult.hit) {
+      const { mimeType, ext } = inferMimeAndExt(pickResult.hit.format.mime_type);
       getYtState().anonLoginRequiredStreak = 0;
+      const elapsedMs = Date.now() - layerStart;
       console.log(
-        `[YT RESOLVER] Resolved ${videoId} anonymously via ANDROID_VR (proxy=${useProxy})`
+        `[YT RESOLVER] Resolved ${videoId} via layer1 (ANDROID_VR, proxy=${useProxy}) in ${elapsedMs}ms`
       );
       return {
         stream: {
-          url: picked.url,
+          url: pickResult.hit.url,
           ext,
           mimeType,
           headers: {
@@ -1728,7 +2550,7 @@ async function resolveViaAnonAndroidVr(
             Accept: '*/*',
             'Accept-Language': 'en-US,en;q=0.9',
           },
-          expiresAt: computeExpiresAt(picked.url),
+          expiresAt: computeExpiresAt(pickResult.hit.url),
           source: 'innertube',
           viaProxy: useProxy,
           usedCookies: false,
@@ -1738,7 +2560,7 @@ async function resolveViaAnonAndroidVr(
     }
 
     // No playable format: count ONLY genuine IP-level bot/login blocks toward streak (and reset session);
-    // age-gates, UNPLAYABLE, Video unavailable, and empty formats fall through cleanly to yt-dlp.
+    // age-gates, UNPLAYABLE, Video unavailable, and empty formats fall through cleanly to Layer 2 / Layer 3.
     const hitAuthGate = Boolean(statusReason && isAnonAuthGateError(statusReason));
     if (statusReason && isAnonIpBotBlockError(statusReason)) {
       recordAnonLoginRequiredHit();
@@ -1750,6 +2572,9 @@ async function resolveViaAnonAndroidVr(
       anonHitLoginRequired: hitAuthGate,
     };
   } catch (err) {
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
     const errMsg = extractErrorMessage(err);
     if (useProxy && isProxyConnectionError(errMsg)) {
       resetAnonSessionAndProxyAgent(useProxy);
@@ -1784,38 +2609,277 @@ async function resolveViaAnonAndroidVr(
   }
 }
 
-async function resolveViaInnertube(
+/**
+ * Layer 2: Authorized Innertube + deduplicated cookies + full SAPISIDHASH + bgutil PO-token
+ * directly over server IP (NEVER via YT_PROXY, NEVER sending web cookies to mobile clients).
+ */
+async function resolveViaAuthInnertube(
   videoId: string,
-  quality: YtStreamQuality = 'high',
+  quality: YtStreamQuality,
   onlyIfReady = false,
-  skipAnonymous = false
+  signal?: AbortSignal
 ): Promise<DirectResolveOutcome> {
-  // When YT_PROXY is disabled (default: off), skip anonymous ANDROID_VR immediately —
-  // direct datacenter IPs hit LOGIN_REQUIRED, so go straight to yt-dlp + bgutil + cookiePool.
-  if (!isYtProxyEnabled() || !isYtProxyUsableNow()) {
+  if (signal?.aborted || !isAuthInnertubeAllowedNow()) {
+    return { stream: null, unavailable: false };
+  }
+
+  const slot = getFreshStickyCookieSlot();
+  if (!slot || !slot.cookieHeader) {
     return { stream: null, unavailable: false };
   }
 
   const state = getYtState();
+  if (onlyIfReady && (!isAuthLayerReady() || state.innertubeReadySlotKey !== slot.id)) {
+    return { stream: null, unavailable: false };
+  }
+
+  const layerStart = Date.now();
+  const potBaseUrl = getPotBaseUrl();
+
+  let sessionMeta: AuthSessionMetaEntry;
+  try {
+    sessionMeta = await getAuthSessionMeta(slot, signal);
+  } catch {
+    if (signal?.aborted) return { stream: null, unavailable: false };
+    sessionMeta = {
+      dataSyncId: null,
+      visitorData: null,
+      cookieFingerprint: hashCookieHeader(slot.cookieHeader),
+      expiresAt: 0,
+    };
+  }
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
+
+  // Overlap Innertube player init (cached after 1st run) with bgutil PO-token fetch
+  // (bound to account dataSyncId when available -> cached 25m across all tracks; videoId fallback).
+  const contentBinding = sessionMeta.dataSyncId || videoId;
+  const cachePrefix = sessionMeta.dataSyncId ? 'dsid:' : '';
+
+  const ytTask = raceWithAbort(getInnertube(slot, sessionMeta), signal).then(
+    (yt) => ({ ok: true as const, yt }),
+    (err) => ({ ok: false as const, err })
+  );
+  const potTask = fetchPoToken(contentBinding, potBaseUrl, signal, cachePrefix).catch(() => null);
+
+  const [ytOutcome, poToken] = await Promise.all([ytTask, potTask]);
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
+
+  if (!ytOutcome.ok) {
+    const errMsg = extractErrorMessage(ytOutcome.err);
+    if (isAbortLikeError(errMsg)) {
+      return { stream: null, unavailable: false };
+    }
+    const isCooldown = errMsg.toLowerCase().includes('cooldown');
+    if (!isCooldown) {
+      console.warn(`[YT RESOLVER] Layer 2 Innertube init failed for ${videoId}:`, errMsg);
+      recordAuthInnertubeFailure(`init: ${errMsg}`);
+    }
+    return { stream: null, unavailable: false, transientNetwork: true };
+  }
+
+  const yt = ytOutcome.yt;
+  let lastFailureReason = '';
+  let sawHardUnavailable = false;
+  let loginRequiredClients = 0;
+  let triedClients = 0;
+  let probeFailures = 0;
+
+  for (const client of AUTH_INNERTUBE_CLIENT_CANDIDATES) {
+    if (MOBILE_CLIENTS_NO_COOKIES.has(client.toUpperCase())) continue;
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
+
+    triedClients += 1;
+    let info: Awaited<ReturnType<Innertube['getBasicInfo']>>;
+    try {
+      info = await raceWithAbort(
+        yt.getBasicInfo(videoId, {
+          client,
+          ...(poToken ? { po_token: poToken } : {}),
+        }),
+        signal
+      );
+    } catch (clientErr) {
+      if (signal?.aborted) {
+        return { stream: null, unavailable: false };
+      }
+      const msg = extractErrorMessage(clientErr);
+      if (isAbortLikeError(msg)) {
+        return { stream: null, unavailable: false };
+      }
+      lastFailureReason = `${client}: ${msg}`;
+      if (msg.toLowerCase().includes('login_required') || msg.toLowerCase().includes('unauthenticated')) {
+        loginRequiredClients += 1;
+      }
+      continue;
+    }
+
+    if (isLiveInnertubeInfo(info)) {
+      markYtVideoLive(videoId);
+      return { stream: null, unavailable: false, isLive: true };
+    }
+    markYtVideoNonLive(videoId);
+
+    const playStatus = info.playability_status as
+      | { status?: string; reason?: string }
+      | undefined;
+    const status = (playStatus?.status || '').toUpperCase();
+    const statusReason = [playStatus?.status, playStatus?.reason]
+      .filter((s): s is string => Boolean(s && s !== 'OK'))
+      .join(': ');
+
+    if (statusReason && isHardFatalUnavailableError(statusReason)) {
+      sawHardUnavailable = true;
+      break;
+    }
+
+    if (status === 'LOGIN_REQUIRED') {
+      loginRequiredClients += 1;
+      lastFailureReason = `${client}: ${statusReason || 'LOGIN_REQUIRED'}`;
+      continue;
+    }
+
+    const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
+    if (!pickResult.hit) {
+      if (pickResult.sawEnhancedExcept) {
+        console.warn(
+          `[YT RESOLVER] Layer 2 (${client}) rejected enhanced_except_ decipher for ${videoId}; switching client`
+        );
+        lastFailureReason = `${client}: enhanced_except_`;
+      } else if (pickResult.sawSabr) {
+        lastFailureReason = `${client}: sabr=1 only`;
+      } else {
+        lastFailureReason = `${client}: ${statusReason || pickResult.lastError || 'no playable audio format'}`;
+      }
+      continue;
+    }
+
+    const finalUrl = appendPoTokenIfMissing(pickResult.hit.url, poToken);
+    const invalidReason = getInvalidAudioStreamUrlReason(finalUrl);
+    if (invalidReason) {
+      lastFailureReason = `${client}: ${invalidReason}`;
+      continue;
+    }
+
+    const streamHeaders = buildAuthStreamHeaders(client);
+    const probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal);
+    if (probe.aborted || signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
+    if (!probe.ok) {
+      probeFailures += 1;
+      lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`}`;
+      console.warn(
+        `[YT RESOLVER] Layer 2 (${client}) probe rejected ${videoId}: ${probe.reason || `HTTP ${probe.status}`}`
+      );
+      if (probe.status === 403 && probeFailures >= 2) {
+        break;
+      }
+      continue;
+    }
+
+    const { mimeType, ext } = inferMimeAndExt(pickResult.hit.format.mime_type);
+    recordAuthInnertubeSuccess();
+    reportCookieSlotSuccess(slot.id);
+    const elapsedMs = Date.now() - layerStart;
+    console.log(
+      `[YT RESOLVER] Resolved ${videoId} via layer2 (${client}, proxy=false) in ${elapsedMs}ms`
+    );
+    return {
+      stream: {
+        url: finalUrl,
+        ext,
+        mimeType,
+        headers: streamHeaders,
+        expiresAt: computeExpiresAt(finalUrl),
+        source: 'innertube',
+        viaProxy: false,
+        usedCookies: true,
+      },
+      unavailable: false,
+    };
+  }
+
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
+
+  if (sawHardUnavailable) {
+    return { stream: null, unavailable: true };
+  }
+
+  // If every client returned LOGIN_REQUIRED, clear cached auth session metadata & instance for this slot
+  // without marking the cookiePool slot dead here (Layer 3 yt-dlp stays authoritative on slot health).
+  if (triedClients > 0 && loginRequiredClients === triedClients) {
+    state.authSessionMetaBySlot.delete(slot.id);
+    state.innertubeBySlot.delete(slot.id);
+    state.innertubeCookieFingerprintBySlot.delete(slot.id);
+    if (state.innertubeReadySlotKey === slot.id) {
+      state.innertubeReadySlotKey = null;
+    }
+  }
+
+  recordAuthInnertubeFailure(lastFailureReason || 'no playable stream');
+  return { stream: null, unavailable: false };
+}
+
+async function resolveViaInnertube(
+  videoId: string,
+  quality: YtStreamQuality = 'high',
+  onlyIfReady = false,
+  skipAnonymous = false,
+  signal?: AbortSignal
+): Promise<DirectResolveOutcome> {
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
   if (onlyIfReady && !isInnertubeReady()) {
     return { stream: null, unavailable: false };
   }
 
-  // Primary layer (when YT_PROXY is enabled & healthy): Anonymous ANDROID_VR via proxy (zero cookies).
-  // Innertube WEB + cookies.txt is intentionally omitted because googlevideo.com rejects those URLs with HTTP 403;
-  // any fallback immediately proceeds to yt-dlp (anon proxy -> cookiePool + bgutil-provider).
-  if (!skipAnonymous && isAnonPassAllowedNow()) {
-    const canRunAnon =
-      !onlyIfReady ||
-      (state.anonInnertubeReady &&
-        state.anonInnertubeViaProxy === true &&
-        Boolean(state.anonInnertubePromise));
+  let anonHitLoginRequired = false;
+  let sawTransientNetwork = false;
+
+  // Layer 1: Anonymous ANDROID_VR via YT_PROXY (WARP), zero cookies, retrieve_player: false.
+  if (!skipAnonymous && isYtProxyEnabled() && isYtProxyUsableNow() && isAnonPassAllowedNow()) {
+    const canRunAnon = !onlyIfReady || isAnonLayerReady();
     if (canRunAnon) {
-      return resolveViaAnonAndroidVr(videoId, quality, true);
+      const layer1 = await resolveViaAnonAndroidVr(videoId, quality, true, signal);
+      if (layer1.stream || layer1.isLive || layer1.unavailable) {
+        return layer1;
+      }
+      anonHitLoginRequired = Boolean(layer1.anonHitLoginRequired);
+      sawTransientNetwork = Boolean(layer1.transientNetwork);
     }
   }
 
-  return { stream: null, unavailable: false };
+  if (signal?.aborted) {
+    return { stream: null, unavailable: false };
+  }
+
+  // Layer 2: Authorized Innertube + cookies + bgutil directly (NO YT_PROXY, NO mobile clients).
+  if (isAuthInnertubeAllowedNow()) {
+    const canRunAuth = !onlyIfReady || isAuthLayerReady();
+    if (canRunAuth) {
+      const layer2 = await resolveViaAuthInnertube(videoId, quality, onlyIfReady, signal);
+      if (layer2.stream || layer2.isLive || layer2.unavailable) {
+        return layer2;
+      }
+      sawTransientNetwork = sawTransientNetwork || Boolean(layer2.transientNetwork);
+    }
+  }
+
+  return {
+    stream: null,
+    unavailable: false,
+    transientNetwork: sawTransientNetwork,
+    anonHitLoginRequired,
+  };
 }
 
 async function resolveViaYtDlp(
@@ -1891,7 +2955,7 @@ async function resolveViaYtDlp(
     usedCookies: boolean
   ): ResolvedYtStream | null => {
     const finalUrl = rawUrl?.trim();
-    if (!finalUrl || !finalUrl.startsWith('http')) return null;
+    if (!finalUrl || getInvalidAudioStreamUrlReason(finalUrl)) return null;
     const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
     return {
       url: finalUrl,
@@ -1905,10 +2969,11 @@ async function resolveViaYtDlp(
     };
   };
 
-  // Step 2a: Try yt-dlp anonymously via YT_PROXY + bgutil-provider WITHOUT --cookies
+  // Step 3a: Try yt-dlp anonymously via YT_PROXY + bgutil-provider WITHOUT --cookies
   if (!skipAnonymous && isYtProxyUsableNow() && isAnonPassAllowedNow()) {
     const proxyUrl = getYtProxyUrl();
     if (proxyUrl) {
+      const anonStart = Date.now();
       try {
         const res = await resolveYtStreamViaDaemon({
           url: watchUrl,
@@ -1929,6 +2994,9 @@ async function resolveViaYtDlp(
           : null;
         if (parsed) {
           getYtState().anonLoginRequiredStreak = 0;
+          console.log(
+            `[YT RESOLVER] Resolved ${videoId} via layer3 (ytdlp-daemon-anon, proxy=true) in ${Date.now() - anonStart}ms`
+          );
           return { stream: parsed, unavailable: false };
         }
       } catch (err) {
@@ -1965,6 +3033,7 @@ async function resolveViaYtDlp(
   }
   const slot = getStickyCookieSlot();
   const cookieFile = slot ? getWritableCookiesPath(slot.filePath) : null;
+  const directStart = Date.now();
   try {
     const res = await resolveYtStreamViaDaemon({
       url: watchUrl,
@@ -1993,6 +3062,9 @@ async function resolveViaYtDlp(
     if (slot) {
       reportCookieSlotSuccess(slot.id);
     }
+    console.log(
+      `[YT RESOLVER] Resolved ${videoId} via layer3 (ytdlp-daemon, proxy=false) in ${Date.now() - directStart}ms`
+    );
     return { stream: parsed, unavailable: false };
   } catch (err) {
     const errMsg = extractErrorMessage(err);
@@ -2182,7 +3254,8 @@ async function resolveDirectYtStream(
         videoId,
         quality,
         onlyIfInnertubeReady,
-        skipAnonymous
+        skipAnonymous,
+        jobController.signal
       );
       if (primary.isLive) {
         markYtVideoLive(videoId);
@@ -2210,7 +3283,10 @@ async function resolveDirectYtStream(
       return { stream: null, unavailable: false, transientNetwork: primary?.transientNetwork };
     }
 
-    const skipAnonYtDlp = skipAnonymous || Boolean(primary?.anonHitLoginRequired);
+    const skipAnonYtDlp =
+      skipAnonymous ||
+      Boolean(primary?.anonHitLoginRequired) ||
+      Boolean(primary?.transientNetwork);
     const fallback = await resolveViaYtDlp(
       videoId,
       quality,
@@ -2471,6 +3547,7 @@ export function recordStreamError(message: string): void {
  */
 export function resetAnonymousResolver(): void {
   const state = getYtState();
+  // Reset Layer 1 (anonymous ANDROID_VR / WARP) circuit-breaker & session
   state.anonLoginCooldownUntil = 0;
   state.anonLoginRequiredStreak = 0;
   state.anonInnertubePromise = null;
@@ -2478,10 +3555,16 @@ export function resetAnonymousResolver(): void {
   state.anonInnertubeViaProxy = false;
   state.anonInnertubeCooldownUntil = 0;
   state.proxyCooldownUntil = 0;
+  // Reset Layer 2 (cookie Innertube) circuit-breaker as well
+  state.authInnertubeCooldownUntil = 0;
+  state.authInnertubeFailureStreak = 0;
+  state.innertubeInitCooldownUntil = 0;
   state.cacheGeneration += 1;
   state.cache.clear();
   resetYtProxyAgent();
-  console.log('[YT RESOLVER] Anonymous resolver state, proxy agent, and stream cache reset');
+  console.log(
+    '[YT RESOLVER] Reset Layer 1 & Layer 2 circuit-breakers, anonymous session, proxy agent, and stream cache'
+  );
 }
 
 export function resetInnertubeAndStreamCache(slotId?: string): void {
@@ -2491,6 +3574,11 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
     return;
   }
   state.innertubeBySlot.clear();
+  state.innertubeCookieFingerprintBySlot.clear();
+  state.authSessionMetaBySlot.clear();
+  state.authSessionMetaInflight.clear();
+  state.authInnertubeFailureStreak = 0;
+  state.authInnertubeCooldownUntil = 0;
   state.anonInnertubePromise = null;
   state.anonInnertubeReady = false;
   state.anonInnertubeViaProxy = false;
