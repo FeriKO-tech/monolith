@@ -158,6 +158,7 @@ interface MonolithYtState {
   authSessionMetaInflight: Map<string, Promise<AuthSessionMetaEntry>>;
   authInnertubeFailureStreak: number;
   authInnertubeCooldownUntil: number;
+  layer2WarmAttempted: boolean;
   anonInnertubePromise: Promise<Innertube> | null;
   anonInnertubeReady: boolean;
   anonInnertubeViaProxy: boolean;
@@ -219,7 +220,7 @@ const AUTH_INNERTUBE_FAILURE_THRESHOLD = 3;
 const AUTH_INNERTUBE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes pause after 3 consecutive Layer 2 failures
 const INNERTUBE_INIT_FAILURE_COOLDOWN_MS = 30_000;
 const PROXY_FAILURE_COOLDOWN_MS = 30_000;
-const ANON_LOGIN_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes pause after 2 consecutive WARP LOGIN_REQUIRED hits
+const ANON_LOGIN_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes pause after 2 consecutive WARP LOGIN_REQUIRED hits
 const ANON_LOGIN_STREAK_THRESHOLD = 2;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -240,13 +241,14 @@ const BGUTIL_ALERT_CONSECUTIVE_THRESHOLD = 3;
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TV_USER_AGENT = 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version';
-// Layer 2 clients: web/TV clients that accept web cookies + SAPISIDHASH and prefer non-SABR streams.
+// Layer 2 clients: WEB_CREATOR strictly first (proven HTTP 206 including 18+ tracks in prod);
+// WEB and TV run ONLY as fallbacks if WEB_CREATOR returns no valid audio stream.
+// MWEB is omitted because it consistently returns muxed video/mp4 and fails audio probe.
 // Mobile clients (ANDROID, ANDROID_VR, IOS) MUST NEVER receive web cookies.
 const AUTH_INNERTUBE_CLIENT_CANDIDATES: Types.InnerTubeClient[] = [
-  'TV',
-  'MWEB',
   'WEB_CREATOR',
   'WEB',
+  'TV',
 ];
 const MOBILE_CLIENTS_NO_COOKIES = new Set<string>([
   'ANDROID',
@@ -581,6 +583,7 @@ function getYtState(): MonolithYtState {
       authSessionMetaInflight: new Map<string, Promise<AuthSessionMetaEntry>>(),
       authInnertubeFailureStreak: 0,
       authInnertubeCooldownUntil: 0,
+      layer2WarmAttempted: false,
       anonInnertubePromise: null,
       anonInnertubeReady: false,
       anonInnertubeViaProxy: false,
@@ -694,6 +697,9 @@ function getYtState(): MonolithYtState {
     }
     if (typeof globalStore.__monolithYt.authInnertubeCooldownUntil !== 'number') {
       globalStore.__monolithYt.authInnertubeCooldownUntil = 0;
+    }
+    if (typeof globalStore.__monolithYt.layer2WarmAttempted !== 'boolean') {
+      globalStore.__monolithYt.layer2WarmAttempted = false;
     }
   }
   return globalStore.__monolithYt;
@@ -2246,6 +2252,9 @@ async function pickAndDecipherAudioFormat(
     if (!candidate.url && !candidate.signature_cipher && !candidate.cipher) {
       return null;
     }
+    if (candidate.has_video && candidate.mime_type?.toLowerCase().startsWith('video/')) {
+      return null;
+    }
     if (rawFormatLooksSabr(candidate)) {
       sawSabr = true;
       return null;
@@ -2684,6 +2693,7 @@ async function resolveViaAuthInnertube(
   const yt = ytOutcome.yt;
   let lastFailureReason = '';
   let sawHardUnavailable = false;
+  let webCreatorLoginRequired = false;
   let loginRequiredClients = 0;
   let triedClients = 0;
   let probeFailures = 0;
@@ -2715,6 +2725,9 @@ async function resolveViaAuthInnertube(
       lastFailureReason = `${client}: ${msg}`;
       if (msg.toLowerCase().includes('login_required') || msg.toLowerCase().includes('unauthenticated')) {
         loginRequiredClients += 1;
+        if (client === 'WEB_CREATOR') {
+          webCreatorLoginRequired = true;
+        }
       }
       continue;
     }
@@ -2740,6 +2753,9 @@ async function resolveViaAuthInnertube(
 
     if (status === 'LOGIN_REQUIRED') {
       loginRequiredClients += 1;
+      if (client === 'WEB_CREATOR') {
+        webCreatorLoginRequired = true;
+      }
       lastFailureReason = `${client}: ${statusReason || 'LOGIN_REQUIRED'}`;
       continue;
     }
@@ -2813,9 +2829,15 @@ async function resolveViaAuthInnertube(
     return { stream: null, unavailable: true };
   }
 
-  // If every client returned LOGIN_REQUIRED, clear cached auth session metadata & instance for this slot
-  // without marking the cookiePool slot dead here (Layer 3 yt-dlp stays authoritative on slot health).
-  if (triedClients > 0 && loginRequiredClients === triedClients) {
+  // Never let failed fallback attempts (WEB / TV) or isolated single-track errors evict the warm
+  // WEB_CREATOR-ready Innertube instance (base.js). Only refresh session metadata / drop cache if
+  // WEB_CREATOR itself and every tried client returned LOGIN_REQUIRED as the Layer 2 breaker trips.
+  if (
+    webCreatorLoginRequired &&
+    triedClients > 0 &&
+    loginRequiredClients === triedClients &&
+    state.authInnertubeFailureStreak + 1 >= AUTH_INNERTUBE_FAILURE_THRESHOLD
+  ) {
     state.authSessionMetaBySlot.delete(slot.id);
     state.innertubeBySlot.delete(slot.id);
     state.innertubeCookieFingerprintBySlot.delete(slot.id);
@@ -2826,6 +2848,52 @@ async function resolveViaAuthInnertube(
 
   recordAuthInnertubeFailure(lastFailureReason || 'no playable stream');
   return { stream: null, unavailable: false };
+}
+
+/**
+ * Lightweight fire-and-forget pre-warming for Layer 2 (`dataSyncId` + `Innertube` base.js
+ * for primary `WEB_CREATOR` client + account-bound GVS PO-token when available).
+ * Runs at most once per process lifetime (or once again after `resetAnonymousResolver()`).
+ */
+export function warmLayer2ResolverOnce(): void {
+  const state = getYtState();
+  if (state.layer2WarmAttempted || !isAuthInnertubeAllowedNow()) {
+    return;
+  }
+  state.layer2WarmAttempted = true;
+
+  const timer = setTimeout(() => {
+    void (async () => {
+      const start = Date.now();
+      try {
+        if (!isAuthInnertubeAllowedNow()) return;
+        const slot = getFreshStickyCookieSlot();
+        if (!slot || !slot.cookieHeader) return;
+
+        if (isAuthLayerReady() && state.innertubeReadySlotKey === slot.id) {
+          return;
+        }
+
+        const sessionMeta = await getAuthSessionMeta(slot);
+        const potTask = sessionMeta.dataSyncId
+          ? fetchPoToken(sessionMeta.dataSyncId, getPotBaseUrl(), undefined, 'dsid:').catch(
+              () => null
+            )
+          : Promise.resolve(null);
+
+        await Promise.all([getInnertube(slot, sessionMeta), potTask]);
+        console.log(
+          `[YT RESOLVER] Layer 2 warmed in background (WEB_CREATOR ready, slot=${slot.label}, dataSyncId=${Boolean(sessionMeta.dataSyncId)}) in ${Date.now() - start}ms`
+        );
+      } catch (err) {
+        console.warn(
+          `[YT RESOLVER] Layer 2 background warmup failed (${Date.now() - start}ms):`,
+          extractErrorMessage(err)
+        );
+      }
+    })();
+  }, 0);
+  timer.unref?.();
 }
 
 async function resolveViaInnertube(
@@ -3555,10 +3623,11 @@ export function resetAnonymousResolver(): void {
   state.anonInnertubeViaProxy = false;
   state.anonInnertubeCooldownUntil = 0;
   state.proxyCooldownUntil = 0;
-  // Reset Layer 2 (cookie Innertube) circuit-breaker as well
+  // Reset Layer 2 (cookie Innertube) circuit-breaker and allow one fresh background warmup
   state.authInnertubeCooldownUntil = 0;
   state.authInnertubeFailureStreak = 0;
   state.innertubeInitCooldownUntil = 0;
+  state.layer2WarmAttempted = false;
   state.cacheGeneration += 1;
   state.cache.clear();
   resetYtProxyAgent();
@@ -3579,6 +3648,7 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
   state.authSessionMetaInflight.clear();
   state.authInnertubeFailureStreak = 0;
   state.authInnertubeCooldownUntil = 0;
+  state.layer2WarmAttempted = false;
   state.anonInnertubePromise = null;
   state.anonInnertubeReady = false;
   state.anonInnertubeViaProxy = false;

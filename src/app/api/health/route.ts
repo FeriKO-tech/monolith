@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { ensureBackupSchedulerStarted } from '@/lib/telegramBackup';
+import { warmLayer2ResolverOnce } from '@/lib/yt-stream-resolver';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -12,6 +13,7 @@ export async function GET(req: NextRequest) {
   if (blocked) return blocked;
 
   ensureBackupSchedulerStarted();
+  void warmLayer2ResolverOnce();
 
   return corsJson(
     {
