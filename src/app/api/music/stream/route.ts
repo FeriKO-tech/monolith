@@ -17,6 +17,7 @@ import {
   reportCookieSlotSuccess,
 } from '@/lib/cookiePool';
 import {
+  buildYtUpstreamRequestHeaders,
   checkYtVideoIsLive,
   getCachedYtStream,
   getMirrorVideoId,
@@ -30,6 +31,7 @@ import {
   isYtProxyUsableNow,
   isYtVideoLive,
   isYtVideoUnavailable,
+  markYtVideoInnertube403,
   markYtVideoUnavailable,
   recordCookieAuthDegradation,
   recordProxyConnectFailure,
@@ -889,10 +891,8 @@ export async function GET(req: NextRequest) {
             const upstreamRes = await ytFetch(
               directForDownload.url,
               {
-                headers: {
-                  ...directForDownload.headers,
-                  'Accept-Encoding': 'identity',
-                },
+                method: 'GET',
+                headers: buildYtUpstreamRequestHeaders(directForDownload.headers),
                 redirect: 'follow',
                 signal: req.signal,
               },
@@ -908,6 +908,14 @@ export async function GET(req: NextRequest) {
             }
             if ('response' in prepared) {
               prepared.response.body?.cancel().catch(() => {});
+            } else if (
+              directForDownload.source === 'innertube' &&
+              /\b403\b/.test(prepared.invalidReason)
+            ) {
+              markYtVideoInnertube403(effectiveId, directForDownload.usedCookies === true);
+              if (effectiveId !== id) {
+                markYtVideoInnertube403(id, false);
+              }
             } else {
               invalidateYtStream(effectiveId);
             }
@@ -962,14 +970,15 @@ export async function GET(req: NextRequest) {
           stream: ResolvedYtStream,
           targetId: string
         ): Promise<{ response: Response } | { is403: boolean }> => {
-          const fetchHeaders: HeadersInit = clientRange
-            ? { ...stream.headers, Range: clientRange }
-            : { ...stream.headers };
+          // Use the exact same allowlisted header builder as Layer 2 probe (User-Agent,
+          // Accept, Accept-Language, Accept-Encoding: identity, Origin, Referer + Range only).
+          const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, clientRange);
 
           try {
             const upstreamRes = await ytFetch(
               stream.url,
               {
+                method: 'GET',
                 headers: fetchHeaders,
                 redirect: 'follow',
                 signal: req.signal,
@@ -1005,9 +1014,18 @@ export async function GET(req: NextRequest) {
             if (stream.usedCookies === true && is403) {
               pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${prepared.invalidReason}`;
             }
-            invalidateYtStream(targetId);
-            if (targetId !== id) {
-              invalidateYtStream(id);
+            if (is403 && stream.source === 'innertube') {
+              // Pin a 15-minute per-video skip so concurrent retries / next Range requests
+              // never re-enter WEB_CREATOR in a 403 loop and coalesce directly onto Layer 3.
+              markYtVideoInnertube403(targetId, stream.usedCookies === true);
+              if (targetId !== id) {
+                markYtVideoInnertube403(id, false);
+              }
+            } else {
+              invalidateYtStream(targetId);
+              if (targetId !== id) {
+                invalidateYtStream(id);
+              }
             }
             return { is403 };
           } catch (fetchErr: any) {
@@ -1043,9 +1061,9 @@ export async function GET(req: NextRequest) {
           return firstTry.response;
         }
 
-        // Self-heal once on HTTP 403 from Innertube (anonymous ANDROID_VR) or any anonymous stream:
-        // cache is already invalidated above — force yt-dlp fallback so the user gets audio on the first try
-        // without firing a false Telegram cookie-refresh alert.
+        // Self-heal once on HTTP 403 from Innertube (Layer 1 or Layer 2) or any anonymous stream:
+        // cache is already invalidated and Innertube skipped for this videoId — go straight to
+        // Layer 3 (`ytdlp-daemon`) so the same track never loops 403 in WEB_CREATOR.
         if (
           firstTry.is403 &&
           (resolved.source === 'innertube' || resolved.usedCookies !== true) &&
@@ -1057,6 +1075,7 @@ export async function GET(req: NextRequest) {
             quality,
             signal: req.signal,
             bypassCache: true,
+            skipInnertube: true,
             forceYtDlp: true,
             skipAnonymous: true,
           });

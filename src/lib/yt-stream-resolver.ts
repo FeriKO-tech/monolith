@@ -52,6 +52,7 @@ export interface ResolveYtOptions {
   allowYtDlp?: boolean;
   onlyIfInnertubeReady?: boolean;
   skipAnonymous?: boolean;
+  skipInnertube?: boolean;
   bypassCache?: boolean;
   forceYtDlp?: boolean;
 }
@@ -149,6 +150,7 @@ interface MonolithYtState {
   unavailableCache: Map<string, number>;
   liveCache: Map<string, number>;
   nonLiveCache: Map<string, number>;
+  innertubeSkipCache: Map<string, number>;
   mirrorMap: Map<string, MirrorCacheEntry>;
   inflight: Map<string, InflightDirectJob>;
   mirrorInflight: Map<string, Promise<ResolveYtStreamResult | null>>;
@@ -224,6 +226,7 @@ const ANON_LOGIN_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes pause after 2 conse
 const ANON_LOGIN_STREAK_THRESHOLD = 2;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const INNERTUBE_403_SKIP_TTL_MS = 15 * 60 * 1000; // 15 minutes per-video skip after post-probe 403
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MIRROR_SEARCH_TIMEOUT_MS = 5000;
 const MIN_MIRROR_DURATION_SEC = 25;
@@ -574,6 +577,7 @@ function getYtState(): MonolithYtState {
       unavailableCache: new Map<string, number>(),
       liveCache: new Map<string, number>(),
       nonLiveCache: new Map<string, number>(),
+      innertubeSkipCache: new Map<string, number>(),
       mirrorMap: new Map<string, MirrorCacheEntry>(),
       inflight: new Map<string, InflightDirectJob>(),
       mirrorInflight: new Map<string, Promise<ResolveYtStreamResult | null>>(),
@@ -613,6 +617,9 @@ function getYtState(): MonolithYtState {
     }
     if (!globalStore.__monolithYt.nonLiveCache) {
       globalStore.__monolithYt.nonLiveCache = new Map<string, number>();
+    }
+    if (!globalStore.__monolithYt.innertubeSkipCache) {
+      globalStore.__monolithYt.innertubeSkipCache = new Map<string, number>();
     }
     if (!globalStore.__monolithYt.mirrorMap) {
       globalStore.__monolithYt.mirrorMap = new Map<string, MirrorCacheEntry>();
@@ -2141,11 +2148,24 @@ function inferMimeAndExt(rawMime?: string, extHint?: string): { mimeType: string
   return { mimeType: 'audio/webm', ext: 'webm' };
 }
 
+function setPoTokenOnUrl(rawUrl: string, poToken: string | null): string {
+  if (!poToken) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.set('pot', poToken);
+    return parsed.toString();
+  } catch {
+    const stripped = rawUrl.replace(/([?&])pot=[^&]*&?/g, '$1').replace(/[?&]$/, '');
+    return `${stripped}${stripped.includes('?') ? '&' : '?'}pot=${encodeURIComponent(poToken)}`;
+  }
+}
+
 function appendPoTokenIfMissing(rawUrl: string, poToken: string | null): string {
   if (!poToken) return rawUrl;
   try {
     const parsed = new URL(rawUrl);
-    if (!parsed.searchParams.has('pot')) {
+    const existing = parsed.searchParams.get('pot');
+    if (!existing) {
       parsed.searchParams.set('pot', poToken);
     }
     return parsed.toString();
@@ -2189,6 +2209,30 @@ function rawFormatLooksSabr(format: {
   return combined.includes('sabr=1') || combined.includes('sabr%3D1') || combined.includes('sabr%3d1');
 }
 
+function extractRawFormatNParam(format: {
+  url?: string;
+  signature_cipher?: string;
+  cipher?: string;
+}): string | null {
+  try {
+    if (format.url) {
+      const n = new URL(format.url).searchParams.get('n');
+      if (n) return n;
+    }
+    const cipherRaw = format.signature_cipher || format.cipher;
+    if (cipherRaw) {
+      const embeddedUrl = new URLSearchParams(cipherRaw).get('url');
+      if (embeddedUrl) {
+        const n = new URL(embeddedUrl).searchParams.get('n');
+        if (n) return n;
+      }
+    }
+  } catch {
+    // Ignore malformed raw URL here; validation rejects it below
+  }
+  return null;
+}
+
 async function decipherFormatUrl(
   format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>,
   player: Innertube['session']['player']
@@ -2202,8 +2246,9 @@ async function decipherFormatUrl(
   // Layer 2 (retrieve_player: true): ALWAYS invoke player.decipher when a cipher OR `n=` param exists,
   // because skipping `n` decipher on direct format.url triggers googlevideo HTTP 403 / throttling.
   const rawUrl = format.url || '';
+  const origN = extractRawFormatNParam(format);
   const needsDecipher =
-    Boolean(format.signature_cipher || format.cipher) || /[?&]n=/.test(rawUrl);
+    Boolean(format.signature_cipher || format.cipher) || Boolean(origN) || /[?&]n=/.test(rawUrl);
 
   if (!needsDecipher && isPlayableHttpAudioUrl(rawUrl)) {
     const invalid = getInvalidAudioStreamUrlReason(rawUrl);
@@ -2215,6 +2260,23 @@ async function decipherFormatUrl(
     const invalid = getInvalidAudioStreamUrlReason(deciphered);
     if (invalid) {
       return { url: '', reason: invalid };
+    }
+    // Verify `n=` parameter survived decipher and was actually transformed (never dropped or untouched)
+    if (origN) {
+      try {
+        const decipheredN = new URL(deciphered).searchParams.get('n');
+        if (!decipheredN) {
+          return { url: '', reason: 'missing_n_param' };
+        }
+        if (decipheredN.includes('enhanced_except_')) {
+          return { url: '', reason: 'enhanced_except_' };
+        }
+        if (decipheredN === origN) {
+          return { url: '', reason: 'unchanged_n_param' };
+        }
+      } catch {
+        return { url: '', reason: 'malformed_url' };
+      }
     }
     return { url: deciphered };
   } catch (err) {
@@ -2228,6 +2290,7 @@ interface PickAudioFormatResult {
     url: string;
   } | null;
   sawEnhancedExcept: boolean;
+  sawBadNParam: boolean;
   sawSabr: boolean;
   lastError?: string;
 }
@@ -2241,6 +2304,7 @@ async function pickAndDecipherAudioFormat(
   const targetQuality = quality === 'low' ? 'bestefficiency' : 'best';
   const tried = new Set<AudioFormat>();
   let sawEnhancedExcept = false;
+  let sawBadNParam = false;
   let sawSabr = false;
   let lastError: string | undefined;
 
@@ -2267,7 +2331,11 @@ async function pickAndDecipherAudioFormat(
       sawSabr = true;
     } else if (res.reason === 'enhanced_except_') {
       sawEnhancedExcept = true;
+      sawBadNParam = true;
       lastError = 'enhanced_except_';
+    } else if (res.reason === 'missing_n_param' || res.reason === 'unchanged_n_param') {
+      sawBadNParam = true;
+      lastError = res.reason;
     } else if (res.reason) {
       lastError = res.reason;
     }
@@ -2285,9 +2353,9 @@ async function pickAndDecipherAudioFormat(
       });
       if (candidate?.is_type_otf) continue;
       const hit = await tryFormat(candidate);
-      if (hit) return { hit, sawEnhancedExcept, sawSabr };
-      if (sawEnhancedExcept) {
-        return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+      if (hit) return { hit, sawEnhancedExcept, sawBadNParam, sawSabr };
+      if (sawBadNParam) {
+        return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr, lastError };
       }
     } catch {
       // Try next container
@@ -2304,7 +2372,7 @@ async function pickAndDecipherAudioFormat(
   );
 
   if (allFormats.length === 0) {
-    return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+    return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr, lastError };
   }
 
   const audioOnly = allFormats.filter((f) => !f.has_video);
@@ -2316,7 +2384,7 @@ async function pickAndDecipherAudioFormat(
     return true;
   });
   if (nonSabrAudio.length === 0) {
-    return { hit: null, sawEnhancedExcept, sawSabr: true, lastError: 'sabr=1' };
+    return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr: true, lastError: 'sabr=1' };
   }
 
   const nonOtf = nonSabrAudio.filter((f) => !f.is_type_otf);
@@ -2346,37 +2414,95 @@ async function pickAndDecipherAudioFormat(
 
   for (const candidate of pool.slice(0, 6)) {
     const hit = await tryFormat(candidate);
-    if (hit) return { hit, sawEnhancedExcept, sawSabr };
-    if (sawEnhancedExcept) {
-      return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+    if (hit) return { hit, sawEnhancedExcept, sawBadNParam, sawSabr };
+    if (sawBadNParam) {
+      return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr, lastError };
     }
   }
 
-  return { hit: null, sawEnhancedExcept, sawSabr, lastError };
+  return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr, lastError };
+}
+
+/**
+ * Single source of truth for upstream `googlevideo.com` request headers shared by
+ * Layer 2 probe AND `/api/music/stream` proxy so both send byte-for-byte identical
+ * allowlisted headers (never leaking Cookie, Authorization, or arbitrary browser headers).
+ */
+export function buildYtUpstreamRequestHeaders(
+  streamHeaders?: Record<string, string> | null,
+  rangeHeader?: string | null
+): Record<string, string> {
+  const result: Record<string, string> = {
+    'User-Agent': DEFAULT_USER_AGENT,
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'identity',
+  };
+  if (streamHeaders) {
+    for (const [k, v] of Object.entries(streamHeaders)) {
+      if (typeof v !== 'string') continue;
+      const cleanVal = v.replace(/[\r\n]+/g, ' ').trim();
+      if (!cleanVal) continue;
+      const lower = k.trim().toLowerCase();
+      if (lower === 'user-agent') result['User-Agent'] = cleanVal;
+      else if (lower === 'accept') result['Accept'] = cleanVal;
+      else if (lower === 'accept-language') result['Accept-Language'] = cleanVal;
+      else if (lower === 'origin') result['Origin'] = cleanVal;
+      else if (lower === 'referer') result['Referer'] = cleanVal;
+      else if (lower === 'accept-encoding') result['Accept-Encoding'] = 'identity';
+    }
+  }
+  const cleanRange = rangeHeader?.replace(/[\r\n]+/g, ' ').trim();
+  if (cleanRange) {
+    result['Range'] = cleanRange;
+  }
+  return result;
 }
 
 function buildAuthStreamHeaders(client: Types.InnerTubeClient): Record<string, string> {
   if (client === 'TV') {
-    return {
+    return buildYtUpstreamRequestHeaders({
       'User-Agent': TV_USER_AGENT,
       Accept: '*/*',
       'Accept-Language': 'en-US,en;q=0.9',
+      'Accept-Encoding': 'identity',
       Origin: 'https://www.youtube.com',
       Referer: 'https://www.youtube.com/tv',
-    };
+    });
   }
-  return {
+  return buildYtUpstreamRequestHeaders({
     'User-Agent': DEFAULT_USER_AGENT,
     Accept: '*/*',
     'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'identity',
     Origin: 'https://www.youtube.com',
     Referer: 'https://www.youtube.com/',
-  };
+  });
+}
+
+function probeChunkLooksLikeTextMarkup(chunk: Uint8Array): boolean {
+  if (chunk.byteLength === 0) return true;
+  const head = new TextDecoder('utf-8', { fatal: false })
+    .decode(chunk.subarray(0, Math.min(chunk.byteLength, 96)))
+    .trimStart()
+    .toLowerCase();
+  return (
+    head.startsWith('<!doctype') ||
+    head.startsWith('<html') ||
+    head.startsWith('<head') ||
+    head.startsWith('<body') ||
+    head.startsWith('<?xml') ||
+    head.startsWith('{"error') ||
+    head.startsWith('{"message') ||
+    head.startsWith('#extm3u')
+  );
 }
 
 /**
- * Fast first-byte probe (`Range: bytes=0-0`, 4000ms timeout) so Layer 2 never caches
- * or returns a silent HTTP 403 / non-audio googlevideo URL.
+ * Real first-kilobyte GET probe (`Range: bytes=0-1023`, 4000ms timeout) using the exact
+ * same header builder as `/api/music/stream`. Strictly requires HTTP 200/206, non-empty
+ * audio/* (or application/octet-stream) Content-Type, non-zero Content-Length, and at
+ * least one non-markup payload byte.
  */
 async function probeAudioStreamUrl(
   url: string,
@@ -2403,26 +2529,59 @@ async function probeAudioStreamUrl(
       url,
       {
         method: 'GET',
-        headers: {
-          ...headers,
-          Range: 'bytes=0-0',
-          'Accept-Encoding': 'identity',
-        },
+        headers: buildYtUpstreamRequestHeaders(headers, 'bytes=0-1023'),
         redirect: 'follow',
         signal: controller.signal,
       },
       { useProxy: false }
     );
-    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    void res.body?.cancel().catch(() => {});
 
     if (res.status !== 206 && res.status !== 200) {
+      void res.body?.cancel().catch(() => {});
       return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
     }
-    if (contentType && !contentType.startsWith('audio/') && contentType !== 'application/octet-stream') {
-      return { ok: false, status: res.status, reason: `unexpected content-type ${contentType}` };
+
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType || (!contentType.startsWith('audio/') && contentType !== 'application/octet-stream')) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: res.status,
+        reason: `unexpected content-type ${contentType || 'missing'}`,
+      };
     }
-    return { ok: true, status: res.status };
+
+    const contentLengthRaw = res.headers.get('content-length');
+    if (contentLengthRaw !== null && Number(contentLengthRaw) === 0) {
+      void res.body?.cancel().catch(() => {});
+      return { ok: false, status: res.status, reason: 'Content-Length: 0' };
+    }
+
+    if (!res.body) {
+      return { ok: false, status: res.status, reason: 'empty response body' };
+    }
+
+    const reader = res.body.getReader();
+    try {
+      let firstChunk: Uint8Array | null = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          firstChunk = value;
+          break;
+        }
+      }
+      if (!firstChunk || firstChunk.byteLength === 0) {
+        return { ok: false, status: res.status, reason: '0-byte audio payload' };
+      }
+      if (probeChunkLooksLikeTextMarkup(firstChunk)) {
+        return { ok: false, status: res.status, reason: 'non-audio text/HTML/JSON payload' };
+      }
+      return { ok: true, status: res.status };
+    } finally {
+      void reader.cancel().catch(() => {});
+    }
   } catch (err) {
     if (signal?.aborted && !timedOut) {
       return { ok: false, status: 0, aborted: true, reason: 'aborted' };
@@ -2663,8 +2822,9 @@ async function resolveViaAuthInnertube(
 
   // Overlap Innertube player init (cached after 1st run) with bgutil PO-token fetch
   // (bound to account dataSyncId when available -> cached 25m across all tracks; videoId fallback).
+  const usedDataSyncIdBinding = Boolean(sessionMeta.dataSyncId);
   const contentBinding = sessionMeta.dataSyncId || videoId;
-  const cachePrefix = sessionMeta.dataSyncId ? 'dsid:' : '';
+  const cachePrefix = usedDataSyncIdBinding ? 'dsid:' : '';
 
   const ytTask = raceWithAbort(getInnertube(slot, sessionMeta), signal).then(
     (yt) => ({ ok: true as const, yt }),
@@ -2676,6 +2836,8 @@ async function resolveViaAuthInnertube(
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
   }
+
+  let cachedVideoIdPoToken: string | null | undefined = usedDataSyncIdBinding ? undefined : poToken;
 
   if (!ytOutcome.ok) {
     const errMsg = extractErrorMessage(ytOutcome.err);
@@ -2762,11 +2924,12 @@ async function resolveViaAuthInnertube(
 
     const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
     if (!pickResult.hit) {
-      if (pickResult.sawEnhancedExcept) {
+      if (pickResult.sawEnhancedExcept || pickResult.sawBadNParam) {
+        const nReason = pickResult.lastError || 'enhanced_except_';
         console.warn(
-          `[YT RESOLVER] Layer 2 (${client}) rejected enhanced_except_ decipher for ${videoId}; switching client`
+          `[YT RESOLVER] Layer 2 (${client}) rejected invalid n-param decipher (${nReason}) for ${videoId}; switching client`
         );
-        lastFailureReason = `${client}: enhanced_except_`;
+        lastFailureReason = `${client}: ${nReason}`;
       } else if (pickResult.sawSabr) {
         lastFailureReason = `${client}: sabr=1 only`;
       } else {
@@ -2775,7 +2938,12 @@ async function resolveViaAuthInnertube(
       continue;
     }
 
-    const finalUrl = appendPoTokenIfMissing(pickResult.hit.url, poToken);
+    let potBindingLabel: 'dataSyncId' | 'videoId' | 'none' = poToken
+      ? usedDataSyncIdBinding
+        ? 'dataSyncId'
+        : 'videoId'
+      : 'none';
+    let finalUrl = appendPoTokenIfMissing(pickResult.hit.url, poToken);
     const invalidReason = getInvalidAudioStreamUrlReason(finalUrl);
     if (invalidReason) {
       lastFailureReason = `${client}: ${invalidReason}`;
@@ -2783,10 +2951,38 @@ async function resolveViaAuthInnertube(
     }
 
     const streamHeaders = buildAuthStreamHeaders(client);
-    const probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal);
+    let probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal);
     if (probe.aborted || signal?.aborted) {
       return { stream: null, unavailable: false };
     }
+
+    // Some WEB_CREATOR tracks enforce YouTube's experiment binding the GVS PO Token to
+    // `videoId` instead of `dataSyncId`. On probe 403, immediately mint a `videoId`-bound token
+    // from bgutil-provider (~100ms), replace `&pot=` on the SAME deciphered URL, and repeat
+    // the probe without calling `/player` or `decipher` again.
+    if (!probe.ok && probe.status === 403 && client === 'WEB_CREATOR' && usedDataSyncIdBinding) {
+      if (cachedVideoIdPoToken === undefined) {
+        cachedVideoIdPoToken = await fetchPoToken(videoId, potBaseUrl, signal).catch(() => null);
+      }
+      if (signal?.aborted) {
+        return { stream: null, unavailable: false };
+      }
+      if (cachedVideoIdPoToken && cachedVideoIdPoToken !== poToken) {
+        const videoPotUrl = setPoTokenOnUrl(pickResult.hit.url, cachedVideoIdPoToken);
+        const retryProbe = await probeAudioStreamUrl(videoPotUrl, streamHeaders, signal);
+        if (retryProbe.aborted || signal?.aborted) {
+          return { stream: null, unavailable: false };
+        }
+        if (retryProbe.ok) {
+          finalUrl = videoPotUrl;
+          probe = retryProbe;
+          potBindingLabel = 'videoId';
+        } else {
+          probe = retryProbe;
+        }
+      }
+    }
+
     if (!probe.ok) {
       probeFailures += 1;
       lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`}`;
@@ -2804,7 +3000,7 @@ async function resolveViaAuthInnertube(
     reportCookieSlotSuccess(slot.id);
     const elapsedMs = Date.now() - layerStart;
     console.log(
-      `[YT RESOLVER] Resolved ${videoId} via layer2 (${client}, proxy=false) in ${elapsedMs}ms`
+      `[YT RESOLVER] Resolved ${videoId} via layer2 (${client}, proxy=false) in ${elapsedMs}ms [pot=${potBindingLabel}]`
     );
     return {
       stream: {
@@ -3240,17 +3436,20 @@ async function resolveDirectYtStream(
   onlyIfInnertubeReady = false,
   skipAnonymous = false,
   bypassCache = false,
-  forceYtDlp = false
+  forceYtDlp = false,
+  skipInnertube = false
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cacheKey = `${videoId}:${quality}`;
+  const videoInnertubeSkipped = isYtVideoInnertubeSkipped(videoId);
+  const effectiveSkipInnertube = skipInnertube || forceYtDlp || videoInnertubeSkipped;
   if (!bypassCache) {
     const cached = cache.get(cacheKey);
     if (cached) {
       if (Date.now() < cached.expiresAt) {
         const matchesConstraints =
           (!skipAnonymous || cached.usedCookies === true) &&
-          (!forceYtDlp || cached.source === 'yt-dlp');
+          (!effectiveSkipInnertube || cached.source === 'yt-dlp');
         if (matchesConstraints) {
           cache.delete(cacheKey);
           cache.set(cacheKey, cached);
@@ -3270,15 +3469,17 @@ async function resolveDirectYtStream(
     return { stream: null, unavailable: false };
   }
 
-  const effectiveAllowYtDlp = forceYtDlp ? true : allowYtDlp;
-  const fullJobKey = forceYtDlp
-    ? `${cacheKey}:force-ytdlp${skipAnonymous ? ':no-anon' : ''}`
-    : skipAnonymous
+  const effectiveAllowYtDlp = forceYtDlp || skipInnertube ? true : allowYtDlp;
+  const effectiveSkipAnon = skipAnonymous || videoInnertubeSkipped;
+  const fullJobKey = effectiveSkipInnertube
+    ? `${cacheKey}:force-ytdlp${effectiveSkipAnon ? ':no-anon' : ''}`
+    : effectiveSkipAnon
       ? `${cacheKey}:no-anon`
       : cacheKey;
 
-  // Coalesce onto an already-running full playback resolve (prevents duplicate yt-dlp across Range requests)
-  if (!bypassCache || forceYtDlp) {
+  // Coalesce onto an already-running full playback resolve (prevents duplicate yt-dlp across Range requests
+  // and ensures concurrent retries after an Innertube 403 attach to the active Layer 3 job).
+  if (!bypassCache || effectiveSkipInnertube) {
     const existingFullJob = inflight.get(fullJobKey);
     if (existingFullJob && !existingFullJob.controller.signal.aborted) {
       return attachToInflightDirectJob(existingFullJob, signal);
@@ -3286,7 +3487,7 @@ async function resolveDirectYtStream(
   }
 
   const prefetchKey = `${cacheKey}:no-ytdlp`;
-  if (!skipAnonymous && !bypassCache && !forceYtDlp) {
+  if (!effectiveSkipAnon && !bypassCache && !effectiveSkipInnertube) {
     const existingPrefetchJob = inflight.get(prefetchKey);
     if (existingPrefetchJob && !existingPrefetchJob.controller.signal.aborted) {
       const preResult = await attachToInflightDirectJob(existingPrefetchJob, signal);
@@ -3300,8 +3501,8 @@ async function resolveDirectYtStream(
     }
   }
 
-  // Background prefetch strictly skips if Innertube is not already warmed & ready
-  if (onlyIfInnertubeReady && !forceYtDlp && !isInnertubeReady()) {
+  // Background prefetch strictly skips if Innertube is skipped for this video or not already warmed & ready
+  if (onlyIfInnertubeReady && !forceYtDlp && !skipInnertube && (videoInnertubeSkipped || !isInnertubeReady())) {
     return { stream: null, unavailable: false };
   }
 
@@ -3317,12 +3518,12 @@ async function resolveDirectYtStream(
     }
 
     let primary: DirectResolveOutcome | null = null;
-    if (!forceYtDlp) {
+    if (!effectiveSkipInnertube) {
       primary = await resolveViaInnertube(
         videoId,
         quality,
         onlyIfInnertubeReady,
-        skipAnonymous,
+        effectiveSkipAnon,
         jobController.signal
       );
       if (primary.isLive) {
@@ -3352,7 +3553,7 @@ async function resolveDirectYtStream(
     }
 
     const skipAnonYtDlp =
-      skipAnonymous ||
+      effectiveSkipAnon ||
       Boolean(primary?.anonHitLoginRequired) ||
       Boolean(primary?.transientNetwork);
     const fallback = await resolveViaYtDlp(
@@ -3552,6 +3753,7 @@ export async function resolveYtStream(
   const allowYtDlp = meta?.allowYtDlp !== false;
   const onlyIfInnertubeReady = Boolean(meta?.onlyIfInnertubeReady);
   const skipAnonymous = Boolean(meta?.skipAnonymous);
+  const skipInnertube = Boolean(meta?.skipInnertube);
   const bypassCache = Boolean(meta?.bypassCache);
   const forceYtDlp = Boolean(meta?.forceYtDlp);
   const directOutcome = await resolveDirectYtStream(
@@ -3562,7 +3764,8 @@ export async function resolveYtStream(
     onlyIfInnertubeReady,
     skipAnonymous,
     bypassCache,
-    forceYtDlp
+    forceYtDlp,
+    skipInnertube
   );
   if (directOutcome.isLive) {
     return { isLive: true };
@@ -3593,6 +3796,39 @@ export function invalidateYtStream(videoId: string): void {
   cache.delete(videoId);
   cache.delete(`${videoId}:high`);
   cache.delete(`${videoId}:low`);
+}
+
+export function isYtVideoInnertubeSkipped(videoId: string): boolean {
+  if (!videoId) return false;
+  const { innertubeSkipCache } = getYtState();
+  const expiresAt = innertubeSkipCache.get(videoId);
+  if (!expiresAt) return false;
+  if (Date.now() >= expiresAt) {
+    innertubeSkipCache.delete(videoId);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Record an upstream HTTP 403 on an Innertube stream returned to `/api/music/stream`.
+ * Immediately evicts the cached URL and pins a 15-minute per-video skip so concurrent
+ * Range retries or subsequent requests go straight to Layer 3 (`ytdlp-daemon`) instead
+ * of looping HTTP 403 in `WEB_CREATOR`.
+ */
+export function markYtVideoInnertube403(videoId: string, countTowardLayer2Breaker = false): void {
+  if (!videoId) return;
+  invalidateYtStream(videoId);
+  const alreadySkipped = isYtVideoInnertubeSkipped(videoId);
+  const { innertubeSkipCache } = getYtState();
+  if (innertubeSkipCache.has(videoId)) {
+    innertubeSkipCache.delete(videoId);
+  }
+  evictIfNeeded(innertubeSkipCache, MAX_UNAVAILABLE_ENTRIES);
+  innertubeSkipCache.set(videoId, Date.now() + INNERTUBE_403_SKIP_TTL_MS);
+  if (countTowardLayer2Breaker && !alreadySkipped) {
+    recordAuthInnertubeFailure(`stream proxy HTTP 403 for ${videoId}`);
+  }
 }
 
 export function recordYtdlpFallback(_isDegradation = false): void {
@@ -3630,6 +3866,7 @@ export function resetAnonymousResolver(): void {
   state.layer2WarmAttempted = false;
   state.cacheGeneration += 1;
   state.cache.clear();
+  state.innertubeSkipCache.clear();
   resetYtProxyAgent();
   console.log(
     '[YT RESOLVER] Reset Layer 1 & Layer 2 circuit-breakers, anonymous session, proxy agent, and stream cache'
@@ -3666,6 +3903,7 @@ export function resetInnertubeAndStreamCache(slotId?: string): void {
   state.activeSlotIndex = 0;
   state.cache.clear();
   state.unavailableCache.clear();
+  state.innertubeSkipCache.clear();
   state.mirrorMap.clear();
   for (const job of state.inflight.values()) {
     if (job.graceAbortTimer) {
