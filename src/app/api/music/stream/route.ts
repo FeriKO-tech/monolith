@@ -19,7 +19,6 @@ import {
 import {
   buildYtUpstreamRequestHeaders,
   checkYtVideoIsLive,
-  clampYtUpstreamRangeHeader,
   getCachedYtStream,
   getMirrorVideoId,
   getStickyCookieSlot,
@@ -378,16 +377,40 @@ function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): voi
 }
 
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
-const FULL_STREAM_CHUNK_BYTES = 1_048_576; // 1 MB sequential chunks for 200 OK fallback
+const MAX_UPSTREAM_RANGE_CHUNK_BYTES = 524_288; // 512 KB max chunk (1 MB gets HTTP 403 on WEB_CREATOR)
+const FULL_STREAM_CHUNK_BYTES = MAX_UPSTREAM_RANGE_CHUNK_BYTES; // 512 KB sequential chunks for 200 OK fallback
 const MAX_CHUNKED_FULL_STREAM_BYTES = 100 * 1024 * 1024; // 100 MB safety guard
 
 /**
- * Clamp open-ended (`bytes=<start>-`) or oversized (`> 1 MB`) client Range headers
- * into closed chunks (`0-524287` for `start === 0`, 1 MB otherwise) so `googlevideo.com`
- * returns `206 Partial Content` instead of rejecting open-ended `bytes=0-` with `403`.
+ * Clamp open-ended (`bytes=<start>-`) or oversized (`> 512 KB`) client Range headers
+ * into closed 512 KB chunks (`bytes=${start}-${start + 524287}`) for all offsets so
+ * `googlevideo.com` reliably returns `206 Partial Content` instead of `HTTP 403`.
  */
 function clampUpstreamRangeHeader(clientRange: string | null): string | null {
-  return clampYtUpstreamRangeHeader(clientRange);
+  const trimmed = clientRange?.replace(/[\r\n]+/g, ' ').trim();
+  if (!trimmed) return null;
+
+  const openMatch = trimmed.match(/^bytes\s*=\s*(\d+)\s*-\s*$/i);
+  if (openMatch) {
+    const start = Number.parseInt(openMatch[1], 10);
+    if (!Number.isSafeInteger(start) || start < 0) return trimmed;
+    return `bytes=${start}-${start + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1}`;
+  }
+
+  const closedMatch = trimmed.match(/^bytes\s*=\s*(\d+)\s*-\s*(\d+)\s*$/i);
+  if (closedMatch) {
+    const start = Number.parseInt(closedMatch[1], 10);
+    const end = Number.parseInt(closedMatch[2], 10);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      return trimmed;
+    }
+    if (end - start + 1 > MAX_UPSTREAM_RANGE_CHUNK_BYTES) {
+      return `bytes=${start}-${start + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1}`;
+    }
+    return `bytes=${start}-${end}`;
+  }
+
+  return trimmed;
 }
 
 function parseContentRangeHeader(
@@ -414,8 +437,8 @@ function parseContentRangeHeader(
 }
 
 /**
- * Stream a complete `200 OK` audio file by sequentially fetching closed 1 MB byte ranges
- * (`bytes=0-1048575`, `bytes=1048576-...`) with zero full-file RAM buffering.
+ * Stream a complete `200 OK` audio file by sequentially fetching closed 512 KB byte ranges
+ * (`bytes=0-524287`, `bytes=524288-1048575`, ...) with zero full-file RAM buffering.
  * Used when `googlevideo.com` rejects an un-ranged full `GET` with `HTTP 403`.
  */
 async function tryChunkedFullAudioResponse(
