@@ -1171,48 +1171,83 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        if (directForDownload?.url && !req.signal.aborted) {
-          try {
-            const upstreamRes = await ytFetch(
-              directForDownload.url,
-              {
-                method: 'GET',
-                headers: buildYtUpstreamRequestHeaders(directForDownload.headers),
-                redirect: 'follow',
-                signal: req.signal,
-              },
-              { useProxy: Boolean(directForDownload.viaProxy) }
-            );
-            const prepared = await prepareValidatedAudioProxyResponse(
-              upstreamRes,
-              directForDownload.mimeType || 'audio/mp4',
-              corsHeaders
-            );
-            if ('response' in prepared && prepared.response.status === 200) {
-              return prepared.response;
+        const tryServeFullDownloadStream = async (
+          stream: ResolvedYtStream,
+          targetId: string
+        ): Promise<{ response: Response } | { is403: boolean }> => {
+          const upstreamRes = await ytFetch(
+            stream.url,
+            {
+              method: 'GET',
+              headers: buildYtUpstreamRequestHeaders(stream.headers),
+              redirect: 'follow',
+              signal: req.signal,
+            },
+            { useProxy: Boolean(stream.viaProxy) }
+          );
+          const prepared = await prepareValidatedAudioProxyResponse(
+            upstreamRes,
+            stream.mimeType || 'audio/mp4',
+            corsHeaders
+          );
+          if ('response' in prepared && prepared.response.status === 200) {
+            return { response: prepared.response };
+          }
+          if ('response' in prepared) {
+            prepared.response.body?.cancel().catch(() => {});
+            return { is403: false };
+          }
+          if (/\b403\b/.test(prepared.invalidReason)) {
+            // Direct un-ranged GET got 403 -> stream full 200 OK file via sequential closed 1 MB chunks
+            const chunked = await tryChunkedFullAudioResponse(stream, corsHeaders, req.signal);
+            if ('response' in chunked) {
+              return { response: chunked.response };
             }
-            if ('response' in prepared) {
-              prepared.response.body?.cancel().catch(() => {});
-            } else if (/\b403\b/.test(prepared.invalidReason)) {
-              // Direct un-ranged GET got 403 -> stream full 200 OK file via sequential closed 1 MB chunks
-              const chunked = await tryChunkedFullAudioResponse(
-                directForDownload,
-                corsHeaders,
-                req.signal
-              );
-              if ('response' in chunked) {
-                return chunked.response;
-              }
-              if (directForDownload.source === 'innertube' && chunked.is403) {
-                markYtVideoInnertube403(effectiveId, directForDownload.usedCookies === true);
-                if (effectiveId !== id) {
-                  markYtVideoInnertube403(id, false);
-                }
-              } else {
-                invalidateYtStream(effectiveId);
+            if (stream.source === 'innertube' && chunked.is403 && stream.cached !== true) {
+              markYtVideoInnertube403(targetId, stream.usedCookies === true);
+              if (targetId !== id) {
+                markYtVideoInnertube403(id, false);
               }
             } else {
-              invalidateYtStream(effectiveId);
+              invalidateYtStream(targetId);
+              if (targetId !== id) invalidateYtStream(id);
+            }
+            return { is403: chunked.is403 };
+          }
+          invalidateYtStream(targetId);
+          return { is403: false };
+        };
+
+        if (directForDownload?.url && !req.signal.aborted) {
+          try {
+            const firstDl = await tryServeFullDownloadStream(directForDownload, effectiveId);
+            if ('response' in firstDl) {
+              return firstDl.response;
+            }
+            // If a cached Layer 2 URL returned 403 (e.g. expired), refresh ONCE via Layer 2 before disk yt-dlp
+            if (
+              firstDl.is403 &&
+              directForDownload.source === 'innertube' &&
+              directForDownload.cached === true &&
+              !req.signal.aborted
+            ) {
+              const refreshedDl = await resolveYtStream(effectiveId, {
+                title,
+                artist,
+                quality,
+                signal: req.signal,
+                forceRefresh: true,
+              });
+              if (refreshedDl?.isLive) return liveStreamResponse();
+              if (refreshedDl?.unavailable) return unavailableResponse();
+              if (refreshedDl?.timedOut) return timeoutResponse();
+              if (refreshedDl?.url) {
+                effectiveId = refreshedDl.mirrorId || effectiveId;
+                const retryDl = await tryServeFullDownloadStream(refreshedDl, effectiveId);
+                if ('response' in retryDl) {
+                  return retryDl.response;
+                }
+              }
             }
           } catch (dlProxyErr) {
             if (req.signal.aborted) {
@@ -1323,16 +1358,16 @@ export async function GET(req: NextRequest) {
                 ? `${upstreamRange || 'none'} (client=${clientRange})`
                 : upstreamRange || 'none';
             console.warn(
-              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}, range=${rangeLabel}): ${invalidReason}`
+              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, cached=${Boolean(stream.cached)}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}, range=${rangeLabel}): ${invalidReason}`
             );
             // Defer cookie degradation alert: NEVER alert for anonymous streams (usedCookies !== true),
-            // and suppress the alert if fallback yt-dlp subsequently recovers the audio stream.
+            // and suppress the alert if fallback subsequently recovers the audio stream.
             if (stream.usedCookies === true && is403) {
-              pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${prepared.invalidReason}`;
+              pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${invalidReason}`;
             }
-            if (is403 && stream.source === 'innertube') {
-              // Pin a 15-minute per-video skip so concurrent retries / next Range requests
-              // never re-enter WEB_CREATOR in a 403 loop and coalesce directly onto Layer 3.
+            if (is403 && stream.source === 'innertube' && stream.cached !== true) {
+              // Only pin the 15-minute per-video skip & bump the Layer 2 circuit-breaker when a
+              // FRESHLY resolved Innertube URL gets 403; stale cached URLs get 1 fast Layer 2 refresh first.
               markYtVideoInnertube403(targetId, stream.usedCookies === true);
               if (targetId !== id) {
                 markYtVideoInnertube403(id, false);
@@ -1377,14 +1412,56 @@ export async function GET(req: NextRequest) {
           return firstTry.response;
         }
 
-        // Self-heal once on HTTP 403 from Innertube (Layer 1 or Layer 2) or any anonymous stream:
-        // cache is already invalidated and Innertube skipped for this videoId — go straight to
-        // Layer 3 (`ytdlp-daemon`) so the same track never loops 403 in WEB_CREATOR.
-        if (
+        // Gentle 403 self-heal:
+        // 1. If a CACHED Innertube URL returned 403 (e.g. expired), re-resolve ONCE via Layer 2
+        //    (`forceRefresh: true`, WITHOUT `skipInnertube`) in ~0.5-1s. If Layer 2 fails probe
+        //    `bytes=524288-525311`, `resolveYtStream` automatically falls through to Layer 3 (`yt-dlp`).
+        // 2. Only fall back explicitly to Layer 3 (`skipInnertube: true, forceYtDlp: true`) when a
+        //    FRESH Innertube (or anonymous) URL gets 403.
+        let shouldFallbackToYtDlp =
           firstTry.is403 &&
           (resolved.source === 'innertube' || resolved.usedCookies !== true) &&
+          !req.signal.aborted;
+
+        if (
+          firstTry.is403 &&
+          resolved.source === 'innertube' &&
+          resolved.cached === true &&
           !req.signal.aborted
         ) {
+          const refreshedResolved = await resolveYtStream(effectiveId, {
+            title,
+            artist,
+            quality,
+            signal: req.signal,
+            forceRefresh: true,
+            probeRange: upstreamRange,
+          });
+          if (refreshedResolved?.isLive) {
+            return liveStreamResponse();
+          }
+          if (refreshedResolved?.unavailable) {
+            return unavailableResponse();
+          }
+          if (refreshedResolved?.timedOut) {
+            return timeoutResponse();
+          }
+          if (refreshedResolved?.url) {
+            effectiveId = refreshedResolved.mirrorId || effectiveId;
+            const refreshTry = await tryProxyResolvedStream(refreshedResolved, effectiveId);
+            if ('response' in refreshTry) {
+              return refreshTry.response;
+            }
+            // Only escalate to explicit yt-dlp fallback if the refreshed URL was still Innertube 403
+            // (if forceRefresh already fell through to yt-dlp and failed, avoid running yt-dlp twice).
+            shouldFallbackToYtDlp =
+              refreshTry.is403 && refreshedResolved.source === 'innertube' && !req.signal.aborted;
+          } else {
+            shouldFallbackToYtDlp = false;
+          }
+        }
+
+        if (shouldFallbackToYtDlp) {
           const fallbackResolved = await resolveYtStream(effectiveId, {
             title,
             artist,

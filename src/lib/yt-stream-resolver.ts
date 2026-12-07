@@ -54,8 +54,9 @@ export interface ResolveYtOptions {
   skipAnonymous?: boolean;
   skipInnertube?: boolean;
   bypassCache?: boolean;
+  forceRefresh?: boolean;
   forceYtDlp?: boolean;
-  /** Optional caller Range header (`null` = full non-ranged GET) for exact Layer 2 probe parity. */
+  /** Optional caller Range header (preserved for API compatibility). */
   probeRange?: string | null;
 }
 
@@ -66,6 +67,7 @@ export interface ResolvedYtStream {
   headers: Record<string, string>;
   expiresAt: number;
   source: 'innertube' | 'yt-dlp';
+  cached?: boolean;
   viaProxy?: boolean;
   usedCookies?: boolean;
   mirrorId?: string;
@@ -992,7 +994,7 @@ export function getCachedYtStream(
   }
   cache.delete(key);
   cache.set(key, entry);
-  return entry;
+  return { ...entry, cached: true };
 }
 
 export function hasCachedYtStream(
@@ -2579,7 +2581,9 @@ function buildAuthStreamHeaders(client: Types.InnerTubeClient): Record<string, s
 
 const INITIAL_UPSTREAM_RANGE_BYTES = 524_288; // 512 KB for start === 0 (fast first-audio TTFB)
 const MAX_UPSTREAM_RANGE_BYTES = 1_048_576; // 1 MB hard cap per closed upstream Range request
-const DEFAULT_CLOSED_PROBE_RANGE = `bytes=0-${INITIAL_UPSTREAM_RANGE_BYTES - 1}`; // bytes=0-524287
+// 1 KB right past YouTube's 512 KB GVS PO-token enforcement boundary (`0:32` threshold)
+const POT_THRESHOLD_PROBE_RANGE = `bytes=${INITIAL_UPSTREAM_RANGE_BYTES}-${INITIAL_UPSTREAM_RANGE_BYTES + 1023}`; // bytes=524288-525311
+const SHORT_TRACK_PROBE_RANGE = 'bytes=0-1023';
 
 /**
  * Clamp open-ended (`bytes=<start>-`) or oversized (`> 1 MB`) Range headers into closed
@@ -2717,64 +2721,43 @@ async function runSingleAudioProbe(
 }
 
 /**
- * Two-stage GET probe using the exact same allowlisted header builder and closed-range
- * clamping rule as `/api/music/stream`:
- * 1. First kilobyte (`Range: bytes=0-1023`) — catches immediate HTTP 403 / non-audio MIME.
- * 2. Clamped playback range (open-ended `bytes=0-` or omitted `targetRange` -> closed
- *    `bytes=0-524287`, never open-ended `bytes=0-` which `googlevideo.com` rejects with 403).
- * Body reading is canceled immediately after confirming HTTP 206/200 headers.
+ * Single fast GET probe right past YouTube's 512 KB GVS PO-token verification boundary
+ * (`Range: bytes=524288-525311`, 1 KB). Falls back once to `Range: bytes=0-1023` only
+ * for short tracks (< 512 KB) that reply `416 Range Not Satisfiable`.
+ * Body reading is canceled immediately after validating status and `Content-Type`.
  */
 async function probeAudioStreamUrl(
   url: string,
   headers: Record<string, string>,
-  signal?: AbortSignal,
-  targetRange?: string | null
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; status: number; aborted?: boolean; reason?: string }> {
-  const first = await runSingleAudioProbe(url, headers, 'bytes=0-1023', signal);
-  if (!first.ok) {
-    return {
-      ok: false,
-      status: first.status,
-      aborted: first.aborted,
-      reason: first.reason ? `${first.reason} [range=bytes=0-1023]` : undefined,
-    };
+  const primary = await runSingleAudioProbe(url, headers, POT_THRESHOLD_PROBE_RANGE, signal);
+  if (primary.ok) {
+    return { ok: true, status: primary.status };
   }
 
-  // If the entire object fit into bytes=0-1023 or server returned 200 full body, no second probe needed.
-  if (first.status === 200 || (first.totalBytes !== null && first.totalBytes <= 1024)) {
-    return { ok: true, status: first.status };
-  }
-
-  const followUpRange = clampYtUpstreamRangeHeader(targetRange) ?? DEFAULT_CLOSED_PROBE_RANGE;
-  if (followUpRange.toLowerCase() === 'bytes=0-1023') {
-    return { ok: true, status: first.status };
-  }
-
-  let second = await runSingleAudioProbe(url, headers, followUpRange, signal);
-  // Out-of-bounds client seek (416): verify default closed `bytes=0-524287` instead of blaming the URL.
-  if (!second.ok && second.status === 416 && followUpRange !== DEFAULT_CLOSED_PROBE_RANGE) {
-    second = await runSingleAudioProbe(url, headers, DEFAULT_CLOSED_PROBE_RANGE, signal);
-    if (!second.ok) {
-      return {
-        ok: false,
-        status: second.status,
-        aborted: second.aborted,
-        reason: `${second.reason || `HTTP ${second.status}`} [range=${DEFAULT_CLOSED_PROBE_RANGE}, after 0-1023 206]`,
-      };
+  // Track shorter than 512 KB -> fallback once to the first 1 KB
+  if (primary.status === 416) {
+    const shortProbe = await runSingleAudioProbe(url, headers, SHORT_TRACK_PROBE_RANGE, signal);
+    if (shortProbe.ok) {
+      return { ok: true, status: shortProbe.status };
     }
-    return { ok: true, status: second.status };
-  }
-
-  if (!second.ok) {
     return {
       ok: false,
-      status: second.status,
-      aborted: second.aborted,
-      reason: `${second.reason || `HTTP ${second.status}`} [range=${followUpRange}, after 0-1023 206]`,
+      status: shortProbe.status,
+      aborted: shortProbe.aborted,
+      reason: shortProbe.reason
+        ? `${shortProbe.reason} [range=${SHORT_TRACK_PROBE_RANGE}, after 416 at 524288]`
+        : undefined,
     };
   }
 
-  return { ok: true, status: second.status };
+  return {
+    ok: false,
+    status: primary.status,
+    aborted: primary.aborted,
+    reason: primary.reason ? `${primary.reason} [range=${POT_THRESHOLD_PROBE_RANGE}]` : undefined,
+  };
 }
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -2962,7 +2945,7 @@ async function resolveViaAuthInnertube(
   quality: YtStreamQuality,
   onlyIfReady = false,
   signal?: AbortSignal,
-  probeRange?: string | null
+  _probeRange?: string | null
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted || !isAuthInnertubeAllowedNow()) {
     return { stream: null, unavailable: false };
@@ -2997,24 +2980,24 @@ async function resolveViaAuthInnertube(
     return { stream: null, unavailable: false };
   }
 
-  // Overlap Innertube player init (cached after 1st run) with bgutil PO-token fetch
-  // (bound to account dataSyncId when available -> cached 25m across all tracks; videoId fallback).
-  const usedDataSyncIdBinding = Boolean(sessionMeta.dataSyncId);
-  const contentBinding = sessionMeta.dataSyncId || videoId;
-  const cachePrefix = usedDataSyncIdBinding ? 'dsid:' : '';
-
+  // Overlap Innertube player init (cached after 1st run) with cached account-level `dataSyncId`
+  // PO-token fetch (used for `/player` `serviceIntegrityDimensions.poToken`, cached 25m across tracks).
   const ytTask = raceWithAbort(getInnertube(slot, sessionMeta), signal).then(
     (yt) => ({ ok: true as const, yt }),
     (err) => ({ ok: false as const, err })
   );
-  const potTask = fetchPoToken(contentBinding, potBaseUrl, signal, cachePrefix).catch(() => null);
+  const dataSyncIdPotTask = sessionMeta.dataSyncId
+    ? fetchPoToken(sessionMeta.dataSyncId, potBaseUrl, signal, 'dsid:').catch(() => null)
+    : Promise.resolve<string | null>(null);
 
-  const [ytOutcome, poToken] = await Promise.all([ytTask, potTask]);
+  const [ytOutcome, dataSyncIdPoToken] = await Promise.all([ytTask, dataSyncIdPotTask]);
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
   }
 
-  let cachedVideoIdPoToken: string | null | undefined = usedDataSyncIdBinding ? undefined : poToken;
+  // `videoId`-bound GVS PO-token (cached in `poTokenCache` by `videoId`, fetched in parallel
+  // with `yt.getBasicInfo(videoId)` on `WEB_CREATOR` to avoid adding startup latency).
+  let cachedVideoIdPoToken: string | null | undefined = undefined;
 
   if (!ytOutcome.ok) {
     const errMsg = extractErrorMessage(ytOutcome.err);
@@ -3044,20 +3027,41 @@ async function resolveViaAuthInnertube(
     }
 
     triedClients += 1;
-    let info: Awaited<ReturnType<Innertube['getBasicInfo']>>;
-    try {
-      info = await raceWithAbort(
-        yt.getBasicInfo(videoId, {
-          client,
-          ...(poToken ? { po_token: poToken } : {}),
-        }),
-        signal
-      );
-    } catch (clientErr) {
-      if (signal?.aborted) {
-        return { stream: null, unavailable: false };
-      }
-      const msg = extractErrorMessage(clientErr);
+    // Keep cached `dataSyncId` token for `/player` (`serviceIntegrityDimensions.poToken`).
+    const currentVideoPot: string | null | undefined = cachedVideoIdPoToken;
+    const playerPoToken: string | null = dataSyncIdPoToken || currentVideoPot || null;
+    type BasicVideoInfo = Awaited<ReturnType<Innertube['getBasicInfo']>>;
+    const infoTask: Promise<
+      { ok: true; value: BasicVideoInfo } | { ok: false; err: unknown }
+    > = raceWithAbort(
+      yt.getBasicInfo(videoId, {
+        client,
+        ...(playerPoToken ? { po_token: playerPoToken } : {}),
+      }),
+      signal
+    ).then(
+      (value) => ({ ok: true as const, value }),
+      (err) => ({ ok: false as const, err })
+    );
+
+    // Fetch `content_binding: videoId` GVS PO-token in parallel with `getBasicInfo(videoId)`
+    // (default for `WEB_CREATOR` because bytes >= 524288 require `videoId`-bound `&pot=`).
+    const shouldFetchVideoPotInParallel: boolean =
+      currentVideoPot === undefined && (client === 'WEB_CREATOR' || !dataSyncIdPoToken);
+    const videoPotTask: Promise<string | null | undefined> = shouldFetchVideoPotInParallel
+      ? fetchPoToken(videoId, potBaseUrl, signal).catch(() => null)
+      : Promise.resolve<string | null | undefined>(currentVideoPot);
+
+    const [infoOutcome, fetchedVideoPot] = await Promise.all([infoTask, videoPotTask]);
+    if (shouldFetchVideoPotInParallel && !signal?.aborted) {
+      cachedVideoIdPoToken = fetchedVideoPot ?? null;
+    }
+
+    if (signal?.aborted) {
+      return { stream: null, unavailable: false };
+    }
+    if (!infoOutcome.ok) {
+      const msg = extractErrorMessage(infoOutcome.err);
       if (isAbortLikeError(msg)) {
         return { stream: null, unavailable: false };
       }
@@ -3070,6 +3074,7 @@ async function resolveViaAuthInnertube(
       }
       continue;
     }
+    const info = infoOutcome.value;
 
     if (isLiveInnertubeInfo(info)) {
       markYtVideoLive(videoId);
@@ -3119,12 +3124,42 @@ async function resolveViaAuthInnertube(
       continue;
     }
 
-    let potBindingLabel: 'dataSyncId' | 'videoId' | 'none' = poToken
-      ? usedDataSyncIdBinding
-        ? 'dataSyncId'
-        : 'videoId'
-      : 'none';
-    let finalUrl = appendPoTokenIfMissing(pickResult.hit.url, poToken);
+    // Default GVS `&pot=` binding on `googlevideo.com`:
+    // - `WEB_CREATOR`: `videoId` token by default (required past byte 524288), fallback to `dataSyncId`.
+    // - `WEB` / `TV`: `dataSyncId` token first, fallback to `videoId`.
+    const preferVideoIdGvs = client === 'WEB_CREATOR';
+    let primaryPot: string | null = null;
+    let potBindingLabel: 'dataSyncId' | 'videoId' | 'none' = 'none';
+    let alternatePot: string | null = null;
+    let alternateLabel: 'dataSyncId' | 'videoId' | null = null;
+
+    if (preferVideoIdGvs) {
+      if (cachedVideoIdPoToken) {
+        primaryPot = cachedVideoIdPoToken;
+        potBindingLabel = 'videoId';
+        if (dataSyncIdPoToken && dataSyncIdPoToken !== primaryPot) {
+          alternatePot = dataSyncIdPoToken;
+          alternateLabel = 'dataSyncId';
+        }
+      } else if (dataSyncIdPoToken) {
+        primaryPot = dataSyncIdPoToken;
+        potBindingLabel = 'dataSyncId';
+      }
+    } else if (dataSyncIdPoToken) {
+      primaryPot = dataSyncIdPoToken;
+      potBindingLabel = 'dataSyncId';
+      if (cachedVideoIdPoToken && cachedVideoIdPoToken !== primaryPot) {
+        alternatePot = cachedVideoIdPoToken;
+        alternateLabel = 'videoId';
+      }
+    } else if (cachedVideoIdPoToken) {
+      primaryPot = cachedVideoIdPoToken;
+      potBindingLabel = 'videoId';
+    }
+
+    let finalUrl = primaryPot
+      ? setPoTokenOnUrl(pickResult.hit.url, primaryPot)
+      : appendPoTokenIfMissing(pickResult.hit.url, null);
     const invalidReason = getInvalidAudioStreamUrlReason(finalUrl);
     if (invalidReason) {
       lastFailureReason = `${client}: ${invalidReason}`;
@@ -3132,50 +3167,47 @@ async function resolveViaAuthInnertube(
     }
 
     const streamHeaders = buildAuthStreamHeaders(client);
-    let probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal, probeRange);
+    let probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal);
     if (probe.aborted || signal?.aborted) {
       return { stream: null, unavailable: false };
     }
 
-    // Some WEB_CREATOR tracks enforce YouTube's experiment binding the GVS PO Token to
-    // `videoId` instead of `dataSyncId`. On probe 403 (either at bytes=0-1023 or on the
-    // real playback range), immediately mint a `videoId`-bound token from bgutil-provider
-    // (~100ms), replace `&pot=` on the SAME deciphered URL, and repeat the probe without
-    // calling `/player` or `decipher` again.
-    if (!probe.ok && probe.status === 403 && client === 'WEB_CREATOR' && usedDataSyncIdBinding) {
-      if (cachedVideoIdPoToken === undefined) {
+    // Bidirectional 1x swap retry on HTTP 403 at byte 524288:
+    // `videoId` -> `dataSyncId` (if available) OR `dataSyncId` -> `videoId`, on the SAME URL.
+    let triedSwapLabel: string = potBindingLabel;
+    if (!probe.ok && probe.status === 403) {
+      if (!alternatePot && potBindingLabel === 'dataSyncId' && cachedVideoIdPoToken === undefined) {
         cachedVideoIdPoToken = await fetchPoToken(videoId, potBaseUrl, signal).catch(() => null);
+        if (signal?.aborted) {
+          return { stream: null, unavailable: false };
+        }
+        if (cachedVideoIdPoToken && cachedVideoIdPoToken !== primaryPot) {
+          alternatePot = cachedVideoIdPoToken;
+          alternateLabel = 'videoId';
+        }
       }
-      if (signal?.aborted) {
-        return { stream: null, unavailable: false };
-      }
-      if (cachedVideoIdPoToken && cachedVideoIdPoToken !== poToken) {
-        const videoPotUrl = setPoTokenOnUrl(pickResult.hit.url, cachedVideoIdPoToken);
-        const retryProbe = await probeAudioStreamUrl(
-          videoPotUrl,
-          streamHeaders,
-          signal,
-          probeRange
-        );
+      if (alternatePot && alternateLabel) {
+        const swappedUrl = setPoTokenOnUrl(pickResult.hit.url, alternatePot);
+        const retryProbe = await probeAudioStreamUrl(swappedUrl, streamHeaders, signal);
         if (retryProbe.aborted || signal?.aborted) {
           return { stream: null, unavailable: false };
         }
+        triedSwapLabel = `${potBindingLabel}->${alternateLabel}`;
         if (retryProbe.ok) {
-          finalUrl = videoPotUrl;
+          finalUrl = swappedUrl;
           probe = retryProbe;
-          potBindingLabel = 'videoId';
+          potBindingLabel = alternateLabel;
         } else {
           probe = retryProbe;
-          potBindingLabel = 'videoId';
         }
       }
     }
 
     if (!probe.ok) {
       probeFailures += 1;
-      lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`} [pot=${potBindingLabel}]`;
+      lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`} [pot=${triedSwapLabel}]`;
       console.warn(
-        `[YT RESOLVER] Layer 2 (${client}) probe rejected ${videoId} [pot=${potBindingLabel}]: ${probe.reason || `HTTP ${probe.status}`}`
+        `[YT RESOLVER] Layer 2 (${client}) probe rejected ${videoId} [pot=${triedSwapLabel}]: ${probe.reason || `HTTP ${probe.status}`}`
       );
       if (probe.status === 403 && probeFailures >= 2) {
         break;
@@ -3649,7 +3681,7 @@ async function resolveDirectYtStream(
         if (matchesConstraints) {
           cache.delete(cacheKey);
           cache.set(cacheKey, cached);
-          return { stream: cached, unavailable: false };
+          return { stream: { ...cached, cached: true }, unavailable: false };
         }
       } else {
         cache.delete(cacheKey);
@@ -3951,7 +3983,7 @@ export async function resolveYtStream(
   const onlyIfInnertubeReady = Boolean(meta?.onlyIfInnertubeReady);
   const skipAnonymous = Boolean(meta?.skipAnonymous);
   const skipInnertube = Boolean(meta?.skipInnertube);
-  const bypassCache = Boolean(meta?.bypassCache);
+  const bypassCache = Boolean(meta?.bypassCache || meta?.forceRefresh);
   const forceYtDlp = Boolean(meta?.forceYtDlp);
   const directOutcome = await resolveDirectYtStream(
     videoId,
@@ -3974,6 +4006,7 @@ export async function resolveYtStream(
   if (directOutcome.stream) {
     return {
       ...directOutcome.stream,
+      cached: Boolean(directOutcome.stream.cached),
       unavailable: false,
     };
   }
