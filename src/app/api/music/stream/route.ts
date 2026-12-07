@@ -19,6 +19,7 @@ import {
 import {
   buildYtUpstreamRequestHeaders,
   checkYtVideoIsLive,
+  clampYtUpstreamRangeHeader,
   getCachedYtStream,
   getMirrorVideoId,
   getStickyCookieSlot,
@@ -377,6 +378,289 @@ function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): voi
 }
 
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
+const FULL_STREAM_CHUNK_BYTES = 1_048_576; // 1 MB sequential chunks for 200 OK fallback
+const MAX_CHUNKED_FULL_STREAM_BYTES = 100 * 1024 * 1024; // 100 MB safety guard
+
+/**
+ * Clamp open-ended (`bytes=<start>-`) or oversized (`> 1 MB`) client Range headers
+ * into closed chunks (`0-524287` for `start === 0`, 1 MB otherwise) so `googlevideo.com`
+ * returns `206 Partial Content` instead of rejecting open-ended `bytes=0-` with `403`.
+ */
+function clampUpstreamRangeHeader(clientRange: string | null): string | null {
+  return clampYtUpstreamRangeHeader(clientRange);
+}
+
+function parseContentRangeHeader(
+  header: string | null
+): { start: number; end: number; total: number } | null {
+  if (!header) return null;
+  const match = header.trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+  if (!match) return null;
+  const start = Number.parseInt(match[1], 10);
+  const end = Number.parseInt(match[2], 10);
+  const total = Number.parseInt(match[3], 10);
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    !Number.isSafeInteger(total) ||
+    start < 0 ||
+    end < start ||
+    total <= 0 ||
+    end >= total
+  ) {
+    return null;
+  }
+  return { start, end, total };
+}
+
+/**
+ * Stream a complete `200 OK` audio file by sequentially fetching closed 1 MB byte ranges
+ * (`bytes=0-1048575`, `bytes=1048576-...`) with zero full-file RAM buffering.
+ * Used when `googlevideo.com` rejects an un-ranged full `GET` with `HTTP 403`.
+ */
+async function tryChunkedFullAudioResponse(
+  stream: ResolvedYtStream,
+  corsHeaders: Record<string, string>,
+  signal: AbortSignal
+): Promise<{ response: Response } | { is403: boolean; invalidReason: string }> {
+  const firstRange = `bytes=0-${FULL_STREAM_CHUNK_BYTES - 1}`;
+  const firstRes = await ytFetch(
+    stream.url,
+    {
+      method: 'GET',
+      headers: buildYtUpstreamRequestHeaders(stream.headers, firstRange),
+      redirect: 'follow',
+      signal,
+    },
+    { useProxy: Boolean(stream.viaProxy) }
+  );
+
+  // If upstream directly served a full 200 OK payload, validate & return as-is
+  if (firstRes.status === 200) {
+    const preparedFull = await prepareValidatedAudioProxyResponse(
+      firstRes,
+      stream.mimeType || 'audio/mp4',
+      corsHeaders
+    );
+    if ('response' in preparedFull) {
+      return { response: preparedFull.response };
+    }
+    return {
+      is403: /\b403\b/.test(preparedFull.invalidReason),
+      invalidReason: preparedFull.invalidReason,
+    };
+  }
+
+  if (firstRes.status !== 206) {
+    firstRes.body?.cancel().catch(() => {});
+    return {
+      is403: firstRes.status === 403,
+      invalidReason: `Chunked fallback upstream status ${firstRes.status}`,
+    };
+  }
+
+  const rawContentType = firstRes.headers.get('content-type');
+  if (!isAcceptedAudioContentType(rawContentType)) {
+    firstRes.body?.cancel().catch(() => {});
+    return {
+      is403: false,
+      invalidReason: `Chunked fallback unsupported Content-Type: ${rawContentType || 'missing'}`,
+    };
+  }
+
+  const parsedRange = parseContentRangeHeader(firstRes.headers.get('content-range'));
+  if (!parsedRange || parsedRange.start !== 0 || parsedRange.total > MAX_CHUNKED_FULL_STREAM_BYTES) {
+    firstRes.body?.cancel().catch(() => {});
+    return {
+      is403: false,
+      invalidReason: `Chunked fallback invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
+    };
+  }
+
+  if (!firstRes.body) {
+    return { is403: false, invalidReason: 'Chunked fallback response has no body stream' };
+  }
+
+  const firstReader = firstRes.body.getReader();
+  let initialChunk: Uint8Array | null | 'timeout';
+  try {
+    initialChunk = await readFirstNonEmptyChunkWithTimeout(
+      firstReader,
+      FIRST_CHUNK_READ_TIMEOUT_MS
+    );
+  } catch (readErr) {
+    firstReader.cancel().catch(() => {});
+    const detail = readErr instanceof Error ? readErr.message : String(readErr || 'read error');
+    return { is403: false, invalidReason: `Chunked fallback first-chunk failed: ${detail}` };
+  }
+
+  if (initialChunk === 'timeout' || !initialChunk || initialChunk.byteLength === 0) {
+    firstReader.cancel().catch(() => {});
+    return {
+      is403: false,
+      invalidReason:
+        initialChunk === 'timeout'
+          ? `Chunked fallback first-chunk timed out`
+          : 'Chunked fallback returned 0-byte audio stream',
+    };
+  }
+
+  if (looksLikeTextOrMarkupPayload(initialChunk)) {
+    firstReader.cancel().catch(() => {});
+    return { is403: false, invalidReason: 'Chunked fallback returned non-audio payload' };
+  }
+
+  const totalSize = parsedRange.total;
+  const firstBytes =
+    initialChunk.byteLength > totalSize ? initialChunk.subarray(0, totalSize) : initialChunk;
+
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = firstReader;
+  let bytesEmitted = 0;
+  let currentChunkStart = 0;
+  let emptyRetries = 0;
+  let cancelled = false;
+
+  const chunkedStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      bytesEmitted += firstBytes.byteLength;
+      controller.enqueue(firstBytes);
+      if (bytesEmitted >= totalSize) {
+        activeReader?.cancel().catch(() => {});
+        activeReader = null;
+        controller.close();
+      }
+    },
+    async pull(controller) {
+      try {
+        while (true) {
+          if (cancelled || signal.aborted) {
+            if (activeReader) {
+              const r = activeReader;
+              activeReader = null;
+              await r.cancel().catch(() => {});
+            }
+            if (!cancelled) {
+              controller.error(new Error('Client aborted chunked stream'));
+            }
+            return;
+          }
+
+          if (bytesEmitted >= totalSize) {
+            if (activeReader) {
+              const r = activeReader;
+              activeReader = null;
+              await r.cancel().catch(() => {});
+            }
+            controller.close();
+            return;
+          }
+
+          if (activeReader) {
+            const { done, value } = await activeReader.read();
+            if (!done) {
+              if (value && value.byteLength > 0) {
+                const remaining = totalSize - bytesEmitted;
+                const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+                bytesEmitted += slice.byteLength;
+                emptyRetries = 0;
+                controller.enqueue(slice);
+                return;
+              }
+              continue;
+            }
+            activeReader = null;
+            if (bytesEmitted >= totalSize) {
+              controller.close();
+              return;
+            }
+            if (bytesEmitted === currentChunkStart) {
+              emptyRetries += 1;
+              if (emptyRetries > 1) {
+                controller.error(
+                  new Error(`Chunked upstream returned empty chunk at offset ${bytesEmitted}`)
+                );
+                return;
+              }
+            }
+          }
+
+          const chunkStart = bytesEmitted;
+          const chunkEnd = Math.min(chunkStart + FULL_STREAM_CHUNK_BYTES - 1, totalSize - 1);
+          const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
+          currentChunkStart = chunkStart;
+
+          const nextRes = await ytFetch(
+            stream.url,
+            {
+              method: 'GET',
+              headers: buildYtUpstreamRequestHeaders(stream.headers, rangeStr),
+              redirect: 'follow',
+              signal,
+            },
+            { useProxy: Boolean(stream.viaProxy) }
+          );
+
+          if (nextRes.status !== 206 || !nextRes.body) {
+            nextRes.body?.cancel().catch(() => {});
+            controller.error(
+              new Error(`Chunked upstream failed for ${rangeStr}: status ${nextRes.status}`)
+            );
+            return;
+          }
+
+          const nextRangeMeta = parseContentRangeHeader(nextRes.headers.get('content-range'));
+          if (nextRangeMeta && nextRangeMeta.start !== chunkStart) {
+            nextRes.body.cancel().catch(() => {});
+            controller.error(
+              new Error(
+                `Chunked upstream misaligned Content-Range: expected start ${chunkStart}, got ${nextRangeMeta.start}`
+              )
+            );
+            return;
+          }
+
+          activeReader = nextRes.body.getReader();
+        }
+      } catch (err) {
+        if (activeReader) {
+          const r = activeReader;
+          activeReader = null;
+          await r.cancel().catch(() => {});
+        }
+        if (!cancelled) {
+          controller.error(err);
+        }
+      }
+    },
+    cancel(reason) {
+      cancelled = true;
+      const r = activeReader;
+      activeReader = null;
+      return r ? r.cancel(reason).catch(() => {}) : Promise.resolve();
+    },
+  });
+
+  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  const finalContentType =
+    normalizedMime && normalizedMime !== 'application/octet-stream'
+      ? normalizedMime
+      : stream.mimeType || 'audio/mp4';
+
+  const responseHeaders = new Headers(corsHeaders);
+  responseHeaders.set('Accept-Ranges', 'bytes');
+  responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+  responseHeaders.set('Content-Type', finalContentType);
+  responseHeaders.set('Content-Encoding', 'identity');
+  responseHeaders.set('Content-Length', totalSize.toString());
+  mergeVaryRange(responseHeaders);
+
+  return {
+    response: new Response(chunkedStream, {
+      status: 200,
+      headers: responseHeaders,
+    }),
+  };
+}
 
 function mergeVaryRange(baseHeaders: Headers): void {
   const existing = baseHeaders.get('Vary') || '';
@@ -909,13 +1193,23 @@ export async function GET(req: NextRequest) {
             }
             if ('response' in prepared) {
               prepared.response.body?.cancel().catch(() => {});
-            } else if (
-              directForDownload.source === 'innertube' &&
-              /\b403\b/.test(prepared.invalidReason)
-            ) {
-              markYtVideoInnertube403(effectiveId, directForDownload.usedCookies === true);
-              if (effectiveId !== id) {
-                markYtVideoInnertube403(id, false);
+            } else if (/\b403\b/.test(prepared.invalidReason)) {
+              // Direct un-ranged GET got 403 -> stream full 200 OK file via sequential closed 1 MB chunks
+              const chunked = await tryChunkedFullAudioResponse(
+                directForDownload,
+                corsHeaders,
+                req.signal
+              );
+              if ('response' in chunked) {
+                return chunked.response;
+              }
+              if (directForDownload.source === 'innertube' && chunked.is403) {
+                markYtVideoInnertube403(effectiveId, directForDownload.usedCookies === true);
+                if (effectiveId !== id) {
+                  markYtVideoInnertube403(id, false);
+                }
+              } else {
+                invalidateYtStream(effectiveId);
               }
             } else {
               invalidateYtStream(effectiveId);
@@ -938,13 +1232,17 @@ export async function GET(req: NextRequest) {
         return await downloadWithMirrorFallback(effectiveId);
       }
 
+      // Clamp open-ended (`bytes=0-`, `bytes=<start>-`) and oversized (`> 1 MB`) browser ranges
+      // into closed chunks so both Layer 2 probe and upstream proxy match what googlevideo accepts.
+      const upstreamRange = clampUpstreamRangeHeader(clientRange);
+
       // Step B: Direct Stream Proxy via Innertube / cached resolver + Smart Mirror Fallback
       const resolved = await resolveYtStream(id, {
         title,
         artist,
         quality,
         signal: req.signal,
-        probeRange: clientRange,
+        probeRange: upstreamRange,
       });
       if (resolved?.isLive) {
         return liveStreamResponse();
@@ -972,9 +1270,9 @@ export async function GET(req: NextRequest) {
           stream: ResolvedYtStream,
           targetId: string
         ): Promise<{ response: Response } | { is403: boolean }> => {
-          // Use the exact same allowlisted header builder as Layer 2 probe (User-Agent,
-          // Accept, Accept-Language, Accept-Encoding: identity, Origin, Referer + Range only).
-          const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, clientRange);
+          // Use the exact same allowlisted header builder and clamped closed Range as Layer 2 probe
+          // (User-Agent, Accept, Accept-Language, Accept-Encoding: identity, Origin, Referer + Range).
+          const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, upstreamRange);
 
           try {
             const upstreamRes = await ytFetch(
@@ -1007,9 +1305,25 @@ export async function GET(req: NextRequest) {
               return { response: new Response(null, { status: 416, headers: rangeErrHeaders }) };
             }
 
-            const is403 = /\b403\b/.test(prepared.invalidReason);
+            let invalidReason = prepared.invalidReason;
+            let is403 = /\b403\b/.test(invalidReason);
+
+            // Un-ranged GET returning 403: serve full 200 OK file by sequentially streaming closed 1 MB chunks
+            if (is403 && !upstreamRange && !req.signal.aborted) {
+              const chunked = await tryChunkedFullAudioResponse(stream, corsHeaders, req.signal);
+              if ('response' in chunked) {
+                return { response: chunked.response };
+              }
+              invalidReason = chunked.invalidReason;
+              is403 = chunked.is403;
+            }
+
+            const rangeLabel =
+              clientRange && clientRange !== upstreamRange
+                ? `${upstreamRange || 'none'} (client=${clientRange})`
+                : upstreamRange || 'none';
             console.warn(
-              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}, range=${clientRange || 'none'}): ${prepared.invalidReason}`
+              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}, range=${rangeLabel}): ${invalidReason}`
             );
             // Defer cookie degradation alert: NEVER alert for anonymous streams (usedCookies !== true),
             // and suppress the alert if fallback yt-dlp subsequently recovers the audio stream.

@@ -2577,22 +2577,50 @@ function buildAuthStreamHeaders(client: Types.InnerTubeClient): Record<string, s
   });
 }
 
-function probeChunkLooksLikeTextMarkup(chunk: Uint8Array): boolean {
-  if (chunk.byteLength === 0) return true;
-  const head = new TextDecoder('utf-8', { fatal: false })
-    .decode(chunk.subarray(0, Math.min(chunk.byteLength, 96)))
-    .trimStart()
-    .toLowerCase();
-  return (
-    head.startsWith('<!doctype') ||
-    head.startsWith('<html') ||
-    head.startsWith('<head') ||
-    head.startsWith('<body') ||
-    head.startsWith('<?xml') ||
-    head.startsWith('{"error') ||
-    head.startsWith('{"message') ||
-    head.startsWith('#extm3u')
-  );
+const INITIAL_UPSTREAM_RANGE_BYTES = 524_288; // 512 KB for start === 0 (fast first-audio TTFB)
+const MAX_UPSTREAM_RANGE_BYTES = 1_048_576; // 1 MB hard cap per closed upstream Range request
+const DEFAULT_CLOSED_PROBE_RANGE = `bytes=0-${INITIAL_UPSTREAM_RANGE_BYTES - 1}`; // bytes=0-524287
+
+/**
+ * Clamp open-ended (`bytes=<start>-`) or oversized (`> 1 MB`) Range headers into closed
+ * byte ranges so `googlevideo.com` responds with fast `206 Partial Content` instead of
+ * rejecting open-ended `bytes=0-` with `HTTP 403`.
+ *
+ * - `bytes=0-`            -> `bytes=0-524287` (512 KB)
+ * - `bytes=<start>-` (>0) -> `bytes=<start>-<start + 1048575>` (1 MB)
+ * - `bytes=<s>-<e>` (>1M) -> `bytes=<s>-<s + 1048575>` (1 MB)
+ * - smaller closed ranges -> preserved as-is (e.g. Safari `bytes=0-1`, `bytes=0-524287`)
+ * - `null` / empty        -> `null`
+ */
+export function clampYtUpstreamRangeHeader(clientRange: string | null | undefined): string | null {
+  const trimmed = clientRange?.replace(/[\r\n]+/g, ' ').trim();
+  if (!trimmed) return null;
+
+  const openMatch = trimmed.match(/^bytes\s*=\s*(\d+)\s*-\s*$/i);
+  if (openMatch) {
+    const start = Number.parseInt(openMatch[1], 10);
+    if (!Number.isSafeInteger(start) || start < 0) return trimmed;
+    const end =
+      start === 0
+        ? INITIAL_UPSTREAM_RANGE_BYTES - 1
+        : start + MAX_UPSTREAM_RANGE_BYTES - 1;
+    return `bytes=${start}-${end}`;
+  }
+
+  const closedMatch = trimmed.match(/^bytes\s*=\s*(\d+)\s*-\s*(\d+)\s*$/i);
+  if (closedMatch) {
+    const start = Number.parseInt(closedMatch[1], 10);
+    const end = Number.parseInt(closedMatch[2], 10);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      return trimmed;
+    }
+    if (end - start + 1 > MAX_UPSTREAM_RANGE_BYTES) {
+      return `bytes=${start}-${start + MAX_UPSTREAM_RANGE_BYTES - 1}`;
+    }
+    return `bytes=${start}-${end}`;
+  }
+
+  return trimmed;
 }
 
 function parseTotalBytesFromContentRange(header: string | null): number | null {
@@ -2643,15 +2671,18 @@ async function runSingleAudioProbe(
     );
 
     const totalBytes = parseTotalBytesFromContentRange(res.headers.get('content-range'));
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const contentLengthRaw = res.headers.get('content-length');
+
+    // Immediately cancel response body after inspecting headers so probing closed ranges
+    // (e.g. bytes=0-524287) never downloads unnecessary payload bytes.
+    void res.body?.cancel().catch(() => {});
 
     if (res.status !== 206 && res.status !== 200) {
-      void res.body?.cancel().catch(() => {});
       return { ok: false, status: res.status, totalBytes, reason: `HTTP ${res.status}` };
     }
 
-    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (!contentType || (!contentType.startsWith('audio/') && contentType !== 'application/octet-stream')) {
-      void res.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: res.status,
@@ -2660,42 +2691,11 @@ async function runSingleAudioProbe(
       };
     }
 
-    const contentLengthRaw = res.headers.get('content-length');
     if (contentLengthRaw !== null && Number(contentLengthRaw) === 0) {
-      void res.body?.cancel().catch(() => {});
       return { ok: false, status: res.status, totalBytes, reason: 'Content-Length: 0' };
     }
 
-    if (!res.body) {
-      return { ok: false, status: res.status, totalBytes, reason: 'empty response body' };
-    }
-
-    const reader = res.body.getReader();
-    try {
-      let firstChunk: Uint8Array | null = null;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          firstChunk = value;
-          break;
-        }
-      }
-      if (!firstChunk || firstChunk.byteLength === 0) {
-        return { ok: false, status: res.status, totalBytes, reason: '0-byte audio payload' };
-      }
-      if (probeChunkLooksLikeTextMarkup(firstChunk)) {
-        return {
-          ok: false,
-          status: res.status,
-          totalBytes,
-          reason: 'non-audio text/HTML/JSON payload',
-        };
-      }
-      return { ok: true, status: res.status, totalBytes };
-    } finally {
-      void reader.cancel().catch(() => {});
-    }
+    return { ok: true, status: res.status, totalBytes };
   } catch (err) {
     if (signal?.aborted && !timedOut) {
       return { ok: false, status: 0, totalBytes: null, aborted: true, reason: 'aborted' };
@@ -2717,12 +2717,12 @@ async function runSingleAudioProbe(
 }
 
 /**
- * Two-stage GET probe using the exact same allowlisted header builder as `/api/music/stream`:
+ * Two-stage GET probe using the exact same allowlisted header builder and closed-range
+ * clamping rule as `/api/music/stream`:
  * 1. First kilobyte (`Range: bytes=0-1023`) — catches immediate HTTP 403 / non-audio MIME.
- * 2. Exact playback range parity (`targetRange`: caller's `Range`, e.g. `bytes=0-`, or `null`
- *    for full non-ranged GET) — catches `googlevideo.com` tracks that return `206` for the
- *    1 KB container init header (`bytes=0-1023`) while enforcing PO-token `403` on open-ended
- *    or media-payload requests.
+ * 2. Clamped playback range (open-ended `bytes=0-` or omitted `targetRange` -> closed
+ *    `bytes=0-524287`, never open-ended `bytes=0-` which `googlevideo.com` rejects with 403).
+ * Body reading is canceled immediately after confirming HTTP 206/200 headers.
  */
 async function probeAudioStreamUrl(
   url: string,
@@ -2745,27 +2745,21 @@ async function probeAudioStreamUrl(
     return { ok: true, status: first.status };
   }
 
-  const followUpRange: string | null =
-    targetRange === null
-      ? null
-      : typeof targetRange === 'string' && targetRange.trim()
-        ? targetRange.trim()
-        : 'bytes=0-';
-
-  if (followUpRange && followUpRange.toLowerCase() === 'bytes=0-1023') {
+  const followUpRange = clampYtUpstreamRangeHeader(targetRange) ?? DEFAULT_CLOSED_PROBE_RANGE;
+  if (followUpRange.toLowerCase() === 'bytes=0-1023') {
     return { ok: true, status: first.status };
   }
 
   let second = await runSingleAudioProbe(url, headers, followUpRange, signal);
-  // Out-of-bounds client seek (416): verify open-ended `bytes=0-` instead of blaming the URL.
-  if (!second.ok && second.status === 416 && followUpRange !== 'bytes=0-') {
-    second = await runSingleAudioProbe(url, headers, 'bytes=0-', signal);
+  // Out-of-bounds client seek (416): verify default closed `bytes=0-524287` instead of blaming the URL.
+  if (!second.ok && second.status === 416 && followUpRange !== DEFAULT_CLOSED_PROBE_RANGE) {
+    second = await runSingleAudioProbe(url, headers, DEFAULT_CLOSED_PROBE_RANGE, signal);
     if (!second.ok) {
       return {
         ok: false,
         status: second.status,
         aborted: second.aborted,
-        reason: `${second.reason || `HTTP ${second.status}`} [range=bytes=0-, after 0-1023 206]`,
+        reason: `${second.reason || `HTTP ${second.status}`} [range=${DEFAULT_CLOSED_PROBE_RANGE}, after 0-1023 206]`,
       };
     }
     return { ok: true, status: second.status };
@@ -2776,7 +2770,7 @@ async function probeAudioStreamUrl(
       ok: false,
       status: second.status,
       aborted: second.aborted,
-      reason: `${second.reason || `HTTP ${second.status}`} [range=${followUpRange ?? 'full-GET'}, after 0-1023 206]`,
+      reason: `${second.reason || `HTTP ${second.status}`} [range=${followUpRange}, after 0-1023 206]`,
     };
   }
 
