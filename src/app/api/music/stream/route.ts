@@ -870,6 +870,7 @@ export async function GET(req: NextRequest) {
             artist,
             quality,
             signal: req.signal,
+            probeRange: null,
           });
           if (resolvedForDl?.isLive) {
             return liveStreamResponse();
@@ -943,6 +944,7 @@ export async function GET(req: NextRequest) {
         artist,
         quality,
         signal: req.signal,
+        probeRange: clientRange,
       });
       if (resolved?.isLive) {
         return liveStreamResponse();
@@ -1007,7 +1009,7 @@ export async function GET(req: NextRequest) {
 
             const is403 = /\b403\b/.test(prepared.invalidReason);
             console.warn(
-              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${prepared.invalidReason}`
+              `[YT STREAM] Rejected upstream payload for ${targetId} (source=${stream.source}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}, range=${clientRange || 'none'}): ${prepared.invalidReason}`
             );
             // Defer cookie degradation alert: NEVER alert for anonymous streams (usedCookies !== true),
             // and suppress the alert if fallback yt-dlp subsequently recovers the audio stream.

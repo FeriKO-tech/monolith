@@ -55,6 +55,8 @@ export interface ResolveYtOptions {
   skipInnertube?: boolean;
   bypassCache?: boolean;
   forceYtDlp?: boolean;
+  /** Optional caller Range header (`null` = full non-ranged GET) for exact Layer 2 probe parity. */
+  probeRange?: string | null;
 }
 
 export interface ResolvedYtStream {
@@ -414,7 +416,28 @@ function ensureYoutubeJsEvaluator(): void {
   if (isEvaluatorRegistered) return;
   isEvaluatorRegistered = true;
 
-  Platform.shim.eval = (data) => {
+  Platform.shim.eval = (data, env) => {
+    // Contract for youtubei.js@18.3.0:
+    // Player.js appends `getNsigProcessorFn(...)` (`return process(n, sp, s);` invoking
+    // `exportedVars.nsigFunction`) onto `data.output` and also passes `env` (`{ n, sig, sp }`).
+    // If an extractor snippet omits a top-level `return`, fall back to invoking
+    // `exportedVars.nFunction(env.n)` / `exportedVars.sigFunction(env.sig)`.
+    const fallbackProps: string[] = [];
+    if (env && typeof env.n === 'string' && env.n.length > 0) {
+      fallbackProps.push(
+        `n: typeof exportedVars !== 'undefined' && typeof exportedVars.nFunction === 'function' ? exportedVars.nFunction(${JSON.stringify(env.n)}) : undefined`
+      );
+    }
+    if (env && typeof env.sig === 'string' && env.sig.length > 0) {
+      fallbackProps.push(
+        `sig: typeof exportedVars !== 'undefined' && typeof exportedVars.sigFunction === 'function' ? exportedVars.sigFunction(${JSON.stringify(env.sig)}) : undefined`
+      );
+    }
+    const envFallbackTail =
+      fallbackProps.length > 0
+        ? `\n  if (typeof exportedVars === 'object' && exportedVars !== null) {\n    return { ${fallbackProps.join(', ')} };\n  }`
+        : '';
+
     // Only pass pure primitive/string/URL helpers across the realm boundary.
     // Typed arrays (Uint8Array / ArrayBuffer), location, navigator, crypto, performance,
     // TextEncoder, and TextDecoder are instantiated inside the VM realm so `instanceof`
@@ -538,13 +561,27 @@ function ensureYoutubeJsEvaluator(): void {
   _g.self = _g;
 
   return (function() {
-${data.output}
+${data.output}${envFallbackTail}
   })();
 })()`;
 
-    const raw = vm.runInNewContext(wrapped, sandbox, {
-      timeout: 2500,
-    });
+    let raw: unknown;
+    try {
+      raw = vm.runInNewContext(wrapped, sandbox, {
+        timeout: 2500,
+      });
+    } catch (evalErr) {
+      const detail = extractErrorMessage(evalErr);
+      const stackLine =
+        evalErr instanceof Error && evalErr.stack
+          ? evalErr.stack.split(/\r?\n/).slice(0, 3).join(' | ')
+          : '';
+      console.warn(
+        `[YT RESOLVER] Platform.shim.eval threw during base.js decipher: ${detail}${stackLine ? ` (${stackLine.slice(0, 260)})` : ''}`
+      );
+      throw evalErr;
+    }
+
     // Clone primitives into host object so the VM context can be garbage-collected immediately
     if (raw && typeof raw === 'object') {
       const result: Record<string, unknown> = {};
@@ -559,9 +596,14 @@ ${data.output}
           result[key] = val;
         }
       }
+      if (typeof result.n === 'string' && result.n.startsWith('enhanced_except_')) {
+        console.warn(
+          `[YT RESOLVER] Platform.shim.eval returned error n-param: ${result.n} (input n=${typeof env?.n === 'string' ? env.n : 'unknown'})`
+        );
+      }
       return result;
     }
-    return raw;
+    return raw as Types.EvalResult;
   };
 }
 
@@ -1677,6 +1719,18 @@ export async function getInnertube(
       if (state.innertubeBySlot.get(slotKey) === creationPromise) {
         state.innertubeReadySlotKey = slotKey;
         state.innertubeInitCooldownUntil = 0;
+        const exported = yt.session.player?.data?.exported || [];
+        const playerId = yt.session.player?.player_id || 'none';
+        const sts = yt.session.player?.signature_timestamp || 0;
+        if (!exported.includes('nsigFunction')) {
+          console.warn(
+            `[YT RESOLVER] Innertube player initialized WITHOUT nsigFunction (slot=${slotKey}, playerId=${playerId}, sts=${sts}, exported=${exported.join(',') || 'none'})`
+          );
+        } else {
+          console.log(
+            `[YT RESOLVER] Innertube player ready (slot=${slotKey}, playerId=${playerId}, sts=${sts}, exported=${exported.join(',')})`
+          );
+        }
       }
       return yt;
     },
@@ -2233,54 +2287,91 @@ function extractRawFormatNParam(format: {
   return null;
 }
 
+type NDecipherStatus = 'deciphered' | 'unchanged';
+
+interface DecipherFormatOptions {
+  /** Must be `true` for all Layer 2 web/TV clients (WEB_CREATOR, WEB, TV). */
+  forceDecipher?: boolean;
+  videoId?: string;
+  client?: string;
+}
+
 async function decipherFormatUrl(
   format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>,
-  player: Innertube['session']['player']
-): Promise<{ url: string; reason?: string }> {
-  // Layer 1 (ANDROID_VR with retrieve_player: false): no player -> use direct format.url
+  player: Innertube['session']['player'],
+  options?: DecipherFormatOptions
+): Promise<{ url: string; reason?: string; nStatus: NDecipherStatus }> {
+  const forceDecipher = Boolean(options?.forceDecipher);
+  const logTag = `${options?.videoId || 'unknown'}${options?.client ? ` (${options.client})` : ''}`;
+
+  // Skipping decipher() is permitted ONLY for Layer 1 mobile ANDROID_VR (forceDecipher === false)
   if (!player) {
+    if (forceDecipher) {
+      console.warn(
+        `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: missing player instance`
+      );
+      return { url: '', reason: 'missing_player', nStatus: 'unchanged' };
+    }
     const invalid = getInvalidAudioStreamUrlReason(format.url);
-    return !invalid && format.url ? { url: format.url } : { url: '', reason: invalid || 'missing_url' };
+    return !invalid && format.url
+      ? { url: format.url, nStatus: 'unchanged' }
+      : { url: '', reason: invalid || 'missing_url', nStatus: 'unchanged' };
   }
 
-  // Layer 2 (retrieve_player: true): ALWAYS invoke player.decipher when a cipher OR `n=` param exists,
-  // because skipping `n` decipher on direct format.url triggers googlevideo HTTP 403 / throttling.
-  const rawUrl = format.url || '';
-  const origN = extractRawFormatNParam(format);
-  const needsDecipher =
-    Boolean(format.signature_cipher || format.cipher) || Boolean(origN) || /[?&]n=/.test(rawUrl);
+  const nBefore = extractRawFormatNParam(format);
 
-  if (!needsDecipher && isPlayableHttpAudioUrl(rawUrl)) {
-    const invalid = getInvalidAudioStreamUrlReason(rawUrl);
-    return invalid ? { url: '', reason: invalid } : { url: rawUrl };
-  }
-
+  // For Layer 2 web clients (WEB_CREATOR, WEB, TV), ALWAYS invoke `format.decipher(player)`
+  // even when direct `format.url` is present so `n=` and `cver=` are never left raw/throttled.
   try {
     const deciphered = await format.decipher(player);
-    const invalid = getInvalidAudioStreamUrlReason(deciphered);
-    if (invalid) {
-      return { url: '', reason: invalid };
+    let nAfter: string | null = null;
+    try {
+      nAfter = new URL(deciphered).searchParams.get('n');
+    } catch {
+      console.warn(
+        `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: malformed_url after decipher`
+      );
+      return { url: '', reason: 'malformed_url', nStatus: 'unchanged' };
     }
-    // Verify `n=` parameter survived decipher and was actually transformed (never dropped or untouched)
-    if (origN) {
-      try {
-        const decipheredN = new URL(deciphered).searchParams.get('n');
-        if (!decipheredN) {
-          return { url: '', reason: 'missing_n_param' };
-        }
-        if (decipheredN.includes('enhanced_except_')) {
-          return { url: '', reason: 'enhanced_except_' };
-        }
-        if (decipheredN === origN) {
-          return { url: '', reason: 'unchanged_n_param' };
-        }
-      } catch {
-        return { url: '', reason: 'malformed_url' };
+
+    if (nBefore) {
+      if (!nAfter) {
+        console.warn(
+          `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: missing_n_param (nBefore=${nBefore}, nAfter=null)`
+        );
+        return { url: '', reason: 'missing_n_param', nStatus: 'unchanged' };
+      }
+      if (nAfter.startsWith('enhanced_except_') || nAfter.includes('enhanced_except_')) {
+        console.warn(
+          `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: enhanced_except_ (nBefore=${nBefore}, nAfter=${nAfter})`
+        );
+        return { url: '', reason: 'enhanced_except_', nStatus: 'unchanged' };
+      }
+      if (nAfter === nBefore) {
+        console.warn(
+          `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: nBefore === nAfter (${nBefore})`
+        );
+        return { url: '', reason: 'unchanged_n_param', nStatus: 'unchanged' };
       }
     }
-    return { url: deciphered };
+
+    const invalid = getInvalidAudioStreamUrlReason(deciphered);
+    if (invalid) {
+      if (invalid === 'enhanced_except_') {
+        console.warn(
+          `[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: enhanced_except_ in URL`
+        );
+      }
+      return { url: '', reason: invalid, nStatus: 'unchanged' };
+    }
+
+    const nStatus: NDecipherStatus =
+      nBefore && nAfter && nAfter !== nBefore ? 'deciphered' : 'unchanged';
+    return { url: deciphered, nStatus };
   } catch (err) {
-    return { url: '', reason: extractErrorMessage(err) };
+    const errMsg = extractErrorMessage(err);
+    console.warn(`[YT RESOLVER] Layer 2 n-decipher failed for ${logTag}: ${errMsg}`);
+    return { url: '', reason: errMsg, nStatus: 'unchanged' };
   }
 }
 
@@ -2288,6 +2379,7 @@ interface PickAudioFormatResult {
   hit: {
     format: ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>;
     url: string;
+    nStatus: NDecipherStatus;
   } | null;
   sawEnhancedExcept: boolean;
   sawBadNParam: boolean;
@@ -2298,7 +2390,8 @@ interface PickAudioFormatResult {
 async function pickAndDecipherAudioFormat(
   info: Awaited<ReturnType<Innertube['getBasicInfo']>>,
   player: Innertube['session']['player'],
-  quality: YtStreamQuality
+  quality: YtStreamQuality,
+  options?: DecipherFormatOptions
 ): Promise<PickAudioFormatResult> {
   type AudioFormat = ReturnType<Awaited<ReturnType<Innertube['getBasicInfo']>>['chooseFormat']>;
   const targetQuality = quality === 'low' ? 'bestefficiency' : 'best';
@@ -2310,7 +2403,7 @@ async function pickAndDecipherAudioFormat(
 
   const tryFormat = async (
     candidate: AudioFormat | null | undefined
-  ): Promise<{ format: AudioFormat; url: string } | null> => {
+  ): Promise<{ format: AudioFormat; url: string; nStatus: NDecipherStatus } | null> => {
     if (!candidate || tried.has(candidate)) return null;
     tried.add(candidate);
     if (!candidate.url && !candidate.signature_cipher && !candidate.cipher) {
@@ -2323,9 +2416,9 @@ async function pickAndDecipherAudioFormat(
       sawSabr = true;
       return null;
     }
-    const res = await decipherFormatUrl(candidate, player);
+    const res = await decipherFormatUrl(candidate, player, options);
     if (res.url) {
-      return { format: candidate, url: res.url };
+      return { format: candidate, url: res.url, nStatus: res.nStatus };
     }
     if (res.reason === 'sabr=1') {
       sawSabr = true;
@@ -2333,7 +2426,11 @@ async function pickAndDecipherAudioFormat(
       sawEnhancedExcept = true;
       sawBadNParam = true;
       lastError = 'enhanced_except_';
-    } else if (res.reason === 'missing_n_param' || res.reason === 'unchanged_n_param') {
+    } else if (
+      res.reason === 'missing_n_param' ||
+      res.reason === 'unchanged_n_param' ||
+      res.reason === 'missing_player'
+    ) {
       sawBadNParam = true;
       lastError = res.reason;
     } else if (res.reason) {
@@ -2498,19 +2595,28 @@ function probeChunkLooksLikeTextMarkup(chunk: Uint8Array): boolean {
   );
 }
 
-/**
- * Real first-kilobyte GET probe (`Range: bytes=0-1023`, 4000ms timeout) using the exact
- * same header builder as `/api/music/stream`. Strictly requires HTTP 200/206, non-empty
- * audio/* (or application/octet-stream) Content-Type, non-zero Content-Length, and at
- * least one non-markup payload byte.
- */
-async function probeAudioStreamUrl(
+function parseTotalBytesFromContentRange(header: string | null): number | null {
+  if (!header) return null;
+  const match = header.match(/\/(\d+)$/);
+  if (!match?.[1]) return null;
+  const total = Number.parseInt(match[1], 10);
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
+async function runSingleAudioProbe(
   url: string,
   headers: Record<string, string>,
+  rangeHeader: string | null,
   signal?: AbortSignal
-): Promise<{ ok: boolean; status: number; aborted?: boolean; reason?: string }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  totalBytes: number | null;
+  aborted?: boolean;
+  reason?: string;
+}> {
   if (signal?.aborted) {
-    return { ok: false, status: 0, aborted: true, reason: 'aborted' };
+    return { ok: false, status: 0, totalBytes: null, aborted: true, reason: 'aborted' };
   }
 
   const controller = new AbortController();
@@ -2529,16 +2635,18 @@ async function probeAudioStreamUrl(
       url,
       {
         method: 'GET',
-        headers: buildYtUpstreamRequestHeaders(headers, 'bytes=0-1023'),
+        headers: buildYtUpstreamRequestHeaders(headers, rangeHeader),
         redirect: 'follow',
         signal: controller.signal,
       },
       { useProxy: false }
     );
 
+    const totalBytes = parseTotalBytesFromContentRange(res.headers.get('content-range'));
+
     if (res.status !== 206 && res.status !== 200) {
       void res.body?.cancel().catch(() => {});
-      return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
+      return { ok: false, status: res.status, totalBytes, reason: `HTTP ${res.status}` };
     }
 
     const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -2547,6 +2655,7 @@ async function probeAudioStreamUrl(
       return {
         ok: false,
         status: res.status,
+        totalBytes,
         reason: `unexpected content-type ${contentType || 'missing'}`,
       };
     }
@@ -2554,11 +2663,11 @@ async function probeAudioStreamUrl(
     const contentLengthRaw = res.headers.get('content-length');
     if (contentLengthRaw !== null && Number(contentLengthRaw) === 0) {
       void res.body?.cancel().catch(() => {});
-      return { ok: false, status: res.status, reason: 'Content-Length: 0' };
+      return { ok: false, status: res.status, totalBytes, reason: 'Content-Length: 0' };
     }
 
     if (!res.body) {
-      return { ok: false, status: res.status, reason: 'empty response body' };
+      return { ok: false, status: res.status, totalBytes, reason: 'empty response body' };
     }
 
     const reader = res.body.getReader();
@@ -2573,22 +2682,28 @@ async function probeAudioStreamUrl(
         }
       }
       if (!firstChunk || firstChunk.byteLength === 0) {
-        return { ok: false, status: res.status, reason: '0-byte audio payload' };
+        return { ok: false, status: res.status, totalBytes, reason: '0-byte audio payload' };
       }
       if (probeChunkLooksLikeTextMarkup(firstChunk)) {
-        return { ok: false, status: res.status, reason: 'non-audio text/HTML/JSON payload' };
+        return {
+          ok: false,
+          status: res.status,
+          totalBytes,
+          reason: 'non-audio text/HTML/JSON payload',
+        };
       }
-      return { ok: true, status: res.status };
+      return { ok: true, status: res.status, totalBytes };
     } finally {
       void reader.cancel().catch(() => {});
     }
   } catch (err) {
     if (signal?.aborted && !timedOut) {
-      return { ok: false, status: 0, aborted: true, reason: 'aborted' };
+      return { ok: false, status: 0, totalBytes: null, aborted: true, reason: 'aborted' };
     }
     return {
       ok: false,
       status: 0,
+      totalBytes: null,
       reason: timedOut
         ? `probe timeout (${AUTH_STREAM_PROBE_TIMEOUT_MS}ms)`
         : extractErrorMessage(err),
@@ -2599,6 +2714,73 @@ async function probeAudioStreamUrl(
       signal.removeEventListener('abort', onCallerAbort);
     }
   }
+}
+
+/**
+ * Two-stage GET probe using the exact same allowlisted header builder as `/api/music/stream`:
+ * 1. First kilobyte (`Range: bytes=0-1023`) — catches immediate HTTP 403 / non-audio MIME.
+ * 2. Exact playback range parity (`targetRange`: caller's `Range`, e.g. `bytes=0-`, or `null`
+ *    for full non-ranged GET) — catches `googlevideo.com` tracks that return `206` for the
+ *    1 KB container init header (`bytes=0-1023`) while enforcing PO-token `403` on open-ended
+ *    or media-payload requests.
+ */
+async function probeAudioStreamUrl(
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  targetRange?: string | null
+): Promise<{ ok: boolean; status: number; aborted?: boolean; reason?: string }> {
+  const first = await runSingleAudioProbe(url, headers, 'bytes=0-1023', signal);
+  if (!first.ok) {
+    return {
+      ok: false,
+      status: first.status,
+      aborted: first.aborted,
+      reason: first.reason ? `${first.reason} [range=bytes=0-1023]` : undefined,
+    };
+  }
+
+  // If the entire object fit into bytes=0-1023 or server returned 200 full body, no second probe needed.
+  if (first.status === 200 || (first.totalBytes !== null && first.totalBytes <= 1024)) {
+    return { ok: true, status: first.status };
+  }
+
+  const followUpRange: string | null =
+    targetRange === null
+      ? null
+      : typeof targetRange === 'string' && targetRange.trim()
+        ? targetRange.trim()
+        : 'bytes=0-';
+
+  if (followUpRange && followUpRange.toLowerCase() === 'bytes=0-1023') {
+    return { ok: true, status: first.status };
+  }
+
+  let second = await runSingleAudioProbe(url, headers, followUpRange, signal);
+  // Out-of-bounds client seek (416): verify open-ended `bytes=0-` instead of blaming the URL.
+  if (!second.ok && second.status === 416 && followUpRange !== 'bytes=0-') {
+    second = await runSingleAudioProbe(url, headers, 'bytes=0-', signal);
+    if (!second.ok) {
+      return {
+        ok: false,
+        status: second.status,
+        aborted: second.aborted,
+        reason: `${second.reason || `HTTP ${second.status}`} [range=bytes=0-, after 0-1023 206]`,
+      };
+    }
+    return { ok: true, status: second.status };
+  }
+
+  if (!second.ok) {
+    return {
+      ok: false,
+      status: second.status,
+      aborted: second.aborted,
+      reason: `${second.reason || `HTTP ${second.status}`} [range=${followUpRange ?? 'full-GET'}, after 0-1023 206]`,
+    };
+  }
+
+  return { ok: true, status: second.status };
 }
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -2785,7 +2967,8 @@ async function resolveViaAuthInnertube(
   videoId: string,
   quality: YtStreamQuality,
   onlyIfReady = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  probeRange?: string | null
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted || !isAuthInnertubeAllowedNow()) {
     return { stream: null, unavailable: false };
@@ -2922,7 +3105,11 @@ async function resolveViaAuthInnertube(
       continue;
     }
 
-    const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
+    const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality, {
+      forceDecipher: true,
+      videoId,
+      client,
+    });
     if (!pickResult.hit) {
       if (pickResult.sawEnhancedExcept || pickResult.sawBadNParam) {
         const nReason = pickResult.lastError || 'enhanced_except_';
@@ -2951,15 +3138,16 @@ async function resolveViaAuthInnertube(
     }
 
     const streamHeaders = buildAuthStreamHeaders(client);
-    let probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal);
+    let probe = await probeAudioStreamUrl(finalUrl, streamHeaders, signal, probeRange);
     if (probe.aborted || signal?.aborted) {
       return { stream: null, unavailable: false };
     }
 
     // Some WEB_CREATOR tracks enforce YouTube's experiment binding the GVS PO Token to
-    // `videoId` instead of `dataSyncId`. On probe 403, immediately mint a `videoId`-bound token
-    // from bgutil-provider (~100ms), replace `&pot=` on the SAME deciphered URL, and repeat
-    // the probe without calling `/player` or `decipher` again.
+    // `videoId` instead of `dataSyncId`. On probe 403 (either at bytes=0-1023 or on the
+    // real playback range), immediately mint a `videoId`-bound token from bgutil-provider
+    // (~100ms), replace `&pot=` on the SAME deciphered URL, and repeat the probe without
+    // calling `/player` or `decipher` again.
     if (!probe.ok && probe.status === 403 && client === 'WEB_CREATOR' && usedDataSyncIdBinding) {
       if (cachedVideoIdPoToken === undefined) {
         cachedVideoIdPoToken = await fetchPoToken(videoId, potBaseUrl, signal).catch(() => null);
@@ -2969,7 +3157,12 @@ async function resolveViaAuthInnertube(
       }
       if (cachedVideoIdPoToken && cachedVideoIdPoToken !== poToken) {
         const videoPotUrl = setPoTokenOnUrl(pickResult.hit.url, cachedVideoIdPoToken);
-        const retryProbe = await probeAudioStreamUrl(videoPotUrl, streamHeaders, signal);
+        const retryProbe = await probeAudioStreamUrl(
+          videoPotUrl,
+          streamHeaders,
+          signal,
+          probeRange
+        );
         if (retryProbe.aborted || signal?.aborted) {
           return { stream: null, unavailable: false };
         }
@@ -2979,15 +3172,16 @@ async function resolveViaAuthInnertube(
           potBindingLabel = 'videoId';
         } else {
           probe = retryProbe;
+          potBindingLabel = 'videoId';
         }
       }
     }
 
     if (!probe.ok) {
       probeFailures += 1;
-      lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`}`;
+      lastFailureReason = `${client}: probe ${probe.reason || `HTTP ${probe.status}`} [pot=${potBindingLabel}]`;
       console.warn(
-        `[YT RESOLVER] Layer 2 (${client}) probe rejected ${videoId}: ${probe.reason || `HTTP ${probe.status}`}`
+        `[YT RESOLVER] Layer 2 (${client}) probe rejected ${videoId} [pot=${potBindingLabel}]: ${probe.reason || `HTTP ${probe.status}`}`
       );
       if (probe.status === 403 && probeFailures >= 2) {
         break;
@@ -3000,7 +3194,7 @@ async function resolveViaAuthInnertube(
     reportCookieSlotSuccess(slot.id);
     const elapsedMs = Date.now() - layerStart;
     console.log(
-      `[YT RESOLVER] Resolved ${videoId} via layer2 (${client}, proxy=false) in ${elapsedMs}ms [pot=${potBindingLabel}]`
+      `[YT RESOLVER] Resolved ${videoId} via layer2 (${client}, proxy=false) in ${elapsedMs}ms [pot=${potBindingLabel}] [n=${pickResult.hit.nStatus}]`
     );
     return {
       stream: {
@@ -3097,7 +3291,8 @@ async function resolveViaInnertube(
   quality: YtStreamQuality = 'high',
   onlyIfReady = false,
   skipAnonymous = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  probeRange?: string | null
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
@@ -3130,7 +3325,13 @@ async function resolveViaInnertube(
   if (isAuthInnertubeAllowedNow()) {
     const canRunAuth = !onlyIfReady || isAuthLayerReady();
     if (canRunAuth) {
-      const layer2 = await resolveViaAuthInnertube(videoId, quality, onlyIfReady, signal);
+      const layer2 = await resolveViaAuthInnertube(
+        videoId,
+        quality,
+        onlyIfReady,
+        signal,
+        probeRange
+      );
       if (layer2.stream || layer2.isLive || layer2.unavailable) {
         return layer2;
       }
@@ -3437,7 +3638,8 @@ async function resolveDirectYtStream(
   skipAnonymous = false,
   bypassCache = false,
   forceYtDlp = false,
-  skipInnertube = false
+  skipInnertube = false,
+  probeRange?: string | null
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
   const cacheKey = `${videoId}:${quality}`;
@@ -3524,7 +3726,8 @@ async function resolveDirectYtStream(
         quality,
         onlyIfInnertubeReady,
         effectiveSkipAnon,
-        jobController.signal
+        jobController.signal,
+        probeRange
       );
       if (primary.isLive) {
         markYtVideoLive(videoId);
@@ -3765,7 +3968,8 @@ export async function resolveYtStream(
     skipAnonymous,
     bypassCache,
     forceYtDlp,
-    skipInnertube
+    skipInnertube,
+    meta?.probeRange
   );
   if (directOutcome.isLive) {
     return { isLive: true };
