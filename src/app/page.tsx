@@ -1279,6 +1279,15 @@ function MonolithMainApp() {
                 <ErrorBoundary moduleName="Discover">
                   <DiscoverSearch />
                 </ErrorBoundary>
+                <footer className="pt-4 pb-1 border-t border-white/[0.04] flex items-center justify-between gap-3 text-[10px] font-mono text-white/30">
+                  <span>MONOLITH Audio Lab</span>
+                  <a
+                    href="/about"
+                    className="hover:text-white/70 transition-colors"
+                  >
+                    About &amp; FAQ
+                  </a>
+                </footer>
               </>
             )}
 

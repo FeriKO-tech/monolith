@@ -705,24 +705,69 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
   },
   {
+    id: 'crossfade-autodj',
+    category: 'audio',
+    mood: 'studio',
+    icon: 'disc',
+    title: {
+      en: 'Crossfade, Auto-DJ (BPM) & Auto-Gain',
+      ru: 'Плавный кроссфейд, Auto-DJ (BPM) и Автогромкость',
+      uk: 'Плавний кросфейд, Auto-DJ (BPM) і Автогучність',
+    },
+    summary: {
+      en: 'Gapless transitions (0–8s), live BPM tempo matching (SYNC, 0.88–1.14x) and loudness normalizer.',
+      ru: 'Переходы без пауз (0–8 с), сведение по темпу BPM (SYNC, 0.88–1.14x) и нормалайзер громкости.',
+      uk: 'Переходи без пауз (0–8 с), зведення за темпом BPM (SYNC, 0.88–1.14x) і нормалайзер гучності.',
+    },
+    description: {
+      en: 'Three smart tools on the very first card of DSP FX Studio that make any playlist flow smoothly:\n• Seamless Crossfade (0–8 sec): gently fades out the end of the current song while bringing in the start of the next one — no awkward silence or abrupt cut.\n• Auto-DJ (BPM Beatmatch, SYNC, 0.88–1.14x): detects the rhythm (BPM) of both tracks and smoothly nudges the next song’s tempo to match during the transition, like a live DJ. If two tracks have wildly different tempos, it stays safe and avoids warping the audio.\n• Auto-Gain / Normalizer (broadcast compressor): balances quiet vintage recordings and loud modern masters so you don’t have to keep reaching for the volume slider.',
+      ru: 'Три умных переключателя на самой первой карточке студии DSP FX, с которыми любой плейлист звучит цельно и комфортно:\n• Плавный кроссфейд (0–8 сек): накладывает конец текущего трека на начало следующего — никакой тишины между песнями и резких обрывов.\n• Auto-DJ (BPM сведение, SYNC, 0.88–1.14x): автоматически определяет ритм (BPM) обоих треков и на время перехода плавно подгоняет темп следующего под текущий, как живой диджей. Если темпы слишком разные — бережно не искажает звук.\n• Автогромкость / Нормалайзер (вещательный компрессор): выравнивает тихие старые записи и громкие современные треки, чтобы не приходилось постоянно крутить громкость руками.',
+      uk: 'Три розумні перемикачі на першій картці студії DSP FX, щоб будь-який плейлист звучав плавно й рівно:\n• Плавний кросфейд (0–8 сек): накладає кінець поточного треку на початок наступного без тиші та різкого обриву.\n• Auto-DJ (BPM зведення, SYNC, 0.88–1.14x): автоматично визначає ритм (BPM) обох треків і під час переходу плавно підганяє темп наступного під поточний, як живий діджей. Якщо темпи занадто різні — дбайливо не спотворює звук.\n• Автогучність / Нормалайзер (мовний компресор): вирівнює тихі старі записи та гучні сучасні треки, щоб не доводилося постійно крутити гучність вручну.',
+    },
+    whereDesktop: {
+      en: 'Top header → DSP / FX button → very first card at the top of DSP Studio.',
+      ru: 'Верхняя шапка → «Эффекты / FX» → самая верхняя карточка в студии DSP.',
+      uk: 'Верхня шапка → «Ефекти / FX» → перша картка зверху в студії DSP.',
+    },
+    whereMobile: {
+      en: 'Top-right Menu popover → DSP / FX → first card at the top.',
+      ru: 'Меню в правом верхнем углу → «Эффекты / FX» → первая карточка сверху.',
+      uk: 'Меню у правому верхньому куті → «Ефекти / FX» → перша картка зверху.',
+    },
+    tip: {
+      en: 'Turn them ON for party mixes, running, driving and background playlists (2.5–4.5s crossfade feels super natural). Turn them OFF for concept albums with authored track transitions, podcasts, or when you want 100% untouched dynamic range without compression.',
+      ru: 'Когда включать: плейлисты для вечеринок, бега, дороги и фоновой музыки (кроссфейд 2.5–4.5 с звучит максимально естественно). Когда выключать: концептуальные альбомы с авторскими переходами, подкасты или когда хочется 100% оригинальную динамику без компрессии.',
+      uk: 'Коли вмикати: плейлисти для вечірок, бігу, дороги й фонової музики (кросфейд 2.5–4.5 с звучить найбільш природно). Коли вимикати: концептуальні альбоми з авторськими переходами, подкасти або якщо хочеться 100% оригінальну динаміку без компресії.',
+    },
+    keywords: [
+      'crossfade', 'gapless', 'transition', 'fade', 'auto-dj', 'autodj', 'dj', 'bpm', 'beatmatch', 'tempo', 'sync', '0.88', '1.14', 'auto-gain', 'autogain', 'normalizer', 'normalize', 'loudness', 'compressor', 'volume leveling', 'dynamics',
+      'кроссфейд', 'плавный переход', 'без пауз', 'авто-dj', 'автодиджей', 'диджей', 'бпм', 'сведение', 'темп', 'ритм', 'синк', 'автогромкость', 'нормалайзер', 'нормализация', 'компрессор', 'выравнивание громкости', 'динамика',
+      'кросфейд', 'плавний перехід', 'зведення', 'автогучність', 'зрівнювання гучності', 'вирівнювання гучності', 'нормалайзер', 'компресор',
+    ],
+    action: {
+      id: 'panel:dsp',
+      label: { en: 'Open Crossfade & Auto-DJ', ru: 'Настроить в DSP FX', uk: 'Налаштувати в DSP FX' },
+    },
+  },
+  {
     id: 'dsp-ambience-tools',
     category: 'audio',
     mood: 'studio',
     icon: 'cloud-rain',
     title: {
-      en: 'Ambience, Crossfade, Auto-DJ, A-B Loop & Sleep Timer',
-      ru: 'Эмбиент, Кроссфейд, Auto-DJ, A-B Loop и Таймер сна',
-      uk: 'Ембієнт, Кросфейд, Auto-DJ, A-B Loop і Таймер сну',
+      en: 'Ambience, A-B Loop, WAV Clip & Sleep Timer',
+      ru: 'Эмбиент, петля A-B, WAV-клип, Таймер сна и Качество',
+      uk: 'Ембієнт, петля A-B, WAV-кліп, Таймер сну та Якість',
     },
     summary: {
-      en: '5 offline background soundscapes, beatmatch transitions, WAV clip export, Auto-Gain & audio quality.',
-      ru: '5 офлайн-слоёв фона (дождь, винил, камин…), плавные переходы, экспорт WAV-клипа, Auto-Gain и качество.',
-      uk: '5 офлайн-шарів фону (дощ, вініл, камін…), плавні переходи, експорт WAV-кліпу, Auto-Gain та якість.',
+      en: '5 offline background soundscapes, A–B loop with WAV export, Sleep Timer, audio quality & Wi-Fi cache.',
+      ru: '5 офлайн-слоёв фона (дождь, винил, камин…), петля A–B с экспортом в WAV, таймер сна и качество потока.',
+      uk: '5 офлайн-шарів фону (дощ, вініл, камін…), петля A–B з експортом у WAV, таймер сну та якість потоку.',
     },
     description: {
-      en: 'Also inside DSP FX Studio: mix procedural offline ambience (Rain, Vinyl crackle, Brown noise, Train, Fireplace) over any song; enable 0–8s Crossfade, Auto-DJ BPM transitions and Auto-Gain loudness leveling; set an A–B loop and export that processed segment as a WAV file; schedule a Sleep Timer (or stop after current track); and choose audio quality + Wi-Fi auto-cache for likes.',
-      ru: 'Внутри той же студии DSP FX живут скрытые сокровища: 5 процедурных фоновых слоёв, работающих даже офлайн (Дождь, Винил, Brown noise, Поезд, Камин); плавный Кроссфейд 0–8 с, Auto-DJ и Auto-Gain (выравнивание громкости); петля A–B с экспортом обработанного фрагмента в WAV; Таймер сна; переключатель качества звука и авто-кэш лайков по Wi-Fi.',
-      uk: 'Усередині студії DSP FX також є: 5 процедурних фонових шарів, що працюють навіть офлайн (Дощ, Вініл, Brown noise, Поїзд, Камін); Кросфейд 0–8 с, Auto-DJ та Auto-Gain; петля A–B з експортом обробленого фрагмента у WAV; Таймер сну; перемикач якості звуку й авто-кеш лайків по Wi-Fi.',
+      en: 'Extra utility tools inside DSP FX Studio: mix procedural offline ambience (Rain, Vinyl crackle, Brown noise, Train, Fireplace) over any song; set an A–B loop and export that processed segment as a WAV file; schedule a Sleep Timer (minutes or stop after current track); and choose stream audio quality (High / Data Saver 64K) plus Wi-Fi auto-cache for likes.',
+      ru: 'Дополнительные инструменты в студии DSP FX: 5 процедурных фоновых слоёв, работающих даже офлайн (Дождь, Винил, Brown noise, Поезд, Камин); петля A–B с экспортом обработанного отрывка в WAV; Таймер сна (по минутам или до конца трека); выбор качества потока (Высокое / Экономия 64K) и авто-кэш лайков по Wi-Fi.',
+      uk: 'Додаткові інструменти всередині студії DSP FX: 5 процедурних фонових шарів, що працюють навіть офлайн (Дощ, Вініл, Brown noise, Поїзд, Камін); петля A–B з експортом обробленого фрагмента у WAV; Таймер сну (у хвилинах або до кінця треку); вибір якості потоку та авто-кеш лайків по Wi-Fi.',
     },
     whereDesktop: {
       en: 'Open DSP / FX drawer (top header) and scroll through the studio cards.',
@@ -735,9 +780,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Усі 5 шарів ембієнту генеруються локально через Web Audio — нуль трафіку й повна робота в офлайні.',
     },
     keywords: [
-      'ambience', 'rain', 'vinyl', 'brown noise', 'train', 'fireplace', 'crossfade', 'auto-dj', 'bpm', 'auto-gain', 'ab loop', 'wav', 'export', 'clip', 'sleep timer', 'quality', 'wifi',
-      'эмбиент', 'дождь', 'винил', 'шум', 'поезд', 'камин', 'кроссфейд', 'авто-dj', 'петля', 'фрагмент', 'таймер сна', 'сон', 'качество', 'экспорт',
-      'ембієнт', 'дощ', 'вініл', 'поїзд', 'камін', 'кросфейд', 'таймер сну', 'якість',
+      'ambience', 'rain', 'vinyl', 'brown noise', 'train', 'fireplace', 'ab loop', 'loop', 'wav', 'export', 'clip', 'sleep timer', 'quality', '64k', 'data saver', 'wifi',
+      'эмбиент', 'дождь', 'винил', 'шум', 'поезд', 'камин', 'петля', 'отрывок', 'фрагмент', 'таймер сна', 'сон', 'качество', 'экономия', 'экспорт',
+      'ембієнт', 'дощ', 'вініл', 'поїзд', 'камін', 'таймер сну', 'якість', 'експорт',
     ],
     action: {
       id: 'panel:dsp',

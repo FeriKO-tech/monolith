@@ -6,7 +6,7 @@ import { useTranslation } from '@/lib/i18n';
 
 interface MonolitikHelpButtonProps {
   topicId: string;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
   className?: string;
 }
 
@@ -22,7 +22,12 @@ export const MonolitikHelpButton: React.FC<MonolitikHelpButtonProps> = ({
   const { t } = useTranslation();
   const openGuideTopic = useMonolithStore((s) => s.openGuideTopic);
   const label = t('guide.helpTooltip');
-  const dims = size === 'md' ? 'w-8 h-8 text-[12px]' : 'w-7 h-7 text-[11px]';
+  const dims =
+    size === 'md'
+      ? 'w-8 h-8 text-[12px]'
+      : size === 'xs'
+      ? 'w-6 h-6 text-[10px]'
+      : 'w-7 h-7 text-[11px]';
 
   return (
     <button

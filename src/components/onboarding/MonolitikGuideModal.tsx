@@ -1385,7 +1385,7 @@ export const MonolitikGuideModal: React.FC = () => {
                               >
                                 <div className="px-3.5 sm:px-4 pb-4 pt-1 border-t border-white/[0.06] space-y-3">
                                   {/* 1. Plain-language explanation */}
-                                  <p className="text-xs sm:text-[13px] leading-relaxed text-white/85 pt-2">
+                                  <p className="text-xs sm:text-[13px] leading-relaxed text-white/85 pt-2 whitespace-pre-line">
                                     {getLocalizedText(article.description, locale)}
                                   </p>
 
@@ -1466,6 +1466,23 @@ export const MonolitikGuideModal: React.FC = () => {
                       );
                     })
                   )}
+                  <div className="pt-2 pb-1 flex items-center justify-between gap-2 border-t border-white/[0.06] text-[10px] font-mono text-white/40">
+                    <span>MONOLITH Audio Lab</span>
+                    <a
+                      href="/about"
+                      onClick={() => markSeenAndClose()}
+                      className="inline-flex items-center gap-1 text-white/55 hover:text-[var(--accent)] transition-colors"
+                    >
+                      <span>
+                        {locale === 'ru'
+                          ? 'О платформе и FAQ'
+                          : locale === 'uk'
+                          ? 'Про платформу та FAQ'
+                          : 'About & FAQ'}
+                      </span>
+                      <ArrowUpRight className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
               </div>
             )}

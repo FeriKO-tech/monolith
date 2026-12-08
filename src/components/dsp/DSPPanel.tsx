@@ -476,15 +476,18 @@ export const DSPPanel: React.FC = () => {
       {/* 1. Crossfade & Auto-Gain Dynamics */}
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-white/75 uppercase tracking-wider">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-white/75 uppercase tracking-wider truncate">
               {t('dsp.seamlessCrossfade')}
             </span>
-            <span className="text-[var(--accent)] font-bold">
-              {crossfadeDuration === 0
-                ? t('dsp.off')
-                : `${crossfadeDuration.toFixed(1)}${t('dsp.secShort')}`}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[var(--accent)] font-bold">
+                {crossfadeDuration === 0
+                  ? t('dsp.off')
+                  : `${crossfadeDuration.toFixed(1)}${t('dsp.secShort')}`}
+              </span>
+              <MonolitikHelpButton topicId="crossfade-autodj" size="xs" />
+            </div>
           </div>
           <input
             type="range"

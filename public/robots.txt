@@ -1,0 +1,50 @@
+User-agent: *
+Allow: /
+Allow: /about
+Allow: /_next/static/
+Disallow: /api/
+Disallow: /__/
+
+User-agent: Googlebot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: Bingbot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: Applebot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+User-agent: Claude-SearchBot
+Allow: /
+Allow: /about
+Disallow: /api/
+Disallow: /__/
+
+Sitemap: https://monolith-audio.web.app/sitemap.xml

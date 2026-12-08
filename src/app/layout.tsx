@@ -1,6 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import { Syne, Inter, JetBrains_Mono } from "next/font/google";
 import { THEME_ZERO_FOUC_SCRIPT } from "@/lib/themeEngine";
+import {
+  OG_IMAGE_PATH,
+  SITE_DESCRIPTION,
+  SITE_KEYWORDS,
+  SITE_NAME,
+  SITE_TITLE_DEFAULT,
+  SITE_URL,
+  buildStructuredDataJsonLd,
+  serializeJsonLd,
+} from "@/lib/siteMeta";
 import "./globals.css";
 
 const syne = Syne({
@@ -18,14 +28,59 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin", "cyrillic"],
 });
 
+const structuredDataHtml = serializeJsonLd(buildStructuredDataJsonLd());
+
 export const metadata: Metadata = {
-  title: "MONOLITH",
-  description: "Neo-Noir Monochrome Audio System & Smart Streaming",
+  metadataBase: new URL(SITE_URL),
+  applicationName: SITE_NAME,
+  title: {
+    default: SITE_TITLE_DEFAULT,
+    template: "%s | MONOLITH",
+  },
+  description: SITE_DESCRIPTION,
+  keywords: SITE_KEYWORDS,
+  alternates: {
+    canonical: "/",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: SITE_NAME,
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+    locale: "en_US",
+    alternateLocale: ["uk_UA", "ru_RU"],
+    images: [
+      {
+        url: OG_IMAGE_PATH,
+        width: 1200,
+        height: 630,
+        alt: "MONOLITH — Cross-Platform Music Player & Real-Time Audio Laboratory",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+    images: [OG_IMAGE_PATH],
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "MONOLITH",
+    title: SITE_NAME,
   },
   icons: {
     icon: [
@@ -61,6 +116,11 @@ export default function RootLayout({
         />
         <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://lrclib.net" />
+        <script
+          id="monolith-jsonld"
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: structuredDataHtml }}
+        />
         <script
           id="monolith-theme-init"
           dangerouslySetInnerHTML={{ __html: THEME_ZERO_FOUC_SCRIPT }}

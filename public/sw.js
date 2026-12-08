@@ -1,6 +1,6 @@
 // MONOLITH — Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
-const CACHE_NAME = 'monolith-shell-v13';
+const CACHE_NAME = 'monolith-shell-v14';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 2500;
@@ -128,6 +128,9 @@ function shouldBypassCache(req, url) {
 
   // Strictly exclude all API routes (local or external streamNodeUrl), Firebase Auth/Firestore, LRCLIB, and raw audio streams
   if (
+    pathname === '/robots.txt' ||
+    pathname === '/sitemap.xml' ||
+    pathname === '/llms.txt' ||
     pathname.startsWith('/api/') ||
     pathname.startsWith('/api/music/stream') ||
     pathname.includes('/api/') ||
