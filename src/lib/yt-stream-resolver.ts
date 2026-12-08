@@ -66,6 +66,7 @@ export interface ResolvedYtStream {
   mimeType: string;
   headers: Record<string, string>;
   expiresAt: number;
+  resolvedAt?: number;
   source: 'innertube' | 'yt-dlp';
   cached?: boolean;
   viaProxy?: boolean;
@@ -3469,6 +3470,7 @@ async function resolveViaYtDlp(
       mimeType,
       headers: sanitizeYtDlpHeaders(rawHeaders),
       expiresAt: computeExpiresAt(finalUrl),
+      resolvedAt: Date.now(),
       source: 'yt-dlp',
       viaProxy,
       usedCookies,

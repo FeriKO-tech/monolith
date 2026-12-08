@@ -1332,26 +1332,81 @@ export async function GET(req: NextRequest) {
           // (User-Agent, Accept, Accept-Language, Accept-Encoding: identity, Origin, Referer + Range).
           const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, upstreamRange);
 
-          try {
-            const upstreamRes = await ytFetch(
-              stream.url,
-              {
-                method: 'GET',
-                headers: fetchHeaders,
-                redirect: 'follow',
-                signal: req.signal,
-              },
-              { useProxy: Boolean(stream.viaProxy) }
-            );
+          const sleepAbortable = (ms: number, signal?: AbortSignal): Promise<void> =>
+            new Promise((resolve, reject) => {
+              if (signal?.aborted) {
+                reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                return;
+              }
+              const timer = setTimeout(() => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve();
+              }, ms);
+              const onAbort = () => {
+                clearTimeout(timer);
+                reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+              };
+              signal?.addEventListener('abort', onAbort, { once: true });
+            });
 
-            const prepared = await prepareValidatedAudioProxyResponse(
-              upstreamRes,
-              stream.mimeType || 'audio/mp4',
-              corsHeaders
-            );
-            if ('response' in prepared) {
-              return { response: prepared.response };
+          try {
+            let failedPrepared: Exclude<
+              Awaited<ReturnType<typeof prepareValidatedAudioProxyResponse>>,
+              { response: Response }
+            > | null = null;
+            const resolvedAt = stream.resolvedAt ?? 0;
+            const maxActivationRetries =
+              stream.source === 'yt-dlp' && resolvedAt > 0 && Date.now() - resolvedAt < 6500
+                ? 3
+                : 0;
+
+            for (let activationAttempt = 0; ; activationAttempt++) {
+              const upstreamRes = await ytFetch(
+                stream.url,
+                {
+                  method: 'GET',
+                  headers: fetchHeaders,
+                  redirect: 'follow',
+                  signal: req.signal,
+                },
+                { useProxy: Boolean(stream.viaProxy) }
+              );
+
+              const candidate = await prepareValidatedAudioProxyResponse(
+                upstreamRes,
+                stream.mimeType || 'audio/mp4',
+                corsHeaders
+              );
+              if ('response' in candidate) {
+                return { response: candidate.response };
+              }
+              failedPrepared = candidate;
+
+              // Fast TVHTML5 URLs take ~3.0-3.7s to activate on googlevideo edge nodes.
+              // Retry the SAME URL instead of invalidating and re-resolving back into t+0s 403.
+              const isFreshActivation403 =
+                activationAttempt < maxActivationRetries &&
+                /\b403\b/.test(candidate.invalidReason) &&
+                !req.signal.aborted;
+
+              if (!isFreshActivation403) {
+                break;
+              }
+
+              const ageMs = Date.now() - resolvedAt;
+              const waitMs =
+                activationAttempt === 0
+                  ? Math.max(450, 3650 - ageMs)
+                  : activationAttempt === 1
+                    ? 700
+                    : 950;
+              if (ageMs + waitMs > 7200) {
+                break;
+              }
+              await sleepAbortable(waitMs, req.signal);
             }
+
+            const prepared = failedPrepared!;
 
             // Upstream 416 (out-of-bounds seek): forward directly without evicting a healthy cached URL or running Step C
             if (prepared.status === 416) {
