@@ -376,11 +376,13 @@ export const MonolitikGuideModal: React.FC = () => {
     setQuipIndex((prev) => (prev === null ? 0 : (prev + 1) % quips.length));
   };
 
-  if (!isGuideModalOpen) return null;
-
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-2.5 sm:p-4">
+      {isGuideModalOpen && (
+      <div
+        key="monolitik-guide-modal"
+        className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+      >
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -413,7 +415,7 @@ export const MonolitikGuideModal: React.FC = () => {
               <span
                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-widest border"
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--accent) 16%, transparent)',
+                  backgroundColor: 'rgba(var(--accent-rgb, 255, 255, 255), 0.16)',
                   borderColor: 'var(--border-active)',
                   color: 'var(--accent)',
                 }}
@@ -611,6 +613,7 @@ export const MonolitikGuideModal: React.FC = () => {
           </div>
         </motion.div>
       </div>
+      )}
     </AnimatePresence>
   );
 };

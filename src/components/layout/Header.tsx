@@ -238,7 +238,7 @@ export const Header: React.FC = () => {
 
           <h1 className="hidden md:flex font-display text-lg font-bold tracking-tight text-white items-center gap-2 min-w-0 truncate">
             <span className="truncate">{getPageTitle()}</span>
-            <span className="hidden lg:inline-block px-2 py-0.5 text-[9px] font-mono tracking-widest uppercase rounded-full bg-white/[0.08] text-white/60 shrink-0">
+            <span className="hidden xl:inline-block px-2 py-0.5 text-[9px] font-mono tracking-widest uppercase rounded-full bg-white/[0.08] text-white/60 shrink-0">
               {t('header.audioLab')}
             </span>
           </h1>
@@ -259,7 +259,7 @@ export const Header: React.FC = () => {
             >
               <WifiOff className="w-3 h-3 shrink-0" />
               <span>{t('header.offlineMode')}</span>
-              <span className="hidden lg:inline opacity-85">{t('header.offlineVaultShort')}</span>
+              <span className="hidden xl:inline opacity-85">{t('header.offlineVaultShort')}</span>
             </button>
           )}
 
@@ -350,7 +350,7 @@ export const Header: React.FC = () => {
               className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-colors"
               strokeWidth={1.5}
             />
-            <span className="hidden lg:inline text-xs text-white/50 group-hover:text-white/90 transition-colors">
+            <span className="hidden xl:inline text-xs text-white/50 group-hover:text-white/90 transition-colors">
               {t('header.quickCommand')}
             </span>
             <kbd className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/60 border border-white/[0.1]">
@@ -359,10 +359,12 @@ export const Header: React.FC = () => {
           </button>
 
           {/* Visualizer Mode Switcher (desktop >= lg so 768px-1023px never clips) */}
-          <div className="hidden lg:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)]">
+          <div className="hidden lg:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] shrink-0">
             {visualizerModes.map((mode) => {
               const Icon = mode.icon;
-              const isSelected = visualizerMode === mode.id;
+              const isSelected =
+                visualizerMode === mode.id ||
+                (mode.id === 'particles' && visualizerMode === 'mesh');
 
               return (
                 <button
@@ -387,7 +389,7 @@ export const Header: React.FC = () => {
             onClick={() => setGuideModalOpen(true)}
             title={t('guide.navTooltip')}
             aria-label={t('guide.navLabel')}
-            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-[var(--accent)] transition-all shrink-0"
+            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-[var(--accent)] transition-all shrink-0"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
               <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.6" />

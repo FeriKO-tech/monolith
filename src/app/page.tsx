@@ -302,9 +302,13 @@ function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIM
 }
 
 export default function Home() {
-  const isMiniWindow =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('mini') === '1';
+  const [isMiniWindow, setIsMiniWindow] = useState(false);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('mini') === '1') {
+      setIsMiniWindow(true);
+    }
+  }, []);
 
   if (isMiniWindow) {
     return (
@@ -1091,6 +1095,12 @@ function MonolithMainApp() {
 
   // Hydrate Vault, Local IndexedDB tracks, Playlists & Cloud Sync on Startup (UI unblock bounded by 2000ms)
   useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('mini') === '1'
+    ) {
+      return;
+    }
     let isCancelled = false;
 
     // Launch Stream Node router asynchronously outside BOOT_STEP_TIMEOUT_MS:

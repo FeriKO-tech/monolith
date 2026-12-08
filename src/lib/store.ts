@@ -2447,8 +2447,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   supportConfig: null,
   isSupportModalOpen: false,
 
-  // Offline Cache
-  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  // Offline Cache (SSR-safe default; actual navigator.onLine synced post-mount in hydrateStorage)
+  isOnline: true,
   offlineTrackIds: [],
   pinnedOfflineIds: [],
   autoOfflineIds: [],
@@ -5629,7 +5629,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
     // 0a. Wire Stream Node Router & self-recovery listeners synchronously at boot (t = 0ms)
     // before any async IndexedDB hydration, so UI boot timeouts never delay or cancel /api/health checks.
-    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
     set({ isOnline: isOnlineNow });
 
     if (!isStreamNodeLifecycleWired) {
@@ -5824,7 +5824,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     // Hydrate initial connectivity immediately before any async IndexedDB / network tasks
-    set({ isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true });
+    set({ isOnline: typeof navigator === 'undefined' || navigator.onLine !== false });
 
     // Hydrate Offline Audio Cache status with protective 2000ms timeout so boot never hangs
     await Promise.race([
@@ -5984,7 +5984,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (!isHydratedSubscriptionsWired) {
       isHydratedSubscriptionsWired = true;
 
-      const isOnlineAtBoot = typeof navigator === 'undefined' || navigator.onLine;
+      const isOnlineAtBoot = typeof navigator === 'undefined' || navigator.onLine !== false;
       set({ isOnline: isOnlineAtBoot });
 
       // Defer online-only background probes when starting offline
@@ -6275,7 +6275,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isThemeStudioOpen: false,
           isPulseModalOpen: false,
           isShortcutsModalOpen: false,
-  isGuideModalOpen: false,
+          isGuideModalOpen: false,
           isAdminModalOpen: false,
           isShareCardModalOpen: false,
           shareCardLinesSnapshot: null,
@@ -6342,7 +6342,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             isAuthModalOpen: false,
             pendingInviteCode: getPendingInviteCode(),
           });
-          const onlineNow = typeof navigator === 'undefined' || navigator.onLine;
+          const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
           if (onlineNow) {
             startCloudSync(user.uid);
             void get().loadSupportConfig();
