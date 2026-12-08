@@ -3347,7 +3347,22 @@ async function resolveViaInnertube(
     return { stream: null, unavailable: false };
   }
 
-  // Layer 2: Authorized Innertube + cookies + bgutil directly (NO YT_PROXY, NO mobile clients).
+  // Fast Layer 3 first: warm ytdlp-daemon (TVHTML5 + cached JS solver) avoids WEB_CREATOR 403 at ~1:04.
+  const daemonFirst = await resolveViaYtDlp(
+    videoId,
+    quality,
+    signal,
+    skipAnonymous || anonHitLoginRequired || sawTransientNetwork
+  );
+  if (daemonFirst.stream || daemonFirst.isLive) {
+    return {
+      stream: daemonFirst.stream,
+      unavailable: false,
+      isLive: daemonFirst.isLive,
+    };
+  }
+
+  // Fallback Layer 2: Authorized Innertube + cookies + bgutil directly (NO YT_PROXY, NO mobile clients).
   if (isAuthInnertubeAllowedNow()) {
     const canRunAuth = !onlyIfReady || isAuthLayerReady();
     if (canRunAuth) {
