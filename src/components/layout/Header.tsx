@@ -98,6 +98,38 @@ export const Header: React.FC = () => {
     }))
   );
   const { t, locale, setLocale } = useTranslation();
+  const setGuideModalOpen = useMonolithStore((s) => s.setGuideModalOpen);
+  const tasteOnboardingDone = useMonolithStore((s) => s.tasteOnboardingDone);
+  const isAuthModalOpen = useMonolithStore((s) => s.isAuthModalOpen);
+  const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
+
+  // Auto-launch Monolitik interactive tour once for newcomers (never overlapping Taste Onboarding or Auth)
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ((authUser && !tasteOnboardingDone) || isAuthModalOpen || isTheaterMode) return;
+    let seen = false;
+    try {
+      seen = localStorage.getItem('monolith_guide_v1_seen') === '1';
+    } catch {
+      seen = true;
+    }
+    if (seen) return;
+
+    const timer = window.setTimeout(() => {
+      try {
+        if (localStorage.getItem('monolith_guide_v1_seen') === '1') return;
+      } catch {
+        return;
+      }
+      const st = useMonolithStore.getState();
+      if ((st.authUser && !st.tasteOnboardingDone) || st.isAuthModalOpen || st.isTheaterMode) {
+        return;
+      }
+      st.setGuideModalOpen(true);
+    }, 1400);
+
+    return () => window.clearTimeout(timer);
+  }, [authUser, tasteOnboardingDone, isAuthModalOpen, isTheaterMode]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
@@ -349,6 +381,21 @@ export const Header: React.FC = () => {
             })}
           </div>
 
+          {/* Desktop Monolitik Interactive Guide Trigger */}
+          <button
+            type="button"
+            onClick={() => setGuideModalOpen(true)}
+            title={t('guide.navTooltip')}
+            aria-label={t('guide.navLabel')}
+            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-[var(--accent)] transition-all shrink-0"
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
+              <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M9.5 10.5v2.5M14.5 10.5v2.5M9.5 15.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              <path d="M4 9.5v4M20 9.5v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.7" />
+            </svg>
+          </button>
+
           {/* Desktop Quick DSP Studio Toggle (mobile accesses FX inside Menu drawer) */}
           <button
             type="button"
@@ -531,6 +578,59 @@ export const Header: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              {/* Mobile Visualizer Mode Switcher (4-mode pill) */}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.06]">
+                <span className="flex items-center gap-2 text-white/65 min-w-0">
+                  <Waves className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="font-mono text-[10px] uppercase tracking-wider truncate">
+                    {t('guide.visualizerLabel')}
+                  </span>
+                </span>
+                <div className="flex items-center p-0.5 rounded-full bg-black/55 border border-[var(--border-subtle)] gap-0.5 shrink-0">
+                  {visualizerModes.map((mode) => {
+                    const Icon = mode.icon;
+                    const isSelected =
+                      visualizerMode === mode.id ||
+                      (mode.id === 'particles' && visualizerMode === 'mesh');
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setVisualizerMode(mode.id)}
+                        title={mode.label}
+                        aria-label={mode.label}
+                        className={`w-7 h-7 flex items-center justify-center rounded-full transition-all ${
+                          isSelected
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                            : 'text-white/50 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Mobile Monolitik Interactive Guide Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setGuideModalOpen(true);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/18 border border-[var(--border-active)] text-white font-mono text-[11px] transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" fill="none" aria-hidden="true">
+                    <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.8" />
+                    <path d="M9.5 10.5v2.5M14.5 10.5v2.5M9.5 15.5h5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                  <span className="truncate font-semibold">{t('guide.navLabel')}</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              </button>
 
               <button
                 type="button"

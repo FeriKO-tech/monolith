@@ -434,6 +434,7 @@ interface MonolithState {
   tracksLoaded: boolean;
   isPulseModalOpen: boolean;
   isShortcutsModalOpen: boolean;
+  isGuideModalOpen: boolean;
   isAdminModalOpen: boolean;
   isShareCardModalOpen: boolean;
   isCarModeOpen: boolean;
@@ -649,6 +650,7 @@ interface MonolithState {
   setTracksLoaded: (loaded: boolean) => void;
   setPulseModalOpen: (open: boolean) => void;
   setShortcutsModalOpen: (open: boolean) => void;
+  setGuideModalOpen: (open: boolean) => void;
   setShareCardModalOpen: (open: boolean, presetLines?: string[]) => void;
   setCarModeOpen: (open: boolean) => void;
 
@@ -2520,6 +2522,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   tracksLoaded: false,
   isPulseModalOpen: false,
   isShortcutsModalOpen: false,
+  isGuideModalOpen: false,
   isAdminModalOpen: false,
   isShareCardModalOpen: false,
   isCarModeOpen: false,
@@ -6272,6 +6275,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           isThemeStudioOpen: false,
           isPulseModalOpen: false,
           isShortcutsModalOpen: false,
+  isGuideModalOpen: false,
           isAdminModalOpen: false,
           isShareCardModalOpen: false,
           shareCardLinesSnapshot: null,
@@ -6763,6 +6767,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   setTracksLoaded: (loaded) => set({ tracksLoaded: loaded }),
   setPulseModalOpen: (open) => set({ isPulseModalOpen: open }),
   setShortcutsModalOpen: (open) => set({ isShortcutsModalOpen: open }),
+  setGuideModalOpen: (open) => set({ isGuideModalOpen: open }),
   setShareCardModalOpen: (open, presetLines) =>
     set({
       isShareCardModalOpen: open,

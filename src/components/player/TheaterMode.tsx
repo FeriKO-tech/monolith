@@ -30,6 +30,10 @@ import {
   Volume1,
   Volume2,
   Car,
+  Waves,
+  BarChart2,
+  Orbit,
+  Box,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -576,7 +580,42 @@ export const TheaterMode: React.FC = () => {
             </div>
 
             <div className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-1.5 lg:gap-2.5 min-w-0">
-              {/* Visualizer Mode Switcher (hidden on small screens & hidden while Cinema replaces BG) */}
+              {/* Mobile Compact Visualizer Mode Pill (< md, shown in Cover mode) */}
+              {!isCinemaActive && !isVideoActive && (
+                <div className="flex md:hidden items-center bg-black/60 p-0.5 rounded-full border border-white/15 gap-0.5 shrink-0">
+                  {(
+                    [
+                      { id: 'wave' as const, label: t('theater.waveMode'), icon: Waves },
+                      { id: 'bars' as const, label: t('theater.barsMode'), icon: BarChart2 },
+                      { id: 'mesh' as const, label: t('theater.meshMode'), icon: Orbit },
+                      { id: 'monolith3d' as const, label: t('theater.mode3d'), icon: Box },
+                    ]
+                  ).map((modeItem) => {
+                    const Icon = modeItem.icon;
+                    const isActive =
+                      visualizerMode === modeItem.id ||
+                      (modeItem.id === 'mesh' && visualizerMode === 'particles');
+                    return (
+                      <button
+                        key={modeItem.id}
+                        type="button"
+                        onClick={() => setVisualizerMode(modeItem.id)}
+                        title={modeItem.label}
+                        aria-label={modeItem.label}
+                        className={`w-7 h-7 flex items-center justify-center rounded-full transition-all ${
+                          isActive
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                            : 'text-white/55 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Visualizer Mode Switcher (desktop md+ & hidden while Cinema replaces BG) */}
               {!isCinemaActive && (
                 <div className="hidden md:flex items-center bg-black/55 p-1 rounded-lg border border-white/10">
                   {(
@@ -610,7 +649,7 @@ export const TheaterMode: React.FC = () => {
 
               {/* Cover | Video Switcher (on mobile shown on left only when YouTube video exists, else spacer) */}
               <div className="flex items-center gap-1.5 min-w-0">
-                {!isYouTubeTrack && (
+                {!isYouTubeTrack && (isCinemaActive || isVideoActive) && (
                   <div className="md:hidden w-9 h-9 shrink-0" aria-hidden="true" />
                 )}
 

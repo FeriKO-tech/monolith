@@ -1326,4 +1326,48 @@ export interface Dictionary {
     toggleLike: string;
     dragHint: string;
   };
+  guide: {
+    navLabel: string;
+    navTooltip: string;
+    visualizerLabel: string;
+    mascotName: string;
+    mascotRole: string;
+    stepOf: string;
+    skip: string;
+    prev: string;
+    next: string;
+    finish: string;
+    tapHint: string;
+    tryVisualizerHint: string;
+    quips: {
+      q1: string;
+      q2: string;
+      q3: string;
+      q4: string;
+    };
+    steps: {
+      welcomeTitle: string;
+      welcomeDesc: string;
+      welcomeTip: string;
+      discoverTitle: string;
+      discoverDesc: string;
+      discoverTip: string;
+      discoverAction: string;
+      playerTitle: string;
+      playerDesc: string;
+      playerTip: string;
+      dspTitle: string;
+      dspDesc: string;
+      dspTip: string;
+      dspAction: string;
+      libraryTitle: string;
+      libraryDesc: string;
+      libraryTip: string;
+      libraryAction: string;
+      socialTitle: string;
+      socialDesc: string;
+      socialTip: string;
+      socialAction: string;
+    };
+  };
 }

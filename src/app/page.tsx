@@ -96,6 +96,13 @@ const TasteOnboardingModal = dynamic(
     ),
   { ssr: false }
 );
+const MonolitikGuideModal = dynamic(
+  () =>
+    import('@/components/onboarding/MonolitikGuideModal').then(
+      (m) => m.MonolitikGuideModal
+    ),
+  { ssr: false }
+);
 const FriendsModal = dynamic(
   () => import('@/components/social/FriendsModal').then((m) => m.FriendsModal),
   { ssr: false }
@@ -983,6 +990,7 @@ function MonolithMainApp() {
     addToQueue,
     hasCurrentTrack,
     showTasteOnboarding,
+    isGuideModalOpen,
     isTheaterMode,
     isAuthModalOpen,
     isNodeModalOpen,
@@ -1007,6 +1015,7 @@ function MonolithMainApp() {
       addToQueue: s.addToQueue,
       hasCurrentTrack: Boolean(s.currentTrack),
       showTasteOnboarding: Boolean(s.authUser && !s.tasteOnboardingDone),
+      isGuideModalOpen: s.isGuideModalOpen,
       isTheaterMode: s.isTheaterMode,
       isAuthModalOpen: s.isAuthModalOpen,
       isNodeModalOpen: s.isNodeModalOpen,
@@ -1338,6 +1347,7 @@ function MonolithMainApp() {
       {isShareCardModalOpen && <ShareCardModal />}
       {isJamModalOpen && <JamModal />}
       {showTasteOnboarding && <TasteOnboardingModal />}
+      {isGuideModalOpen && <MonolitikGuideModal />}
       {isFriendsModalOpen && <FriendsModal />}
       {isSupportModalOpen && <SupportModal />}
       {isFeedbackModalOpen && <FeedbackModal />}
