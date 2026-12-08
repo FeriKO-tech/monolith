@@ -27,6 +27,7 @@ import {
   normalizeHex,
 } from '@/lib/themeEngine';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 type StudioTab = 'presets' | 'colors' | 'surfaces';
 
@@ -240,14 +241,17 @@ export const ThemeStudioModal: React.FC = () => {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setThemeStudioOpen(false)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
-                aria-label={t('theme.closeAria')}
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <MonolitikHelpButton topicId="theme-studio" />
+                <button
+                  type="button"
+                  onClick={() => setThemeStudioOpen(false)}
+                  className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                  aria-label={t('theme.closeAria')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Studio Tabs */}

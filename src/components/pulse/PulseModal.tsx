@@ -26,6 +26,7 @@ import {
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 const BUCKET_KEYS: Record<
   TimeOfDayBucket,
@@ -181,14 +182,17 @@ export const PulseModal: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setPulseModalOpen(false)}
-                className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
-                aria-label={t('pulse.closeAria')}
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <MonolitikHelpButton topicId="pulse" size="md" />
+                <button
+                  type="button"
+                  onClick={() => setPulseModalOpen(false)}
+                  className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
+                  aria-label={t('pulse.closeAria')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {!snapshot ||

@@ -64,6 +64,7 @@ import {
 } from '@/lib/shareUtils';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 function hashString(str: string): number {
   let hash = 0;
@@ -1083,6 +1084,8 @@ export const PlaylistsView: React.FC = () => {
             <Plus className="w-3.5 h-3.5" />
             <span>{t('playlists.newPlaylist')}</span>
           </button>
+
+          <MonolitikHelpButton topicId="playlists" size="md" />
 
           {selectedPlaylistId && (
             <button

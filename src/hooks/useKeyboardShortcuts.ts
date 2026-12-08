@@ -37,6 +37,10 @@ export function useKeyboardShortcuts(): void {
 
       // 2. Escape closes active overlays smoothly in priority order
       if (e.key === 'Escape') {
+        if (state.isGuideModalOpen) {
+          state.setGuideModalOpen(false);
+          return;
+        }
         if (state.isAuthModalOpen) {
           state.setAuthModalOpen(false);
           return;
@@ -105,6 +109,7 @@ export function useKeyboardShortcuts(): void {
 
       // 3. Never intercept shortcuts while typing in inputs or when any modal is open
       const isBlockingModalOpen =
+        state.isGuideModalOpen ||
         state.commandPaletteOpen ||
         state.isAuthModalOpen ||
         state.isFeedbackModalOpen ||

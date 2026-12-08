@@ -20,6 +20,7 @@ import { importAudioFile } from '@/lib/audioImporter';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { formatDuration } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 export const LocalDrop: React.FC = () => {
   const { t } = useTranslation();
@@ -191,6 +192,7 @@ export const LocalDrop: React.FC = () => {
           <h2 className="font-display font-black text-2xl tracking-tight text-white">
             {t('localDrop.title')}
           </h2>
+          <MonolitikHelpButton topicId="local-drop" />
         </div>
         <p className="text-xs text-white/50 max-w-xl">
           {t('localDrop.subtitle')}

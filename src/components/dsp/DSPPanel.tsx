@@ -39,6 +39,7 @@ import { getLocalTrackBlob, getOfflineAudio } from '@/lib/storage';
 import { resolveStreamUrl } from '@/lib/streamNode';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 const EQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
 
@@ -458,15 +459,18 @@ export const DSPPanel: React.FC = () => {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={handleResetAllDsp}
-          className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/70 hover:text-white transition-colors"
-          title={t('dsp.resetTooltip')}
-        >
-          <RotateCcw className="w-3 h-3" />
-          <span>{t('dsp.resetBtn')}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <MonolitikHelpButton topicId="dsp" />
+          <button
+            type="button"
+            onClick={handleResetAllDsp}
+            className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/70 hover:text-white transition-colors"
+            title={t('dsp.resetTooltip')}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>{t('dsp.resetBtn')}</span>
+          </button>
+        </div>
       </div>
 
       {/* 1. Crossfade & Auto-Gain Dynamics */}

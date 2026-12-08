@@ -1339,6 +1339,35 @@ export interface Dictionary {
     finish: string;
     tapHint: string;
     tryVisualizerHint: string;
+    helpTooltip: string;
+    tabTour: string;
+    tabDirectory: string;
+    browseAllBtn: string;
+    searchPlaceholder: string;
+    clearSearch: string;
+    articlesCount: string;
+    whereToFind: string;
+    desktopLabel: string;
+    mobileLabel: string;
+    tipLabel: string;
+    tryBtn: string;
+    requiresTrackHint: string;
+    goDiscoverBtn: string;
+    requiresAuthHint: string;
+    signInBtn: string;
+    alreadyNativeHint: string;
+    noResultsTitle: string;
+    noResultsDesc: string;
+    resetFiltersBtn: string;
+    categories: {
+      all: string;
+      discover: string;
+      player: string;
+      audio: string;
+      library: string;
+      social: string;
+      settings: string;
+    };
     quips: {
       q1: string;
       q2: string;

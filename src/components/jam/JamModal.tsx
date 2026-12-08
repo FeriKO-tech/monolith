@@ -41,6 +41,7 @@ import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { useTranslation } from '@/lib/i18n';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 export const JamModal: React.FC = () => {
   const { t } = useTranslation();
@@ -421,14 +422,17 @@ export const JamModal: React.FC = () => {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setJamModalOpen(false)}
-                className="w-9 h-9 flex items-center justify-center rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
-                aria-label={t('jam.closeAria')}
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <MonolitikHelpButton topicId="jam" size="md" />
+                <button
+                  type="button"
+                  onClick={() => setJamModalOpen(false)}
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                  aria-label={t('jam.closeAria')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Firestore Error / Permission Notice */}

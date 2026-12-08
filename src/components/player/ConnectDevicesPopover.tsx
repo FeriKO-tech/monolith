@@ -28,6 +28,7 @@ import {
 } from '@/lib/remoteConnect';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 interface ConnectDevicesButtonProps {
   variant?: 'dock' | 'header';
@@ -121,6 +122,21 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
     return () => clearInterval(timer);
   }, [authUser, connectDevices.length]);
 
+  useEffect(() => {
+    const handleClose = () => setOpen(false);
+    const handleOpen = () => {
+      if (variant === 'header' && authUser) {
+        setOpen(true);
+      }
+    };
+    window.addEventListener('monolith-close-connect-modal', handleClose);
+    window.addEventListener('monolith-open-connect-modal', handleOpen);
+    return () => {
+      window.removeEventListener('monolith-close-connect-modal', handleClose);
+      window.removeEventListener('monolith-open-connect-modal', handleOpen);
+    };
+  }, [variant, authUser]);
+
   const onlineDevices = useMemo(() => {
     if (!nowMs || connectDevices.length === 0) return [];
     return connectDevices.filter((d) => isDeviceOnline(d, nowMs));
@@ -192,14 +208,17 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setOpen(false)}
-                    className="p-1 rounded text-white/45 hover:text-white hover:bg-white/[0.08]"
-                    aria-label={t('common.close')}
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <MonolitikHelpButton topicId="connect-handoff" />
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      className="p-1 rounded text-white/45 hover:text-white hover:bg-white/[0.08]"
+                      aria-label={t('common.close')}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="p-3 space-y-2 max-h-[65vh] overflow-y-auto">

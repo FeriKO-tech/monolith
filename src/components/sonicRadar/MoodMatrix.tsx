@@ -11,6 +11,7 @@ import { formatTime } from '@/lib/utils';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { fetchAudiusMoodDirect } from '@/lib/directProviders';
 import { useTranslation } from '@/lib/i18n';
+import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 const MAX_RADAR_TRACK_DURATION_SEC = 5400;
 
@@ -270,6 +271,7 @@ export const MoodMatrix: React.FC = () => {
                 <Loader2 className="w-4 h-4 animate-spin text-white/50" />
               )}
             </h2>
+            <MonolitikHelpButton topicId="sonic-radar" />
           </div>
           <p className="text-xs text-white/50 max-w-xl">
             {t('radar.subtitle')}

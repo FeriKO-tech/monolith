@@ -140,6 +140,13 @@ export const Header: React.FC = () => {
     if (typeof navigator !== 'undefined') {
       setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
     }
+    const handleOpenInstall = () => {
+      if (!isNativeApp()) {
+        setIsInstallModalOpen(true);
+      }
+    };
+    window.addEventListener('monolith-open-install-modal', handleOpenInstall);
+    return () => window.removeEventListener('monolith-open-install-modal', handleOpenInstall);
   }, []);
 
   useEffect(() => {
