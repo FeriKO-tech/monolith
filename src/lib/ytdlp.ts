@@ -614,6 +614,7 @@ export interface DaemonResolvedYtStream {
   url: string;
   ext: string;
   http_headers: Record<string, unknown>;
+  fastStartUrl?: string;
   rssMb: number;
   viaDaemon: boolean;
   isLive?: false;
@@ -890,6 +891,7 @@ export async function resolveYtStreamViaDaemon(
       url?: unknown;
       ext?: unknown;
       http_headers?: unknown;
+      fastStartUrl?: unknown;
       error?: unknown;
       isLive?: unknown;
       rssMb?: unknown;
@@ -1014,6 +1016,10 @@ export async function resolveYtStreamViaDaemon(
       ext,
       http_headers: httpHeaders,
       rssMb,
+      fastStartUrl:
+        typeof wire.fastStartUrl === 'string' && wire.fastStartUrl.startsWith('http')
+          ? wire.fastStartUrl
+          : undefined,
       viaDaemon: true,
     };
   } finally {

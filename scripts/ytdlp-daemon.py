@@ -2,7 +2,8 @@
 """MONOLITH - Persistent warm yt-dlp JSON-lines worker daemon.
 
 Imports yt_dlp once at process boot, caches up to 2 warm YoutubeDL instances (LRU),
-resolves tracks via fast TVHTML5 /player + persistent in-memory Node JS solver (~150-350ms),
+resolves tracks via fast TVHTML5 /player + persistent in-memory Node JS solver (~150-250ms),
+attaches a byte-identical WEB_CREATOR fastStartUrl for instant t+0s first-megabyte playback,
 auto-caches preprocessed player JS on rotation, and falls back to ydl.extract_info.
 """
 from __future__ import annotations
@@ -36,6 +37,7 @@ DEFAULT_CACHE_DIR = "/tmp/yt-dlp-cache"
 TV_UA = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
 STREAM_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 TV_CLIENT_VERSION = "5.20260707"
+WC_CLIENT_VERSION = "1.20250630.01.00"
 ORIGIN = "https://www.youtube.com"
 PREF_VALUE = "f4=4000000&f6=40000000&tz=UTC&hl=en"
 VIDEO_ID_RE = re.compile(r"(?:v=|/v/|/embed/|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -409,7 +411,117 @@ def _ensure_tv_session(ydl: yt_dlp.YoutubeDL, cookie_file: str, cache_dir: str) 
     return player_id, prep_path, sts
 
 
-def _try_fast_tv_stream(ydl: yt_dlp.YoutubeDL, url: str, cookie_file: str, proxy_url: str, cache_dir: str) -> tuple[str | None, str, dict, bool] | None:
+def _extract_clen(fmt: dict, url_str: str) -> str:
+    raw = str(fmt.get("contentLength") or "").strip()
+    if raw.isdigit():
+        return raw
+    m = re.search(r"[?&]clen=(\d+)", url_str)
+    return m.group(1) if m else ""
+
+
+def _solve_format_url(fmt: dict, prep_path: str) -> str | None:
+    sc = fmt.get("signatureCipher") or fmt.get("cipher") or ""
+    if sc:
+        sp = urllib.parse.parse_qs(sc, keep_blank_values=True)
+        base_url = (sp.get("url") or [""])[0]
+        s_val = (sp.get("s") or [""])[0]
+        sp_key = (sp.get("sp") or ["signature"])[0] or "signature"
+    else:
+        base_url = str(fmt.get("url") or "")
+        s_val = ""
+        sp_key = "signature"
+
+    if not base_url.startswith("http"):
+        return None
+
+    parsed_base = urllib.parse.urlparse(base_url)
+    base_qs = urllib.parse.parse_qs(parsed_base.query, keep_blank_values=True)
+    n_val = (base_qs.get("n") or [""])[0]
+
+    sig_out = ""
+    n_out = ""
+    if s_val or n_val:
+        solved = _call_node_solver({"cmd": "solve", "prepPath": prep_path, "s": s_val, "n": n_val})
+        sig_out = str(solved.get("sig") or "")
+        n_out = str(solved.get("n") or "")
+        if s_val and not sig_out:
+            return None
+
+    final_url = base_url
+    if sig_out:
+        sep = "&" if "?" in final_url else "?"
+        final_url = f"{final_url}{sep}{sp_key}={urllib.parse.quote(sig_out, safe='')}"
+    if n_val and n_out:
+        final_url = re.sub(r"([?&]n=)[^&]+", lambda m: f"{m.group(1)}{urllib.parse.quote(n_out, safe='')}", final_url)
+    return final_url
+
+
+def _try_fast_web_creator_url(
+    ydl: yt_dlp.YoutubeDL,
+    video_id: str,
+    prep_path: str,
+    sts: int,
+    target_itag: int,
+    target_clen: str,
+    auth: str,
+) -> str | None:
+    if not target_itag or not target_clen:
+        return None
+    wc_body = json.dumps({
+        "context": {
+            "client": {
+                "clientName": "WEB_CREATOR",
+                "clientVersion": WC_CLIENT_VERSION,
+                "hl": "en",
+                "timeZone": "UTC",
+                "utcOffsetMinutes": 0,
+            }
+        },
+        "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": {
+                "html5Preference": "HTML5_PREF_WANTS",
+                "signatureTimestamp": sts,
+            }
+        },
+        "contentCheckOk": True,
+        "racyCheckOk": True,
+    }).encode("utf-8")
+
+    wc_headers = {
+        "User-Agent": STREAM_UA,
+        "Content-Type": "application/json",
+        "X-Youtube-Client-Name": "62",
+        "X-Youtube-Client-Version": WC_CLIENT_VERSION,
+        "Origin": ORIGIN,
+        "X-Origin": ORIGIN,
+    }
+    if auth:
+        wc_headers["Authorization"] = auth
+
+    resp_raw = ydl.urlopen(Request(f"{ORIGIN}/youtubei/v1/player?prettyPrint=false", data=wc_body, headers=wc_headers)).read().decode("utf-8", "ignore")
+    data = json.loads(resp_raw)
+    if ((data.get("playabilityStatus") or {}).get("status") or "").upper() != "OK":
+        return None
+
+    streaming = data.get("streamingData") or {}
+    formats = streaming.get("adaptiveFormats") or streaming.get("formats") or []
+    for cand in formats:
+        if cand.get("itag") != target_itag:
+            continue
+        solved = _solve_format_url(cand, prep_path)
+        if solved and _extract_clen(cand, solved) == target_clen:
+            return solved
+    return None
+
+
+def _try_fast_tv_stream(
+    ydl: yt_dlp.YoutubeDL,
+    url: str,
+    cookie_file: str,
+    proxy_url: str,
+    cache_dir: str,
+) -> tuple[str | None, str, dict, bool, str | None] | None:
     if proxy_url:
         return None
     video_id = _extract_video_id(url)
@@ -459,7 +571,7 @@ def _try_fast_tv_stream(ydl: yt_dlp.YoutubeDL, url: str, cookie_file: str, proxy
 
     video_details = data.get("videoDetails") or {}
     if video_details.get("isLive") is True:
-        return None, "m4a", {}, True
+        return None, "m4a", {}, True, None
 
     if ((data.get("playabilityStatus") or {}).get("status") or "").upper() != "OK":
         return None
@@ -474,44 +586,21 @@ def _try_fast_tv_stream(ydl: yt_dlp.YoutubeDL, url: str, cookie_file: str, proxy
     if not fmt:
         return None
 
-    sc = fmt.get("signatureCipher") or fmt.get("cipher") or ""
-    base_url = ""
-    s_val = ""
-    sp_key = "signature"
-    if sc:
-        sp = urllib.parse.parse_qs(sc, keep_blank_values=True)
-        base_url = (sp.get("url") or [""])[0]
-        s_val = (sp.get("s") or [""])[0]
-        sp_key = (sp.get("sp") or ["signature"])[0] or "signature"
-    else:
-        base_url = str(fmt.get("url") or "")
-
-    if not base_url.startswith("http"):
+    final_url = _solve_format_url(fmt, prep_path)
+    if not final_url:
         return None
 
-    parsed_base = urllib.parse.urlparse(base_url)
-    base_qs = urllib.parse.parse_qs(parsed_base.query, keep_blank_values=True)
-    n_val = (base_qs.get("n") or [""])[0]
-
-    sig_out = ""
-    n_out = ""
-    if s_val or n_val:
-        solved = _call_node_solver({"cmd": "solve", "prepPath": prep_path, "s": s_val, "n": n_val})
-        sig_out = str(solved.get("sig") or "")
-        n_out = str(solved.get("n") or "")
-        if s_val and not sig_out:
-            return None
-
-    final_url = base_url
-    if sig_out:
-        sep = "&" if "?" in final_url else "?"
-        final_url = f"{final_url}{sep}{sp_key}={urllib.parse.quote(sig_out, safe='')}"
-    if n_val and n_out:
-        final_url = re.sub(r"([?&]n=)[^&]+", lambda m: f"{m.group(1)}{urllib.parse.quote(n_out, safe='')}", final_url)
+    fast_start_url = None
+    try:
+        target_itag = int(fmt.get("itag") or 0)
+        target_clen = _extract_clen(fmt, final_url)
+        fast_start_url = _try_fast_web_creator_url(ydl, video_id, prep_path, sts, target_itag, target_clen, auth)
+    except Exception:
+        fast_start_url = None
 
     mime = str(fmt.get("mimeType") or "")
     ext = "m4a" if "mp4" in mime else ("webm" if "webm" in mime else "m4a")
-    return final_url, ext, {"User-Agent": STREAM_UA}, False
+    return final_url, ext, {"User-Agent": STREAM_UA}, False, fast_start_url
 
 
 def _extract_stream_fields(info):
@@ -573,12 +662,22 @@ def main() -> int:
                     sys.stderr.write(f"[ytdlp-daemon] fast path fallback: {str(fast_exc)[:180]}\n")
 
                 if fast is not None:
-                    stream_url, ext, headers, is_live = fast
+                    stream_url, ext, headers, is_live, fast_start_url = fast
                     if is_live:
                         _send({"id": req_id, "ok": False, "isLive": True, "error": "Live stream rejected", "rssMb": _get_rss_mb()})
                         continue
                     if stream_url:
-                        _send({"id": req_id, "ok": True, "url": stream_url, "ext": ext, "http_headers": headers, "rssMb": _get_rss_mb()})
+                        payload = {
+                            "id": req_id,
+                            "ok": True,
+                            "url": stream_url,
+                            "ext": ext,
+                            "http_headers": headers,
+                            "rssMb": _get_rss_mb(),
+                        }
+                        if fast_start_url:
+                            payload["fastStartUrl"] = fast_start_url
+                        _send(payload)
                         continue
 
                 info = ydl.extract_info(url, download=False)

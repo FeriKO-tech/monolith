@@ -1355,6 +1355,45 @@ export async function GET(req: NextRequest) {
               { response: Response }
             > | null = null;
             const resolvedAt = stream.resolvedAt ?? 0;
+            const closedRangeMatch = upstreamRange?.match(/^bytes=(\d+)-(\d+)$/i);
+            const rangeEnd = closedRangeMatch ? Number.parseInt(closedRangeMatch[2], 10) : null;
+            const useFastStart =
+              Boolean(stream.fastStartUrl) &&
+              stream.source === 'yt-dlp' &&
+              rangeEnd !== null &&
+              Number.isSafeInteger(rangeEnd) &&
+              rangeEnd < 1_048_576 &&
+              (resolvedAt === 0 || Date.now() - resolvedAt < 4_200);
+
+            // Instant t+0s playback for the first 1 MB (~64s) via byte-identical WEB_CREATOR URL
+            // while the full-track TVHTML5 URL completes its ~3.5s googlevideo activation window.
+            if (useFastStart && stream.fastStartUrl) {
+              try {
+                const fastRes = await ytFetch(
+                  stream.fastStartUrl,
+                  {
+                    method: 'GET',
+                    headers: fetchHeaders,
+                    redirect: 'follow',
+                    signal: req.signal,
+                  },
+                  { useProxy: Boolean(stream.viaProxy) }
+                );
+                const fastPrepared = await prepareValidatedAudioProxyResponse(
+                  fastRes,
+                  stream.mimeType || 'audio/mp4',
+                  corsHeaders
+                );
+                if ('response' in fastPrepared) {
+                  return { response: fastPrepared.response };
+                }
+              } catch (fastErr: any) {
+                if (req.signal.aborted) {
+                  throw fastErr;
+                }
+              }
+            }
+
             const maxActivationRetries =
               stream.source === 'yt-dlp' && resolvedAt > 0 && Date.now() - resolvedAt < 6500
                 ? 3

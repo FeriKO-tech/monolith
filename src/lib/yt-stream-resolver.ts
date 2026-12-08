@@ -67,6 +67,7 @@ export interface ResolvedYtStream {
   headers: Record<string, string>;
   expiresAt: number;
   resolvedAt?: number;
+  fastStartUrl?: string;
   source: 'innertube' | 'yt-dlp';
   cached?: boolean;
   viaProxy?: boolean;
@@ -3459,10 +3460,14 @@ async function resolveViaYtDlp(
     extRaw: string,
     rawHeaders: Record<string, unknown> | undefined,
     viaProxy: boolean,
-    usedCookies: boolean
+    usedCookies: boolean,
+    rawFastStartUrl?: string
   ): ResolvedYtStream | null => {
     const finalUrl = rawUrl?.trim();
     if (!finalUrl || getInvalidAudioStreamUrlReason(finalUrl)) return null;
+    const cleanFast = rawFastStartUrl?.trim();
+    const fastStartUrl =
+      cleanFast && !getInvalidAudioStreamUrlReason(cleanFast) ? cleanFast : undefined;
     const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
     return {
       url: finalUrl,
@@ -3471,6 +3476,7 @@ async function resolveViaYtDlp(
       headers: sanitizeYtDlpHeaders(rawHeaders),
       expiresAt: computeExpiresAt(finalUrl),
       resolvedAt: Date.now(),
+      ...(fastStartUrl ? { fastStartUrl } : {}),
       source: 'yt-dlp',
       viaProxy,
       usedCookies,
@@ -3498,7 +3504,7 @@ async function resolveViaYtDlp(
           return { stream: null, unavailable: false, isLive: true };
         }
         const parsed = res?.url
-          ? buildResolvedStream(res.url, res.ext, res.http_headers, true, false)
+          ? buildResolvedStream(res.url, res.ext, res.http_headers, true, false, res.fastStartUrl)
           : null;
         if (parsed) {
           getYtState().anonLoginRequiredStreak = 0;
@@ -3561,7 +3567,7 @@ async function resolveViaYtDlp(
     }
 
     const parsed = res?.url
-      ? buildResolvedStream(res.url, res.ext, res.http_headers, false, Boolean(slot))
+      ? buildResolvedStream(res.url, res.ext, res.http_headers, false, Boolean(slot), res.fastStartUrl)
       : null;
     if (!parsed) {
       return { stream: null, unavailable: false };
