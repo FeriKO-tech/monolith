@@ -39,23 +39,20 @@ export async function GET(req: NextRequest) {
     return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
   }
 
-  const innertubeReady = isInnertubeReady();
   let allowIdleYtDlp = false;
 
-  if (!innertubeReady) {
-    // When YT_PROXY=off (direct yt-dlp mode), permit strictly idle-only prefetch
+  if (!isYtProxyEnabled()) {
+    // Direct yt-dlp daemon mode: permit strictly idle-only prefetch
     // ONLY while the single-worker yt-dlp pool is completely free (active === 0 && queued === 0).
-    if (!isYtProxyEnabled()) {
-      const pool = getYtDlpPoolTelemetry();
-      if (pool.active === 0 && pool.queued === 0) {
-        allowIdleYtDlp = true;
-      } else {
-        return new Response(null, { status: 204, headers: corsHeaders });
-      }
+    const pool = getYtDlpPoolTelemetry();
+    if (pool.active === 0 && pool.queued === 0) {
+      allowIdleYtDlp = true;
     } else {
-      // Never trigger cold Innertube.create or yt-dlp from background prefetch while proxy mode is cold
       return new Response(null, { status: 204, headers: corsHeaders });
     }
+  } else if (!isInnertubeReady()) {
+    // Never trigger cold Innertube.create or yt-dlp from background prefetch while proxy mode is cold
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
 
   try {

@@ -3275,6 +3275,12 @@ async function resolveViaAuthInnertube(
  */
 export function warmLayer2ResolverOnce(): void {
   const state = getYtState();
+  if (!isYtProxyEnabled()) {
+    // Direct yt-dlp daemon mode (hybrid TVHTML5 + WEB_CREATOR fastStartUrl) is primary;
+    // keep Layer 2 lazy to save ~20-30s boot CPU and V8 heap on 1/8 OCPU VPS.
+    state.layer2WarmAttempted = true;
+    return;
+  }
   if (state.layer2WarmAttempted || !isAuthInnertubeAllowedNow()) {
     return;
   }
