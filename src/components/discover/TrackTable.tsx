@@ -67,14 +67,10 @@ interface TrackTableProps {
 const EMPTY_PLAYLISTS: Playlist[] = [];
 const EMPTY_DOWNLOAD_PROGRESS: Record<string, number> = {};
 const TRACK_ROW_STYLE_DEFAULT: React.CSSProperties = {
-  contain: 'layout style paint',
-  contentVisibility: 'auto',
-  containIntrinsicSize: 'auto 56px',
+  contain: 'layout style',
 };
 const TRACK_ROW_STYLE_COMPACT: React.CSSProperties = {
-  contain: 'layout style paint',
-  contentVisibility: 'auto',
-  containIntrinsicSize: 'auto 48px',
+  contain: 'layout style',
 };
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 

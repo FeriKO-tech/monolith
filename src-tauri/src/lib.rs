@@ -42,7 +42,7 @@ const ALLOWED_UPDATE_PREFIX: &str =
 const MONOLITH_WEB_URL: &str = "https://echolith.web.app";
 const DISCORD_CONNECT_BACKOFF: Duration = Duration::from_secs(45);
 const WEBVIEW2_GPU_ARGS: &str =
-    "--use-angle=d3d11 --enable-gpu-rasterization --ignore-gpu-blocklist --disable-smooth-scrolling --disable-features=msExperimentalScrolling";
+    "--use-angle=d3d11 --enable-gpu-rasterization --ignore-gpu-blocklist --enable-smooth-scrolling --disable-features=msExperimentalScrolling";
 
 enum DiscordRpcCommand {
     Update {
