@@ -83,6 +83,8 @@ export interface FollowedArtist {
 }
 
 export type AudioQualityMode = 'high' | 'saver';
+export type EdgeColorMode = 'accent' | 'cover' | 'custom';
+export type EdgeVisualizerStyle = 'bars' | 'pulse';
 
 export interface PersistedSettings {
   locale?: Locale;
@@ -106,6 +108,11 @@ export interface PersistedSettings {
   tasteOnboardingDone?: boolean;
   shareActivityPublicly?: boolean;
   hiddenSystemPlaylistIds?: string[];
+  edgeColorMode?: EdgeColorMode;
+  edgeCustomColor?: string;
+  edgeStyle?: EdgeVisualizerStyle;
+  edgeThickness?: number;
+  edgeAndroidLockscreen?: boolean;
 }
 
 const DB_NAME = 'monolith-vault';

@@ -27,6 +27,7 @@ import {
   Heart,
   MessageSquarePlus,
   Car,
+  ScanLine,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -65,6 +66,7 @@ export const Header: React.FC = () => {
     setSupportModalOpen,
     setFeedbackModalOpen,
     setCarModeOpen,
+    setEdgeModeOpen,
     tapToSyncJamAudio,
   } = useMonolithStore(
     useShallow((s) => ({
@@ -95,6 +97,7 @@ export const Header: React.FC = () => {
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       setCarModeOpen: s.setCarModeOpen,
+      setEdgeModeOpen: s.setEdgeModeOpen,
       tapToSyncJamAudio: s.tapToSyncJamAudio,
     }))
   );
@@ -735,6 +738,19 @@ export const Header: React.FC = () => {
               >
                 <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
                 <span>{t('carMode.navLabel')}</span>
+              </button>
+
+              <button
+                type="button"
+                data-mobile-menu-edge-btn="true"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setEdgeModeOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+              >
+                <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{t('edgeMode.navLabel')}</span>
               </button>
 
               <button

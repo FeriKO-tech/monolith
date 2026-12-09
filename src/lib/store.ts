@@ -18,6 +18,8 @@ import {
   loadPlaylistsFromStorage,
   saveSettingsToStorage,
   loadSettingsFromStorage,
+  type EdgeColorMode,
+  type EdgeVisualizerStyle,
   deleteLocalTrack,
   getLocalTrackBlob,
   getOfflineAudio,
@@ -80,7 +82,7 @@ import {
   loadSharedPlaylistFromParams,
 } from './shareUtils';
 import audioEngine, { VisualizerMode, DSPPreset, StreamSourceType } from './audioEngine';
-export type { VisualizerMode, DSPPreset };
+export type { VisualizerMode, DSPPreset, EdgeColorMode, EdgeVisualizerStyle };
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   recordPlayStart,
@@ -439,6 +441,12 @@ interface MonolithState {
   isAdminModalOpen: boolean;
   isShareCardModalOpen: boolean;
   isCarModeOpen: boolean;
+  edgeModeOpen: boolean;
+  edgeColorMode: EdgeColorMode;
+  edgeCustomColor: string;
+  edgeStyle: EdgeVisualizerStyle;
+  edgeThickness: number;
+  edgeAndroidLockscreen: boolean;
   shareCardLinesSnapshot: string[] | null;
   incomingSharedPlaylist: SharedPlaylistSnapshot | null;
 
@@ -655,6 +663,12 @@ interface MonolithState {
   openGuideTopic: (topicId: string) => void;
   setShareCardModalOpen: (open: boolean, presetLines?: string[]) => void;
   setCarModeOpen: (open: boolean) => void;
+  setEdgeModeOpen: (open: boolean) => void;
+  setEdgeColorMode: (mode: EdgeColorMode) => void;
+  setEdgeCustomColor: (color: string) => void;
+  setEdgeStyle: (style: EdgeVisualizerStyle) => void;
+  setEdgeThickness: (thickness: number) => void;
+  setEdgeAndroidLockscreen: (enabled: boolean) => void;
 
   // MONOLITH Jam & Collaborative Playlists Actions
   setJamModalOpen: (open: boolean) => void;
@@ -2596,6 +2610,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   isAdminModalOpen: false,
   isShareCardModalOpen: false,
   isCarModeOpen: false,
+  edgeModeOpen: false,
+  edgeColorMode: 'accent',
+  edgeCustomColor: '#a855f7',
+  edgeStyle: 'bars',
+  edgeThickness: 2,
+  edgeAndroidLockscreen: false,
   shareCardLinesSnapshot: null,
   incomingSharedPlaylist: null,
 
@@ -5995,6 +6015,29 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (settings.visualizerMode) {
       set({ visualizerMode: settings.visualizerMode as VisualizerMode });
     }
+    if (
+      settings.edgeColorMode === 'accent' ||
+      settings.edgeColorMode === 'cover' ||
+      settings.edgeColorMode === 'custom'
+    ) {
+      set({ edgeColorMode: settings.edgeColorMode });
+    }
+    if (
+      typeof settings.edgeCustomColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(settings.edgeCustomColor.trim())
+    ) {
+      set({ edgeCustomColor: settings.edgeCustomColor.trim().toLowerCase() });
+    }
+    if (settings.edgeStyle === 'bars' || settings.edgeStyle === 'pulse') {
+      set({ edgeStyle: settings.edgeStyle });
+    }
+    if (typeof settings.edgeThickness === 'number' && Number.isFinite(settings.edgeThickness)) {
+      const clamped = Math.round(Math.max(1, Math.min(3, settings.edgeThickness)) * 10) / 10;
+      set({ edgeThickness: clamped });
+    }
+    if (typeof settings.edgeAndroidLockscreen === 'boolean') {
+      set({ edgeAndroidLockscreen: settings.edgeAndroidLockscreen });
+    }
     if (settings.playbackRate !== undefined) {
       set({ playbackRate: settings.playbackRate });
       audioEngine.setPlaybackRate(settings.playbackRate);
@@ -6360,6 +6403,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           loopB: null,
           isAbLoopActive: false,
           isCarModeOpen: false,
+          edgeModeOpen: false,
           themeConfig: defaultTheme,
           dynamicCoverColors: null,
           isThemeStudioOpen: false,
@@ -6877,6 +6921,34 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       shareCardLinesSnapshot: open ? presetLines ?? null : null,
     }),
   setCarModeOpen: (open) => set({ isCarModeOpen: open }),
+  setEdgeModeOpen: (open) => set({ edgeModeOpen: open }),
+  setEdgeColorMode: (mode) => {
+    if (mode !== 'accent' && mode !== 'cover' && mode !== 'custom') return;
+    set({ edgeColorMode: mode });
+    saveSettingsToStorage({ edgeColorMode: mode });
+  },
+  setEdgeCustomColor: (color) => {
+    const trimmed = typeof color === 'string' ? color.trim().toLowerCase() : '';
+    if (!/^#[0-9a-f]{6}$/.test(trimmed)) return;
+    set({ edgeCustomColor: trimmed });
+    saveSettingsToStorage({ edgeCustomColor: trimmed });
+  },
+  setEdgeStyle: (style) => {
+    if (style !== 'bars' && style !== 'pulse') return;
+    set({ edgeStyle: style });
+    saveSettingsToStorage({ edgeStyle: style });
+  },
+  setEdgeThickness: (thickness) => {
+    if (typeof thickness !== 'number' || !Number.isFinite(thickness)) return;
+    const clamped = Math.round(Math.max(1, Math.min(3, thickness)) * 10) / 10;
+    set({ edgeThickness: clamped });
+    saveSettingsToStorage({ edgeThickness: clamped });
+  },
+  setEdgeAndroidLockscreen: (enabled) => {
+    const next = Boolean(enabled);
+    set({ edgeAndroidLockscreen: next });
+    saveSettingsToStorage({ edgeAndroidLockscreen: next });
+  },
 
   /* ========================================================================= */
   /*               MONOLITH Jam (Listen Together) Actions                      */

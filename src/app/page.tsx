@@ -123,6 +123,10 @@ const CarModeOverlay = dynamic(
   () => import('@/components/player/CarModeOverlay').then((m) => m.CarModeOverlay),
   { ssr: false }
 );
+const EdgeModeOverlay = dynamic(
+  () => import('@/components/player/EdgeModeOverlay').then((m) => m.EdgeModeOverlay),
+  { ssr: false }
+);
 
 import {
   publishDevicePresence,
@@ -1012,6 +1016,7 @@ function MonolithMainApp() {
     isFeedbackModalOpen,
     isScrobbleModalOpen,
     isCarModeOpen,
+    edgeModeOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -1037,6 +1042,7 @@ function MonolithMainApp() {
       isFeedbackModalOpen: s.isFeedbackModalOpen,
       isScrobbleModalOpen: s.isScrobbleModalOpen,
       isCarModeOpen: s.isCarModeOpen,
+      edgeModeOpen: s.edgeModeOpen,
     }))
   );
 
@@ -1376,6 +1382,7 @@ function MonolithMainApp() {
       {isScrobbleModalOpen && <ScrobbleModal />}
       <RemoteControlBar />
       {isCarModeOpen && <CarModeOverlay />}
+      {edgeModeOpen && <EdgeModeOverlay />}
     </div>
   );
 }

@@ -30,6 +30,7 @@ import {
   Volume1,
   Volume2,
   Car,
+  ScanLine,
   Waves,
   BarChart2,
   Orbit,
@@ -105,6 +106,7 @@ export const TheaterMode: React.FC = () => {
     setShareCardModalOpen,
     setRightPanel,
     setCarModeOpen,
+    setEdgeModeOpen,
     volume,
     setVolume,
     isMuted,
@@ -138,6 +140,7 @@ export const TheaterMode: React.FC = () => {
         setShareCardModalOpen: s.setShareCardModalOpen,
         setRightPanel: s.setRightPanel,
         setCarModeOpen: s.setCarModeOpen,
+        setEdgeModeOpen: s.setEdgeModeOpen,
         volume: s.volume,
         setVolume: s.setVolume,
         isMuted: s.isMuted,
@@ -541,7 +544,7 @@ export const TheaterMode: React.FC = () => {
               }`}
               style={{ contain: 'strict' }}
             >
-              {bgReady && <AudioVisualizer fullscreen paused={isVideoActive} />}
+              {bgReady && <AudioVisualizer fullscreen paused={isCinemaActive} />}
             </div>
           )}
 
@@ -674,7 +677,7 @@ export const TheaterMode: React.FC = () => {
                 </div>
               )}
 
-              {/* Cover | Video Switcher (icon-only below 430px to guarantee clear spacing without overlap) */}
+              {/* Cover | Video Switcher (icon-only below 460px to guarantee clear spacing without overlap) */}
               <div
                 data-theater-topbar-group="stage-mode"
                 className="flex items-center gap-1.5 shrink-0"
@@ -697,7 +700,7 @@ export const TheaterMode: React.FC = () => {
                       setIsCinemaBackdrop(false);
                       setIsIdleHidden(false);
                     }}
-                    className={`flex items-center justify-center gap-1 max-[430px]:w-7 max-[430px]:h-7 max-[430px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
+                    className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
                       stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
@@ -706,7 +709,7 @@ export const TheaterMode: React.FC = () => {
                     aria-label={t('theater.coverBtn')}
                   >
                     <ImageIcon className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
-                    <span className="max-[430px]:hidden">{t('theater.coverBtn')}</span>
+                    <span className="max-[460px]:hidden">{t('theater.coverBtn')}</span>
                   </button>
                   <span
                     className="inline-flex shrink-0"
@@ -729,7 +732,7 @@ export const TheaterMode: React.FC = () => {
                         }
                         setStageMode('video');
                       }}
-                      className={`flex items-center justify-center gap-1 max-[430px]:w-7 max-[430px]:h-7 max-[430px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
+                      className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
                         !isYouTubeTrack
                           ? 'text-white/30 opacity-45 cursor-not-allowed'
                           : stageMode === 'video' && !isCurrentEmbedBlocked
@@ -746,7 +749,7 @@ export const TheaterMode: React.FC = () => {
                       aria-label={t('theater.videoBtn')}
                     >
                       <Video className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
-                      <span className="max-[430px]:hidden">{t('theater.videoBtn')}</span>
+                      <span className="max-[460px]:hidden">{t('theater.videoBtn')}</span>
                     </button>
                   </span>
                 </div>
@@ -771,8 +774,23 @@ export const TheaterMode: React.FC = () => {
 
               <div
                 data-theater-topbar-group="actions"
-                className="flex items-center gap-1.5 lg:gap-2 shrink-0"
+                className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0"
               >
+                <button
+                  type="button"
+                  data-theater-edge-btn="true"
+                  onClick={() => {
+                    setTheaterMode(false);
+                    setEdgeModeOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 md:w-auto md:h-auto md:px-2 xl:px-2.5 md:py-1.5 rounded-full md:rounded-[var(--radius-sm)] text-xs font-mono bg-black/60 md:bg-black/55 text-white/75 border border-white/15 md:border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
+                  title={t('edgeMode.navLabel')}
+                  aria-label={t('edgeMode.navLabel')}
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span className="hidden xl:inline">{t('edgeMode.shortBtn')}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {

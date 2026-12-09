@@ -739,6 +739,7 @@ public class MainActivity extends BridgeActivity {
         applyServiceWorkerCacheMode(initialCacheMode);
 
         registerPlugin(MonolithUpdaterPlugin.class);
+        registerPlugin(EdgeLockPlugin.class);
         super.onCreate(savedInstanceState);
 
         requestNotificationPermissionIfNeeded();
@@ -1058,6 +1059,292 @@ public class MonolithUpdaterPlugin extends Plugin {
 `;
 }
 
+function buildEdgeLockPluginJava(packageName) {
+  return `package ${packageName};
+
+import android.app.Activity;
+import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "EdgeLock")
+public class EdgeLockPlugin extends Plugin {
+    private static final String PROXIMITY_LOCK_TAG = "ECHOLITH::EdgeProximityWakeLock";
+
+    private final Object lock = new Object();
+    private SensorManager sensorManager;
+    private Sensor proximitySensor;
+    private SensorEventListener proximityListener;
+    private PowerManager.WakeLock proximityWakeLock;
+
+    private volatile boolean edgeActive = false;
+    private volatile boolean showWhenLockedActive = false;
+    private volatile boolean proximityNear = false;
+    private boolean hasSavedCutoutMode = false;
+    private int savedCutoutMode = 0;
+
+    @PluginMethod
+    public void setLockscreenMode(PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        final boolean showWhenLocked =
+            enabled && Boolean.TRUE.equals(call.getBoolean("showWhenLocked", enabled));
+
+        edgeActive = enabled;
+        showWhenLockedActive = showWhenLocked;
+
+        final Activity activity = getActivity();
+        if (activity == null) {
+            if (!enabled) {
+                proximityNear = false;
+                disableProximityGuard();
+            }
+            call.resolve();
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            try {
+                applyWindowFlags(activity, enabled, showWhenLocked);
+                if (enabled) {
+                    enableProximityGuard(activity.getApplicationContext());
+                } else {
+                    proximityNear = false;
+                    disableProximityGuard();
+                }
+            } catch (Throwable ignored) {
+                if (!enabled) {
+                    proximityNear = false;
+                    disableProximityGuard();
+                }
+            }
+            call.resolve();
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyWindowFlags(Activity activity, boolean enabled, boolean showWhenLocked) {
+        Window window = activity.getWindow();
+        if (window == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(showWhenLocked);
+            activity.setTurnScreenOn(false);
+        } else {
+            if (showWhenLocked) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+            }
+        }
+
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            if (attrs != null) {
+                if (enabled) {
+                    if (!hasSavedCutoutMode) {
+                        savedCutoutMode = attrs.layoutInDisplayCutoutMode;
+                        hasSavedCutoutMode = true;
+                    }
+                    attrs.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    window.setAttributes(attrs);
+                } else if (hasSavedCutoutMode) {
+                    attrs.layoutInDisplayCutoutMode = savedCutoutMode;
+                    hasSavedCutoutMode = false;
+                    window.setAttributes(attrs);
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                if (enabled) {
+                    controller.hide(
+                        WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()
+                    );
+                    controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                } else {
+                    controller.show(
+                        WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()
+                    );
+                }
+            }
+        } else {
+            View decorView = window.getDecorView();
+            if (decorView != null) {
+                if (enabled) {
+                    decorView.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    );
+                } else {
+                    decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                }
+            }
+        }
+    }
+
+    private void enableProximityGuard(Context appContext) {
+        if (appContext == null) return;
+        synchronized (lock) {
+            try {
+                if (proximityWakeLock == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                        proximityWakeLock = pm.newWakeLock(
+                            PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+                            PROXIMITY_LOCK_TAG
+                        );
+                        proximityWakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (proximityWakeLock == null) {
+                    return;
+                }
+                if (sensorManager == null) {
+                    sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
+                }
+                if (sensorManager == null) {
+                    return;
+                }
+                if (proximitySensor == null) {
+                    proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+                }
+                if (proximitySensor == null) {
+                    return;
+                }
+                if (proximityListener == null) {
+                    final float maxRange = proximitySensor.getMaximumRange();
+                    proximityListener = new SensorEventListener() {
+                        @Override
+                        public void onSensorChanged(SensorEvent event) {
+                            if (event == null || event.values == null || event.values.length == 0) {
+                                return;
+                            }
+                            float distance = event.values[0];
+                            boolean isNear = distance < maxRange && distance < 5.0f;
+                            proximityNear = isNear;
+                            if (isNear && edgeActive) {
+                                acquireProximityWakeLock();
+                            } else {
+                                releaseProximityWakeLock(true);
+                            }
+                        }
+
+                        @Override
+                        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+                            // No-op
+                        }
+                    };
+                    sensorManager.registerListener(
+                        proximityListener,
+                        proximitySensor,
+                        SensorManager.SENSOR_DELAY_NORMAL
+                    );
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void acquireProximityWakeLock() {
+        synchronized (lock) {
+            try {
+                if (proximityWakeLock != null && !proximityWakeLock.isHeld()) {
+                    proximityWakeLock.acquire();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void releaseProximityWakeLock(boolean waitForNoProximity) {
+        synchronized (lock) {
+            try {
+                if (proximityWakeLock != null && proximityWakeLock.isHeld()) {
+                    if (waitForNoProximity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        proximityWakeLock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY);
+                    } else {
+                        proximityWakeLock.release();
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void disableProximityGuard() {
+        synchronized (lock) {
+            if (sensorManager != null && proximityListener != null) {
+                try {
+                    sensorManager.unregisterListener(proximityListener);
+                } catch (Throwable ignored) {}
+            }
+            proximityListener = null;
+            releaseProximityWakeLock(false);
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (!edgeActive) return;
+        final Activity activity = getActivity();
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            try {
+                if (edgeActive) {
+                    applyWindowFlags(activity, true, showWhenLockedActive);
+                    enableProximityGuard(activity.getApplicationContext());
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        // Release sensor only when backgrounded outside lockscreen mode and not actively covered in a pocket
+        if (edgeActive && !showWhenLockedActive && !proximityNear) {
+            disableProximityGuard();
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        edgeActive = false;
+        showWhenLockedActive = false;
+        proximityNear = false;
+        disableProximityGuard();
+        super.handleOnDestroy();
+    }
+}
+`;
+}
+
 function patchAndroidManifest(manifestPath, packageName) {
   let xml = fs.readFileSync(manifestPath, 'utf8');
 
@@ -1315,8 +1602,10 @@ function configureAndroid() {
 
   const servicePath = path.join(path.dirname(mainActivityPath), 'AudioKeepAliveService.java');
   const updaterPluginPath = path.join(path.dirname(mainActivityPath), 'MonolithUpdaterPlugin.java');
+  const edgeLockPluginPath = path.join(path.dirname(mainActivityPath), 'EdgeLockPlugin.java');
   fs.writeFileSync(servicePath, buildAudioKeepAliveServiceJava(packageName), 'utf8');
   fs.writeFileSync(updaterPluginPath, buildMonolithUpdaterPluginJava(packageName), 'utf8');
+  fs.writeFileSync(edgeLockPluginPath, buildEdgeLockPluginJava(packageName), 'utf8');
   fs.writeFileSync(mainActivityPath, buildMainActivityJava(packageName), 'utf8');
 
   patchAndroidManifest(manifestPath, packageName);

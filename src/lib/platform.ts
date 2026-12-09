@@ -10,6 +10,10 @@ export interface EcholithDesktopBridge {
   listen: <T = unknown>(event: string, cb: (payload: T) => void) => () => void;
 }
 
+interface EdgeLockNativePlugin {
+  setLockscreenMode?: (options: { enabled: boolean; showWhenLocked?: boolean }) => Promise<void>;
+}
+
 type DesktopAndCapacitorWindow = Window & {
   __ECHOLITH_DESKTOP__?: EcholithDesktopBridge;
   __TAURI__?: {
@@ -23,8 +27,13 @@ type DesktopAndCapacitorWindow = Window & {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
+    Plugins?: {
+      EdgeLock?: EdgeLockNativePlugin;
+    };
   };
 };
+
+let cachedEdgeLockPlugin: EdgeLockNativePlugin | null = null;
 
 export function isElectron(): boolean {
   if (typeof window === 'undefined') return false;
@@ -98,6 +107,37 @@ export function isIOSBrowser(): boolean {
 
 export function isNativeApp(): boolean {
   return isDesktopApp() || isCapacitor();
+}
+
+/**
+ * Toggles Android immersive sticky fullscreen, proximity screen-off guard,
+ * and optional lockscreen display for OLED Edge Mode. Strict no-op outside Android Capacitor.
+ */
+export async function setAndroidEdgeLockscreen(
+  enabled: boolean,
+  showWhenLocked?: boolean
+): Promise<void> {
+  if (typeof window === 'undefined' || !isAndroidApp()) return;
+  const payload = {
+    enabled: Boolean(enabled),
+    showWhenLocked: showWhenLocked !== undefined ? Boolean(showWhenLocked) : Boolean(enabled),
+  };
+  try {
+    const direct = (window as DesktopAndCapacitorWindow).Capacitor?.Plugins?.EdgeLock;
+    if (typeof direct?.setLockscreenMode === 'function') {
+      await direct.setLockscreenMode(payload);
+      return;
+    }
+    if (!cachedEdgeLockPlugin) {
+      const { registerPlugin } = await import('@capacitor/core');
+      cachedEdgeLockPlugin = registerPlugin<EdgeLockNativePlugin>('EdgeLock');
+    }
+    if (typeof cachedEdgeLockPlugin?.setLockscreenMode === 'function') {
+      await cachedEdgeLockPlugin.setLockscreenMode(payload);
+    }
+  } catch {
+    // Silent no-op on older APK builds without EdgeLockPlugin
+  }
 }
 
 export async function getNativeAppVersion(): Promise<string | null> {

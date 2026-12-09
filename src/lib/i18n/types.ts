@@ -1318,6 +1318,28 @@ export interface Dictionary {
     noTracksToast: string;
     noOfflineToast: string;
   };
+  edgeMode: {
+    navLabel: string;
+    shortBtn: string;
+    title: string;
+    settingsAria: string;
+    styleLabel: string;
+    styleBars: string;
+    stylePulse: string;
+    colorSourceLabel: string;
+    sourceAccent: string;
+    sourceCover: string;
+    sourceCustom: string;
+    presetsLabel: string;
+    customColorAria: string;
+    thicknessLabel: string;
+    androidLockscreenTitle: string;
+    androidLockscreenDesc: string;
+    noTrackTitle: string;
+    noTrackDesc: string;
+    swipeUpExit: string;
+    screenAwake: string;
+  };
   miniPlayer: {
     openTooltip: string;
     noTrack: string;
