@@ -298,6 +298,8 @@ export async function downloadTrackOffline(
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let received = 0;
+    let lastProgressAt = 0;
+    let lastRatio = 0.02;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -305,12 +307,20 @@ export async function downloadTrackOffline(
       if (value) {
         chunks.push(value);
         received += value.byteLength;
-        if (contentLength > 0) {
-          onProgress?.(Math.min(0.95, received / contentLength));
-        } else {
-          onProgress?.(Math.min(0.9, 0.08 + received / (5 * 1024 * 1024)));
+        lastRatio =
+          contentLength > 0
+            ? Math.min(0.95, received / contentLength)
+            : Math.min(0.9, 0.08 + received / (5 * 1024 * 1024));
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastProgressAt >= 200) {
+          lastProgressAt = now;
+          onProgress?.(lastRatio);
         }
       }
+    }
+
+    if (received > 0) {
+      onProgress?.(lastRatio);
     }
 
     blob = new Blob(chunks as BlobPart[], { type: mimeType });

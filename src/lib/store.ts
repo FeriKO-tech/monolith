@@ -2617,6 +2617,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     return true;
   },
   setDynamicCoverColors: (colors) => {
+    const prev = get().dynamicCoverColors;
+    if (prev === null && colors === null) return;
+    if (
+      prev &&
+      colors &&
+      prev.accent === colors.accent &&
+      prev.accentSecondary === colors.accentSecondary
+    ) {
+      return;
+    }
     set({ dynamicCoverColors: colors });
     const cfg = get().themeConfig;
     applyThemeToDocument(cfg, cfg.adaptiveCover ? colors : null);
@@ -3792,23 +3802,25 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       ...(playlistsChanged ? { playlists: nextPlaylists } : {}),
     });
 
-    const savedOnline = loadOnlineTracksFromStorage();
-    let onlineChanged = false;
-    const nextSavedOnline = savedOnline.map((item) => {
-      const patch = metaMap.get(item.id);
-      if (!patch) return item;
-      const nextBpm = patch.bpm > 0 ? patch.bpm : item.bpm;
-      const nextDuration =
-        patch.duration > 0 &&
-        (!item.duration || item.duration <= 0 || Math.abs(item.duration - patch.duration) >= 2)
-          ? patch.duration
-          : item.duration;
-      if (nextBpm === item.bpm && nextDuration === item.duration) return item;
-      onlineChanged = true;
-      return { ...item, bpm: nextBpm, duration: nextDuration };
-    });
-    if (onlineChanged) {
-      saveOnlineTracksToStorage(nextSavedOnline);
+    if (nextLibrary !== s.library) {
+      const savedOnline = loadOnlineTracksFromStorage();
+      let onlineChanged = false;
+      const nextSavedOnline = savedOnline.map((item) => {
+        const patch = metaMap.get(item.id);
+        if (!patch) return item;
+        const nextBpm = patch.bpm > 0 ? patch.bpm : item.bpm;
+        const nextDuration =
+          patch.duration > 0 &&
+          (!item.duration || item.duration <= 0 || Math.abs(item.duration - patch.duration) >= 2)
+            ? patch.duration
+            : item.duration;
+        if (nextBpm === item.bpm && nextDuration === item.duration) return item;
+        onlineChanged = true;
+        return { ...item, bpm: nextBpm, duration: nextDuration };
+      });
+      if (onlineChanged) {
+        saveOnlineTracksToStorage(nextSavedOnline);
+      }
     }
 
     const offlineSet = new Set(s.offlineTrackIds);
@@ -4477,9 +4489,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         downloadUrl,
         (ratio) => {
           const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
-          set((s) => ({
-            downloadProgress: { ...s.downloadProgress, [track.id]: pct },
-          }));
+          set((s) => {
+            if (s.downloadProgress[track.id] === pct) return s;
+            return {
+              downloadProgress: { ...s.downloadProgress, [track.id]: pct },
+            };
+          });
         },
         controller.signal,
         { sourceType: 'pinned' }
@@ -5902,8 +5917,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (settings.autoCacheEnabled !== undefined) {
       set({ autoCacheEnabled: settings.autoCacheEnabled });
     }
+    const resolvedMono =
+      settings.isMonochromeCover !== undefined ? settings.isMonochromeCover : true;
     if (settings.isMonochromeCover !== undefined) {
       set({ isMonochromeCover: settings.isMonochromeCover });
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('monochrome-covers', resolvedMono);
     }
     if (settings.visualizerMode) {
       set({ visualizerMode: settings.visualizerMode as VisualizerMode });
@@ -6766,6 +6786,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setMonochromeCover: (mono) => {
     set({ isMonochromeCover: mono });
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('monochrome-covers', mono);
+    }
     saveSettingsToStorage({ isMonochromeCover: mono });
   },
   setTracksLoaded: (loaded) => set({ tracksLoaded: loaded }),

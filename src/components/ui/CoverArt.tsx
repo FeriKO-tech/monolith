@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { coverToDataURL, isValidImageSrc } from '@/lib/utils';
-import { useMonolithStore } from '@/lib/store';
 
 interface CoverArtProps {
   seed?: number;
@@ -141,6 +140,42 @@ function getCachedProceduralCover(seed: number, px: number): string {
   return url;
 }
 
+function deriveCompactThumbnailUrl(url: string): string | null {
+  const host = extractCoverHost(url);
+  if (!host) return null;
+  if (host === 'i.ytimg.com' || host === 'img.youtube.com') {
+    const compact = url.replace(
+      /\/(?:maxresdefault|sddefault|hqdefault)\.jpg(?=$|\?)/i,
+      '/mqdefault.jpg'
+    );
+    return compact !== url ? compact : null;
+  }
+  if (
+    host === 'lh3.googleusercontent.com' ||
+    host === 'yt3.ggpht.com' ||
+    host === 'yt3.googleusercontent.com'
+  ) {
+    const whMatch = url.match(/=w(\d+)-h(\d+)([^/?#]*)$/);
+    if (whMatch && (Number(whMatch[1]) > 150 || Number(whMatch[2]) > 150)) {
+      return url.replace(/=w\d+-h\d+[^/?#]*$/, '=w120-h120-l90-rj');
+    }
+    const sMatch = url.match(/=s(\d+)([^/?#]*)$/);
+    if (sMatch && Number(sMatch[1]) > 150) {
+      return url.replace(/=s\d+[^/?#]*$/, '=s120-c-k-c0x00ffffff-no-rj');
+    }
+  }
+  return null;
+}
+
+function isCompactArtworkUrl(url: string): boolean {
+  return (
+    /(?:\/|_)150x150(?:\.|_|$|\?)/i.test(url) ||
+    /\/(?:mqdefault|default)\.jpg(?=$|\?)/i.test(url) ||
+    /=w(?:60|80|96|120)-h(?:60|80|96|120)/i.test(url) ||
+    /=s(?:60|80|96|120)(?:-|$)/i.test(url)
+  );
+}
+
 export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   seed = 0,
   coverUrl,
@@ -150,16 +185,35 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   alt = 'Cover Art',
   forceMonochrome = false,
 }) => {
-  const isMonochrome = useMonolithStore((s) => s.isMonochromeCover);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const preferCompactThumb = size <= 64;
 
   // List of validated candidate image URLs excluding already-failed / timed-out URLs & dead hosts,
-  // deduplicated by hostname for non-shared CDNs (prevents 480x480 -> 1000x1000 -> 150x150 cascade on dead nodes)
+  // deduplicated by hostname for non-shared CDNs (prevents 480x480 -> 1000x1000 -> 150x150 cascade on dead nodes).
+  // For small thumbnail slots (size <= 64), prefer compact 120-150px / mqdefault URLs with full-res kept as fallback.
   const candidateUrls = useMemo(() => {
-    const raw = [coverUrl, ...(coverFallbacks || [])]
+    const baseRaw = [coverUrl, ...(coverFallbacks || [])]
       .map((u) => (typeof u === 'string' ? u.trim() : ''))
-      .filter((u): u is string => isValidImageSrc(u) && !isCoverUrlBlocked(u));
+      .filter((u): u is string => isValidImageSrc(u));
+
+    let orderedRaw = baseRaw;
+    if (preferCompactThumb && baseRaw.length > 0) {
+      const compactFirst: string[] = [];
+      const rest: string[] = [];
+      for (const u of baseRaw) {
+        if (isCompactArtworkUrl(u)) {
+          compactFirst.push(u);
+        } else {
+          const derived = deriveCompactThumbnailUrl(u);
+          if (derived) compactFirst.push(derived);
+          rest.push(u);
+        }
+      }
+      orderedRaw = [...compactFirst, ...rest];
+    }
+
+    const raw = orderedRaw.filter((u) => !isCoverUrlBlocked(u));
 
     const seenUrls = new Set<string>();
     const seenExternalHosts = new Set<string>();
@@ -177,7 +231,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     }
 
     return result;
-  }, [coverUrl, coverFallbacks]);
+  }, [coverUrl, coverFallbacks, preferCompactThumb]);
   const candidateUrlsKey = candidateUrls.join('|');
 
   const [urlIndex, setUrlIndex] = useState(0);
@@ -334,11 +388,10 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
           aria-hidden="true"
           width={size}
           height={size}
+          decoding="async"
           onError={() => setSvgFailed(true)}
-          className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-[filter] duration-300 ${
-            isMonochrome || forceMonochrome
-              ? 'monochrome-cover'
-              : 'grayscale-0 brightness-100'
+          className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${
+            forceMonochrome ? 'monochrome-cover' : 'cover-art-img-fallback'
           }`}
         />
       )}
@@ -352,17 +405,19 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
           src={currentImgSrc}
           alt=""
           aria-hidden="true"
+          width={size}
+          height={size}
           referrerPolicy="no-referrer"
           decoding="async"
           loading="lazy"
           onLoad={() => setIsLoaded(true)}
           onError={() => advanceToFallback(currentImgSrc, false)}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+          className={`absolute inset-0 w-full h-full object-cover ${
             isLoaded ? 'opacity-100' : 'opacity-0'
           } ${
-            isMonochrome || forceMonochrome
+            forceMonochrome
               ? 'monochrome-cover monochrome-cover-hover'
-              : 'grayscale-0 brightness-100 hover:scale-105'
+              : 'cover-art-img cover-art-img-hover'
           }`}
         />
       )}

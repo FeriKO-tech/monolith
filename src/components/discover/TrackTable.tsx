@@ -67,10 +67,14 @@ interface TrackTableProps {
 const EMPTY_PLAYLISTS: Playlist[] = [];
 const EMPTY_DOWNLOAD_PROGRESS: Record<string, number> = {};
 const TRACK_ROW_STYLE_DEFAULT: React.CSSProperties = {
-  contain: 'layout style',
+  contain: 'layout style paint',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 56px',
 };
 const TRACK_ROW_STYLE_COMPACT: React.CSSProperties = {
-  contain: 'layout style',
+  contain: 'layout style paint',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 48px',
 };
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 
@@ -383,24 +387,26 @@ const TrackRow = React.memo<TrackRowProps>(
             : 'bg-white/[0.015] border-[var(--border-subtle)] hover:bg-white/[0.05] hover:border-[var(--border-active)] text-white'
         }`}
       >
-        {/* Column 1: Index / Reorder Grip (Desktop >= sm) */}
-        <div className="hidden sm:flex w-7 items-center justify-center shrink-0">
+        {/* Column 1: Index / Reorder Grip (Desktop >= sm; opacity-only hover for 0 layout thrash) */}
+        <div className="hidden sm:flex relative w-7 h-5 items-center justify-center shrink-0">
           {canReorderHere && (
             <GripVertical
-              className={`w-3.5 h-3.5 hidden md:group-hover:hidden mr-0.5 cursor-grab ${
+              className={`w-3.5 h-3.5 hidden mr-0.5 cursor-grab ${
                 isCurrent ? 'opacity-65' : 'text-white/30'
               }`}
             />
           )}
-          {isCurrent ? (
-            <MiniEqualizer isPlaying={isPlaying} />
-          ) : (
-            <span className="font-mono text-xs text-white/40 group-hover:hidden">
-              {index + 1}
-            </span>
-          )}
+          <span className="flex items-center justify-center opacity-100 group-hover:opacity-0 transition-opacity duration-100 pointer-events-none">
+            {isCurrent ? (
+              <MiniEqualizer isPlaying={isPlaying} />
+            ) : (
+              <span className="font-mono text-xs text-white/40">
+                {index + 1}
+              </span>
+            )}
+          </span>
           <Play
-            className={`w-3.5 h-3.5 hidden group-hover:block ml-0.5 ${
+            className={`w-3.5 h-3.5 absolute inset-0 m-auto opacity-0 group-hover:opacity-100 transition-opacity duration-100 pointer-events-none translate-x-[1px] ${
               isCurrent ? 'text-[var(--accent-foreground)] fill-current' : 'text-white fill-white'
             }`}
           />

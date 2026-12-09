@@ -302,15 +302,18 @@ function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIM
 }
 
 export default function Home() {
-  const [isMiniWindow, setIsMiniWindow] = useState(false);
+  const [windowMode, setWindowMode] = useState<'pending' | 'main' | 'mini'>('pending');
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('mini') === '1') {
-      setIsMiniWindow(true);
-    }
+    const isMini = new URLSearchParams(window.location.search).get('mini') === '1';
+    setWindowMode(isMini ? 'mini' : 'main');
   }, []);
 
-  if (isMiniWindow) {
+  if (windowMode === 'pending') {
+    return <div className="h-screen w-screen bg-[var(--bg-base)]" />;
+  }
+
+  if (windowMode === 'mini') {
     return (
       <ErrorBoundary fullScreen moduleName="Mini Player">
         <MiniPlayerWindow />

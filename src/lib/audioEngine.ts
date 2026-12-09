@@ -110,6 +110,7 @@ class AudioEngine {
   private waveformData: Float32Array = new Float32Array(0);
   private _cachedBands = { bass: 0, mid: 0, high: 0 };
   private _lastFreqDataAt = -1;
+  private _lastTimeDomainAt = -1;
   private _lastBandsAt = -1;
 
   // DSP & Transport State
@@ -123,6 +124,10 @@ class AudioEngine {
   private _reverbWet = 0;
   private _is8D = false;
   private _vocalCut = false;
+  private _vocalCutConnected = false;
+  private _reverbConnected = false;
+  private _vocalDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private _reverbDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _8dLfo: OscillatorNode | null = null;
   private _8dLfoGain: GainNode | null = null;
   private _isPlaying = false;
@@ -197,7 +202,7 @@ class AudioEngine {
 
     this._initPromise = Promise.resolve().then(() => {
       if (this.ctx) return;
-      this.ctx = new AudioContext();
+      this.ctx = new AudioContext({ latencyHint: 'playback' });
 
       // Create analyser
       this.analyser = this.ctx.createAnalyser();
@@ -277,8 +282,10 @@ class AudioEngine {
       this.pannerNode = this.ctx.createStereoPanner();
       this.pannerNode.pan.value = 0;
 
-      // Generate impulse response synchronously so parallel init() callers never race
-      this.generateImpulseResponse();
+      // Lazy-generate impulse response only when reverb is active (true bypass at reverbWet === 0)
+      if (this._reverbWet > 0) {
+        this.generateImpulseResponse();
+      }
 
       // Connect DSP chain
       this.connectChain();
@@ -333,9 +340,7 @@ class AudioEngine {
       this.inputBus.connect(this.vocalBypassGain);
       this.vocalBypassGain.connect(this.eqFilters[0]);
 
-      // Vocal Cut path: Mono sub-bass (<150Hz) + Side-only mids/highs (L - R >150Hz)
-      this.inputBus.connect(this.vocalSplitter);
-
+      // Vocal Cut internal subnet (attached to inputBus & eqFilters[0] only when _vocalCut is true)
       this.vocalSplitter.connect(this.vocalBassSum, 0);
       this.vocalSplitter.connect(this.vocalBassSum, 1);
       this.vocalBassSum.connect(this.vocalLowpass);
@@ -349,7 +354,10 @@ class AudioEngine {
       this.vocalInvertR.connect(this.vocalDiffGain);
 
       this.vocalDiffGain.connect(this.vocalWetGain);
-      this.vocalWetGain.connect(this.eqFilters[0]);
+
+      if (this._vocalCut) {
+        this.connectVocalCutBranch();
+      }
     }
 
     for (let i = 0; i < this.eqFilters.length - 1; i++) {
@@ -358,13 +366,14 @@ class AudioEngine {
 
     const lastEQ = this.eqFilters[this.eqFilters.length - 1];
 
-    // Dry / Wet Reverb split
+    // Dry / Wet Reverb split (ConvolverNode attached only when _reverbWet > 0 for true bypass)
     lastEQ.connect(this.dryGain!);
-    lastEQ.connect(this.convolverNode!);
+    this.dryGain!.connect(this.pannerNode!);
     this.convolverNode!.connect(this.convolverGain!);
 
-    this.dryGain!.connect(this.pannerNode!);
-    this.convolverGain!.connect(this.pannerNode!);
+    if (this._reverbWet > 0) {
+      this.connectReverbBranch();
+    }
 
     // Panner -> Gain -> Auto-Gain Compressor -> Makeup -> Analyser -> Anti-Click -> Master -> Output
     this.pannerNode!.connect(this.gainNode);
@@ -378,6 +387,79 @@ class AudioEngine {
     this.analyser.connect(this.antiClickGain);
     this.antiClickGain.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
+  }
+
+  private connectVocalCutBranch() {
+    if (this._vocalDisconnectTimer) {
+      clearTimeout(this._vocalDisconnectTimer);
+      this._vocalDisconnectTimer = null;
+    }
+    if (
+      this._vocalCutConnected ||
+      !this.inputBus ||
+      !this.vocalSplitter ||
+      !this.vocalWetGain ||
+      !this.eqFilters[0]
+    ) {
+      return;
+    }
+    this.inputBus.connect(this.vocalSplitter);
+    this.vocalWetGain.connect(this.eqFilters[0]);
+    this._vocalCutConnected = true;
+  }
+
+  private disconnectVocalCutBranch() {
+    if (!this._vocalCutConnected) return;
+    try {
+      if (this.inputBus && this.vocalSplitter) {
+        this.inputBus.disconnect(this.vocalSplitter);
+      }
+    } catch {}
+    try {
+      if (this.vocalWetGain && this.eqFilters[0]) {
+        this.vocalWetGain.disconnect(this.eqFilters[0]);
+      }
+    } catch {}
+    this._vocalCutConnected = false;
+  }
+
+  private connectReverbBranch() {
+    if (this._reverbDisconnectTimer) {
+      clearTimeout(this._reverbDisconnectTimer);
+      this._reverbDisconnectTimer = null;
+    }
+    if (
+      !this.convolverNode ||
+      !this.convolverGain ||
+      !this.pannerNode ||
+      this.eqFilters.length === 0
+    ) {
+      return;
+    }
+    if (!this.convolverNode.buffer) {
+      this.generateImpulseResponse();
+    }
+    if (this._reverbConnected) return;
+    const lastEQ = this.eqFilters[this.eqFilters.length - 1];
+    lastEQ.connect(this.convolverNode);
+    this.convolverGain.connect(this.pannerNode);
+    this._reverbConnected = true;
+  }
+
+  private disconnectReverbBranch() {
+    if (!this._reverbConnected) return;
+    const lastEQ = this.eqFilters[this.eqFilters.length - 1];
+    try {
+      if (lastEQ && this.convolverNode) {
+        lastEQ.disconnect(this.convolverNode);
+      }
+    } catch {}
+    try {
+      if (this.convolverGain && this.pannerNode) {
+        this.convolverGain.disconnect(this.pannerNode);
+      }
+    } catch {}
+    this._reverbConnected = false;
   }
 
   private applyDynamicsCurve() {
@@ -2145,6 +2227,9 @@ class AudioEngine {
     const next = Boolean(enabled);
     this._vocalCut = next;
     if (this.ctx && this.vocalBypassGain && this.vocalWetGain) {
+      if (next) {
+        this.connectVocalCutBranch();
+      }
       const now = this.ctx.currentTime;
       const rampSec = 0.03;
       this.vocalBypassGain.gain.cancelScheduledValues(now);
@@ -2154,6 +2239,16 @@ class AudioEngine {
       this.vocalWetGain.gain.cancelScheduledValues(now);
       this.vocalWetGain.gain.setValueAtTime(this.vocalWetGain.gain.value, now);
       this.vocalWetGain.gain.linearRampToValueAtTime(next ? 1 : 0, now + rampSec);
+
+      if (!next && this._vocalCutConnected) {
+        if (this._vocalDisconnectTimer) clearTimeout(this._vocalDisconnectTimer);
+        this._vocalDisconnectTimer = setTimeout(() => {
+          this._vocalDisconnectTimer = null;
+          if (!this._vocalCut) {
+            this.disconnectVocalCutBranch();
+          }
+        }, 60);
+      }
     }
     this._onTelemetryChange?.();
   }
@@ -2207,8 +2302,20 @@ class AudioEngine {
   setReverbWet(wet: number) {
     this._reverbWet = Math.max(0, Math.min(1, wet));
     if (this.convolverGain && this.dryGain && this.ctx) {
+      if (this._reverbWet > 0) {
+        this.connectReverbBranch();
+      }
       this.convolverGain.gain.setValueAtTime(this._reverbWet, this.ctx.currentTime);
       this.dryGain.gain.setValueAtTime(1 - this._reverbWet * 0.5, this.ctx.currentTime);
+      if (this._reverbWet === 0 && this._reverbConnected) {
+        if (this._reverbDisconnectTimer) clearTimeout(this._reverbDisconnectTimer);
+        this._reverbDisconnectTimer = setTimeout(() => {
+          this._reverbDisconnectTimer = null;
+          if (this._reverbWet === 0) {
+            this.disconnectReverbBranch();
+          }
+        }, 40);
+      }
     }
     this._onTelemetryChange?.();
   }
@@ -2277,11 +2384,11 @@ class AudioEngine {
     }
   }
 
-  // FFT & Visualizer Data Extraction (per-frame cached, 0 allocations per frame)
+  // FFT & Visualizer Data Extraction (per-frame cached with 14ms TTL, 0 allocations per frame)
   getFrequencyData(): Uint8Array {
     if (this.analyser) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (this._lastFreqDataAt < 0 || now - this._lastFreqDataAt >= 6) {
+      if (this._lastFreqDataAt < 0 || now - this._lastFreqDataAt >= 14) {
         this.analyser.getByteFrequencyData(this.frequencyData as any);
         this._lastFreqDataAt = now;
       }
@@ -2291,7 +2398,11 @@ class AudioEngine {
 
   getTimeDomainData(): Uint8Array {
     if (this.analyser) {
-      this.analyser.getByteTimeDomainData(this.timeDomainData as any);
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (this._lastTimeDomainAt < 0 || now - this._lastTimeDomainAt >= 14) {
+        this.analyser.getByteTimeDomainData(this.timeDomainData as any);
+        this._lastTimeDomainAt = now;
+      }
     }
     return this.timeDomainData;
   }
@@ -2308,7 +2419,7 @@ class AudioEngine {
 
   getFrequencyBands(): { bass: number; mid: number; high: number } {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (this._lastBandsAt >= 0 && now - this._lastBandsAt < 6) {
+    if (this._lastBandsAt >= 0 && now - this._lastBandsAt < 14) {
       return this._cachedBands;
     }
     this._lastBandsAt = now;
@@ -2585,6 +2696,9 @@ class AudioEngine {
     wet.gain.value = this._reverbWet;
 
     const convolver = offlineCtx.createConvolver();
+    if (this._reverbWet > 0 && this.convolverNode && !this.convolverNode.buffer) {
+      this.generateImpulseResponse();
+    }
     if (this.convolverNode?.buffer) {
       convolver.buffer = this.convolverNode.buffer;
     }
@@ -2658,6 +2772,9 @@ class AudioEngine {
     wet.gain.value = this._reverbWet;
 
     const convolver = offlineCtx.createConvolver();
+    if (this._reverbWet > 0 && this.convolverNode && !this.convolverNode.buffer) {
+      this.generateImpulseResponse();
+    }
     if (this.convolverNode?.buffer) {
       convolver.buffer = this.convolverNode.buffer;
     }

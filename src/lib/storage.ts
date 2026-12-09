@@ -4,6 +4,7 @@
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import type { Locale } from './i18n/types';
 import { resetTasteProfile } from './tasteEngine';
+import { clearThemeFromStorage } from './themeEngine';
 
 export interface StoredLocalTrack {
   id: string;
@@ -426,6 +427,7 @@ export function clearAccountSessionStorage(): void {
     const existingSettings = loadSettingsFromStorage();
     const existingVolume = existingSettings.volume;
     const existingLocale = existingSettings.locale;
+    cancelPendingStorageWrites();
     localStorage.removeItem(LIKED_KEY);
     localStorage.removeItem(PLAYLISTS_KEY);
     localStorage.removeItem(ONLINE_SAVED_KEY);
@@ -433,7 +435,7 @@ export function clearAccountSessionStorage(): void {
     localStorage.removeItem(TASTE_PROFILE_KEY);
     localStorage.removeItem(FOLLOWED_ARTISTS_KEY);
     localStorage.removeItem(FRIEND_UIDS_KEY);
-    localStorage.removeItem('monolith_theme_config');
+    clearThemeFromStorage();
     localStorage.removeItem('monolith_recent_searches');
     localStorage.removeItem(SETTINGS_KEY);
     if (typeof existingVolume === 'number' || existingLocale) {
@@ -441,6 +443,7 @@ export function clearAccountSessionStorage(): void {
         ...(typeof existingVolume === 'number' ? { volume: existingVolume } : {}),
         ...(existingLocale ? { locale: existingLocale } : {}),
       });
+      flushPendingStorageNow();
     }
     localStorage.removeItem(LAST_UID_KEY);
   } catch {}
@@ -567,6 +570,12 @@ export async function cleanupLegacyDemoStorage(): Promise<string[]> {
       };
     });
     if (playlistsChanged) {
+      if (playlistsSaveTimer !== null) {
+        clearTimeout(playlistsSaveTimer);
+        playlistsSaveTimer = null;
+      }
+      pendingPlaylists = null;
+      cachedPlaylists = cleanedPlaylists;
       localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(cleanedPlaylists));
     }
 
@@ -751,6 +760,84 @@ export function loadLikedFromStorage(): Record<string, boolean> {
   }
 }
 
+const STORAGE_SAVE_DEBOUNCE_MS = 300;
+let cachedSettings: Partial<PersistedSettings> | null = null;
+let pendingSettings: Partial<PersistedSettings> | null = null;
+let settingsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+let cachedPlaylists: SerializedPlaylist[] | null = null;
+let pendingPlaylists: SerializedPlaylist[] | null = null;
+let playlistsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+let storageFlushListenersAttached = false;
+
+function writePlaylistsImmediate(serialized: SerializedPlaylist[]): void {
+  try {
+    localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(serialized));
+  } catch (err) {
+    // Fallback when localStorage quota is tight: save playlist metadata & trackIds without cachedTracks
+    try {
+      const compactSerialized: SerializedPlaylist[] = serialized.map(
+        ({ cachedTracks: _omit, ...rest }) => rest
+      );
+      localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(compactSerialized));
+      console.warn(
+        'localStorage quota exceeded for playlists; saved lightweight playlists without cachedTracks.'
+      );
+    } catch (fallbackErr) {
+      console.error('Failed to save playlists to localStorage:', err, fallbackErr);
+    }
+  }
+}
+
+export function flushPendingStorageNow(): void {
+  if (settingsSaveTimer !== null) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  if (playlistsSaveTimer !== null) {
+    clearTimeout(playlistsSaveTimer);
+    playlistsSaveTimer = null;
+  }
+  if (typeof window === 'undefined') return;
+  if (pendingSettings !== null) {
+    const toWrite = pendingSettings;
+    pendingSettings = null;
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toWrite));
+    } catch (err) {
+      console.error('Failed to save settings to localStorage:', err);
+    }
+  }
+  if (pendingPlaylists !== null) {
+    const toWrite = pendingPlaylists;
+    pendingPlaylists = null;
+    writePlaylistsImmediate(toWrite);
+  }
+}
+
+function cancelPendingStorageWrites(): void {
+  if (settingsSaveTimer !== null) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  if (playlistsSaveTimer !== null) {
+    clearTimeout(playlistsSaveTimer);
+    playlistsSaveTimer = null;
+  }
+  pendingSettings = null;
+  cachedSettings = null;
+  pendingPlaylists = null;
+  cachedPlaylists = null;
+}
+
+function ensureStorageFlushListeners(): void {
+  if (storageFlushListenersAttached || typeof window === 'undefined') return;
+  storageFlushListenersAttached = true;
+  window.addEventListener('beforeunload', flushPendingStorageNow);
+  window.addEventListener('pagehide', flushPendingStorageNow);
+}
+
 export function savePlaylistsToStorage(
   playlists: {
     id: string;
@@ -774,22 +861,20 @@ export function savePlaylistsToStorage(
     cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
     createdAt: now,
   }));
-  try {
-    localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(serialized));
-  } catch (err) {
-    // Fallback when localStorage quota is tight: save playlist metadata & trackIds without cachedTracks
-    try {
-      const compactSerialized: SerializedPlaylist[] = serialized.map(
-        ({ cachedTracks: _omit, ...rest }) => rest
-      );
-      localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(compactSerialized));
-      console.warn(
-        'localStorage quota exceeded for playlists; saved lightweight playlists without cachedTracks.'
-      );
-    } catch (fallbackErr) {
-      console.error('Failed to save playlists to localStorage:', err, fallbackErr);
-    }
+  cachedPlaylists = serialized;
+  pendingPlaylists = serialized;
+  ensureStorageFlushListeners();
+  if (playlistsSaveTimer !== null) {
+    clearTimeout(playlistsSaveTimer);
   }
+  playlistsSaveTimer = setTimeout(() => {
+    playlistsSaveTimer = null;
+    if (pendingPlaylists !== null) {
+      const toWrite = pendingPlaylists;
+      pendingPlaylists = null;
+      writePlaylistsImmediate(toWrite);
+    }
+  }, STORAGE_SAVE_DEBOUNCE_MS);
 }
 
 const DEVICE_ID_KEY = 'monolith_device_id';
@@ -828,9 +913,11 @@ export function getDeviceLabel(): string {
 
 export function loadPlaylistsFromStorage(): SerializedPlaylist[] {
   if (typeof window === 'undefined') return [];
+  if (cachedPlaylists !== null) return cachedPlaylists;
   try {
     const data = localStorage.getItem(PLAYLISTS_KEY);
-    return data ? JSON.parse(data) : [];
+    cachedPlaylists = data ? JSON.parse(data) : [];
+    return cachedPlaylists || [];
   } catch {
     return [];
   }
@@ -857,19 +944,35 @@ export function loadCustomDSPPresetsFromStorage(): CustomDSPPreset[] {
 
 export function saveSettingsToStorage(settings: Partial<PersistedSettings>): void {
   if (typeof window === 'undefined') return;
-  try {
-    const current = loadSettingsFromStorage();
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...current, ...settings }));
-  } catch (err) {
-    console.error('Failed to save settings to localStorage:', err);
+  const current = loadSettingsFromStorage();
+  const merged: Partial<PersistedSettings> = { ...current, ...settings };
+  cachedSettings = merged;
+  pendingSettings = merged;
+  ensureStorageFlushListeners();
+  if (settingsSaveTimer !== null) {
+    clearTimeout(settingsSaveTimer);
   }
+  settingsSaveTimer = setTimeout(() => {
+    settingsSaveTimer = null;
+    if (pendingSettings !== null) {
+      const toWrite = pendingSettings;
+      pendingSettings = null;
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(toWrite));
+      } catch (err) {
+        console.error('Failed to save settings to localStorage:', err);
+      }
+    }
+  }, STORAGE_SAVE_DEBOUNCE_MS);
 }
 
 export function loadSettingsFromStorage(): Partial<PersistedSettings> {
   if (typeof window === 'undefined') return {};
+  if (cachedSettings !== null) return { ...cachedSettings };
   try {
     const data = localStorage.getItem(SETTINGS_KEY);
-    return data ? JSON.parse(data) : {};
+    cachedSettings = data ? JSON.parse(data) : {};
+    return { ...cachedSettings };
   } catch {
     return {};
   }

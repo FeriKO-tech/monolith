@@ -125,14 +125,14 @@ export const RightPanel: React.FC = () => {
             </motion.aside>
           </React.Fragment>
         ) : (
-          /* Desktop Side Drawer (>= md) */
+          /* Desktop Side Drawer (>= md): GPU transform-only slide (0 layout reflow of main stage) */
           <motion.aside
             key="rightpanel-desktop"
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: 340, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="flex relative z-20 h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden"
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="flex fixed right-0 top-0 bottom-0 z-40 w-[340px] h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden will-change-transform shadow-[-16px_0_40px_rgba(0,0,0,0.45)]"
           >
             <div className="flex items-center justify-between h-18 px-4 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-1">

@@ -53,13 +53,33 @@ function notifyLastScrobble(record: LastScrobbleRecord | null): void {
   }
 }
 
+let cachedScrobbleConfig: ScrobbleConfig | null = null;
+let scrobbleStorageListenerAttached = false;
+
+function ensureScrobbleStorageListener(): void {
+  if (scrobbleStorageListenerAttached || typeof window === 'undefined') return;
+  scrobbleStorageListenerAttached = true;
+  window.addEventListener('storage', (e) => {
+    if (e.key === SCROBBLE_CONFIG_KEY || e.key === null) {
+      cachedScrobbleConfig = null;
+    }
+  });
+}
+
 export function loadScrobbleConfig(): ScrobbleConfig {
   if (typeof window === 'undefined') return { ...DEFAULT_CONFIG };
+  ensureScrobbleStorageListener();
+  if (cachedScrobbleConfig !== null) {
+    return { ...cachedScrobbleConfig };
+  }
   try {
     const raw = localStorage.getItem(SCROBBLE_CONFIG_KEY);
-    if (!raw) return { ...DEFAULT_CONFIG };
+    if (!raw) {
+      cachedScrobbleConfig = { ...DEFAULT_CONFIG };
+      return { ...cachedScrobbleConfig };
+    }
     const parsed = JSON.parse(raw) as Partial<ScrobbleConfig>;
-    return {
+    cachedScrobbleConfig = {
       listenBrainzEnabled: Boolean(parsed.listenBrainzEnabled),
       listenBrainzToken: typeof parsed.listenBrainzToken === 'string' ? parsed.listenBrainzToken : '',
       lastFmEnabled: Boolean(parsed.lastFmEnabled),
@@ -67,15 +87,26 @@ export function loadScrobbleConfig(): ScrobbleConfig {
       lastFmApiSecret: typeof parsed.lastFmApiSecret === 'string' ? parsed.lastFmApiSecret : '',
       lastFmSessionKey: typeof parsed.lastFmSessionKey === 'string' ? parsed.lastFmSessionKey : '',
     };
+    return { ...cachedScrobbleConfig };
   } catch {
-    return { ...DEFAULT_CONFIG };
+    cachedScrobbleConfig = { ...DEFAULT_CONFIG };
+    return { ...cachedScrobbleConfig };
   }
 }
 
 export function saveScrobbleConfig(next: ScrobbleConfig): void {
   if (typeof window === 'undefined') return;
+  ensureScrobbleStorageListener();
+  cachedScrobbleConfig = {
+    listenBrainzEnabled: Boolean(next.listenBrainzEnabled),
+    listenBrainzToken: typeof next.listenBrainzToken === 'string' ? next.listenBrainzToken : '',
+    lastFmEnabled: Boolean(next.lastFmEnabled),
+    lastFmApiKey: typeof next.lastFmApiKey === 'string' ? next.lastFmApiKey : '',
+    lastFmApiSecret: typeof next.lastFmApiSecret === 'string' ? next.lastFmApiSecret : '',
+    lastFmSessionKey: typeof next.lastFmSessionKey === 'string' ? next.lastFmSessionKey : '',
+  };
   try {
-    localStorage.setItem(SCROBBLE_CONFIG_KEY, JSON.stringify(next));
+    localStorage.setItem(SCROBBLE_CONFIG_KEY, JSON.stringify(cachedScrobbleConfig));
   } catch {}
 }
 

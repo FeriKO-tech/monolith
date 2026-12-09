@@ -1032,6 +1032,53 @@ export const PlaylistsView: React.FC = () => {
     } catch {}
   };
 
+  const playlistReorderProp = useMemo(() => {
+    if (!activePlaylist || activePlaylist.isSystem) return undefined;
+    if (activePlaylist.collabDoc) {
+      const collabDoc = activePlaylist.collabDoc;
+      const tracksRef = activePlaylist.tracks;
+      return {
+        canMove: false,
+        onMove: () => {},
+        canRemoveTrack: (track: TrackItem) => {
+          const origIdx = tracksRef.indexOf(track);
+          if (origIdx === -1) return false;
+          const ct = collabDoc.tracks[origIdx];
+          return Boolean(
+            authUser &&
+              (collabDoc.ownerUid === authUser.uid || ct?.addedByUid === authUser.uid)
+          );
+        },
+        onRemoveTrack: (track: TrackItem) => {
+          const origIdx = tracksRef.indexOf(track);
+          if (origIdx !== -1) {
+            return removeTrackFromCollab(collabDoc.id, origIdx);
+          }
+        },
+      };
+    }
+    const playlistId = activePlaylist.id;
+    const tracksRef = activePlaylist.tracks;
+    return {
+      canMove: !playlistSearch.trim() && playlistSort === 'manual',
+      onMove: (from: number, to: number) => reorderPlaylistTracks(playlistId, from, to),
+      onRemoveTrack: (track: TrackItem) => {
+        const origIdx = tracksRef.indexOf(track);
+        if (origIdx !== -1) {
+          removeTrackAtIndexFromPlaylist(playlistId, origIdx);
+        }
+      },
+    };
+  }, [
+    activePlaylist,
+    authUser,
+    playlistSearch,
+    playlistSort,
+    removeTrackFromCollab,
+    reorderPlaylistTracks,
+    removeTrackAtIndexFromPlaylist,
+  ]);
+
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-8 select-none">
       {/* Header */}
@@ -1732,41 +1779,7 @@ export const PlaylistsView: React.FC = () => {
           <TrackTable
             tracks={filteredActiveTracks}
             title={t('playlists.playlistTracksTitle')}
-            playlistReorder={
-              activePlaylist.isSystem
-                ? undefined
-                : activePlaylist.collabDoc
-                ? {
-                    canMove: false,
-                    onMove: () => {},
-                    canRemoveTrack: (track) => {
-                      const origIdx = activePlaylist.tracks.indexOf(track);
-                      if (origIdx === -1) return false;
-                      const ct = activePlaylist.collabDoc!.tracks[origIdx];
-                      return Boolean(
-                        authUser &&
-                          (activePlaylist.collabDoc!.ownerUid === authUser.uid ||
-                            ct?.addedByUid === authUser.uid)
-                      );
-                    },
-                    onRemoveTrack: (track) => {
-                      const origIdx = activePlaylist.tracks.indexOf(track);
-                      if (origIdx !== -1 && activePlaylist.collabDoc) {
-                        return removeTrackFromCollab(activePlaylist.collabDoc.id, origIdx);
-                      }
-                    },
-                  }
-                : {
-                    canMove: !playlistSearch.trim() && playlistSort === 'manual',
-                    onMove: (from, to) => reorderPlaylistTracks(activePlaylist.id, from, to),
-                    onRemoveTrack: (track) => {
-                      const origIdx = activePlaylist.tracks.indexOf(track);
-                      if (origIdx !== -1) {
-                        removeTrackAtIndexFromPlaylist(activePlaylist.id, origIdx);
-                      }
-                    },
-                  }
-            }
+            playlistReorder={playlistReorderProp}
           />
         </div>
       ) : allPlaylists.length === 0 ? (

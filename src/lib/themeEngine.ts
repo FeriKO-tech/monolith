@@ -432,6 +432,41 @@ export function buildThemeCssVars(
   };
 }
 
+let lastAppliedThemeVars: Record<string, string> | null = null;
+let lastAppliedPreset: string | null = null;
+let lastAppliedCompact: string | null = null;
+let lastAppliedAmbient: string | null = null;
+let lastAppliedThemeColor: string | null = null;
+let cachedThemeMetaEl: Element | null = null;
+
+const THEME_SAVE_DEBOUNCE_MS = 300;
+let cachedThemeConfig: UserThemeConfig | null = null;
+let pendingThemeConfig: UserThemeConfig | null = null;
+let themeSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let themeFlushListenersAttached = false;
+
+export function flushThemeStorageNow(): void {
+  if (themeSaveTimer !== null) {
+    clearTimeout(themeSaveTimer);
+    themeSaveTimer = null;
+  }
+  if (!pendingThemeConfig || typeof window === 'undefined') return;
+  const toWrite = pendingThemeConfig;
+  pendingThemeConfig = null;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(toWrite));
+  } catch (err) {
+    console.warn('[THEME ENGINE] Failed to persist theme config:', err);
+  }
+}
+
+function ensureThemeFlushListeners(): void {
+  if (themeFlushListenersAttached || typeof window === 'undefined') return;
+  themeFlushListenersAttached = true;
+  window.addEventListener('beforeunload', flushThemeStorageNow);
+  window.addEventListener('pagehide', flushThemeStorageNow);
+}
+
 export function applyThemeToDocument(
   config: UserThemeConfig,
   dynamicOverride?: DynamicColorOverride | null
@@ -442,20 +477,45 @@ export function applyThemeToDocument(
   const vars = buildThemeCssVars(safe, dynamicOverride);
   const root = document.documentElement;
 
+  const isFirstApply = lastAppliedThemeVars === null;
+  const prevVars = lastAppliedThemeVars || {};
+  const nextVars: Record<string, string> = {};
+  let anyVarChanged = false;
+
   for (const [key, value] of Object.entries(vars)) {
-    root.style.setProperty(key, value);
+    nextVars[key] = value;
+    if (isFirstApply || prevVars[key] !== value) {
+      root.style.setProperty(key, value);
+      anyVarChanged = true;
+    }
+  }
+  lastAppliedThemeVars = nextVars;
+
+  const compactFlag = safe.compactMode ? '1' : '0';
+  if (lastAppliedPreset !== safe.presetId) {
+    root.dataset.themePreset = safe.presetId;
+    lastAppliedPreset = safe.presetId;
+  }
+  if (lastAppliedCompact !== compactFlag) {
+    root.dataset.themeCompact = compactFlag;
+    lastAppliedCompact = compactFlag;
+  }
+  if (lastAppliedAmbient !== safe.ambientBg) {
+    root.dataset.themeAmbient = safe.ambientBg;
+    lastAppliedAmbient = safe.ambientBg;
   }
 
-  root.dataset.themePreset = safe.presetId;
-  root.dataset.themeCompact = safe.compactMode ? '1' : '0';
-  root.dataset.themeAmbient = safe.ambientBg;
-
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeMeta) {
-    themeMeta.setAttribute('content', safe.bgBase);
+  if (lastAppliedThemeColor !== safe.bgBase) {
+    if (!cachedThemeMetaEl || !cachedThemeMetaEl.isConnected) {
+      cachedThemeMetaEl = document.querySelector('meta[name="theme-color"]');
+    }
+    if (cachedThemeMetaEl) {
+      cachedThemeMetaEl.setAttribute('content', safe.bgBase);
+    }
+    lastAppliedThemeColor = safe.bgBase;
   }
 
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && (isFirstApply || anyVarChanged)) {
     window.dispatchEvent(
       new CustomEvent('monolith-theme-applied', {
         detail: {
@@ -464,6 +524,7 @@ export function applyThemeToDocument(
           accentSecondary: vars['--accent-secondary'],
           accentSecondaryRgb: vars['--accent-secondary-rgb'],
           accentForeground: vars['--accent-foreground'],
+          bgBase: vars['--bg-base'],
         },
       })
     );
@@ -472,25 +533,44 @@ export function applyThemeToDocument(
 
 export function loadThemeFromStorage(): UserThemeConfig {
   if (typeof window === 'undefined') return { ...DEFAULT_THEME_CONFIG };
+  if (cachedThemeConfig !== null) {
+    return { ...cachedThemeConfig };
+  }
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_THEME_CONFIG };
-    return normalizeThemeConfig(JSON.parse(raw));
+    if (!raw) {
+      cachedThemeConfig = { ...DEFAULT_THEME_CONFIG };
+      return { ...cachedThemeConfig };
+    }
+    cachedThemeConfig = normalizeThemeConfig(JSON.parse(raw));
+    return { ...cachedThemeConfig };
   } catch {
-    return { ...DEFAULT_THEME_CONFIG };
+    cachedThemeConfig = { ...DEFAULT_THEME_CONFIG };
+    return { ...cachedThemeConfig };
   }
 }
 
 export function saveThemeToStorage(config: UserThemeConfig): void {
   if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(normalizeThemeConfig(config)));
-  } catch (err) {
-    console.warn('[THEME ENGINE] Failed to persist theme config:', err);
+  const normalized = normalizeThemeConfig(config);
+  cachedThemeConfig = normalized;
+  pendingThemeConfig = normalized;
+  ensureThemeFlushListeners();
+  if (themeSaveTimer !== null) {
+    clearTimeout(themeSaveTimer);
   }
+  themeSaveTimer = setTimeout(() => {
+    flushThemeStorageNow();
+  }, THEME_SAVE_DEBOUNCE_MS);
 }
 
 export function clearThemeFromStorage(): void {
+  if (themeSaveTimer !== null) {
+    clearTimeout(themeSaveTimer);
+    themeSaveTimer = null;
+  }
+  pendingThemeConfig = null;
+  cachedThemeConfig = null;
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(THEME_STORAGE_KEY);

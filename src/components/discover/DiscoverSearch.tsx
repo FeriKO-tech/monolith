@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
@@ -70,6 +70,7 @@ export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' |
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
 
 const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const EMPTY_DISCOVER_TRACKS: TrackItem[] = [];
 
 interface CachedForYouFeed {
   tracks: TrackItem[];
@@ -1095,25 +1096,31 @@ export const DiscoverSearch: React.FC = () => {
       ? t('discover.personalMixBasedOn', { artists: forYouBasedOn.slice(0, 3).join(', ') })
       : t('discover.discoveryMixHint');
 
-  // Determine what tracks to display
-  let displayedTracks: TrackItem[] = [];
+  // Determine what tracks to display (memoized to keep TrackTable React.memo intact)
+  const displayedTracks = useMemo<TrackItem[]>(() => {
+    if (activeTab === 'vault') {
+      if (debouncedQuery) {
+        const q = debouncedQuery.toLowerCase();
+        return library.filter(
+          (t) =>
+            t.title.toLowerCase().includes(q) ||
+            t.artist.toLowerCase().includes(q) ||
+            t.genre.toLowerCase().includes(q)
+        );
+      }
+      return library;
+    }
+    if (activeTab === 'foryou' && !debouncedQuery) {
+      return activeMixMode === 'wave' ? forYouTracks : mixTracks ?? EMPTY_DISCOVER_TRACKS;
+    }
+    return onlineResults;
+  }, [activeTab, debouncedQuery, library, activeMixMode, forYouTracks, mixTracks, onlineResults]);
+
   let tableTitle = t('discover.titlePersonalizedWave');
 
   if (activeTab === 'vault') {
     tableTitle = t('discover.titleVault');
-    if (debouncedQuery) {
-      const q = debouncedQuery.toLowerCase();
-      displayedTracks = library.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.artist.toLowerCase().includes(q) ||
-          t.genre.toLowerCase().includes(q)
-      );
-    } else {
-      displayedTracks = library;
-    }
   } else if (activeTab === 'foryou' && !debouncedQuery) {
-    displayedTracks = activeMixMode === 'wave' ? forYouTracks : mixTracks || [];
     tableTitle =
       activeMixMode === 'discover'
         ? t('discover.mixDiscoveryTitle')
@@ -1125,7 +1132,6 @@ export const DiscoverSearch: React.FC = () => {
         ? t('discover.mixEnergyTitle')
         : t('discover.titlePersonalMixGraph');
   } else {
-    displayedTracks = onlineResults;
     if (debouncedQuery) {
       tableTitle = t('discover.titleSearchResults', {
         query: debouncedQuery,

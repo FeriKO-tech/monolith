@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -78,14 +78,14 @@ export const LibraryView: React.FC = () => {
   const [vaultToast, setVaultToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setVaultToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
       setVaultToast(null);
       toastTimerRef.current = null;
     }, 3200);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -93,15 +93,40 @@ export const LibraryView: React.FC = () => {
     };
   }, []);
 
-  const handleRemoveFromVault = async (track: TrackItem) => {
-    await removeTrackFromVault(track.id);
-    showToast(t('library.removedFromVaultToast', { title: track.title }));
-  };
+  const handleRemoveFromVault = useCallback(
+    async (track: TrackItem) => {
+      await removeTrackFromVault(track.id);
+      showToast(t('library.removedFromVaultToast', { title: track.title }));
+    },
+    [removeTrackFromVault, showToast, t]
+  );
 
-  const handleRemoveFromOffline = async (track: TrackItem) => {
-    await removeOfflineTrack(track.id);
-    showToast(t('library.removedFromOfflineToast', { title: track.title }));
-  };
+  const handleRemoveFromOffline = useCallback(
+    async (track: TrackItem) => {
+      await removeOfflineTrack(track.id);
+      showToast(t('library.removedFromOfflineToast', { title: track.title }));
+    },
+    [removeOfflineTrack, showToast, t]
+  );
+
+  const removeFromOfflineTooltip = t('library.removeFromOfflineTooltip');
+  const removeFromVaultTooltip = t('library.removeFromVaultTooltip');
+
+  const removeFromOfflineRow = useMemo(
+    () => ({
+      tooltip: removeFromOfflineTooltip,
+      onRemove: handleRemoveFromOffline,
+    }),
+    [removeFromOfflineTooltip, handleRemoveFromOffline]
+  );
+
+  const removeFromVaultRow = useMemo(
+    () => ({
+      tooltip: removeFromVaultTooltip,
+      onRemove: handleRemoveFromVault,
+    }),
+    [removeFromVaultTooltip, handleRemoveFromVault]
+  );
 
   const totalStorageMB = (offlineStorageBytes / (1024 * 1024)).toFixed(1);
   const pinnedMB = (pinnedStorageBytes / (1024 * 1024)).toFixed(1);
@@ -404,10 +429,7 @@ export const LibraryView: React.FC = () => {
                   tracks={pinnedTracks}
                   title={`${t('library.pinnedVaultTableTitle')} (${pinnedTracks.length})`}
                   showFilters={true}
-                  onRemoveRow={{
-                    tooltip: t('library.removeFromOfflineTooltip'),
-                    onRemove: handleRemoveFromOffline,
-                  }}
+                  onRemoveRow={removeFromOfflineRow}
                 />
               )}
 
@@ -425,10 +447,7 @@ export const LibraryView: React.FC = () => {
                     tracks={autoTracks}
                     title={`${t('library.autoCachedTableTitle')} (${autoTracks.length})`}
                     showFilters={false}
-                    onRemoveRow={{
-                      tooltip: t('library.removeFromOfflineTooltip'),
-                      onRemove: handleRemoveFromOffline,
-                    }}
+                    onRemoveRow={removeFromOfflineRow}
                   />
                 </div>
               )}
@@ -440,14 +459,7 @@ export const LibraryView: React.FC = () => {
           tracks={activeTab === 'all' ? library : likedTracks}
           title={activeTab === 'all' ? t('library.completeVault') : t('library.likedFrequencies')}
           showFilters={true}
-          onRemoveRow={
-            activeTab === 'all'
-              ? {
-                  tooltip: t('library.removeFromVaultTooltip'),
-                  onRemove: handleRemoveFromVault,
-                }
-              : undefined
-          }
+          onRemoveRow={activeTab === 'all' ? removeFromVaultRow : undefined}
         />
       )}
 

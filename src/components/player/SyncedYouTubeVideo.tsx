@@ -745,23 +745,22 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       } catch {}
     };
 
-    const handleWindowFocus = () => {
-      recoverPlaybackOnReturn();
-    };
+    let intervalId: ReturnType<typeof setInterval> | null = null;
 
-    const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        recoverPlaybackOnReturn();
-      } else {
-        // Clear frozen-frame baseline while hidden so return isn't misclassified; never pause video
-        resetFrozenDetector();
+    const stopSyncInterval = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
       }
     };
 
-    window.addEventListener('focus', handleWindowFocus);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const shouldRunSync = () => {
+      if (typeof document !== 'undefined' && document.hidden) return false;
+      const st = useMonolithStore.getState();
+      return st.isPlaying && st.isTheaterMode;
+    };
 
-    const intervalId = setInterval(() => {
+    const runSyncTick = () => {
       const player = playerRef.current;
       if (!player || !playerReadyRef.current) return;
 
@@ -870,13 +869,56 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
         scheduleSettleReveal(player);
       } catch {}
-    }, 500);
+    };
+
+    const syncIntervalLifecycle = () => {
+      if (shouldRunSync()) {
+        if (intervalId === null) {
+          intervalId = setInterval(runSyncTick, 500);
+        }
+      } else {
+        stopSyncInterval();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      recoverPlaybackOnReturn();
+      syncIntervalLifecycle();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        recoverPlaybackOnReturn();
+      } else {
+        // Clear frozen-frame baseline while hidden so return isn't misclassified; never pause video
+        resetFrozenDetector();
+      }
+      syncIntervalLifecycle();
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const unsubscribeStore = useMonolithStore.subscribe((state, prevState) => {
+      if (
+        state.isPlaying !== prevState.isPlaying ||
+        state.isTheaterMode !== prevState.isTheaterMode
+      ) {
+        if (!state.isPlaying || !state.isTheaterMode) {
+          resetFrozenDetector();
+        }
+        syncIntervalLifecycle();
+      }
+    });
+
+    syncIntervalLifecycle();
 
     return () => {
       window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubscribeSeek();
-      clearInterval(intervalId);
+      unsubscribeStore();
+      stopSyncInterval();
     };
   }, [videoId]);
 
