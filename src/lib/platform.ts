@@ -147,6 +147,23 @@ export function isNativeApp(): boolean {
 }
 
 /**
+ * OLED Edge Mode is strictly a mobile-only feature (phones/tablets in mobile web, PWA, or Capacitor).
+ * Always returns false on desktop browsers and desktop Electron/Tauri apps.
+ */
+export function isMobileEdgeSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isDesktopApp()) return false;
+  const ua = window.navigator?.userAgent || '';
+  const touchPoints = window.navigator?.maxTouchPoints || 0;
+  return (
+    isCapacitor() ||
+    isIOS() ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+    (window.innerWidth < 768 && touchPoints > 0)
+  );
+}
+
+/**
  * Toggles Android immersive sticky fullscreen, proximity screen-off guard,
  * and optional lockscreen display for OLED Edge Mode. Strict no-op outside Android Capacitor.
  */

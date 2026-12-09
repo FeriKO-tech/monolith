@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
+import { isMobileEdgeSupported } from '@/lib/platform';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { BrandLogo } from '@/components/ui/BrandLogo';
@@ -158,6 +159,14 @@ export const TheaterMode: React.FC = () => {
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const [bgReady, setBgReady] = useState(false);
   const [bgVisible, setBgVisible] = useState(false);
+  const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setCanUseEdgeMode(isMobileEdgeSupported());
+    sync();
+    window.addEventListener('resize', sync, { passive: true });
+    return () => window.removeEventListener('resize', sync);
+  }, []);
 
   // Defer heavy WebGL/Visualizer initialization by 200ms so the GPU open transition never stutters on shader compilation,
   // then fade the visualizer layer in smoothly (0 -> 1 over 300ms) on the next animation frame
@@ -776,20 +785,21 @@ export const TheaterMode: React.FC = () => {
                 data-theater-topbar-group="actions"
                 className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0"
               >
-                <button
-                  type="button"
-                  data-theater-edge-btn="true"
-                  onClick={() => {
-                    setTheaterMode(false);
-                    setEdgeModeOpen(true);
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 md:w-auto md:h-auto md:px-2 xl:px-2.5 md:py-1.5 rounded-full md:rounded-[var(--radius-sm)] text-xs font-mono bg-black/60 md:bg-black/55 text-white/75 border border-white/15 md:border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
-                  title={t('edgeMode.navLabel')}
-                  aria-label={t('edgeMode.navLabel')}
-                >
-                  <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span className="hidden xl:inline">{t('edgeMode.shortBtn')}</span>
-                </button>
+                {canUseEdgeMode && (
+                  <button
+                    type="button"
+                    data-theater-edge-btn="true"
+                    onClick={() => {
+                      setTheaterMode(false);
+                      setEdgeModeOpen(true);
+                    }}
+                    className="inline-flex md:hidden items-center justify-center w-8 h-8 rounded-full text-xs font-mono bg-black/60 text-white/75 border border-white/15 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
+                    title={t('edgeMode.navLabel')}
+                    aria-label={t('edgeMode.navLabel')}
+                  >
+                    <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  </button>
+                )}
 
                 <button
                   type="button"

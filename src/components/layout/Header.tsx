@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
-import { isNativeApp } from '@/lib/platform';
+import { isMobileEdgeSupported, isNativeApp } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
@@ -137,10 +137,13 @@ export const Header: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
+  const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
   const [isMac, setIsMac] = useState(false);
 
   useEffect(() => {
     setIsNative(isNativeApp());
+    const syncEdgeSupport = () => setCanUseEdgeMode(isMobileEdgeSupported());
+    syncEdgeSupport();
     if (typeof navigator !== 'undefined') {
       setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
     }
@@ -149,8 +152,12 @@ export const Header: React.FC = () => {
         setIsInstallModalOpen(true);
       }
     };
+    window.addEventListener('resize', syncEdgeSupport, { passive: true });
     window.addEventListener('monolith-open-install-modal', handleOpenInstall);
-    return () => window.removeEventListener('monolith-open-install-modal', handleOpenInstall);
+    return () => {
+      window.removeEventListener('resize', syncEdgeSupport);
+      window.removeEventListener('monolith-open-install-modal', handleOpenInstall);
+    };
   }, []);
 
   useEffect(() => {
@@ -740,18 +747,20 @@ export const Header: React.FC = () => {
                 <span>{t('carMode.navLabel')}</span>
               </button>
 
-              <button
-                type="button"
-                data-mobile-menu-edge-btn="true"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setEdgeModeOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('edgeMode.navLabel')}</span>
-              </button>
+              {canUseEdgeMode && (
+                <button
+                  type="button"
+                  data-mobile-menu-edge-btn="true"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setEdgeModeOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{t('edgeMode.navLabel')}</span>
+                </button>
+              )}
 
               <button
                 type="button"

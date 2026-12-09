@@ -2613,7 +2613,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   edgeModeOpen: false,
   edgeColorMode: 'accent',
   edgeCustomColor: '#a855f7',
-  edgeStyle: 'bars',
+  edgeStyle: 'aurora',
   edgeThickness: 2,
   edgeAndroidLockscreen: false,
   shareCardLinesSnapshot: null,
@@ -6028,8 +6028,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     ) {
       set({ edgeCustomColor: settings.edgeCustomColor.trim().toLowerCase() });
     }
-    if (settings.edgeStyle === 'bars' || settings.edgeStyle === 'pulse') {
+    if (
+      settings.edgeStyle === 'aurora' ||
+      settings.edgeStyle === 'bars' ||
+      settings.edgeStyle === 'wave'
+    ) {
       set({ edgeStyle: settings.edgeStyle });
+    } else if ((settings.edgeStyle as string | undefined) === 'pulse') {
+      set({ edgeStyle: 'aurora' });
+      saveSettingsToStorage({ edgeStyle: 'aurora' });
     }
     if (typeof settings.edgeThickness === 'number' && Number.isFinite(settings.edgeThickness)) {
       const clamped = Math.round(Math.max(1, Math.min(3, settings.edgeThickness)) * 10) / 10;
@@ -6934,9 +6941,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     saveSettingsToStorage({ edgeCustomColor: trimmed });
   },
   setEdgeStyle: (style) => {
-    if (style !== 'bars' && style !== 'pulse') return;
-    set({ edgeStyle: style });
-    saveSettingsToStorage({ edgeStyle: style });
+    const normalized: EdgeVisualizerStyle | null =
+      style === 'aurora' || style === 'bars' || style === 'wave'
+        ? style
+        : (style as string) === 'pulse'
+        ? 'aurora'
+        : null;
+    if (!normalized) return;
+    set({ edgeStyle: normalized });
+    saveSettingsToStorage({ edgeStyle: normalized });
   },
   setEdgeThickness: (thickness) => {
     if (typeof thickness !== 'number' || !Number.isFinite(thickness)) return;

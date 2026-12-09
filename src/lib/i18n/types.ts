@@ -1324,8 +1324,9 @@ export interface Dictionary {
     title: string;
     settingsAria: string;
     styleLabel: string;
+    styleAurora: string;
     styleBars: string;
-    stylePulse: string;
+    styleWave: string;
     colorSourceLabel: string;
     sourceAccent: string;
     sourceCover: string;

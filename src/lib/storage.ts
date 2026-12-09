@@ -84,7 +84,7 @@ export interface FollowedArtist {
 
 export type AudioQualityMode = 'high' | 'saver';
 export type EdgeColorMode = 'accent' | 'cover' | 'custom';
-export type EdgeVisualizerStyle = 'bars' | 'pulse';
+export type EdgeVisualizerStyle = 'aurora' | 'bars' | 'wave';
 
 export interface PersistedSettings {
   locale?: Locale;
