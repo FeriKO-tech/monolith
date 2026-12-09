@@ -135,6 +135,13 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const bucketCounts = new Uint8Array(BAR_ALPHA_BUCKETS);
     const MAX_WAVE_POINTS = 256;
     const smoothedWave = new Float32Array(MAX_WAVE_POINTS).fill(1);
+    const MOBILE_WAVE_POINTS = 40;
+    const mobileWaveRaw = new Float32Array(MOBILE_WAVE_POINTS);
+    const mobileWaveSmooth = new Float32Array(MOBILE_WAVE_POINTS);
+    const ORBIT_SEGMENTS = 40;
+    const orbitBins = new Float32Array(ORBIT_SEGMENTS).fill(0.08);
+    const orbitX = new Float32Array(ORBIT_SEGMENTS);
+    const orbitY = new Float32Array(ORBIT_SEGMENTS);
     const desktopTauri = isTauri();
 
     const resizeCanvas = () => {
@@ -274,10 +281,109 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       const bassReaction = bassSmooth;
       const midReaction = midSmooth;
       const highReaction = highSmooth;
+      const isMobilePortrait = width < 640 && height > width;
       phase += (currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012) * frameScale;
 
       if (visualizerMode === 'wave') {
-        // Mode 1: Oscilloscope (dt-smoothed downsampled path for silky 60/90/120Hz motion, 0 allocs)
+        if (isMobilePortrait) {
+          // Mobile portrait Wave: block-averaged, spatially smoothed 40-point soft layered silk ribbons
+          const rawLen = timeData.length || 1;
+          const pts = MOBILE_WAVE_POINTS;
+          const denom = pts - 1;
+          const binSpan = rawLen / pts;
+          const activeMix = 1 - waveIdleMix;
+
+          for (let i = 0; i < pts; i++) {
+            const norm = i / denom;
+            const start = Math.floor(i * binSpan);
+            const end = Math.max(start + 1, Math.min(rawLen, Math.floor((i + 1) * binSpan)));
+            let sum = 0;
+            for (let j = start; j < end; j++) {
+              sum += ((timeData[j] ?? 128) - 128) / 128;
+            }
+            const avgSample = Math.max(-1, Math.min(1, sum / (end - start)));
+            const idleSample =
+              Math.sin(phase * 1.15 + norm * Math.PI * 3.0) * 0.24 +
+              Math.sin(phase * 0.65 - norm * Math.PI * 5.0) * 0.1;
+            mobileWaveRaw[i] = avgSample * activeMix + idleSample * waveIdleMix;
+          }
+
+          const temporalAlpha = dt > 0 ? 1 - Math.exp(-11 * dt) : 1;
+          for (let i = 0; i < pts; i++) {
+            const prev = mobileWaveRaw[Math.max(0, i - 1)];
+            const curr = mobileWaveRaw[i];
+            const next = mobileWaveRaw[Math.min(pts - 1, i + 1)];
+            const spatial = prev * 0.25 + curr * 0.5 + next * 0.25;
+            mobileWaveSmooth[i] += (spatial - mobileWaveSmooth[i]) * temporalAlpha;
+          }
+
+          const centerY = height * 0.51;
+          const maxAmp = height * 0.11; // Cap softly at ~11% viewport height (no jagged half-screen spikes)
+
+          const traceRibbon = (
+            ampMult: number,
+            driftAmp: number,
+            freqMult: number,
+            phaseOffset: number,
+            verticalShift: number
+          ) => {
+            ctx.beginPath();
+            let prevX = 0;
+            let prevY = centerY + verticalShift;
+            ctx.moveTo(prevX, prevY);
+            for (let i = 1; i < pts; i++) {
+              const norm = i / denom;
+              const envelope = Math.pow(Math.sin(norm * Math.PI), 1.35);
+              const sample = mobileWaveSmooth[i];
+              const drift =
+                Math.sin(norm * Math.PI * freqMult + phase * 1.1 + phaseOffset) *
+                driftAmp *
+                (0.45 + bassReaction * 0.85);
+              const clamped = Math.max(-1, Math.min(1, sample * ampMult + drift));
+              const x = norm * width;
+              const y = centerY + verticalShift + clamped * maxAmp * envelope;
+              const midX = (prevX + x) * 0.5;
+              const midY = (prevY + y) * 0.5;
+              ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+              prevX = x;
+              prevY = y;
+            }
+            ctx.lineTo(width, centerY + verticalShift);
+          };
+
+          ctx.save();
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+
+          // Layer 1: Secondary airy back aura ribbon
+          traceRibbon(0.72, 0.22, 2.4, -1.15, 8);
+          ctx.strokeStyle = secondary;
+          ctx.lineWidth = 2.8;
+          ctx.globalAlpha = 0.08 + bassReaction * 0.1;
+          ctx.stroke();
+
+          // Layer 2: Soft offset harmonic echo ribbon
+          traceRibbon(-0.52, 0.18, 3.6, 0.95, -6);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.14 + midReaction * 0.16;
+          ctx.stroke();
+
+          // Layer 3: Primary silk wave (soft outer glow + crisp airy core)
+          traceRibbon(0.95, 0.14, 3.0, 0, 0);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 4.2;
+          ctx.globalAlpha = 0.08 + bassReaction * 0.12;
+          ctx.stroke();
+
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = Math.min(0.72, 0.38 + bassReaction * 0.28);
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
+
+        // Mode 1 (Desktop / landscape): Oscilloscope (dt-smoothed downsampled path, 0 allocs)
         ctx.save();
         ctx.strokeStyle = accent;
         ctx.lineJoin = 'round';
@@ -316,7 +422,163 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         ctx.stroke();
         ctx.restore();
       } else {
-        // Mode 3: 60 FPS Batched Audio-Reactive Wireframe Mesh (0 shadowBlur, 0 per-frame allocations)
+        if (isMobilePortrait) {
+          // Mobile portrait Orbit (3rd mode): balanced radial orbital rings bounded to min(width, height) * 0.37
+          const cx = width * 0.5;
+          const cy = height * 0.5;
+          const baseRadius = Math.min(width, height) * 0.37;
+          const segs = ORBIT_SEGMENTS;
+          const freqLen = freqData.length || 1;
+          const binAlpha = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+
+          for (let i = 0; i < segs; i++) {
+            const symNorm = 1 - Math.abs((i / segs) * 2 - 1);
+            const binIdx = Math.min(freqLen - 1, Math.floor(symNorm * (freqLen * 0.38)));
+            const target = currentlyPlaying ? (freqData[binIdx] || 0) / 255 : 0.08;
+            orbitBins[i] += (target - orbitBins[i]) * binAlpha;
+          }
+
+          const traceClosedOrbit = (
+            radiusScale: number,
+            wobbleAmp: number,
+            lobeCount: number,
+            rotOffset: number,
+            freqWeight: number
+          ) => {
+            const step = (Math.PI * 2) / segs;
+            for (let i = 0; i < segs; i++) {
+              const angle = i * step + rotOffset;
+              const prevB = orbitBins[(i - 1 + segs) % segs];
+              const currB = orbitBins[i];
+              const nextB = orbitBins[(i + 1) % segs];
+              const smoothB = prevB * 0.25 + currB * 0.5 + nextB * 0.25;
+              const harmonic =
+                Math.sin(angle * lobeCount + phase * 1.15) * wobbleAmp +
+                Math.cos(angle * (lobeCount + 2) - phase * 0.8) * (wobbleAmp * 0.45);
+              const radialDelta = Math.max(-0.08, Math.min(0.09, harmonic + (smoothB - 0.15) * freqWeight));
+              const r = baseRadius * (radiusScale + radialDelta);
+              orbitX[i] = cx + Math.cos(angle) * r;
+              orbitY[i] = cy + Math.sin(angle) * r;
+            }
+            ctx.beginPath();
+            const startMidX = (orbitX[segs - 1] + orbitX[0]) * 0.5;
+            const startMidY = (orbitY[segs - 1] + orbitY[0]) * 0.5;
+            ctx.moveTo(startMidX, startMidY);
+            for (let i = 0; i < segs; i++) {
+              const nextIdx = (i + 1) % segs;
+              const midX = (orbitX[i] + orbitX[nextIdx]) * 0.5;
+              const midY = (orbitY[i] + orbitY[nextIdx]) * 0.5;
+              ctx.quadraticCurveTo(orbitX[i], orbitY[i], midX, midY);
+            }
+            ctx.closePath();
+          };
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+
+          // Outer subtle halo circle (always inside viewport with side air)
+          traceClosedOrbit(1.0 + bassReaction * 0.04, 0.022, 3, -phase * 0.16, 0.055);
+          ctx.strokeStyle = secondary;
+          ctx.lineWidth = 0.9;
+          ctx.globalAlpha = 0.13 + highReaction * 0.14;
+          ctx.stroke();
+
+          // Primary audio-reactive orbital ring (soft glow + fine crisp core)
+          traceClosedOrbit(0.84 + bassReaction * 0.05, 0.032 + bassReaction * 0.025, 4, phase * 0.22, 0.09);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 3.2;
+          ctx.globalAlpha = 0.09 + bassReaction * 0.12;
+          ctx.stroke();
+
+          ctx.lineWidth = 1.2;
+          ctx.globalAlpha = Math.min(0.68, 0.34 + bassReaction * 0.26);
+          ctx.stroke();
+
+          // Two sleek counter-rotating tilted orbital ellipses (minimal, uncluttered futuristic mark)
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(phase * 0.24 - 0.42);
+          ctx.beginPath();
+          ctx.ellipse(
+            0,
+            0,
+            baseRadius * (0.9 + midReaction * 0.04),
+            baseRadius * (0.34 + bassReaction * 0.04),
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 0.95;
+          ctx.globalAlpha = 0.2 + midReaction * 0.18;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(-phase * 0.18 + 0.58);
+          ctx.beginPath();
+          ctx.ellipse(
+            0,
+            0,
+            baseRadius * (0.78 + highReaction * 0.04),
+            baseRadius * (0.28 + midReaction * 0.035),
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.strokeStyle = secondary;
+          ctx.lineWidth = 0.8;
+          ctx.globalAlpha = 0.14 + highReaction * 0.14;
+          ctx.stroke();
+          ctx.restore();
+
+          // Inner subtle resting core ring
+          ctx.beginPath();
+          ctx.arc(cx, cy, baseRadius * (0.56 + bassReaction * 0.04), 0, Math.PI * 2);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 0.75;
+          ctx.globalAlpha = 0.11 + bassReaction * 0.1;
+          ctx.stroke();
+
+          // Minimal batched satellite nodes orbiting smoothly along the primary ring
+          const nodeCount = 8;
+          const nodeR = 1.5 + bassReaction * 1.1;
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = Math.min(0.78, 0.38 + bassReaction * 0.3);
+          ctx.beginPath();
+          for (let i = 0; i < nodeCount; i++) {
+            const idx = Math.floor((i / nodeCount) * segs);
+            const nx = orbitX[idx];
+            const ny = orbitY[idx];
+            ctx.moveTo(nx + nodeR, ny);
+            ctx.arc(nx, ny, nodeR, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          // Gentle radial drifting ambient sparks (kept compact inside baseRadius * 1.14)
+          const sparkCount = Math.min(12, particlesRef.current.length);
+          const maxOrbitR = baseRadius * 1.14;
+          const sparkR = 1.0 + highReaction * 0.7;
+          ctx.fillStyle = secondary;
+          ctx.globalAlpha = Math.min(0.45, 0.16 + midReaction * 0.24);
+          ctx.beginPath();
+          for (let i = 0; i < sparkCount; i++) {
+            const angle = (i / sparkCount) * Math.PI * 2 + phase * (i % 2 === 0 ? 0.14 : -0.11);
+            const ringFrac = 0.66 + ((i * 37) % 100) / 100 * 0.48;
+            const sr = Math.min(maxOrbitR, baseRadius * ringFrac);
+            const sx = cx + Math.cos(angle) * sr;
+            const sy = cy + Math.sin(angle) * sr;
+            ctx.moveTo(sx + sparkR, sy);
+            ctx.arc(sx, sy, sparkR, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          ctx.restore();
+          return;
+        }
+
+        // Mode 3 (Desktop / landscape): 60 FPS Batched Audio-Reactive Wireframe Mesh (0 shadowBlur, 0 per-frame allocations)
         const cols = gridCols;
         const rows = gridRows;
         const freqLen = freqData.length || 1;
@@ -468,6 +730,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           smoothedBars.fill(0);
           smoothedWave.fill(1);
           smoothedMeshBins.fill(0.08);
+          mobileWaveRaw.fill(0);
+          mobileWaveSmooth.fill(0);
+          orbitBins.fill(0.08);
           const now = performance.now();
           lastFrameTime = now;
           drawFrame(now);

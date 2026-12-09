@@ -600,10 +600,16 @@ export const TheaterMode: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-1.5 lg:gap-2.5 min-w-0">
+            <div
+              data-theater-topbar="true"
+              className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-1.5 lg:gap-2.5 min-w-0 max-w-full"
+            >
               {/* Mobile Compact Visualizer Mode Pill (< md, shown in Cover mode) */}
               {!isCinemaActive && !isVideoActive && (
-                <div className="flex md:hidden items-center bg-black/60 p-0.5 rounded-full border border-white/15 gap-0.5 shrink-0">
+                <div
+                  data-theater-topbar-group="visualizer"
+                  className="flex md:hidden items-center bg-black/60 p-0.5 rounded-full border border-white/15 gap-0.5 shrink-0"
+                >
                   {(
                     [
                       { id: 'wave' as const, label: t('theater.waveMode'), icon: Waves },
@@ -668,16 +674,19 @@ export const TheaterMode: React.FC = () => {
                 </div>
               )}
 
-              {/* Cover | Video Switcher (on mobile shown on left only when YouTube video exists, else spacer) */}
-              <div className="flex items-center gap-1.5 min-w-0">
+              {/* Cover | Video Switcher (icon-only below 430px to guarantee clear spacing without overlap) */}
+              <div
+                data-theater-topbar-group="stage-mode"
+                className="flex items-center gap-1.5 shrink-0"
+              >
                 {!isYouTubeTrack && (isCinemaActive || isVideoActive) && (
-                  <div className="md:hidden w-9 h-9 shrink-0" aria-hidden="true" />
+                  <div className="md:hidden w-8 h-8 shrink-0" aria-hidden="true" />
                 )}
 
                 <div
                   className={`${
                     isYouTubeTrack ? 'flex' : 'hidden md:flex'
-                  } items-center bg-black/55 p-0.5 sm:p-1 rounded-lg border border-white/10 shrink-0`}
+                  } items-center bg-black/60 md:bg-black/55 p-0.5 sm:p-1 rounded-full sm:rounded-lg border border-white/15 md:border-white/10 gap-0.5 shrink-0`}
                   role="group"
                   aria-label={t('theater.zenTheater')}
                 >
@@ -688,18 +697,19 @@ export const TheaterMode: React.FC = () => {
                       setIsCinemaBackdrop(false);
                       setIsIdleHidden(false);
                     }}
-                    className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors duration-150 ${
+                    className={`flex items-center justify-center gap-1 max-[430px]:w-7 max-[430px]:h-7 max-[430px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
                       stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
                     }`}
                     title={t('theater.staticCoverTooltip')}
+                    aria-label={t('theater.coverBtn')}
                   >
-                    <ImageIcon className="w-3 h-3 shrink-0" />
-                    <span>{t('theater.coverBtn')}</span>
+                    <ImageIcon className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
+                    <span className="max-[430px]:hidden">{t('theater.coverBtn')}</span>
                   </button>
                   <span
-                    className="inline-flex"
+                    className="inline-flex shrink-0"
                     title={
                       isYouTubeTrack
                         ? isCurrentEmbedBlocked
@@ -719,16 +729,24 @@ export const TheaterMode: React.FC = () => {
                         }
                         setStageMode('video');
                       }}
-                      className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors duration-150 ${
+                      className={`flex items-center justify-center gap-1 max-[430px]:w-7 max-[430px]:h-7 max-[430px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
                         !isYouTubeTrack
                           ? 'text-white/30 opacity-45 cursor-not-allowed'
                           : stageMode === 'video' && !isCurrentEmbedBlocked
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                           : 'text-white/60 hover:text-white'
                       }`}
+                      title={
+                        isYouTubeTrack
+                          ? isCurrentEmbedBlocked
+                            ? t('theater.videoEmbedRestrictedToast')
+                            : t('theater.videoTooltip')
+                          : t('theater.videoUnavailableTooltip')
+                      }
+                      aria-label={t('theater.videoBtn')}
                     >
-                      <Video className="w-3 h-3 shrink-0" />
-                      <span>{t('theater.videoBtn')}</span>
+                      <Video className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
+                      <span className="max-[430px]:hidden">{t('theater.videoBtn')}</span>
                     </button>
                   </span>
                 </div>
@@ -751,14 +769,17 @@ export const TheaterMode: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+              <div
+                data-theater-topbar-group="actions"
+                className="flex items-center gap-1.5 lg:gap-2 shrink-0"
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setTheaterMode(false);
                     setCarModeOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono bg-black/55 text-white/75 border border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
+                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 md:w-auto md:h-auto md:px-2 xl:px-2.5 md:py-1.5 rounded-full md:rounded-[var(--radius-sm)] text-xs font-mono bg-black/60 md:bg-black/55 text-white/75 border border-white/15 md:border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
                   title={t('carMode.navLabel')}
                   aria-label={t('carMode.navLabel')}
                 >
@@ -785,11 +806,11 @@ export const TheaterMode: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setTheaterMode(false)}
-                  className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-full md:rounded-lg flex items-center justify-center bg-black/55 hover:bg-white/[0.15] border border-white/10 text-white/85 hover:text-white transition-colors shrink-0"
+                  className="w-8 h-8 md:w-auto md:h-auto md:p-2 rounded-full md:rounded-lg flex items-center justify-center bg-black/60 md:bg-black/55 hover:bg-white/[0.15] border border-white/15 md:border-white/10 text-white/85 hover:text-white transition-colors shrink-0"
                   title={t('theater.minimizeTooltip')}
                   aria-label={t('theater.minimizeTooltip')}
                 >
-                  <Minimize2 className="w-4 h-4" />
+                  <Minimize2 className="w-3.5 h-3.5 md:w-4 md:h-4" />
                 </button>
               </div>
             </div>
