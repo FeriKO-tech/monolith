@@ -260,7 +260,7 @@ function buildDiscordSubtitle(
   }
 
   const finalSegments = segments.length > 3 ? segments.slice(segments.length - 3) : segments;
-  return finalSegments.length > 0 ? finalSegments.join(' • ') : 'MONOLITH // Audio Lab';
+  return finalSegments.length > 0 ? finalSegments.join(' • ') : 'ECHOLITH // Audio Lab';
 }
 
 function resolveDiscordButtonLabels(
@@ -270,18 +270,18 @@ function resolveDiscordButtonLabels(
   if (locale === 'ru') {
     return {
       ...(hasActiveJam ? { jamLabel: 'Слушать вместе' } : {}),
-      trackLabel: 'Открыть в MONOLITH',
+      trackLabel: 'Открыть в ECHOLITH',
     };
   }
   if (locale === 'uk') {
     return {
       ...(hasActiveJam ? { jamLabel: 'Слухати разом (Jam)' } : {}),
-      trackLabel: 'Відкрити в MONOLITH',
+      trackLabel: 'Відкрити в ECHOLITH',
     };
   }
   return {
     ...(hasActiveJam ? { jamLabel: 'Join Live Jam' } : {}),
-    trackLabel: hasActiveJam ? 'Open Track' : 'Listen in MONOLITH',
+    trackLabel: hasActiveJam ? 'Open Track' : 'Listen in ECHOLITH',
   };
 }
 
@@ -319,7 +319,7 @@ export default function Home() {
   }
 
   return (
-    <ErrorBoundary fullScreen moduleName="MONOLITH">
+    <ErrorBoundary fullScreen moduleName="ECHOLITH">
       <MonolithMainApp />
     </ErrorBoundary>
   );
@@ -529,7 +529,7 @@ const CloudSocialBridges: React.FC = React.memo(() => {
       void publishPublicProfile({
         uid: liveUser.uid,
         displayName:
-          liveUser.displayName || liveUser.email?.split('@')[0] || 'MONOLITH Listener',
+          liveUser.displayName || liveUser.email?.split('@')[0] || 'ECHOLITH Listener',
         photoURL: liveUser.photoURL,
         supporterTier: liveState.supporterTier,
         shareActivity: liveState.shareActivityPublicly,
@@ -901,12 +901,12 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       const liveJamRoomId =
         s.jamRoom?.active && s.jamRoom.roomId?.trim() ? s.jamRoom.roomId.trim() : null;
       const jamUrl = liveJamRoomId
-        ? `https://monolith-audio.web.app/?jam=${encodeURIComponent(liveJamRoomId)}`
+        ? `https://echolith.web.app/?jam=${encodeURIComponent(liveJamRoomId)}`
         : undefined;
       const trackUrl =
         !ct.isLocal && ct.source !== 'local'
-          ? `https://monolith-audio.web.app/?track=${encodeURIComponent(ct.id)}`
-          : 'https://monolith-audio.web.app';
+          ? `https://echolith.web.app/?track=${encodeURIComponent(ct.id)}`
+          : 'https://echolith.web.app';
       const subtitle = buildDiscordSubtitle(
         ct,
         displayTitle,
@@ -1280,7 +1280,7 @@ function MonolithMainApp() {
                   <DiscoverSearch />
                 </ErrorBoundary>
                 <footer className="pt-4 pb-1 border-t border-white/[0.04] flex items-center justify-between gap-3 text-[10px] font-mono text-white/30">
-                  <span>MONOLITH Audio Lab</span>
+                  <span>ECHOLITH Audio Lab</span>
                   <a
                     href="/about"
                     className="hover:text-white/70 transition-colors"

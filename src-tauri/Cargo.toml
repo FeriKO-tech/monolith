@@ -1,8 +1,8 @@
 [package]
 name = "monolith"
 version = "2.3.4"
-description = "MONOLITH Audio Player"
-authors = ["MONOLITH"]
+description = "ECHOLITH Audio Player"
+authors = ["ECHOLITH"]
 edition = "2021"
 
 [lib]

@@ -27,9 +27,17 @@ import { isCapacitor, isTauri } from './platform';
 
 // Static env reads required for Next.js / Turbopack client bundle replacement
 const configuredAuthDomain = (process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || '').trim();
+const SAME_ORIGIN_AUTH_HOSTS = new Set([
+  'echolith.web.app',
+  'echolith.firebaseapp.com',
+  'monolith-audio.web.app',
+  'monolith-audio.firebaseapp.com',
+]);
 const resolvedAuthDomain =
-  typeof window !== 'undefined' && window.location.hostname === 'monolith-audio.web.app'
-    ? 'monolith-audio.web.app'
+  configuredAuthDomain &&
+  typeof window !== 'undefined' &&
+  SAME_ORIGIN_AUTH_HOSTS.has(window.location.hostname)
+    ? window.location.hostname
     : configuredAuthDomain;
 
 const firebaseConfig = {

@@ -33,6 +33,7 @@ import { signOutUser } from '@/lib/firebase';
 import { isNativeApp } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { InstallAppModal } from './InstallAppModal';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
 
 export const Header: React.FC = () => {
@@ -175,7 +176,7 @@ export const Header: React.FC = () => {
       case 'album':
         return t('nav.album');
       default:
-        return 'MONOLITH';
+        return 'ECHOLITH';
     }
   };
 
@@ -200,7 +201,7 @@ export const Header: React.FC = () => {
   ];
 
   const userInitial =
-    (authUser?.displayName || authUser?.email || 'M').charAt(0).toUpperCase();
+    (authUser?.displayName || authUser?.email || 'E').charAt(0).toUpperCase();
 
   return (
     <>
@@ -208,19 +209,19 @@ export const Header: React.FC = () => {
         style={{ transform: 'translateZ(0)', willChange: 'transform' }}
         className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
       >
-        {/* LEFT: Mobile (M + MONOLITH + Status Dot) / Desktop (Page Title) */}
+        {/* LEFT: Mobile (Logo + ECHOLITH + Status Dot) / Desktop (Page Title) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setActivePage('discover')}
             className="md:hidden flex items-center gap-2 min-w-0"
-            aria-label="MONOLITH"
+            aria-label="ECHOLITH"
           >
-            <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
-              M
+            <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)]">
+              <BrandLogo className="w-4 h-4" />
             </span>
             <span className="font-display font-black text-xs sm:text-sm tracking-[0.16em] text-white truncate">
-              MONOLITH
+              ECHOLITH
             </span>
           </button>
 

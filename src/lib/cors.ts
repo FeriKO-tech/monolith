@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const DEFAULT_ALLOWED_ORIGINS = [
+  'https://echolith.web.app',
+  'https://echolith.firebaseapp.com',
   'https://monolith-audio.web.app',
   'https://monolith-audio.firebaseapp.com',
   'http://localhost:3000',

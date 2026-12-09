@@ -92,9 +92,9 @@ public class AudioKeepAliveService extends Service {
     private boolean foregroundStarted = false;
     private volatile boolean destroyed = false;
 
-    private String currentTitle = "MONOLITH";
+    private String currentTitle = "ECHOLITH";
     private String currentArtist = "Audio Engine Active";
-    private String currentAlbum = "MONOLITH Audio Lab";
+    private String currentAlbum = "ECHOLITH Audio Lab";
     private String currentCoverUrl = "";
     private String cachedCoverUrl = "";
     private Bitmap cachedCoverBitmap = null;
@@ -249,9 +249,9 @@ public class AudioKeepAliveService extends Service {
         String coverUrl = intent.getStringExtra(EXTRA_COVER_URL);
         long durationMs = intent.getLongExtra(EXTRA_DURATION_MS, currentDurationMs);
 
-        currentTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "MONOLITH";
-        currentArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "MONOLITH Artist";
-        currentAlbum = (album != null && !album.trim().isEmpty()) ? album.trim() : "MONOLITH Audio Lab";
+        currentTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "ECHOLITH";
+        currentArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "ECHOLITH Artist";
+        currentAlbum = (album != null && !album.trim().isEmpty()) ? album.trim() : "ECHOLITH Audio Lab";
         currentDurationMs = Math.max(0L, durationMs);
 
         String normalizedCover = coverUrl != null ? coverUrl.trim() : "";
@@ -308,7 +308,7 @@ public class AudioKeepAliveService extends Service {
                     conn.setConnectTimeout(5000);
                     conn.setReadTimeout(5000);
                     conn.setInstanceFollowRedirects(false);
-                    conn.setRequestProperty("User-Agent", "MONOLITH/Android");
+                    conn.setRequestProperty("User-Agent", "ECHOLITH/Android");
                     conn.connect();
 
                     int status = conn.getResponseCode();
@@ -525,10 +525,10 @@ public class AudioKeepAliveService extends Service {
             if (existing != null) return;
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "MONOLITH Audio Playback",
+                "ECHOLITH Audio Playback",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Keeps MONOLITH audio playback active in the background");
+            channel.setDescription("Keeps ECHOLITH audio playback active in the background");
             channel.setShowBadge(false);
             channel.setSound(null, null);
             manager.createNotificationChannel(channel);
@@ -897,7 +897,7 @@ public class MonolithUpdaterPlugin extends Plugin {
         final String trimmedUrl = rawUrl.trim();
         if (!trimmedUrl.startsWith(ALLOWED_PREFIX)
             || !trimmedUrl.toLowerCase(Locale.US).endsWith(".apk")) {
-            call.reject("Blocked: update URL is outside the trusted MONOLITH release host");
+            call.reject("Blocked: update URL is outside the trusted ECHOLITH release host");
             return;
         }
 
@@ -948,7 +948,7 @@ public class MonolithUpdaterPlugin extends Plugin {
                     connection.setInstanceFollowRedirects(false);
                     connection.setConnectTimeout(15000);
                     connection.setReadTimeout(30000);
-                    connection.setRequestProperty("User-Agent", "MONOLITH-Android-Updater/2.0");
+                    connection.setRequestProperty("User-Agent", "ECHOLITH-Android-Updater/2.0");
                     connection.connect();
 
                     int status = connection.getResponseCode();
@@ -1379,7 +1379,7 @@ function patchIosInfoPlist(plistPath) {
   plist = upsertPlistBoolKey(plist, 'LSSupportsOpeningDocumentsInPlace', true);
   plist = upsertPlistBoolKey(plist, 'UIFileSharingEnabled', true);
   if (plist.includes('<key>CFBundleDisplayName</key>') && plist.includes('<string>My App</string>')) {
-    plist = upsertPlistStringKey(plist, 'CFBundleDisplayName', 'MONOLITH');
+    plist = upsertPlistStringKey(plist, 'CFBundleDisplayName', 'ECHOLITH');
   }
   fs.writeFileSync(plistPath, plist, 'utf8');
 }

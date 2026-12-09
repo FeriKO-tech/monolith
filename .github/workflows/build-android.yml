@@ -40,7 +40,7 @@ jobs:
       - name: Prepare lightweight shell webDir
         run: |
           mkdir -p out
-          echo "<!doctype html><html><body>MONOLITH</body></html>" > out/index.html
+          echo "<!doctype html><html><body>ECHOLITH</body></html>" > out/index.html
 
       - name: Add Android platform and apply native audio patches
         run: |
@@ -103,25 +103,25 @@ jobs:
                   --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
                   --ks-key-alias "$ANDROID_KEY_ALIAS" \
                   --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-                  --out ../MONOLITH-android.apk \
+                  --out ../ECHOLITH-android.apk \
                   app/build/outputs/apk/release/app-release-aligned.apk
               else
-                cp "$RELEASE_APK" ../MONOLITH-android.apk
+                cp "$RELEASE_APK" ../ECHOLITH-android.apk
               fi
             else
-              cp "$RELEASE_APK" ../MONOLITH-android.apk
+              cp "$RELEASE_APK" ../ECHOLITH-android.apk
             fi
             rm -f app/monolith-release.jks
           else
             ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../MONOLITH-android.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../ECHOLITH-android.apk
           fi
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: monolith-android-apk
-          path: MONOLITH-android.apk
+          name: echolith-android-apk
+          path: ECHOLITH-android.apk
 
       - name: Attach APK to GitHub Release for tag builds
         if: startsWith(github.ref, 'refs/tags/v')
@@ -129,6 +129,6 @@ jobs:
         with:
           repository: FeriKO-tech/monolith-releases
           token: ${{ secrets.RELEASES_TOKEN || github.token }}
-          files: MONOLITH-android.apk
+          files: ECHOLITH-android.apk
           draft: false
           prerelease: false

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import {
   OG_IMAGE_PATH,
   SITE_FAQ_ITEMS,
@@ -7,9 +8,9 @@ import {
   SITE_VERSION,
 } from '@/lib/siteMeta';
 
-const ABOUT_TITLE = 'About MONOLITH — Music Player & Audio DSP Lab';
+const ABOUT_TITLE = 'About ECHOLITH — Music Player & Audio DSP Lab';
 const ABOUT_DESCRIPTION =
-  'Explore every capability of MONOLITH: 10-band Web Audio DSP EQ, Auto-DJ BPM crossfade, 8D spatial audio, 3D WebGL visualizers, synchronized Jam rooms, offline caching, lossless local playback, and FAQ.';
+  'Explore every capability of ECHOLITH: 10-band Web Audio DSP EQ, Auto-DJ BPM crossfade, 8D spatial audio, 3D WebGL visualizers, synchronized Jam rooms, offline caching, lossless local playback, and FAQ.';
 
 export const metadata: Metadata = {
   title: 'About & FAQ',
@@ -30,7 +31,7 @@ export const metadata: Metadata = {
         url: OG_IMAGE_PATH,
         width: 1200,
         height: 630,
-        alt: 'MONOLITH — Cross-Platform Music Player & Real-Time Audio Laboratory',
+        alt: 'ECHOLITH — Neo-Noir Music Player & DSP Audio Lab',
       },
     ],
   },
@@ -63,7 +64,7 @@ const FEATURE_BLOCKS = [
     summary:
       'Minimalist Neo-Noir playback surfaces powered by live FFT frequency analysis that follow your active theme palette.',
     bullets: [
-      '4 audio-reactive visualizers: analog Wave, spectrum Bars, particle Orbit/Mesh, and a rotating 3D WebGL Monolith cube.',
+      '4 audio-reactive visualizers: analog Wave, spectrum Bars, particle Orbit/Mesh, and a rotating 3D WebGL Echolith cube.',
       'Fullscreen Zen Theater stage with high-resolution artwork, monochrome/color toggle, and synced playback controls.',
       'Time-synced LRCLIB lyrics with click-to-seek, per-track timing offset calibration, and instant translation.',
       'Interactive Sonic Radar 2D mood matrix for discovering tracks by energy and atmosphere.',
@@ -72,15 +73,15 @@ const FEATURE_BLOCKS = [
   },
   {
     tag: '03 // SOCIAL & INSIGHTS',
-    title: 'MONOLITH Jam & Social Layer',
+    title: 'ECHOLITH Jam & Social Layer',
     summary:
       'Listen synchronously with friends, curate shared playlists, and explore your personal listening pulse year-round.',
     bullets: [
-      'MONOLITH Jam live listening rooms with invite codes/links, shared queue, real-time chat, floating emoji reactions, and vote-to-skip.',
+      'ECHOLITH Jam live listening rooms with invite codes/links, shared queue, real-time chat, floating emoji reactions, and vote-to-skip.',
       'One-click automatic "Return to Jam" recovery pill if you accidentally refresh your browser tab.',
       'Collaborative playlists editable in real time, plus playlist import from public links and Text/CSV files.',
       'Friends activity presence and shared Taste Blend mixes.',
-      'MONOLITH Pulse analytics (listening time, daily streak, time-of-day peaks, top tracks/artists) and Share Card Studio (1:1 and 9:16 PNG).',
+      'ECHOLITH Pulse analytics (listening time, daily streak, time-of-day peaks, top tracks/artists) and Share Card Studio (1:1 and 9:16 PNG).',
     ],
   },
   {
@@ -137,11 +138,11 @@ export default function AboutPage() {
             href="/"
             className="inline-flex items-center gap-2.5 text-white hover:opacity-90 transition-opacity"
           >
-            <span className="w-8 h-8 rounded-lg bg-white text-black font-black text-sm flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.22)]">
-              M
+            <span className="w-8 h-8 rounded-lg bg-white text-black flex items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.22)]">
+              <BrandLogo className="w-5 h-5" />
             </span>
             <span className="font-display font-black text-sm sm:text-base tracking-[0.16em]">
-              MONOLITH
+              ECHOLITH
             </span>
           </Link>
 
@@ -177,11 +178,11 @@ export default function AboutPage() {
             </div>
 
             <h1 className="font-display font-black text-4xl sm:text-6xl tracking-tight leading-[1.02] text-white max-w-4xl">
-              MONOLITH — Cross-Platform Music Player &amp; Audio Laboratory
+              ECHOLITH — Cross-Platform Music Player &amp; Audio Laboratory
             </h1>
 
             <p className="text-base sm:text-lg text-white/75 leading-relaxed max-w-3xl">
-              MONOLITH pairs a distraction-free Neo-Noir interface with studio-grade real-time Web
+              ECHOLITH pairs a distraction-free Neo-Noir interface with studio-grade real-time Web
               Audio DSP: a 10-band equalizer, headphone Auto-EQ profiles, Auto-DJ BPM beatmatch
               crossfade, Auto-Gain loudness normalization, 8D spatial panning, 3D WebGL visualizers,
               synchronized Jam rooms, offline caching, and private lossless local file playback.
@@ -192,7 +193,7 @@ export default function AboutPage() {
                 href="/"
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-white text-black font-display font-bold text-sm tracking-wide shadow-[0_0_32px_rgba(255,255,255,0.2)] hover:opacity-92 transition-opacity"
               >
-                <span>Открыть плеер MONOLITH</span>
+                <span>Открыть плеер ECHOLITH</span>
                 <span aria-hidden="true">→</span>
               </Link>
               <a
@@ -214,7 +215,7 @@ export default function AboutPage() {
                 RU // КРАТКО О ПЛАТФОРМЕ
               </div>
               <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
-                MONOLITH — современный кроссплатформенный музыкальный плеер и аудиолаборатория для
+                ECHOLITH — современный кроссплатформенный музыкальный плеер и аудиолаборатория для
                 Web, Windows и Android. Включает 10-полосный DSP-эквалайзер, Auto-EQ под наушники,
                 плавный кроссфейд, Auto-DJ (BPM сведение), нормалайзер громкости, 8D-звук,
                 3D-визуализаторы WebGL, синхронную лирику с переводом, совместные Jam-комнаты,
@@ -227,7 +228,7 @@ export default function AboutPage() {
                 UA // КОРОТКО ПРО ПЛАТФОРМУ
               </div>
               <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
-                MONOLITH — кросплатформний музичний плеєр та аудіолабораторія для Web, Windows і
+                ECHOLITH — кросплатформний музичний плеєр та аудіолабораторія для Web, Windows і
                 Android. Пропонує 10-смуговий DSP-еквалайзер, Auto-EQ для навушників, плавний
                 кросфейд, Auto-DJ (BPM зведення), автогучність, 8D-простір, 3D-візуалізатори WebGL,
                 синхронну лірику з перекладом, спільні Jam-кімнати, офлайн-кеш та локальні
@@ -301,7 +302,7 @@ export default function AboutPage() {
                 FREQUENTLY ASKED QUESTIONS
               </p>
               <h2 className="font-display font-black text-2xl sm:text-3xl tracking-tight text-white">
-                Common questions about MONOLITH
+                Common questions about ECHOLITH
               </h2>
             </div>
 
@@ -327,7 +328,7 @@ export default function AboutPage() {
                 Ready to enter the Audio Lab?
               </h2>
               <p className="text-sm text-white/65">
-                Launch MONOLITH straight in your browser — no account required to explore, tweak
+                Launch ECHOLITH straight in your browser — no account required to explore, tweak
                 DSP effects, or play local audio files.
               </p>
             </div>
@@ -335,14 +336,14 @@ export default function AboutPage() {
               href="/"
               className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-black font-display font-bold text-sm shrink-0 hover:opacity-90 transition-opacity"
             >
-              <span>Открыть плеер MONOLITH</span>
+              <span>Открыть плеер ECHOLITH</span>
               <span aria-hidden="true">→</span>
             </Link>
           </section>
         </main>
 
         <footer className="pt-6 pb-8 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-white/45">
-          <span>MONOLITH Audio Lab • Neo-Noir Cross-Platform Player</span>
+          <span>ECHOLITH Audio Lab • Neo-Noir Cross-Platform Player</span>
           <div className="flex items-center gap-4">
             <Link href="/" className="hover:text-white transition-colors">
               Player

@@ -39,7 +39,7 @@ fn has_valid_discord_client_id() -> bool {
 
 const ALLOWED_UPDATE_PREFIX: &str =
     "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
-const MONOLITH_WEB_URL: &str = "https://monolith-audio.web.app";
+const MONOLITH_WEB_URL: &str = "https://echolith.web.app";
 const DISCORD_CONNECT_BACKOFF: Duration = Duration::from_secs(45);
 const WEBVIEW2_GPU_ARGS: &str =
     "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
@@ -216,8 +216,8 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         continue;
                     }
 
-                    let details_text = normalize_rpc_text(&title, "MONOLITH", 120);
-                    let state_text = normalize_rpc_text(&artist, "MONOLITH // Audio Lab", 120);
+                    let details_text = normalize_rpc_text(&title, "ECHOLITH", 120);
+                    let state_text = normalize_rpc_text(&artist, "ECHOLITH // Audio Lab", 120);
 
                     let large_image = match cover_url {
                         Some(ref u) if is_valid_discord_cover_url(u.trim()) => {
@@ -236,8 +236,8 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                                 .map(str::trim)
                                 .filter(|a| a.chars().count() >= 2)
                         })
-                        .map(|text| normalize_rpc_text(text, "MONOLITH // Audio Lab", 120))
-                        .unwrap_or_else(|| "MONOLITH // Audio Lab".to_string());
+                        .map(|text| normalize_rpc_text(text, "ECHOLITH // Audio Lab", 120))
+                        .unwrap_or_else(|| "ECHOLITH // Audio Lab".to_string());
 
                     let resolved_track_url = track_url
                         .as_deref()
@@ -269,14 +269,14 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
                         ])
                     } else {
                         let primary_label =
-                            normalize_button_label(track_label.as_deref(), "Listen in MONOLITH");
+                            normalize_button_label(track_label.as_deref(), "Listen in ECHOLITH");
                         serde_json::json!([
                             {
                                 "label": primary_label,
                                 "url": resolved_track_url
                             },
                             {
-                                "label": "MONOLITH Audio Lab",
+                                "label": "ECHOLITH Audio Lab",
                                 "url": MONOLITH_WEB_URL
                             }
                         ])
@@ -414,11 +414,11 @@ async fn download_and_install_update(
     if !trimmed.starts_with(ALLOWED_UPDATE_PREFIX)
         || !trimmed.to_ascii_lowercase().ends_with(".exe")
     {
-        return Err("Blocked: update URL is outside the trusted MONOLITH release host".to_string());
+        return Err("Blocked: update URL is outside the trusted ECHOLITH release host".to_string());
     }
 
     let client = reqwest::Client::builder()
-        .user_agent("MONOLITH-Desktop-Updater/2.3")
+        .user_agent("ECHOLITH-Desktop-Updater/2.3")
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(45))
         .build()
@@ -588,21 +588,21 @@ fn tray_labels(
 ) {
     match locale.trim().to_ascii_lowercase().as_str() {
         "ru" => (
-            "Открыть MONOLITH",
+            "Открыть ECHOLITH",
             "Мини-плеер",
             "Пауза / Воспроизведение",
             "Следующий трек",
             "Выход",
         ),
         "uk" => (
-            "Відкрити MONOLITH",
+            "Відкрити ECHOLITH",
             "Міні-плеєр",
             "Пауза / Відтворення",
             "Наступний трек",
             "Вихід",
         ),
         _ => (
-            "Open MONOLITH",
+            "Open ECHOLITH",
             "Mini Player",
             "Play / Pause",
             "Next Track",
@@ -694,13 +694,13 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
     }
 
     let mini_url = WebviewUrl::External(
-        "https://monolith-audio.web.app/?mini=1"
+        "https://echolith.web.app/?mini=1"
             .parse()
             .map_err(|e| format!("Invalid mini-player URL: {}", e))?,
     );
 
     let mini = WebviewWindowBuilder::new(app, "mini", mini_url)
-        .title("MONOLITH Mini")
+        .title("ECHOLITH Mini")
         .inner_size(368.0, 136.0)
         .background_color(tauri::window::Color(9, 9, 13, 255))
         .additional_browser_args(WEBVIEW2_GPU_ARGS)
@@ -860,7 +860,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::with_id("monolith-tray")
                 .menu(&menu)
-                .tooltip("MONOLITH")
+                .tooltip("ECHOLITH")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),

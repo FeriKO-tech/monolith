@@ -100,7 +100,7 @@ export function getLocalDeviceId(): string {
 export function getLocalDeviceMeta(): { id: string; name: string; platform: string } {
   const id = getLocalDeviceId();
   if (typeof navigator === 'undefined') {
-    return { id, name: 'MONOLITH Web', platform: 'web' };
+    return { id, name: 'ECHOLITH Web', platform: 'web' };
   }
   const ua = navigator.userAgent || '';
 
@@ -263,7 +263,7 @@ export function subscribeUserDevices(
         }
         list.push({
           id: data.id || docSnap.id,
-          name: data.name || 'MONOLITH Device',
+          name: data.name || 'ECHOLITH Device',
           platform: data.platform || 'web',
           track: data.track || null,
           isPlaying: Boolean(data.isPlaying),

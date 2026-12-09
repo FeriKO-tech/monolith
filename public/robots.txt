@@ -47,4 +47,4 @@ Allow: /about
 Disallow: /api/
 Disallow: /__/
 
-Sitemap: https://monolith-audio.web.app/sitemap.xml
+Sitemap: https://echolith.web.app/sitemap.xml

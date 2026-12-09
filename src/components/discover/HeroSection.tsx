@@ -117,7 +117,7 @@ export const HeroSection: React.FC = () => {
       {/* Centerpiece Audio-Reactive Typography */}
       <div className="relative z-10 space-y-1.5 sm:space-y-2 min-w-0 max-w-full overflow-hidden">
         <h1 className="font-display text-[clamp(1.85rem,9vw,3.75rem)] md:text-7xl font-black tracking-[0.06em] md:tracking-tight text-white leading-none max-w-full overflow-hidden">
-          MONOLITH
+          ECHOLITH
         </h1>
         <p className="text-white/60 text-xs sm:text-base max-w-lg font-medium">
           {t('discover.heroDescription')}

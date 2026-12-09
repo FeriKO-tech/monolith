@@ -31,6 +31,7 @@ import {
 import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { InstallAppModal } from './InstallAppModal';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { isCapacitor, isTauri } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
 import { signOutUser } from '@/lib/firebase';
@@ -293,7 +294,7 @@ export const Sidebar: React.FC = () => {
   ];
 
   const userInitial =
-    (authUser?.displayName || authUser?.email || 'M').charAt(0).toUpperCase();
+    (authUser?.displayName || authUser?.email || 'E').charAt(0).toUpperCase();
 
   const nodeDotColorClass =
     streamNodeStatus === 'local' || streamNodeStatus === 'online'
@@ -319,23 +320,23 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={handleBrandSecretClick}
             className="flex items-center gap-2 min-w-0 text-left focus:outline-none"
-            aria-label="MONOLITH"
+            aria-label="ECHOLITH"
           >
-            <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)]">
-              M
+            <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)]">
+              <BrandLogo className="w-4 h-4" />
             </div>
             <span className="font-display font-black text-base tracking-wide text-white whitespace-nowrap">
-              MONOLITH
+              ECHOLITH
             </span>
           </button>
         ) : (
           <button
             type="button"
             onClick={handleBrandSecretClick}
-            className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] font-black text-xs shrink-0 shadow-[var(--glow-shadow)] focus:outline-none"
-            aria-label="MONOLITH"
+            className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)] focus:outline-none"
+            aria-label="ECHOLITH"
           >
-            M
+            <BrandLogo className="w-4 h-4" />
           </button>
         )}
 

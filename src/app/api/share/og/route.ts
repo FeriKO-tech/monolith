@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
 
-const WEB_APP_ORIGIN = 'https://monolith-audio.web.app';
+const WEB_APP_ORIGIN = 'https://echolith.web.app';
 const DEFAULT_OG_IMAGE = `${WEB_APP_ORIGIN}/icons/icon-512.png`;
 const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,80}$/;
@@ -152,7 +152,7 @@ export async function GET(req: NextRequest) {
     image = DEFAULT_OG_IMAGE;
   }
 
-  // Strictly build redirect URL pinned to https://monolith-audio.web.app/
+  // Strictly build redirect URL pinned to https://echolith.web.app/
   let targetUrl = `${WEB_APP_ORIGIN}/`;
   if (safeId) {
     if (type === 'playlist') {

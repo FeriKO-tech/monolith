@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   applicationName: SITE_NAME,
   title: {
     default: SITE_TITLE_DEFAULT,
-    template: "%s | MONOLITH",
+    template: "%s | ECHOLITH",
   },
   description: SITE_DESCRIPTION,
   keywords: SITE_KEYWORDS,
@@ -66,7 +66,7 @@ export const metadata: Metadata = {
         url: OG_IMAGE_PATH,
         width: 1200,
         height: 630,
-        alt: "MONOLITH — Cross-Platform Music Player & Real-Time Audio Laboratory",
+        alt: "ECHOLITH — Neo-Noir Music Player & DSP Audio Lab",
       },
     ],
   },
@@ -84,10 +84,13 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
-    apple: "/icons/icon-192.png",
+    apple: [
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
   },
 };
 

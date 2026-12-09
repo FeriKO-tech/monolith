@@ -206,7 +206,7 @@ export const MiniPlayerWindow: React.FC = () => {
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={state.coverUrl}
-              alt={state.title || 'MONOLITH'}
+              alt={state.title || 'ECHOLITH'}
               draggable={false}
               onError={() => setCoverFailed(true)}
               className="w-full h-full object-cover pointer-events-none"
@@ -235,7 +235,7 @@ export const MiniPlayerWindow: React.FC = () => {
             data-tauri-drag-region
             className="text-[11px] leading-snug text-white/60 truncate"
           >
-            {hasTrack ? state.artist || 'MONOLITH' : 'MONOLITH'}
+            {hasTrack ? state.artist || 'ECHOLITH' : 'ECHOLITH'}
           </div>
           <div
             data-tauri-drag-region
@@ -256,7 +256,7 @@ export const MiniPlayerWindow: React.FC = () => {
                   : 'text-white/35 font-mono text-[10px]'
               }`}
             >
-              {state.lyricLine || (state.isPlaying ? 'MONOLITH // LIVE' : 'MONOLITH')}
+              {state.lyricLine || (state.isPlaying ? 'ECHOLITH // LIVE' : 'ECHOLITH')}
             </span>
           </div>
         </div>

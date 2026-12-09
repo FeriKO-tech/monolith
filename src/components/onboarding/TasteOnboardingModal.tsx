@@ -8,6 +8,7 @@ import { useMonolithStore, buildForYouPayloadFromStore } from '@/lib/store';
 import { recordLike } from '@/lib/tasteEngine';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useTranslation } from '@/lib/i18n';
 
 interface OnboardingArtistChoice {
@@ -214,7 +215,7 @@ export const TasteOnboardingModal: React.FC = () => {
           <div className="p-5 sm:p-6 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
-                <Sparkles className="w-3.5 h-3.5" />
+                <BrandLogo className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('onboarding.badge')}</span>
               </div>
               <h2 className="font-display font-black text-xl sm:text-2xl text-white">

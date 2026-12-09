@@ -5,6 +5,8 @@
   "windows": ["main", "mini"],
   "remote": {
     "urls": [
+      "https://echolith.web.app/*",
+      "https://echolith.web.app",
       "https://monolith-audio.web.app/*",
       "https://monolith-audio.web.app"
     ]

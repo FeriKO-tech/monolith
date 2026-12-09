@@ -128,7 +128,7 @@ jobs:
           changelog = "\n".join(f" {html.escape(c)}" for c in lines) if lines else " Улучшения стабильности и производительности"
 
           text = (
-              f"<b>MONOLITH {html.escape(tag)}</b>\n\n"
+              f"<b>ECHOLITH {html.escape(tag)}</b>\n\n"
               f"<b>Что нового:</b>\n{changelog}"
           )
 
@@ -139,7 +139,7 @@ jobs:
               "disable_web_page_preview": True,
               "reply_markup": {
                   "inline_keyboard": [
-                      [{"text": " Открыть Web", "url": "https://monolith-audio.web.app"}],
+                      [{"text": " Открыть Web", "url": "https://echolith.web.app"}],
                       [
                           {"text": " Windows (.exe)", "url": exe_url},
                           {"text": " Android (.apk)", "url": apk_url},

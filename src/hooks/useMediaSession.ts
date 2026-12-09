@@ -191,12 +191,12 @@ export function useMediaSession() {
     if (typeof window !== 'undefined' && window.MonolithAndroidMedia) {
       try {
         if (!currentTrack) {
-          window.MonolithAndroidMedia.updateMetadata('MONOLITH', 'Ready', 'MONOLITH Audio Lab', '', 0);
+          window.MonolithAndroidMedia.updateMetadata('ECHOLITH', 'Ready', 'ECHOLITH Audio Lab', '', 0);
         } else {
           window.MonolithAndroidMedia.updateMetadata(
             currentTrack.title || 'Untitled Track',
-            currentTrack.artist || 'MONOLITH Artist',
-            currentTrack.album || 'MONOLITH Audio Lab',
+            currentTrack.artist || 'ECHOLITH Artist',
+            currentTrack.album || 'ECHOLITH Audio Lab',
             resolveCoverForNative(currentTrack.coverUrl),
             resolvedDuration
           );
@@ -231,8 +231,8 @@ export function useMediaSession() {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentTrack.title || 'Untitled Track',
-        artist: currentTrack.artist || 'MONOLITH Artist',
-        album: currentTrack.album || 'MONOLITH Audio Lab',
+        artist: currentTrack.artist || 'ECHOLITH Artist',
+        album: currentTrack.album || 'ECHOLITH Audio Lab',
         artwork,
       });
     } catch {}
@@ -360,8 +360,8 @@ export function useMediaSession() {
               ];
           navigator.mediaSession.metadata = new MediaMetadata({
             title: track.title || 'Untitled Track',
-            artist: track.artist || 'MONOLITH Artist',
-            album: track.album || 'MONOLITH Audio Lab',
+            artist: track.artist || 'ECHOLITH Artist',
+            album: track.album || 'ECHOLITH Audio Lab',
             artwork,
           });
         }

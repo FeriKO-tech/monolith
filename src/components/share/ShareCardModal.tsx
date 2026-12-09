@@ -11,7 +11,6 @@ import {
   Smartphone,
   Square,
   Sparkles,
-  Image as ImageIcon,
   Loader2,
   Crown,
   Lock,
@@ -22,6 +21,7 @@ import { Share } from '@capacitor/share';
 import { useMonolithStore, TrackItem, hasSupporterPerks } from '@/lib/store';
 import { fetchTrackLyrics } from '@/lib/lyricsProvider';
 import { useTranslation } from '@/lib/i18n';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 
 type CardFormat = 'square' | 'story';
 type CardFrameStyle = 'classic' | 'founder-gold' | 'obsidian-foil';
@@ -445,7 +445,7 @@ export const ShareCardModal: React.FC = () => {
       // Supporter / Founder Corner Pill inside Founder Gold or Obsidian Foil frame
       if (frameStyle === 'founder-gold' || frameStyle === 'obsidian-foil') {
         const badgeText =
-          supporterTier === 'founder' ? 'MONOLITH FOUNDER' : 'MONOLITH SUPPORTER';
+          supporterTier === 'founder' ? 'ECHOLITH FOUNDER' : 'ECHOLITH SUPPORTER';
         ctx.save();
         ctx.font = '700 20px monospace';
         const textW = ctx.measureText(badgeText).width;
@@ -600,7 +600,7 @@ export const ShareCardModal: React.FC = () => {
             ? 'YT STREAM'
             : track.source === 'audius'
             ? 'AUDIUS'
-            : 'MONOLITH VAULT';
+            : 'ECHOLITH VAULT';
         ctx.fillText(srcBadge, metaX, pad + 106);
 
         ctx.fillStyle = '#ffffff';
@@ -677,14 +677,34 @@ export const ShareCardModal: React.FC = () => {
       ctx.fill();
 
       ctx.fillStyle = getContrastTextHex(accentColor);
-      ctx.font = '900 22px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('M', contentPad + 19, footerY - 3);
+      ctx.save();
+      const markScale = 34 / 512;
+      ctx.translate(contentPad + 2, footerY - 28);
+      ctx.scale(markScale, markScale);
+      const brandRects: ReadonlyArray<readonly [number, number, number, number]> = [
+        [116, 100, 76, 312],
+        [192, 100, 96, 14],
+        [192, 121, 132, 14],
+        [192, 142, 168, 14],
+        [192, 163, 204, 14],
+        [192, 217, 96, 14],
+        [192, 238, 132, 14],
+        [192, 259, 168, 14],
+        [192, 280, 204, 14],
+        [192, 335, 96, 14],
+        [192, 356, 132, 14],
+        [192, 377, 168, 14],
+        [192, 398, 204, 14],
+      ];
+      for (const [rx, ry, rw, rh] of brandRects) {
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+      ctx.restore();
 
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
       ctx.font = '800 22px "JetBrains Mono", monospace';
-      ctx.fillText('MONOLITH // AUDIO LAB', contentPad + 54, footerY - 4);
+      ctx.fillText('ECHOLITH // AUDIO LAB', contentPad + 54, footerY - 4);
 
       // Subtle decorative spectrum bars on bottom right
       const barHeights = [14, 26, 18, 30, 22, 12];
@@ -730,12 +750,12 @@ export const ShareCardModal: React.FC = () => {
 
   const buildExportFileName = () => {
     const slug =
-      (currentTrack?.title || 'monolith-track')
+      (currentTrack?.title || 'echolith-track')
         .toLowerCase()
         .replace(/[^a-z0-9]+/gi, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 40) || 'track';
-    return `${slug}-monolith-${format}.png`;
+    return `${slug}-echolith-${format}.png`;
   };
 
   const showTransientFeedback = (msg: string, ms = 2400) => {
@@ -797,7 +817,7 @@ export const ShareCardModal: React.FC = () => {
     const fileName = buildExportFileName();
     const shareTitle = currentTrack
       ? `${currentTrack.title} — ${currentTrack.artist}`
-      : 'MONOLITH Share Card';
+      : 'ECHOLITH Share Card';
 
     if (Capacitor.isNativePlatform()) {
       const base64Data = await blobToBase64(blob);
@@ -958,7 +978,7 @@ export const ShareCardModal: React.FC = () => {
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)] shrink-0">
-                  <ImageIcon className="w-4 h-4" />
+                  <BrandLogo className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-white truncate">

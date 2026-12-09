@@ -17,6 +17,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 import {
   clearLastGoogleRedirectError,
@@ -194,8 +195,8 @@ export const AuthModal: React.FC = () => {
             {/* Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3.5">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-black text-xs flex items-center justify-center shadow-[var(--glow-shadow)] shrink-0">
-                  M
+                <div className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] shrink-0">
+                  <BrandLogo className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-display font-bold text-base text-white tracking-tight truncate">

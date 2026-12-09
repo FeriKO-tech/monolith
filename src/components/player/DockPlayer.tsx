@@ -594,7 +594,7 @@ export const DockPlayer: React.FC = () => {
                 type="button"
                 onClick={() => setJamModalOpen(true)}
                 className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] font-bold hover:bg-[var(--accent)]/25 transition-colors shrink-0"
-                title={`MONOLITH Jam (${jamRoom.roomId})`}
+                title={`ECHOLITH Jam (${jamRoom.roomId})`}
               >
                 <Radio className="w-3 h-3 animate-pulse" />
                 <span>JAM · {Object.keys(jamRoom.participants || {}).length}</span>

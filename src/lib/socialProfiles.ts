@@ -158,7 +158,7 @@ export async function publishPublicProfile(params: {
 
   const payload: PublicUserProfile = {
     uid: params.uid,
-    displayName: params.displayName || 'MONOLITH Listener',
+    displayName: params.displayName || 'ECHOLITH Listener',
     ...(params.photoURL ? { photoURL: params.photoURL } : {}),
     friendCode: getFriendCodeForUid(params.uid),
     ...(params.supporterTier && params.supporterTier !== 'none'

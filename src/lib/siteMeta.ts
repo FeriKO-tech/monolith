@@ -1,22 +1,23 @@
-// MONOLITH — Canonical Site URL, SEO/GEO Metadata & Structured Data (JSON-LD)
+// ECHOLITH — Canonical Site URL, SEO/GEO Metadata & Structured Data (JSON-LD)
 
-export const DEFAULT_SITE_URL = 'https://monolith-audio.web.app';
+export const DEFAULT_SITE_URL = 'https://echolith.web.app';
 
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL)
   .trim()
   .replace(/\/+$/, '');
 
-export const SITE_NAME = 'MONOLITH';
+export const SITE_NAME = 'ECHOLITH';
 export const SITE_VERSION = '2.3.4';
-export const OG_IMAGE_PATH = '/og-cover.png';
+export const OG_IMAGE_PATH = '/og-image.png';
 
 export const SITE_TITLE_DEFAULT =
-  'MONOLITH — Cross-Platform Music Player & DSP Audio Lab';
+  'ECHOLITH — Cross-Platform Music Player & DSP Audio Lab';
 export const SITE_DESCRIPTION =
   'Neo-Noir cross-platform music player and real-time audio laboratory featuring a 10-band DSP EQ, Auto-DJ BPM crossfade, 8D spatial audio, 3D WebGL visualizers, synchronized Jam rooms, offline caching, and lossless local file playback.';
 
 export const SITE_KEYWORDS = [
-  'MONOLITH',
+  'ECHOLITH',
+  'ECHOLITH Audio Lab',
   'music player',
   'web music player',
   'DSP equalizer',
@@ -45,9 +46,9 @@ export const SITE_FEATURE_LIST = [
   '8D binaural spatial audio panning, stereo IR reverb, Vocal Cut karaoke mode, and speed/pitch control',
   '5 procedural offline ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace)',
   'A–B loop section repeat and processed WAV audio clip export',
-  '4 audio-reactive visualizers: Wave, Spectrum Bars, Particle Orbit/Mesh, and 3D WebGL Monolith',
+  '4 audio-reactive visualizers: Wave, Spectrum Bars, Particle Orbit/Mesh, and 3D WebGL Echolith',
   'Fullscreen Zen Theater stage, synced LRCLIB lyrics with instant translation, and Car Mode dashboard',
-  'Synchronized MONOLITH Jam rooms with shared queue, live chat, emoji reactions, and vote-to-skip',
+  'Synchronized ECHOLITH Jam rooms with shared queue, live chat, emoji reactions, and vote-to-skip',
   'Offline audio vault with pinned tracks, full-playlist caching, and Wi-Fi auto-cache for likes',
   'Local Drop browser playback for MP3, WAV, OGG, FLAC, and M4A stored locally in IndexedDB',
   'Cross-device Connect remote control, Handoff resume, cloud sync, Theme Studio, and ListenBrainz/Last.fm scrobbling',
@@ -61,9 +62,9 @@ export interface SiteFaqItem {
 
 export const SITE_FAQ_ITEMS: SiteFaqItem[] = [
   {
-    question: 'What is MONOLITH?',
+    question: 'What is ECHOLITH?',
     answer:
-      'MONOLITH is a cross-platform music player and real-time audio laboratory built with a Neo-Noir interface. It combines online music discovery, lossless local file playback, a 10-band Web Audio DSP studio, 4 audio-reactive visualizers, synced lyrics, collaborative Jam listening rooms, and offline caching across Web, Windows, and Android.',
+      'ECHOLITH is a cross-platform music player and real-time audio laboratory built with a Neo-Noir interface. It combines online music discovery, lossless local file playback, a 10-band Web Audio DSP studio, 4 audio-reactive visualizers, synced lyrics, collaborative Jam listening rooms, and offline caching across Web, Windows, and Android.',
   },
   {
     question: 'What DSP audio effects and 8D features are included?',
@@ -76,24 +77,24 @@ export const SITE_FAQ_ITEMS: SiteFaqItem[] = [
       'Seamless Crossfade (0–8 seconds) blends the end of the active track into the start of the next with no silence gap. Auto-DJ (SYNC, 0.88–1.14x) detects the BPM of both tracks and smoothly aligns the tempo during the transition while avoiding distortion when tempos differ too widely. Auto-Gain acts as a broadcast loudness normalizer so quiet and loud tracks stay at a balanced volume.',
   },
   {
-    question: 'Which visualizers and player modes does MONOLITH offer?',
+    question: 'Which visualizers and player modes does ECHOLITH offer?',
     answer:
-      'MONOLITH includes 4 live FFT-driven visualizers that adapt to your active theme accent color: analog Wave, spectrum Bars, particle Orbit/Mesh, and a rotating 3D WebGL Monolith cube. You can listen in the compact Dock Player, expand into fullscreen Zen Theater with synced lyrics, switch to high-contrast Car Mode, or use the floating always-on-top Mini-Player in the Windows desktop app.',
+      'ECHOLITH includes 4 live FFT-driven visualizers that adapt to your active theme accent color: analog Wave, spectrum Bars, particle Orbit/Mesh, and a rotating 3D WebGL Echolith cube. You can listen in the compact Dock Player, expand into fullscreen Zen Theater with synced lyrics, switch to high-contrast Car Mode, or use the floating always-on-top Mini-Player in the Windows desktop app.',
   },
   {
-    question: 'How do MONOLITH Jam rooms and social features work?',
+    question: 'How do ECHOLITH Jam rooms and social features work?',
     answer:
-      'Signed-in users can create a synchronized Jam room and invite friends by room code or link. Participants listen in sync, add tracks to a shared queue, send live chat messages and emoji reactions, vote to skip tracks, and auto-rejoin active sessions after a refresh. MONOLITH also includes Friends with Taste Blend, collaborative playlists, Pulse listening statistics, and Share Card Studio for 1:1 and 9:16 PNG cards.',
+      'Signed-in users can create a synchronized Jam room and invite friends by room code or link. Participants listen in sync, add tracks to a shared queue, send live chat messages and emoji reactions, vote to skip tracks, and auto-rejoin active sessions after a refresh. ECHOLITH also includes Friends with Taste Blend, collaborative playlists, Pulse listening statistics, and Share Card Studio for 1:1 and 9:16 PNG cards.',
   },
   {
-    question: 'Does MONOLITH support offline listening and local audio files?',
+    question: 'Does ECHOLITH support offline listening and local audio files?',
     answer:
       'Yes. You can pin individual tracks or entire playlists to the offline cache, enable Wi-Fi auto-caching for liked tracks, and continue playing cached music without internet access. With Local Drop, drag and drop MP3, WAV, OGG, FLAC, or M4A files directly into the browser — they are parsed locally for ID3 tags and album art, stored privately in IndexedDB, and support the full DSP rack.',
   },
   {
     question: 'Which platforms and languages are supported?',
     answer:
-      'MONOLITH runs in any modern web browser as an installable PWA (including iOS Safari Home Screen support), as a native Windows desktop application built with Tauri (featuring a floating mini-player), and as an Android app built with Capacitor. The interface and built-in Monolitik guide are available in English (EN), Ukrainian (UA), and Russian (RU).',
+      'ECHOLITH runs in any modern web browser as an installable PWA (including iOS Safari Home Screen support), as a native Windows desktop application built with Tauri (featuring a floating mini-player), and as an Android app built with Capacitor. The interface and built-in Echolitik guide are available in English (EN), Ukrainian (UA), and Russian (RU).',
   },
 ];
 
@@ -107,7 +108,7 @@ export function buildStructuredDataJsonLd() {
         '@type': ['WebApplication', 'SoftwareApplication'],
         '@id': `${SITE_URL}/#app`,
         name: SITE_NAME,
-        alternateName: 'MONOLITH Audio Lab',
+        alternateName: 'ECHOLITH Audio Lab',
         url: SITE_URL,
         description: SITE_DESCRIPTION,
         applicationCategory: 'MultimediaApplication',

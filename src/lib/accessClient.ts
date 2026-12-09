@@ -63,11 +63,11 @@ export function setPendingInviteCode(code: string | null): void {
 export function buildInviteShareUrl(code: string): string {
   const clean = code.trim().toUpperCase();
   if (typeof window === 'undefined') {
-    return `https://monolith-audio.web.app/?invite=${encodeURIComponent(clean)}`;
+    return `https://echolith.web.app/?invite=${encodeURIComponent(clean)}`;
   }
   const origin =
     isLocalOrigin() || isNativeApp()
-      ? 'https://monolith-audio.web.app'
+      ? 'https://echolith.web.app'
       : window.location.origin;
   return `${origin}/?invite=${encodeURIComponent(clean)}`;
 }

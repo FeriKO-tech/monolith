@@ -2,12 +2,14 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'app.monolith.audio',
-  appName: 'MONOLITH',
+  appName: 'ECHOLITH',
   webDir: 'out',
   server: {
-    url: 'https://monolith-audio.web.app',
+    url: 'https://echolith.web.app',
     cleartext: false,
     allowNavigation: [
+      'echolith.web.app',
+      'echolith.firebaseapp.com',
       'monolith-audio.web.app',
       'monolith-node.duckdns.org',
       '*.google.com',

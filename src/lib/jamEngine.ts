@@ -329,7 +329,7 @@ function subscribeToJamDoc(
     (err) => {
       if (activeGen !== jamSessionGen) return;
       stopJamRoomListeners();
-      onError(formatFirestoreSocialError(err, 'MONOLITH Jam'));
+      onError(formatFirestoreSocialError(err, 'ECHOLITH Jam'));
     }
   );
 }

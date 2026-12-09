@@ -57,6 +57,7 @@ import {
   useTranslation,
 } from '@/lib/i18n';
 import { isNativeApp } from '@/lib/platform';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import {
   GUIDE_CATEGORY_ORDER,
   GuideActionId,
@@ -941,7 +942,7 @@ export const MonolitikGuideModal: React.FC = () => {
                       color: 'var(--accent)',
                     }}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+                    <BrandLogo className="w-3 h-3 shrink-0" />
                     {t('guide.mascotName')}
                   </span>
                   <span className="text-[11px] font-mono text-white/45 truncate">
@@ -1467,7 +1468,10 @@ export const MonolitikGuideModal: React.FC = () => {
                     })
                   )}
                   <div className="pt-2 pb-1 flex items-center justify-between gap-2 border-t border-white/[0.06] text-[10px] font-mono text-white/40">
-                    <span>MONOLITH Audio Lab</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <BrandLogo className="w-3 h-3 shrink-0" />
+                      ECHOLITH Audio Lab
+                    </span>
                     <a
                       href="/about"
                       onClick={() => markSeenAndClose()}

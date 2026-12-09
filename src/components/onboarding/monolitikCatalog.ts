@@ -127,7 +127,7 @@ export const GUIDE_CATEGORY_ORDER: GuideFilterId[] = [
 ];
 
 /**
- * Full lazy-loaded directory of every user-facing feature in MONOLITH.
+ * Full lazy-loaded directory of every user-facing feature in ECHOLITH.
  * Deliberately excludes internal admin tools (NodeAdminModal / /api/admin/*).
  */
 export const MONOLITIK_CATALOG: MonolitikArticle[] = [
@@ -148,7 +148,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Пошук треків, артистів та альбомів у YouTube й Audius, а також пошук пісні за рядком.',
     },
     description: {
-      en: 'Your home feed for finding anything fast. Switch between YouTube and Audius tabs, filter results by tracks, artists or playlists, and toggle Lyric Phrase Search when you only remember a line from the chorus — MONOLITH matches it via LRCLIB and finds the audio.',
+      en: 'Your home feed for finding anything fast. Switch between YouTube and Audius tabs, filter results by tracks, artists or playlists, and toggle Lyric Phrase Search when you only remember a line from the chorus — ECHOLITH matches it via LRCLIB and finds the audio.',
       ru: 'Главная точка входа для поиска музыки. Переключайся между YouTube и Audius, фильтруй выдачу по трекам, артистам и плейлистам, а если помнишь только пару слов из припева — включи режим поиска по фразе из текста через LRCLIB.',
       uk: 'Головна сторінка для швидкого пошуку музики. Перемикайся між YouTube та Audius, фільтруй результати за треками, артистами й плейлистами, а якщо пам’ятаєш лише рядок із приспіву — увімкни пошук за фразою через LRCLIB.',
     },
@@ -194,9 +194,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Миттєвий пошук треків, запуск дій, пресетів DSP та тем з клавіатури.',
     },
     description: {
-      en: 'One shortcut controls almost everything in MONOLITH without leaving your current view: jump to any section, search your library or online tracks, switch themes, toggle 8D/DSP presets, open Jam, Pulse, or control playback.',
-      ru: 'Единое окно, из которого можно управлять почти всем MONOLITH, не покидая текущий экран: искать треки в библиотеке и онлайн, открывать любые разделы, переключать темы, DSP-пресеты, Jam и плеер.',
-      uk: 'Одне вікно для керування майже всім MONOLITH без переходу зі сторінки: пошук треків у медіатеці й онлайн, швидкий перехід у розділи, зміна тем, DSP-пресетів, Jam та плеєра.',
+      en: 'One shortcut controls almost everything in ECHOLITH without leaving your current view: jump to any section, search your library or online tracks, switch themes, toggle 8D/DSP presets, open Jam, Pulse, or control playback.',
+      ru: 'Единое окно, из которого можно управлять почти всем ECHOLITH, не покидая текущий экран: искать треки в библиотеке и онлайн, открывать любые разделы, переключать темы, DSP-пресеты, Jam и плеер.',
+      uk: 'Одне вікно для керування майже всім ECHOLITH без переходу зі сторінки: пошук треків у медіатеці й онлайн, швидкий перехід у розділи, зміна тем, DSP-пресетів, Jam та плеєра.',
     },
     whereDesktop: {
       en: 'Press Ctrl+K (⌘K on Mac) or click the Search button in the top header.',
@@ -294,7 +294,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Нижня панель → вкладка «Радар».',
     },
     tip: {
-      en: 'Release the dot and wait half a second — MONOLITH debounces requests smoothly so you can explore corners without lag, then hit Play Mix to queue the whole zone.',
+      en: 'Release the dot and wait half a second — ECHOLITH debounces requests smoothly so you can explore corners without lag, then hit Play Mix to queue the whole zone.',
       ru: 'Отпусти точку и подожди полсекунды — радар сам обновит список без лишних запросов, а кнопкой запуска можно сразу поставить в очередь всю зону.',
       uk: 'Відпусти точку й зачекай пів секунди — радар автоматично підвантажить треки зони, і ти зможеш запустити весь мікс одним кліком.',
     },
@@ -324,9 +324,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Вибір улюблених артистів, щоб Моя хвиля влучала в смак із першої хвилини.',
     },
     description: {
-      en: 'Available for signed-in accounts. Choose artists from the curated grid or search any artist by name. MONOLITH follows them, records positive taste signals, rebuilds your For You feed and syncs your profile to the cloud.',
-      ru: 'Доступна после входа в аккаунт. Отметь любимых исполнителей из подборки или найди любых через поиск — MONOLITH подпишется на них, сразу соберёт персональную ленту «Для тебя» и сохранит профиль вкусов в облаке.',
-      uk: 'Доступна після входу в акаунт. Обери улюблених виконавців із добірки або знайди будь-кого через пошук — MONOLITH підпишеться на них, оновить стрічку «Для тебе» й синхронізує смаки в хмарі.',
+      en: 'Available for signed-in accounts. Choose artists from the curated grid or search any artist by name. ECHOLITH follows them, records positive taste signals, rebuilds your For You feed and syncs your profile to the cloud.',
+      ru: 'Доступна после входа в аккаунт. Отметь любимых исполнителей из подборки или найди любых через поиск — ECHOLITH подпишется на них, сразу соберёт персональную ленту «Для тебя» и сохранит профиль вкусов в облаке.',
+      uk: 'Доступна після входу в акаунт. Обери улюблених виконавців із добірки або знайди будь-кого через пошук — ECHOLITH підпишеться на них, оновить стрічку «Для тебе» й синхронізує смаки в хмарі.',
     },
     whereDesktop: {
       en: 'Appears automatically after first sign-in — or reopen it right here anytime.',
@@ -501,12 +501,12 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: '4 живі аудіо-візуалізатори',
     },
     summary: {
-      en: 'Real-time Wave, Bars, Orbit/Mesh and 3D WebGL Monolith cube reacting to bass, mids & highs.',
+      en: 'Real-time Wave, Bars, Orbit/Mesh and 3D WebGL Echolith cube reacting to bass, mids & highs.',
       ru: 'Режимы Wave, Bars, Orbit (Сетка) и 3D-куб на WebGL — реагируют на бас, середину и высокие.',
       uk: 'Режими Wave, Bars, Orbit (Сітка) та 3D-куб на WebGL — реагують на бас, середину й високі.',
     },
     description: {
-      en: 'Powered by Web Audio FFT analysis and tuned to follow your active Theme Studio accent colors automatically. Switch between smooth analog Wave, classic spectrum Bars, glowing particle Orbit/Mesh, and the rotating 3D WebGL Monolith.',
+      en: 'Powered by Web Audio FFT analysis and tuned to follow your active Theme Studio accent colors automatically. Switch between smooth analog Wave, classic spectrum Bars, glowing particle Orbit/Mesh, and the rotating 3D WebGL Echolith.',
       ru: 'Работают от реального FFT-анализа Web Audio и автоматически красятся в акцентные цвета твоей текущей темы. Доступны 4 стиля: плавная «Волна» (Wave), спектр «Полосы» (Bars), частицы «Орбита/Сетка» (Orbit) и вращающийся 3D-куб WebGL.',
       uk: 'Працюють від реального FFT-аналізу Web Audio й автоматично підхоплюють акцентні кольори твоєї теми. Доступні 4 стилі: плавна «Хвиля» (Wave), спектр «Смуги» (Bars), частинки «Орбіта/Сітка» (Orbit) і 3D-куб WebGL.',
     },
@@ -542,9 +542,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Синхронні YouTube-кліпи та Cinema-фон',
     },
     summary: {
-      en: 'Watch official music videos synced tightly to MONOLITH audio + DSP, or stretch as Cinema backdrop.',
-      ru: 'Смотри клип синхронно с аудио и DSP-эффектами MONOLITH или включай его фоном Cinema.',
-      uk: 'Дивися кліп синхронно з аудіо та DSP-ефектами MONOLITH або розтягуй його як Cinema-фон.',
+      en: 'Watch official music videos synced tightly to ECHOLITH audio + DSP, or stretch as Cinema backdrop.',
+      ru: 'Смотри клип синхронно с аудио и DSP-эффектами ECHOLITH или включай его фоном Cinema.',
+      uk: 'Дивися кліп синхронно з аудіо та DSP-ефектами ECHOLITH або розтягуй його як Cinema-фон.',
     },
     description: {
       en: 'For any YouTube track, flip the Cover / Video toggle inside Zen Theater. The video stays muted and auto-synced to the exact playback clock & speed of the audio engine — meaning your EQ, reverb and 8D effects stay active while watching. Cinema mode fills the whole background.',
@@ -629,18 +629,18 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     summary: {
       en: 'Compact always-on-top window in the Tauri Windows app that follows you over games & work.',
-      ru: 'Компактное окно «поверх всех окон» в десктопном приложении MONOLITH (Tauri).',
-      uk: 'Компактне вікно «поверх усіх вікон» у десктопному застосунку MONOLITH (Tauri).',
+      ru: 'Компактное окно «поверх всех окон» в десктопном приложении ECHOLITH (Tauri).',
+      uk: 'Компактне вікно «поверх усіх вікон» у десктопному застосунку ECHOLITH (Tauri).',
     },
     description: {
       en: 'Exclusive to the native Desktop app (Tauri). Detaches a sleek floating mini-bar (`Always on Top`) showing current track, cover, synced progress, like and play/skip buttons right over your browser, IDE or fullscreen borderless game.',
-      ru: 'Фишка нативного ПК-приложения MONOLITH (Tauri). Открывает компактную полоску поверх всех окон с обложкой, названием, прогрессом, лайком и кнопками управления — удобно во время работы, учёбы или игр.',
-      uk: 'Фішка нативного ПК-застосунку MONOLITH (Tauri). Відкриває компактне віконце поверх усіх вікон з обкладинкою, назвою, прогресом, лайком та кнопками керування — зручно під час роботи чи ігор.',
+      ru: 'Фишка нативного ПК-приложения ECHOLITH (Tauri). Открывает компактную полоску поверх всех окон с обложкой, названием, прогрессом, лайком и кнопками управления — удобно во время работы, учёбы или игр.',
+      uk: 'Фішка нативного ПК-застосунку ECHOLITH (Tauri). Відкриває компактне віконце поверх усіх вікон з обкладинкою, назвою, прогресом, лайком та кнопками керування — зручно під час роботи чи ігор.',
     },
     whereDesktop: {
       en: 'Inside the Windows Desktop app: click the Mini-Player icon in the bottom Dock Player.',
-      ru: 'В Windows-приложении MONOLITH: иконка мини-плеера в правом блоке Док-плеера.',
-      uk: 'У Windows-застосунку MONOLITH: іконка міні-плеєра в правому блоці Док-плеєра.',
+      ru: 'В Windows-приложении ECHOLITH: иконка мини-плеера в правом блоке Док-плеера.',
+      uk: 'У Windows-застосунку ECHOLITH: іконка міні-плеєра в правому блоці Док-плеєра.',
     },
     tip: {
       en: 'Grab any blank area of the mini-player to drag it to your favorite screen corner; double-click expand to jump back to the main window.',
@@ -989,9 +989,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Перенесення готових добірок за посиланням або з текстового/CSV-файлу з автопідбором треків.',
     },
     description: {
-      en: 'Moving from another service? Paste a public YouTube, Spotify or SoundCloud playlist URL — or paste a plain text list / upload a `.csv` or `.txt` export. MONOLITH previews the tracks, lets you rename the playlist, matches each song automatically and shows a clean summary of anything skipped.',
-      ru: 'Переезжаешь с другого сервиса? Вставь ссылку на публичный плейлист YouTube, Spotify или SoundCloud — либо загрузи `.csv` / `.txt` список треков. MONOLITH покажет превью, автоматически подберёт аудио для каждой песни и покажет отчёт, если что-то не нашлось.',
-      uk: 'Переходиш з іншого сервісу? Встав посилання на публічний плейлист YouTube, Spotify чи SoundCloud — або завантаж `.csv` / `.txt` список треків. MONOLITH покаже прев’ю, автоматично знайде аудіо для кожної пісні й сформує звіт.',
+      en: 'Moving from another service? Paste a public YouTube, Spotify or SoundCloud playlist URL — or paste a plain text list / upload a `.csv` or `.txt` export. ECHOLITH previews the tracks, lets you rename the playlist, matches each song automatically and shows a clean summary of anything skipped.',
+      ru: 'Переезжаешь с другого сервиса? Вставь ссылку на публичный плейлист YouTube, Spotify или SoundCloud — либо загрузи `.csv` / `.txt` список треков. ECHOLITH покажет превью, автоматически подберёт аудио для каждой песни и покажет отчёт, если что-то не нашлось.',
+      uk: 'Переходиш з іншого сервісу? Встав посилання на публічний плейлист YouTube, Spotify чи SoundCloud — або завантаж `.csv` / `.txt` список треків. ECHOLITH покаже прев’ю, автоматично знайде аудіо для кожної пісні й сформує звіт.',
     },
     whereDesktop: {
       en: 'Playlists page → top-right "Import YT / Spotify" button.',
@@ -1029,9 +1029,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Зберігай треки й цілі плейлисти в пам’ять пристрою та слухай взагалі без інтернету.',
     },
     description: {
-      en: 'MONOLITH separates Pinned Offline tracks (never evicted automatically) from smart Auto-Cache (keeps recently streamed songs ready). You can download entire playlists in one tap, turn on "Auto-cache likes on Wi-Fi" inside DSP Studio, see exact MB usage and clear auto-cache anytime. When you go offline, an amber banner jumps straight to playable tracks.',
-      ru: 'MONOLITH разделяет закреплённые офлайн-треки (не удаляются сами) и умный авто-кэш (сохраняет недавно прослушанное). Можно скачивать целые плейлисты, включить авто-кэш лайков по Wi-Fi в DSP-студии, следить за занятым местом и чистить авто-кэш в один клик. При потере сети появится баннер с быстрым переходом в Офлайн.',
-      uk: 'MONOLITH розділяє закріплені офлайн-треки (не видаляються самі) та розумний авто-кеш (зберігає нещодавно прослухане). Можна завантажувати цілі плейлисти, увімкнути авто-кеш лайків по Wi-Fi в DSP-студії та контролювати обсяг пам’яті. Без мережі з’явиться банер швидкого переходу в Офлайн.',
+      en: 'ECHOLITH separates Pinned Offline tracks (never evicted automatically) from smart Auto-Cache (keeps recently streamed songs ready). You can download entire playlists in one tap, turn on "Auto-cache likes on Wi-Fi" inside DSP Studio, see exact MB usage and clear auto-cache anytime. When you go offline, an amber banner jumps straight to playable tracks.',
+      ru: 'ECHOLITH разделяет закреплённые офлайн-треки (не удаляются сами) и умный авто-кэш (сохраняет недавно прослушанное). Можно скачивать целые плейлисты, включить авто-кэш лайков по Wi-Fi в DSP-студии, следить за занятым местом и чистить авто-кэш в один клик. При потере сети появится баннер с быстрым переходом в Офлайн.',
+      uk: 'ECHOLITH розділяє закріплені офлайн-треки (не видаляються самі) та розумний авто-кеш (зберігає нещодавно прослухане). Можна завантажувати цілі плейлисти, увімкнути авто-кеш лайків по Wi-Fi в DSP-студії та контролювати обсяг пам’яті. Без мережі з’явиться банер швидкого переходу в Офлайн.',
     },
     whereDesktop: {
       en: 'Library → Offline tab (or click the download icon on any track / playlist / Dock Player).',
@@ -1039,9 +1039,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: '«Бібліотека» → вкладка «Офлайн» (або іконка завантаження на треку, плейлисті чи в Док-плеєрі).',
     },
     tip: {
-      en: 'Open MONOLITH online at least once after updates so the PWA Service Worker refreshes all offline shell files automatically.',
-      ru: 'Открывай MONOLITH онлайн хотя бы раз после обновления — Service Worker сам обновит файлы для запуска без сети.',
-      uk: 'Відкрий MONOLITH онлайн хоча б раз після оновлення — Service Worker сам оновить файли оболонки для запуску без мережі.',
+      en: 'Open ECHOLITH online at least once after updates so the PWA Service Worker refreshes all offline shell files automatically.',
+      ru: 'Открывай ECHOLITH онлайн хотя бы раз после обновления — Service Worker сам обновит файлы для запуска без сети.',
+      uk: 'Відкрий ECHOLITH онлайн хоча б раз після оновлення — Service Worker сам оновить файли оболонки для запуску без мережі.',
     },
     keywords: [
       'offline', 'cache', 'download', 'save', 'pinned', 'airplane', 'no internet', 'storage', 'wifi',
@@ -1069,14 +1069,14 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Перетягни MP3, WAV, OGG, FLAC або M4A: читання ID3-тегів, генерація хвилі, збереження в IndexedDB.',
     },
     description: {
-      en: 'Play your own lossless masters, demos or rare unreleased tracks straight in MONOLITH. Files are parsed locally for ID3 tags, album art and waveform, stored safely inside your browser’s IndexedDB Vault (never uploaded to any server), and get the full 10-band EQ, 8D and visualizers.',
-      ru: 'Слушай собственные lossless-файлы, демки или редкие треки прямо в MONOLITH. Файлы разбираются локально (ID3-теги, обложка, волна) и хранятся в IndexedDB прямо на устройстве — ничего никуда не загружается. Полностью поддерживаются 10-полосный EQ, 8D и визуализаторы.',
-      uk: 'Слухай власні lossless-файли, демки чи рідкісні треки прямо в MONOLITH. Файли обробляються локально (ID3-теги, обкладинка, хвиля) і зберігаються в IndexedDB на пристрої — нічого не відправляється на сервер. Працюють усі DSP-ефекти та візуалізатори.',
+      en: 'Play your own lossless masters, demos or rare unreleased tracks straight in ECHOLITH. Files are parsed locally for ID3 tags, album art and waveform, stored safely inside your browser’s IndexedDB Vault (never uploaded to any server), and get the full 10-band EQ, 8D and visualizers.',
+      ru: 'Слушай собственные lossless-файлы, демки или редкие треки прямо в ECHOLITH. Файлы разбираются локально (ID3-теги, обложка, волна) и хранятся в IndexedDB прямо на устройстве — ничего никуда не загружается. Полностью поддерживаются 10-полосный EQ, 8D и визуализаторы.',
+      uk: 'Слухай власні lossless-файли, демки чи рідкісні треки прямо в ECHOLITH. Файли обробляються локально (ID3-теги, обкладинка, хвиля) і зберігаються в IndexedDB на пристрої — нічого не відправляється на сервер. Працюють усі DSP-ефекти та візуалізатори.',
     },
     whereDesktop: {
-      en: 'Left Sidebar → Local Files — or simply drop audio files onto ANY screen in MONOLITH!',
-      ru: 'Левая панель → «Локальные файлы» — или просто перетащи файл в ЛЮБОЕ место окна MONOLITH!',
-      uk: 'Ліва панель → «Локальні файли» — або просто перетягни файл у БУДЬ-ЯКЕ місце вікна MONOLITH!',
+      en: 'Left Sidebar → Local Files — or simply drop audio files onto ANY screen in ECHOLITH!',
+      ru: 'Левая панель → «Локальные файлы» — или просто перетащи файл в ЛЮБОЕ место окна ECHOLITH!',
+      uk: 'Ліва панель → «Локальні файли» — або просто перетягни файл у БУДЬ-ЯКЕ місце вікна ECHOLITH!',
     },
     whereMobile: {
       en: 'Bottom navigation bar → Local tab → tap the drop zone to pick files from your phone.',
@@ -1106,9 +1106,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     mood: 'party',
     icon: 'radio',
     title: {
-      en: 'MONOLITH Jam (Listen Together)',
-      ru: 'MONOLITH Jam (совместные комнаты)',
-      uk: 'MONOLITH Jam (спільні кімнати)',
+      en: 'ECHOLITH Jam (Listen Together)',
+      ru: 'ECHOLITH Jam (совместные комнаты)',
+      uk: 'ECHOLITH Jam (спільні кімнати)',
     },
     summary: {
       en: 'Real-time synced rooms with shared queue, live chat, emoji drop reactions & vote-to-skip.',
@@ -1142,7 +1142,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     ],
     action: {
       id: 'modal:jam',
-      label: { en: 'Open MONOLITH Jam', ru: 'Открыть Jam', uk: 'Відкрити Jam' },
+      label: { en: 'Open ECHOLITH Jam', ru: 'Открыть Jam', uk: 'Відкрити Jam' },
     },
   },
   {
@@ -1196,9 +1196,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     mood: 'party',
     icon: 'pulse',
     title: {
-      en: 'MONOLITH Pulse (Listening Stats)',
-      ru: 'MONOLITH Pulse (статистика)',
-      uk: 'MONOLITH Pulse (статистика)',
+      en: 'ECHOLITH Pulse (Listening Stats)',
+      ru: 'ECHOLITH Pulse (статистика)',
+      uk: 'ECHOLITH Pulse (статистика)',
     },
     summary: {
       en: 'Total listening time, daily streak, top tracks/artists, time-of-day chart & instant Top Mix.',
@@ -1211,7 +1211,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Твоя особиста статистика цілий рік — працює локально навіть для гостей і синхронізується з акаунтом. Показує загальний час, стрік днів, піки за часом доби (ранок/день/вечір/ніч), топ треків і артистів та запускає Топ-мікс в один клік.',
     },
     whereDesktop: {
-      en: 'Left Sidebar → Profile menu at the bottom → MONOLITH Pulse (or via Ctrl+K).',
+      en: 'Left Sidebar → Profile menu at the bottom → ECHOLITH Pulse (or via Ctrl+K).',
       ru: 'Левая панель → меню профиля внизу → «Pulse» (или через Ctrl+K).',
       uk: 'Ліва панель → меню профілю внизу → «Pulse» (або через Ctrl+K).',
     },
@@ -1294,8 +1294,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Синхронізація медіатеки, лайків, плейлистів, теми, мови й смаків між ПК та телефоном.',
     },
     description: {
-      en: 'MONOLITH works immediately as a guest, and signing in unlocks automatic cloud backup via Firebase plus social & multi-device features: Jam rooms, Collaborative playlists, Friends & Blend, Taste Onboarding, and Connect / Handoff.',
-      ru: 'Слушать музыку в MONOLITH можно сразу без регистрации, а вход в аккаунт включает облачную синхронизацию через Firebase и открывает Jam-комнаты, совместные плейлисты, Друзей, настройку вкусов и Connect / Handoff между устройствами.',
+      en: 'ECHOLITH works immediately as a guest, and signing in unlocks automatic cloud backup via Firebase plus social & multi-device features: Jam rooms, Collaborative playlists, Friends & Blend, Taste Onboarding, and Connect / Handoff.',
+      ru: 'Слушать музыку в ECHOLITH можно сразу без регистрации, а вход в аккаунт включает облачную синхронизацию через Firebase и открывает Jam-комнаты, совместные плейлисты, Друзей, настройку вкусов и Connect / Handoff между устройствами.',
       uk: 'Слухати музику можна одразу як гість, а вхід в акаунт вмикає хмарну синхронізацію через Firebase і відкриває Jam-кімнати, спільні плейлисти, Друзів, налаштування смаків та Connect / Handoff між пристроями.',
     },
     whereDesktop: {
@@ -1340,7 +1340,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Signed in on both PC and phone? Open Connect to view your online devices: use your phone as a remote controller (pauses local audio and shows a live Remote Control Bar), or tap Take Over to move playback onto your current device at the exact timestamp. When you open another device after pausing, a Handoff banner offers one-tap resume.',
-      ru: 'Открыт MONOLITH и на ПК, и на телефоне под одним аккаунтом? В окне Connect видны все твои онлайн-устройства: управляй ПК с телефона как пультом (появится нижняя панель Remote Control), или нажми «Перехватить», чтобы перенести трек на текущее устройство с точной секундой. При открытии другого устройства всплывёт баннер Handoff.',
+      ru: 'Открыт ECHOLITH и на ПК, и на телефоне под одним аккаунтом? В окне Connect видны все твои онлайн-устройства: управляй ПК с телефона как пультом (появится нижняя панель Remote Control), или нажми «Перехватить», чтобы перенести трек на текущее устройство с точной секундой. При открытии другого устройства всплывёт баннер Handoff.',
       uk: 'Увійшов в акаунт і на ПК, і на телефоні? У вікні Connect видно всі твої онлайн-пристрої: керуй ПК із телефону як пультом або перехопи відтворення на поточний пристрій із точною секундою. При переході на інший пристрій також з’явиться банер Handoff для продовження.',
     },
     whereDesktop: {
@@ -1385,9 +1385,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: '9 пресетів, власні HEX-кольори, розмиття скла, світіння, заокруглення, фон ambient і коди MNLTH.',
     },
     description: {
-      en: 'Repaint every corner of MONOLITH with zero flash on reload. Switch between 9 curated themes (including 3 Supporter editions), pick any accent/background/surface HEX colors, adjust border glow, glass blur & opacity, sharp/balanced/soft corners, radial or mesh ambient gradients, Compact Table density, and Adaptive Cover Sync (auto-matches colors to the current album art).',
-      ru: 'Полная кастомизация MONOLITH без мерцания при перезагрузке. 9 готовых тем (включая 3 Supporter-темы), ручной подбор HEX-цветов акцента/фона/поверхностей, свечение рамок, размытие и прозрачность стекла, скругления, фоны radial/mesh, компактная таблица треков и Adaptive Cover Sync (авто-покраска интерфейса под обложку трека).',
-      uk: 'Повна кастомізація MONOLITH без мерехтіння при перезавантаженні. 9 пресетів (зокрема 3 Supporter-теми), власні HEX-кольори, світіння рамок, розмиття й прозорість скла, заокруглення, фонові градієнти radial/mesh, компактна таблиця треків та Adaptive Cover Sync (автопідбір кольорів за обкладинкою).',
+      en: 'Repaint every corner of ECHOLITH with zero flash on reload. Switch between 9 curated themes (including 3 Supporter editions), pick any accent/background/surface HEX colors, adjust border glow, glass blur & opacity, sharp/balanced/soft corners, radial or mesh ambient gradients, Compact Table density, and Adaptive Cover Sync (auto-matches colors to the current album art).',
+      ru: 'Полная кастомизация ECHOLITH без мерцания при перезагрузке. 9 готовых тем (включая 3 Supporter-темы), ручной подбор HEX-цветов акцента/фона/поверхностей, свечение рамок, размытие и прозрачность стекла, скругления, фоны radial/mesh, компактная таблица треков и Adaptive Cover Sync (авто-покраска интерфейса под обложку трека).',
+      uk: 'Повна кастомізація ECHOLITH без мерехтіння при перезавантаженні. 9 пресетів (зокрема 3 Supporter-теми), власні HEX-кольори, світіння рамок, розмиття й прозорість скла, заокруглення, фонові градієнти radial/mesh, компактна таблиця треків та Adaptive Cover Sync (автопідбір кольорів за обкладинкою).',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → Theme Studio (or via Ctrl+K).',
@@ -1475,9 +1475,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Статус підключення, адреса тунелю 24/7, ручний URL своєї ноди та перевірка /api/health.',
     },
     description: {
-      en: 'Shows whether MONOLITH is talking to a local server, the automatic Cloud Stream Node tunnel, or your custom URL override. If a node is unreachable, MONOLITH automatically switches to Direct Fallback mode: Audius streams, LRCLIB lyrics, Local Drop and Offline Vault keep working 24/7.',
-      ru: 'Показывает, к какой ноде подключён MONOLITH (локально, через автоматический облачный туннель или твой ручной URL). Если сервер недоступен, включается автономный режим: Audius, тексты LRCLIB, локальные файлы и Офлайн-кэш продолжают работать 24/7.',
-      uk: 'Показує статус з’єднання з вузлом (локально, через автоматичний хмарний тунель або ручний URL). Якщо нода офлайн, MONOLITH автоматично переходить у прямий режим: Audius, тексти LRCLIB, локальні файли та Офлайн-архів працюють 24/7.',
+      en: 'Shows whether ECHOLITH is talking to a local server, the automatic Cloud Stream Node tunnel, or your custom URL override. If a node is unreachable, ECHOLITH automatically switches to Direct Fallback mode: Audius streams, LRCLIB lyrics, Local Drop and Offline Vault keep working 24/7.',
+      ru: 'Показывает, к какой ноде подключён ECHOLITH (локально, через автоматический облачный туннель или твой ручной URL). Если сервер недоступен, включается автономный режим: Audius, тексты LRCLIB, локальные файлы и Офлайн-кэш продолжают работать 24/7.',
+      uk: 'Показує статус з’єднання з вузлом (локально, через автоматичний хмарний тунель або ручний URL). Якщо нода офлайн, ECHOLITH автоматично переходить у прямий режим: Audius, тексти LRCLIB, локальні файли та Офлайн-архів працюють 24/7.',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → Node status badge (green/amber/red dot).',
@@ -1485,9 +1485,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Ліва панель → меню профілю внизу → статус вузла (зелена / жовта / червона крапка).',
     },
     whereMobile: {
-      en: 'Tap the colored status dot right next to the MONOLITH logo in the top-left header, or inside Menu.',
-      ru: 'Нажми цветную точку рядом с логотипом MONOLITH слева в шапке (или в верхнем меню).',
-      uk: 'Торкнися кольорової крапки біля логотипа MONOLITH ліворуч у шапці (або в меню).',
+      en: 'Tap the colored status dot right next to the ECHOLITH logo in the top-left header, or inside Menu.',
+      ru: 'Нажми цветную точку рядом с логотипом ECHOLITH слева в шапке (или в верхнем меню).',
+      uk: 'Торкнися кольорової крапки біля логотипа ECHOLITH ліворуч у шапці (або в меню).',
     },
     tip: {
       en: 'If you pasted a test server URL earlier, hit the Reset icon next to the field to return to the auto-published cloud node.',
@@ -1557,14 +1557,14 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Мови інтерфейсу (EN / UA / RU)',
     },
     summary: {
-      en: 'Instant full translation of the interface, tooltips and Monolitik guide with cloud sync.',
+      en: 'Instant full translation of the interface, tooltips and Echolitik guide with cloud sync.',
       ru: 'Мгновенное переключение между English, Українська и Русский с сохранением в облаке.',
       uk: 'Миттєве перемикання між English, Українська та Русский зі збереженням у хмарі.',
     },
     description: {
       en: 'Switch between English, Ukrainian and Russian on the fly without reloading the page or interrupting your current song. Your preference is saved locally and synced across devices when signed in.',
-      ru: 'Переключай интерфейс, подсказки и весь справочник Монолитика между EN, UA и RU без перезагрузки страницы и без паузы в музыке. Выбор сохраняется локально и синхронизируется с аккаунтом.',
-      uk: 'Перемикай інтерфейс, підказки й увесь довідник Монолітика між EN, UA та RU без перезавантаження та без паузи музики. Вибір зберігається локально і в хмарі.',
+      ru: 'Переключай интерфейс, подсказки и весь справочник Эхолитика между EN, UA и RU без перезагрузки страницы и без паузы в музыке. Выбор сохраняется локально и синхронизируется с аккаунтом.',
+      uk: 'Перемикай інтерфейс, підказки й увесь довідник Ехолітика між EN, UA та RU без перезавантаження та без паузи музики. Вибір зберігається локально і в хмарі.',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → EN | UA | RU switcher.',
@@ -1598,13 +1598,13 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Встановлення застосунків (PWA, ПК і Android)',
     },
     summary: {
-      en: 'Run MONOLITH as a native desktop/Android app or installable PWA with auto-update alerts.',
+      en: 'Run ECHOLITH as a native desktop/Android app or installable PWA with auto-update alerts.',
       ru: 'Скачай Windows `.exe` (Tauri), Android `.apk` (Capacitor) или установи PWA / iOS на главный экран.',
       uk: 'Завантаж Windows `.exe` (Tauri), Android `.apk` (Capacitor) або встанови PWA / iOS на головний екран.',
     },
     description: {
       en: 'The Install modal automatically fetches the latest official GitHub release links for Windows Desktop (`.exe` with floating mini-player) and Android (`.apk`), plus step-by-step "Add to Home Screen" instructions for iOS Safari and desktop PWA install.',
-      ru: 'Окно установки автоматически подтягивает свежие релизы для Windows (`.exe` с плавающим мини-плеером поверх окон) и Android (`.apk`), а также подсказывает, как установить PWA или добавить MONOLITH на экран «Домой» в iOS Safari.',
+      ru: 'Окно установки автоматически подтягивает свежие релизы для Windows (`.exe` с плавающим мини-плеером поверх окон) и Android (`.apk`), а также подсказывает, как установить PWA или добавить ECHOLITH на экран «Домой» в iOS Safari.',
       uk: 'Вікно встановлення автоматично підтягує останні релізи для Windows (`.exe` із плаваючим міні-плеєром) та Android (`.apk`), а також показує інструкцію PWA / iOS Safari («На початковий екран»).',
     },
     whereDesktop: {
@@ -1638,7 +1638,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     mood: 'party',
     icon: 'message',
     title: {
-      en: 'Feedback & Support MONOLITH',
+      en: 'Feedback & Support ECHOLITH',
       ru: 'Обратная связь и поддержка проекта',
       uk: 'Зворотний зв’язок і підтримка проєкту',
     },
@@ -1649,8 +1649,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Spotted a glitch or dreamed up a cool feature? Send it directly through the Feedback form. If you want to help keep servers and development running, check out Support — Supporters receive a custom profile badge in Jam/Sidebar and unlock 3 themes (Obsidian Gold, Rose Quartz, Arctic Prism).',
-      ru: 'Нашёл баг или придумал крутую идею? Отправь сообщение прямо через форму обратной связи. А если хочешь поддержать развитие и серверы MONOLITH — загляни в раздел поддержки: саппортеры получают бейдж в профиле/Jam и 3 эксклюзивные темы (Obsidian Gold, Rose Quartz, Arctic Prism).',
-      uk: 'Помітив баг або маєш круту ідею? Надішли її напряму через форму зворотного зв’язку. А якщо хочеш підтримати сервери й розвиток MONOLITH — зазирни в «Підтримати»: саппортери отримують бейдж у профілі/Jam і 3 ексклюзивні теми (Obsidian Gold, Rose Quartz, Arctic Prism).',
+      ru: 'Нашёл баг или придумал крутую идею? Отправь сообщение прямо через форму обратной связи. А если хочешь поддержать развитие и серверы ECHOLITH — загляни в раздел поддержки: саппортеры получают бейдж в профиле/Jam и 3 эксклюзивные темы (Obsidian Gold, Rose Quartz, Arctic Prism).',
+      uk: 'Помітив баг або маєш круту ідею? Надішли її напряму через форму зворотного зв’язку. А якщо хочеш підтримати сервери й розвиток ECHOLITH — зазирни в «Підтримати»: саппортери отримують бейдж у профілі/Jam і 3 ексклюзивні теми (Obsidian Gold, Rose Quartz, Arctic Prism).',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → Bug / Idea & Support (or via Ctrl+K).',
@@ -1663,9 +1663,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → «Підтримати» та «Баг / Ідея».',
     },
     tip: {
-      en: 'Even short feedback like a broken track query or screen width helps us polish MONOLITH way faster!',
-      ru: 'Даже короткое сообщение с названием устройства или шагами воспроизведения очень помогает улучшать MONOLITH.',
-      uk: 'Навіть коротке повідомлення з моделлю пристрою або кроками відтворення дуже допомагає робити MONOLITH кращим.',
+      en: 'Even short feedback like a broken track query or screen width helps us polish ECHOLITH way faster!',
+      ru: 'Даже короткое сообщение с названием устройства или шагами воспроизведения очень помогает улучшать ECHOLITH.',
+      uk: 'Навіть коротке повідомлення з моделлю пристрою або кроками відтворення дуже допомагає робити ECHOLITH кращим.',
     },
     keywords: [
       'feedback', 'bug', 'idea', 'report', 'support', 'donate', 'supporter', 'badge', 'obsidian gold', 'rose quartz', 'arctic prism', 'help',

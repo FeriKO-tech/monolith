@@ -95,7 +95,7 @@ export const PulseModal: React.FC = () => {
       id: stat.id,
       title: stat.title,
       artist: stat.artist,
-      album: 'MONOLITH Pulse',
+      album: 'ECHOLITH Pulse',
       genre: 'Personal Mix',
       bpm: 0,
       duration: stat.duration && stat.duration > 0 ? Math.round(stat.duration) : 0,

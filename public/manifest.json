@@ -1,7 +1,7 @@
 {
-  "name": "MONOLITH",
-  "short_name": "MONOLITH",
-  "description": "Neo-Noir Monochrome Audio System & Smart Streaming",
+  "name": "ECHOLITH — Neo-Noir Audio Player",
+  "short_name": "ECHOLITH",
+  "description": "Neo-Noir Monochrome Music Player & Real-Time DSP Audio Lab",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090d",

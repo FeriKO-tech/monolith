@@ -39,6 +39,7 @@ import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { SyncedYouTubeVideo } from './SyncedYouTubeVideo';
@@ -564,8 +565,9 @@ export const TheaterMode: React.FC = () => {
             }`}
           >
             <div className="hidden md:flex items-center gap-2 min-w-0">
+              <BrandLogo className="w-4 h-4 text-white/75 shrink-0" />
               <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60">
-                MONOLITH
+                ECHOLITH
               </span>
               <span className="hidden lg:inline-block h-1.5 w-1.5 rounded-full bg-white/30" />
               <span className="hidden lg:inline font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate">

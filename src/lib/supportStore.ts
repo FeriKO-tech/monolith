@@ -21,6 +21,8 @@ export type {
 const LEGACY_RU_DEFAULT_TITLE = 'Сервер и стабильный стриминг без лимитов';
 const LEGACY_RU_DEFAULT_DESC =
   'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.';
+const DEFAULT_RU_DESC =
+  'ECHOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.';
 
 const DEFAULT_GOAL_TITLE_I18N: Required<LocalizedSupportText> = {
   ru: LEGACY_RU_DEFAULT_TITLE,
@@ -29,9 +31,9 @@ const DEFAULT_GOAL_TITLE_I18N: Required<LocalizedSupportText> = {
 };
 
 const DEFAULT_GOAL_DESC_I18N: Required<LocalizedSupportText> = {
-  ru: LEGACY_RU_DEFAULT_DESC,
-  uk: 'MONOLITH працює без реклами та платних підписок на музику. Усі кошти йдуть на сервер і розвиток майданчика.',
-  en: 'MONOLITH runs with zero ads and no music paywalls. All contributions go toward servers and platform development.',
+  ru: DEFAULT_RU_DESC,
+  uk: 'ECHOLITH працює без реклами та платних підписок на музику. Усі кошти йдуть на сервер і розвиток майданчика.',
+  en: 'ECHOLITH runs with zero ads and no music paywalls. All contributions go toward servers and platform development.',
 };
 
 const globalSupportStore = globalThis as typeof globalThis & {
@@ -157,7 +159,9 @@ function normalizeSupportConfig(raw: unknown): SupportConfig {
   const isLegacyDefaultTitle =
     !rawGoalTitle || rawGoalTitle.trim() === LEGACY_RU_DEFAULT_TITLE;
   const isLegacyDefaultDesc =
-    !rawGoalDesc || rawGoalDesc.trim() === LEGACY_RU_DEFAULT_DESC;
+    !rawGoalDesc ||
+    rawGoalDesc.trim() === LEGACY_RU_DEFAULT_DESC ||
+    rawGoalDesc.trim() === DEFAULT_RU_DESC;
 
   const goalTitleI18n: LocalizedSupportText = parsedTitleI18n
     ? {

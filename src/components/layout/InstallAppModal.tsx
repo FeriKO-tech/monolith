@@ -15,6 +15,7 @@ import {
 import { isIOSBrowser } from '@/lib/platform';
 import { useMonolithStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 
 interface InstallAppModalProps {
   isOpen: boolean;
@@ -174,7 +175,9 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
             <div className="flex items-start justify-between gap-3 px-6 py-4 border-b border-[var(--border-subtle)] bg-black/30 shrink-0">
               <div className="space-y-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Download className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
+                    <BrandLogo className="w-4 h-4" />
+                  </span>
                   <h2 className="font-display font-black tracking-tight text-base text-white truncate">
                     {t('install.modalTitle')}
                   </h2>

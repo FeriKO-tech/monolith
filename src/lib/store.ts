@@ -1815,7 +1815,7 @@ function broadcastJamTrackChange(track: TrackItem, updatedQueue: TrackItem[]): v
     queue: nextQueue,
   }).catch((err) => {
     useMonolithStore.setState({
-      jamError: formatFirestoreSocialError(err, 'MONOLITH Jam'),
+      jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam'),
     });
   });
 }
@@ -3391,7 +3391,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             isPlaying: playing,
             positionSec: Math.max(0, audioEngine.getCurrentTime() || s.currentTime || 0),
           }).catch((err) => {
-            set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+            set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
           });
         }
       }
@@ -5738,7 +5738,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         Math.max(0, timeSec),
         s.isPlaying,
         (err) => {
-          set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+          set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
         }
       );
     });
@@ -6822,7 +6822,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   startJamSession: async () => {
     const { authUser, currentTrack, isPlaying, currentTime, queue } = get();
     if (!authUser) {
-      set({ isAuthModalOpen: true, jamError: 'Sign in first to host a MONOLITH Jam session.' });
+      set({ isAuthModalOpen: true, jamError: 'Sign in first to host an ECHOLITH Jam session.' });
       return;
     }
 
@@ -6851,7 +6851,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       saveLastActiveJamRoomId(room.roomId);
       set({ jamRoom: room, jamError: null, pendingJamRoomId: null, rejoinableJamRoom: null });
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
   },
 
@@ -6864,7 +6864,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         pendingJamRoomId: normalizedCode,
         isJamModalOpen: true,
         isAuthModalOpen: true,
-        jamError: 'Sign in first to join this MONOLITH Jam room.',
+        jamError: 'Sign in first to join this ECHOLITH Jam room.',
       });
       return;
     }
@@ -6896,7 +6896,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({
         pendingJamRoomId: null,
         isJamModalOpen: true,
-        jamError: formatFirestoreSocialError(err, 'MONOLITH Jam'),
+        jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam'),
       });
     }
   },
@@ -6932,7 +6932,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         rejoinableJamRoom: null,
       });
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
   },
 
@@ -6943,7 +6943,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const nextVal = !jamRoom.allowGuestControl;
       await pushJamPlaybackState(jamRoom.roomId, { allowGuestControl: nextVal });
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
   },
 
@@ -6958,7 +6958,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       set({ jamError: null });
       return true;
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
       return false;
     }
   },
@@ -6972,7 +6972,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     try {
       await removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
   },
 
@@ -6990,7 +6990,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         text
       );
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
       return false;
     }
   },
@@ -7008,7 +7008,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         emoji
       );
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
       return false;
     }
   },
@@ -7026,7 +7026,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       );
       return { voted: res.voted, skipped: res.skipped };
     } catch (err) {
-      set({ jamError: formatFirestoreSocialError(err, 'MONOLITH Jam') });
+      set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
       return { voted: false, skipped: false };
     }
   },

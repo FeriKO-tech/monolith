@@ -29,8 +29,10 @@ function shortenAddress(addr: string): string {
 }
 
 const LEGACY_RU_DEFAULT_TITLE = 'Сервер и стабильный стриминг без лимитов';
-const LEGACY_RU_DEFAULT_DESC =
-  'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.';
+const DEFAULT_RU_GOAL_DESCS = new Set([
+  'MONOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.',
+  'ECHOLITH работает без рекламы и платных подписок на музыку. Все средства идут на сервер и развитие площадки.',
+]);
 
 export const SupportModal: React.FC = () => {
   const { t, locale } = useTranslation();
@@ -83,7 +85,7 @@ export const SupportModal: React.FC = () => {
     const localized = cfg?.goalDescriptionI18n?.[locale]?.trim();
     if (localized) return localized;
     const raw = cfg?.goalDescription?.trim() || '';
-    if (!raw || raw === LEGACY_RU_DEFAULT_DESC) {
+    if (!raw || DEFAULT_RU_GOAL_DESCS.has(raw)) {
       return t('support.defaultGoalDescription');
     }
     return cfg?.goalDescriptionI18n?.en?.trim() || raw || t('support.defaultGoalDescription');

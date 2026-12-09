@@ -52,7 +52,7 @@ export function isFirestorePermissionDenied(err: unknown): boolean {
 
 export function formatFirestoreSocialError(err: unknown, featureLabel: string): string {
   if (isFirestorePermissionDenied(err)) {
-    return `Firestore blocked ${featureLabel} (permission-denied). Paste the MONOLITH Firestore Security Rules in Firebase Console → Firestore Database → Rules.`;
+    return `Firestore blocked ${featureLabel} (permission-denied). Paste the ECHOLITH Firestore Security Rules in Firebase Console → Firestore Database → Rules.`;
   }
   if (err instanceof Error && err.message) {
     return err.message;

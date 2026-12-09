@@ -144,7 +144,7 @@ export async function syncDiscordPresence(payload: DiscordPresencePayload): Prom
       !rawTrackUrl.includes('127.0.0.1') &&
       rawTrackUrl.length <= 256
         ? rawTrackUrl
-        : 'https://monolith-audio.web.app';
+        : 'https://echolith.web.app';
 
     const rawJamUrl = payload.jamUrl?.trim();
     const cleanJamUrl =
