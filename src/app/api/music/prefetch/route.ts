@@ -21,6 +21,17 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id')?.trim() || '';
   const quality = searchParams.get('quality') === 'low' ? 'low' : 'high';
+  const compat = (searchParams.get('compat') || '').trim().toLowerCase();
+  const ua = req.headers.get('user-agent') || '';
+  const preferMp4 =
+    compat === 'ios' ||
+    compat === 'safari' ||
+    compat === 'mp4' ||
+    /iP(?:hone|ad|od)|CFNetwork|AppleCoreMedia/i.test(ua) ||
+    (/Safari\//i.test(ua) &&
+      !/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|EdgA|Android|Firefox|FxiOS|OPR|OPiOS|Brave|Vivaldi)/i.test(
+        ua
+      ));
   const title = searchParams.get('title')?.trim().slice(0, 120) || undefined;
   const artist = searchParams.get('artist')?.trim().slice(0, 120) || undefined;
 
@@ -35,7 +46,7 @@ export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
   // Instant hit if stream URL is already cached
-  if (hasCachedYtStream(id, quality)) {
+  if (hasCachedYtStream(id, quality, preferMp4)) {
     return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
   }
 
@@ -63,6 +74,7 @@ export async function GET(req: NextRequest) {
       signal: req.signal,
       allowYtDlp: allowIdleYtDlp,
       onlyIfInnertubeReady: !allowIdleYtDlp,
+      preferMp4,
     });
     if (!resolved?.url) {
       return new Response(null, { status: 204, headers: corsHeaders });

@@ -47,16 +47,27 @@ export function isStandalonePwa(): boolean {
 }
 
 /**
+ * Returns true on any iOS / iPadOS device (iPhone, iPad, iPod, including desktop-UA iPadOS),
+ * covering Safari tabs, standalone PWAs, in-app WebKit browsers, and Capacitor iOS shells.
+ */
+export function isIOS(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isIOSApp()) return true;
+  const ua = window.navigator?.userAgent || '';
+  return (
+    /iP(?:hone|ad|od)/i.test(ua) ||
+    (/Macintosh/i.test(ua) && (window.navigator?.maxTouchPoints || 0) > 1)
+  );
+}
+
+/**
  * Returns true in mobile/tablet iOS Safari when not yet installed to Home Screen or running in Capacitor.
  */
 export function isIOSBrowser(): boolean {
   if (typeof window === 'undefined') return false;
   if (isTauri() || isCapacitor() || isStandalonePwa()) return false;
+  if (!isIOS()) return false;
   const ua = window.navigator.userAgent || '';
-  const isIosDevice =
-    /iP(?:hone|ad|od)/i.test(ua) ||
-    (/Macintosh/i.test(ua) && (window.navigator.maxTouchPoints || 0) > 1);
-  if (!isIosDevice) return false;
   return /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
 }
 

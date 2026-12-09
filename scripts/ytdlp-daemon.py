@@ -521,6 +521,7 @@ def _try_fast_tv_stream(
     cookie_file: str,
     proxy_url: str,
     cache_dir: str,
+    fmt_selector: str = "",
 ) -> tuple[str | None, str, dict, bool, str | None] | None:
     if proxy_url:
         return None
@@ -578,10 +579,25 @@ def _try_fast_tv_stream(
 
     streaming = data.get("streamingData") or {}
     formats = streaming.get("adaptiveFormats") or streaming.get("formats") or []
-    fmt = next((f for f in formats if f.get("itag") == 140), None)
+    require_mp4 = "ext=m4a" in fmt_selector and "ext=webm" not in fmt_selector
+    prefer_low = "abr<=80" in fmt_selector
+    primary_itags = (139, 140, 141) if prefer_low else (140, 141, 139)
+    fmt = None
+    for wanted_itag in primary_itags:
+        fmt = next((f for f in formats if f.get("itag") == wanted_itag), None)
+        if fmt:
+            break
     if not fmt:
-        fmt = next((f for f in formats if str(f.get("mimeType") or "").startswith("audio/mp4")), None)
-    if not fmt:
+        fmt = next(
+            (
+                f
+                for f in formats
+                if str(f.get("mimeType") or "").lower().startswith("audio/mp4")
+                and "opus" not in str(f.get("mimeType") or "").lower()
+            ),
+            None,
+        )
+    if not fmt and not require_mp4:
         fmt = next((f for f in formats if str(f.get("mimeType") or "").startswith("audio/")), None)
     if not fmt:
         return None
@@ -657,7 +673,7 @@ def main() -> int:
                 ydl = _get_ydl(cookie_file, proxy_url, fmt, pot_base_url, cache_dir)
                 fast = None
                 try:
-                    fast = _try_fast_tv_stream(ydl, url, cookie_file, proxy_url, cache_dir)
+                    fast = _try_fast_tv_stream(ydl, url, cookie_file, proxy_url, cache_dir, fmt)
                 except Exception as fast_exc:
                     sys.stderr.write(f"[ytdlp-daemon] fast path fallback: {str(fast_exc)[:180]}\n")
 

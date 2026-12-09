@@ -3,7 +3,7 @@
 
 import { doc, getDoc, onSnapshot, Unsubscribe } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
-import { isNativeApp } from './platform';
+import { isIOS, isNativeApp } from './platform';
 import type { TrackItem } from './store';
 
 export type StreamNodeStatus = 'local' | 'online' | 'offline' | 'checking';
@@ -128,7 +128,8 @@ export function extractYoutubeId(track?: { id?: string; source?: string } | null
 export function isYoutubePrefetched(idOrVideoId: string): boolean {
   const cleanId = idOrVideoId.replace(/^yt-/, '');
   const quality = isDataSaverActive() ? 'low' : 'high';
-  return hasFreshPrefetchEntry(`${cleanId}:${quality}`);
+  const compatSuffix = isIOS() ? ':ios' : '';
+  return hasFreshPrefetchEntry(`${cleanId}:${quality}${compatSuffix}`);
 }
 
 const PREFETCH_DELAY_MS = 2500;
@@ -159,11 +160,13 @@ export async function prefetchYoutubeTrackNow(
   if (!videoId) return false;
 
   const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
-  const prefetchKey = `${videoId}:${quality}`;
+  const iosCompat = isIOS();
+  const prefetchKey = `${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
   if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return false;
 
   inflightPrefetchKeys.add(prefetchKey);
   const params = new URLSearchParams({ id: videoId, quality });
+  if (iosCompat) params.set('compat', 'ios');
   appendYoutubeMetaParams(params, track?.title, track?.artist);
   const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
 
@@ -193,7 +196,8 @@ export function prefetchYoutubeTrack(
   if (!videoId) return;
 
   const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
-  const prefetchKey = `${videoId}:${quality}`;
+  const iosCompat = isIOS();
+  const prefetchKey = `${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
   if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
 
   // Single-slot debounced prefetch: max 1 upcoming track at a time after a 2500ms delay
@@ -219,6 +223,7 @@ export function prefetchYoutubeTrack(
 
     inflightPrefetchKeys.add(prefetchKey);
     const params = new URLSearchParams({ id: videoId, quality });
+    if (iosCompat) params.set('compat', 'ios');
     appendYoutubeMetaParams(params, title, artist);
 
     const controller = new AbortController();
@@ -1018,9 +1023,13 @@ export function resolveStreamUrl(
       }
     }
 
-    // Attach title & artist for YouTube Smart Mirror Fallback when original video is unavailable
+    // Attach title & artist for YouTube Smart Mirror Fallback when original video is unavailable,
+    // and request MP4/AAC explicitly on iOS devices (WebKit/AVFoundation cannot play WebM/Opus).
     if (provider === 'youtube' && basePath.includes('/api/music/stream')) {
       appendYoutubeMetaParams(sp, options?.title, options?.artist);
+      if (isIOS() && !sp.has('compat')) {
+        sp.set('compat', 'ios');
+      }
     }
 
     const nextQuery = sp.toString();

@@ -58,6 +58,8 @@ export interface ResolveYtOptions {
   forceYtDlp?: boolean;
   /** Optional caller Range header (preserved for API compatibility). */
   probeRange?: string | null;
+  /** Enforce iOS/Safari-compatible audio/mp4 (m4a / AAC) formats only; never return webm/opus. */
+  preferMp4?: boolean;
 }
 
 export interface ResolvedYtStream {
@@ -981,29 +983,76 @@ function withInitTimeout<T>(promise: Promise<T>, ms: number, label: string): Pro
   });
 }
 
+export function buildYtStreamCacheKey(
+  videoId: string,
+  quality: YtStreamQuality = 'high',
+  preferMp4 = false
+): string {
+  return preferMp4 ? `${videoId}:${quality}:mp4` : `${videoId}:${quality}`;
+}
+
+export function isIosCompatibleAudio(
+  mimeType?: string | null,
+  ext?: string | null
+): boolean {
+  const mime = (mimeType || '').split(';')[0].trim().toLowerCase();
+  const cleanExt = (ext || '').trim().toLowerCase().replace(/^\./, '');
+  if (mime.includes('webm') || mime.includes('opus') || mime.includes('ogg')) {
+    return false;
+  }
+  if (cleanExt === 'webm' || cleanExt === 'opus' || cleanExt === 'ogg') {
+    return false;
+  }
+  return (
+    mime === 'audio/mp4' ||
+    mime === 'audio/x-m4a' ||
+    mime === 'audio/m4a' ||
+    mime === 'audio/aac' ||
+    mime === 'audio/mpeg' ||
+    cleanExt === 'm4a' ||
+    cleanExt === 'mp4' ||
+    cleanExt === 'aac' ||
+    cleanExt === 'mp3'
+  );
+}
+
 export function getCachedYtStream(
   videoId: string,
-  quality: YtStreamQuality = 'high'
+  quality: YtStreamQuality = 'high',
+  preferMp4 = false
 ): ResolvedYtStream | null {
   if (!isValidYtVideoId(videoId)) return null;
   const { cache } = getYtState();
-  const key = `${videoId}:${quality}`;
-  const entry = cache.get(key);
+  const key = buildYtStreamCacheKey(videoId, quality, preferMp4);
+  let entry = cache.get(key);
+  let resolvedKey = key;
+  if (!entry && preferMp4) {
+    const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
+    const shared = cache.get(sharedKey);
+    if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext)) {
+      entry = shared;
+      resolvedKey = sharedKey;
+    }
+  }
   if (!entry) return null;
-  if (Date.now() >= entry.expiresAt) {
-    cache.delete(key);
+  if (preferMp4 && !isIosCompatibleAudio(entry.mimeType, entry.ext)) {
     return null;
   }
-  cache.delete(key);
-  cache.set(key, entry);
+  if (Date.now() >= entry.expiresAt) {
+    cache.delete(resolvedKey);
+    return null;
+  }
+  cache.delete(resolvedKey);
+  cache.set(resolvedKey, entry);
   return { ...entry, cached: true };
 }
 
 export function hasCachedYtStream(
   videoId: string,
-  quality: YtStreamQuality = 'high'
+  quality: YtStreamQuality = 'high',
+  preferMp4 = false
 ): boolean {
-  return Boolean(getCachedYtStream(videoId, quality));
+  return Boolean(getCachedYtStream(videoId, quality, preferMp4));
 }
 
 export function isYtProxyUsableNow(): boolean {
@@ -2298,6 +2347,8 @@ interface DecipherFormatOptions {
   forceDecipher?: boolean;
   videoId?: string;
   client?: string;
+  /** Strictly restrict selection to audio/mp4 (m4a / AAC) for iOS/Safari compatibility. */
+  preferMp4?: boolean;
 }
 
 async function decipherFormatUrl(
@@ -2416,6 +2467,12 @@ async function pickAndDecipherAudioFormat(
     if (candidate.has_video && candidate.mime_type?.toLowerCase().startsWith('video/')) {
       return null;
     }
+    if (options?.preferMp4) {
+      const candidateMime = (candidate.mime_type || '').toLowerCase();
+      if (!candidateMime.includes('mp4') || candidateMime.includes('opus')) {
+        return null;
+      }
+    }
     if (rawFormatLooksSabr(candidate)) {
       sawSabr = true;
       return null;
@@ -2443,8 +2500,10 @@ async function pickAndDecipherAudioFormat(
     return null;
   };
 
-  // 1. Prefer widely compatible non-SABR audio containers: mp4 (itag 140) first, then webm (itag 251), then any audio
-  const preferredContainers = ['mp4', 'webm', 'any'] as const;
+  // 1. Prefer widely compatible non-SABR audio containers (strictly mp4 only when preferMp4 is set for iOS/Safari)
+  const preferredContainers = options?.preferMp4
+    ? (['mp4'] as const)
+    : (['mp4', 'webm', 'any'] as const);
   for (const preferredFmt of preferredContainers) {
     try {
       const candidate = info.chooseFormat({
@@ -2488,9 +2547,31 @@ async function pickAndDecipherAudioFormat(
     return { hit: null, sawEnhancedExcept, sawBadNParam, sawSabr: true, lastError: 'sabr=1' };
   }
 
-  const nonOtf = nonSabrAudio.filter((f) => !f.is_type_otf);
-  const pool = nonOtf.length > 0 ? nonOtf : nonSabrAudio;
-  const preferredItags = quality === 'low' ? [249, 250, 139, 140, 251] : [140, 251, 250, 249];
+  const compatibleAudio = options?.preferMp4
+    ? nonSabrAudio.filter((f) => {
+        const mime = (f.mime_type || '').toLowerCase();
+        return mime.includes('mp4') && !mime.includes('opus');
+      })
+    : nonSabrAudio;
+  if (compatibleAudio.length === 0) {
+    return {
+      hit: null,
+      sawEnhancedExcept,
+      sawBadNParam,
+      sawSabr,
+      lastError: options?.preferMp4 ? 'no_mp4_audio_format' : lastError,
+    };
+  }
+
+  const nonOtf = compatibleAudio.filter((f) => !f.is_type_otf);
+  const pool = nonOtf.length > 0 ? nonOtf : compatibleAudio;
+  const preferredItags = options?.preferMp4
+    ? quality === 'low'
+      ? [139, 140, 141]
+      : [140, 141, 139]
+    : quality === 'low'
+    ? [249, 250, 139, 140, 251]
+    : [140, 251, 250, 249];
 
   pool.sort((a, b) => {
     // Prefer direct URLs over ciphered formats when audio preference is equal
@@ -2787,7 +2868,8 @@ async function resolveViaAnonAndroidVr(
   videoId: string,
   quality: YtStreamQuality,
   useProxy: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preferMp4 = false
 ): Promise<DirectResolveOutcome> {
   const layerStart = Date.now();
   let sawTransientNetwork = false;
@@ -2861,7 +2943,12 @@ async function resolveViaAnonAndroidVr(
       .filter((s): s is string => Boolean(s && s !== 'OK'))
       .join(': ');
 
-    const pickResult = await pickAndDecipherAudioFormat(info, yt.session.player, quality);
+    const pickResult = await pickAndDecipherAudioFormat(
+      info,
+      yt.session.player,
+      quality,
+      preferMp4 ? { preferMp4: true } : undefined
+    );
     if (pickResult.hit) {
       const { mimeType, ext } = inferMimeAndExt(pickResult.hit.format.mime_type);
       getYtState().anonLoginRequiredStreak = 0;
@@ -2947,7 +3034,8 @@ async function resolveViaAuthInnertube(
   quality: YtStreamQuality,
   onlyIfReady = false,
   signal?: AbortSignal,
-  _probeRange?: string | null
+  _probeRange?: string | null,
+  preferMp4 = false
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted || !isAuthInnertubeAllowedNow()) {
     return { stream: null, unavailable: false };
@@ -3110,6 +3198,7 @@ async function resolveViaAuthInnertube(
       forceDecipher: true,
       videoId,
       client,
+      preferMp4,
     });
     if (!pickResult.hit) {
       if (pickResult.sawEnhancedExcept || pickResult.sawBadNParam) {
@@ -3326,7 +3415,8 @@ async function resolveViaInnertube(
   onlyIfReady = false,
   skipAnonymous = false,
   signal?: AbortSignal,
-  probeRange?: string | null
+  probeRange?: string | null,
+  preferMp4 = false
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
@@ -3342,7 +3432,7 @@ async function resolveViaInnertube(
   if (!skipAnonymous && isYtProxyEnabled() && isYtProxyUsableNow() && isAnonPassAllowedNow()) {
     const canRunAnon = !onlyIfReady || isAnonLayerReady();
     if (canRunAnon) {
-      const layer1 = await resolveViaAnonAndroidVr(videoId, quality, true, signal);
+      const layer1 = await resolveViaAnonAndroidVr(videoId, quality, true, signal, preferMp4);
       if (layer1.stream || layer1.isLive || layer1.unavailable) {
         return layer1;
       }
@@ -3360,7 +3450,8 @@ async function resolveViaInnertube(
     videoId,
     quality,
     signal,
-    skipAnonymous || anonHitLoginRequired || sawTransientNetwork
+    skipAnonymous || anonHitLoginRequired || sawTransientNetwork,
+    preferMp4
   );
   if (daemonFirst.stream || daemonFirst.isLive) {
     return {
@@ -3379,7 +3470,8 @@ async function resolveViaInnertube(
         quality,
         onlyIfReady,
         signal,
-        probeRange
+        probeRange,
+        preferMp4
       );
       if (layer2.stream || layer2.isLive || layer2.unavailable) {
         return layer2;
@@ -3400,13 +3492,17 @@ async function resolveViaYtDlp(
   videoId: string,
   quality: YtStreamQuality = 'high',
   signal?: AbortSignal,
-  skipAnonymous = false
+  skipAnonymous = false,
+  preferMp4 = false
 ): Promise<DirectResolveOutcome> {
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
   }
-  const formatSelector =
-    quality === 'low'
+  const formatSelector = preferMp4
+    ? quality === 'low'
+      ? 'bestaudio[ext=m4a][abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8]/139/140'
+      : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8]/140/139'
+    : quality === 'low'
       ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
       : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
 
@@ -3475,6 +3571,12 @@ async function resolveViaYtDlp(
     const fastStartUrl =
       cleanFast && !getInvalidAudioStreamUrlReason(cleanFast) ? cleanFast : undefined;
     const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
+    if (preferMp4 && !isIosCompatibleAudio(mimeType, ext)) {
+      console.warn(
+        `[YT RESOLVER] Rejecting non-iOS format (${mimeType}/${ext}) for ${videoId}`
+      );
+      return null;
+    }
     return {
       url: finalUrl,
       ext,
@@ -3694,26 +3796,37 @@ async function resolveDirectYtStream(
   bypassCache = false,
   forceYtDlp = false,
   skipInnertube = false,
-  probeRange?: string | null
+  probeRange?: string | null,
+  preferMp4 = false
 ): Promise<DirectResolveOutcome> {
   const { cache, inflight } = getYtState();
-  const cacheKey = `${videoId}:${quality}`;
+  const cacheKey = buildYtStreamCacheKey(videoId, quality, preferMp4);
   const videoInnertubeSkipped = isYtVideoInnertubeSkipped(videoId);
   const effectiveSkipInnertube = skipInnertube || forceYtDlp || videoInnertubeSkipped;
   if (!bypassCache) {
-    const cached = cache.get(cacheKey);
+    let resolvedCacheKey = cacheKey;
+    let cached = cache.get(cacheKey);
+    if (!cached && preferMp4) {
+      const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
+      const shared = cache.get(sharedKey);
+      if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext)) {
+        cached = shared;
+        resolvedCacheKey = sharedKey;
+      }
+    }
     if (cached) {
       if (Date.now() < cached.expiresAt) {
         const matchesConstraints =
+          (!preferMp4 || isIosCompatibleAudio(cached.mimeType, cached.ext)) &&
           (!skipAnonymous || cached.usedCookies === true) &&
           (!effectiveSkipInnertube || cached.source === 'yt-dlp');
         if (matchesConstraints) {
-          cache.delete(cacheKey);
-          cache.set(cacheKey, cached);
+          cache.delete(resolvedCacheKey);
+          cache.set(resolvedCacheKey, cached);
           return { stream: { ...cached, cached: true }, unavailable: false };
         }
       } else {
-        cache.delete(cacheKey);
+        cache.delete(resolvedCacheKey);
       }
     }
   }
@@ -3782,7 +3895,8 @@ async function resolveDirectYtStream(
         onlyIfInnertubeReady,
         effectiveSkipAnon,
         jobController.signal,
-        probeRange
+        probeRange,
+        preferMp4
       );
       if (primary.isLive) {
         markYtVideoLive(videoId);
@@ -3818,7 +3932,8 @@ async function resolveDirectYtStream(
       videoId,
       quality,
       jobController.signal,
-      skipAnonYtDlp
+      skipAnonYtDlp,
+      preferMp4
     );
     if (fallback.isLive) {
       markYtVideoLive(videoId);
@@ -3906,9 +4021,22 @@ async function resolveMirrorForUnavailableVideo(
 
   const allowYtDlp = meta?.allowYtDlp !== false;
   const quality: YtStreamQuality = meta?.quality === 'low' ? 'low' : 'high';
+  const preferMp4 = Boolean(meta?.preferMp4);
   const cachedTargetId = getMirrorVideoId(originalVideoId);
   if (cachedTargetId) {
-    const cachedHit = await resolveDirectYtStream(cachedTargetId, quality, meta?.signal, allowYtDlp);
+    const cachedHit = await resolveDirectYtStream(
+      cachedTargetId,
+      quality,
+      meta?.signal,
+      allowYtDlp,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      preferMp4
+    );
     if (cachedHit.stream) {
       return {
         ...cachedHit.stream,
@@ -3962,7 +4090,13 @@ async function resolveMirrorForUnavailableVideo(
         quality,
         undefined,
         allowYtDlp,
-        Boolean(meta?.onlyIfInnertubeReady)
+        Boolean(meta?.onlyIfInnertubeReady),
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        preferMp4
       );
       if (candidateOutcome.stream) {
         setMirrorVideoId(originalVideoId, candidateId);
@@ -4014,6 +4148,7 @@ export async function resolveYtStream(
   const skipInnertube = Boolean(meta?.skipInnertube);
   const bypassCache = Boolean(meta?.bypassCache || meta?.forceRefresh);
   const forceYtDlp = Boolean(meta?.forceYtDlp);
+  const preferMp4 = Boolean(meta?.preferMp4);
   const directOutcome = await resolveDirectYtStream(
     videoId,
     quality,
@@ -4024,7 +4159,8 @@ export async function resolveYtStream(
     bypassCache,
     forceYtDlp,
     skipInnertube,
-    meta?.probeRange
+    meta?.probeRange,
+    preferMp4
   );
   if (directOutcome.isLive) {
     return { isLive: true };
@@ -4056,6 +4192,8 @@ export function invalidateYtStream(videoId: string): void {
   cache.delete(videoId);
   cache.delete(`${videoId}:high`);
   cache.delete(`${videoId}:low`);
+  cache.delete(`${videoId}:high:mp4`);
+  cache.delete(`${videoId}:low:mp4`);
 }
 
 export function isYtVideoInnertubeSkipped(videoId: string): boolean {

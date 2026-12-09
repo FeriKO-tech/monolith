@@ -26,6 +26,7 @@ import {
   isAnonAuthGateError,
   isAnonPassAllowedNow,
   isFatalVideoUnavailableError,
+  isIosCompatibleAudio,
   isProxyConnectionError,
   isValidYtVideoId,
   isYtProxyUsableNow,
@@ -78,8 +79,25 @@ interface SharedDownloadJob {
 
 const downloadJobs = new Map<string, SharedDownloadJob>();
 
-function findCachedFile(id: string): string | null {
-  const supportedExts = ['.m4a', '.webm', '.mp3', '.opus'];
+function isIosOrSafariRequest(req: NextRequest, searchParams: URLSearchParams): boolean {
+  const compat = (searchParams.get('compat') || '').trim().toLowerCase();
+  if (compat === 'ios' || compat === 'safari' || compat === 'mp4') {
+    return true;
+  }
+  const ua = req.headers.get('user-agent') || '';
+  if (/iP(?:hone|ad|od)|CFNetwork|AppleCoreMedia/i.test(ua)) {
+    return true;
+  }
+  return (
+    /Safari\//i.test(ua) &&
+    !/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|EdgA|Android|Firefox|FxiOS|OPR|OPiOS|Brave|Vivaldi)/i.test(
+      ua
+    )
+  );
+}
+
+function findCachedFile(id: string, preferMp4 = false): string | null {
+  const supportedExts = preferMp4 ? ['.m4a', '.mp3'] : ['.m4a', '.webm', '.mp3', '.opus'];
   for (const ext of supportedExts) {
     const p = path.join(CACHE_DIR, `${id}${ext}`);
     if (fs.existsSync(p)) {
@@ -159,9 +177,10 @@ function cleanupPartFilesForId(id: string): void {
 async function downloadAndCacheYtAudio(
   id: string,
   watchUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preferMp4 = false
 ): Promise<string> {
-  const existing = findCachedFile(id);
+  const existing = findCachedFile(id, preferMp4);
   if (existing) {
     try {
       const now = new Date();
@@ -178,6 +197,8 @@ async function downloadAndCacheYtAudio(
     throw new Error('Request aborted before download');
   }
 
+  const jobKey = preferMp4 ? `${id}:mp4` : id;
+
   const attachWaiter = (shared: SharedDownloadJob): Promise<string> => {
     shared.waiters += 1;
     if (!signal) {
@@ -191,8 +212,8 @@ async function downloadAndCacheYtAudio(
         signal.removeEventListener('abort', onAbort);
         shared.waiters = Math.max(0, shared.waiters - 1);
         if (shared.waiters <= 0 && !shared.controller.signal.aborted) {
-          if (downloadJobs.get(id) === shared) {
-            downloadJobs.delete(id);
+          if (downloadJobs.get(jobKey) === shared) {
+            downloadJobs.delete(jobKey);
           }
           shared.controller.abort();
         }
@@ -227,13 +248,16 @@ async function downloadAndCacheYtAudio(
     });
   };
 
-  const inflight = downloadJobs.get(id);
+  const inflight = downloadJobs.get(jobKey);
   if (inflight) return attachWaiter(inflight);
 
   const sharedController = new AbortController();
   const jobPromise = (async () => {
     try {
       const outTemplate = path.join(CACHE_DIR, `${id}.%(ext)s`);
+      const formatArg = preferMp4
+        ? 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/140/139'
+        : 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio';
       const baseArgs = [
         '--force-ipv4',
         '--no-playlist',
@@ -241,7 +265,7 @@ async function downloadAndCacheYtAudio(
         '--max-filesize',
         '50M',
         '-f',
-        'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
+        formatArg,
         '-o',
         outTemplate,
         watchUrl,
@@ -323,7 +347,7 @@ async function downloadAndCacheYtAudio(
         }
       }
 
-      const downloaded = findCachedFile(id);
+      const downloaded = findCachedFile(id, preferMp4);
       if (!downloaded) {
         throw lastError instanceof Error
           ? lastError
@@ -346,11 +370,11 @@ async function downloadAndCacheYtAudio(
     controller: sharedController,
     waiters: 0,
   };
-  downloadJobs.set(id, sharedJob);
+  downloadJobs.set(jobKey, sharedJob);
   jobPromise
     .finally(() => {
-      if (downloadJobs.get(id) === sharedJob) {
-        downloadJobs.delete(id);
+      if (downloadJobs.get(jobKey) === sharedJob) {
+        downloadJobs.delete(jobKey);
       }
     })
     .catch(() => {});
@@ -444,7 +468,8 @@ function parseContentRangeHeader(
 async function tryChunkedFullAudioResponse(
   stream: ResolvedYtStream,
   corsHeaders: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  preferMp4 = false
 ): Promise<{ response: Response } | { is403: boolean; invalidReason: string }> {
   const firstRange = `bytes=0-${FULL_STREAM_CHUNK_BYTES - 1}`;
   const firstRes = await ytFetch(
@@ -463,7 +488,8 @@ async function tryChunkedFullAudioResponse(
     const preparedFull = await prepareValidatedAudioProxyResponse(
       firstRes,
       stream.mimeType || 'audio/mp4',
-      corsHeaders
+      corsHeaders,
+      { preferMp4 }
     );
     if ('response' in preparedFull) {
       return { response: preparedFull.response };
@@ -488,6 +514,19 @@ async function tryChunkedFullAudioResponse(
     return {
       is403: false,
       invalidReason: `Chunked fallback unsupported Content-Type: ${rawContentType || 'missing'}`,
+    };
+  }
+  const normalizedChunkMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  if (
+    preferMp4 &&
+    normalizedChunkMime &&
+    normalizedChunkMime !== 'application/octet-stream' &&
+    !isIosCompatibleAudio(normalizedChunkMime, null)
+  ) {
+    firstRes.body?.cancel().catch(() => {});
+    return {
+      is403: false,
+      invalidReason: `Chunked fallback incompatible iOS Content-Type: ${normalizedChunkMime}`,
     };
   }
 
@@ -685,7 +724,7 @@ async function tryChunkedFullAudioResponse(
   };
 }
 
-function mergeVaryRange(baseHeaders: Headers): void {
+function mergeVaryRange(baseHeaders: Headers, includeUserAgent = false): void {
   const existing = baseHeaders.get('Vary') || '';
   const parts = existing
     .split(',')
@@ -693,6 +732,9 @@ function mergeVaryRange(baseHeaders: Headers): void {
     .filter(Boolean);
   if (!parts.some((p) => p.toLowerCase() === 'range')) {
     parts.push('Range');
+  }
+  if (includeUserAgent && !parts.some((p) => p.toLowerCase() === 'user-agent')) {
+    parts.push('User-Agent');
   }
   baseHeaders.set('Vary', parts.join(', '));
 }
@@ -845,10 +887,33 @@ async function readFirstNonEmptyChunkWithTimeout(
   }
 }
 
+async function readExactPrefixBytes(
+  initialChunk: Uint8Array,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  targetLen: number
+): Promise<Uint8Array> {
+  if (initialChunk.byteLength >= targetLen) {
+    return initialChunk.slice(0, targetLen);
+  }
+  const out = new Uint8Array(targetLen);
+  let filled = 0;
+  out.set(initialChunk, 0);
+  filled += initialChunk.byteLength;
+  while (filled < targetLen) {
+    const next = await readFirstNonEmptyChunkWithTimeout(reader, FIRST_CHUNK_READ_TIMEOUT_MS);
+    if (!next || next === 'timeout') break;
+    const take = Math.min(targetLen - filled, next.byteLength);
+    out.set(next.subarray(0, take), filled);
+    filled += take;
+  }
+  return out.slice(0, filled);
+}
+
 async function prepareValidatedAudioProxyResponse(
   upstreamRes: Response,
   fallbackContentType: string,
-  corsHeaders: Record<string, string>
+  corsHeaders: Record<string, string>,
+  options?: { requestedRange?: string | null; preferMp4?: boolean }
 ): Promise<
   | { response: Response }
   | { invalidReason: string; status?: number; contentRange?: string | null }
@@ -876,6 +941,18 @@ async function prepareValidatedAudioProxyResponse(
     upstreamRes.body?.cancel().catch(() => {});
     return {
       invalidReason: `Unsupported upstream Content-Type: ${rawContentType || 'missing'}`,
+    };
+  }
+  const preNormalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  if (
+    options?.preferMp4 &&
+    preNormalizedMime &&
+    preNormalizedMime !== 'application/octet-stream' &&
+    !isIosCompatibleAudio(preNormalizedMime, null)
+  ) {
+    upstreamRes.body?.cancel().catch(() => {});
+    return {
+      invalidReason: `Incompatible upstream Content-Type for iOS/Safari: ${preNormalizedMime}`,
     };
   }
 
@@ -916,6 +993,60 @@ async function prepareValidatedAudioProxyResponse(
     return { invalidReason: 'Upstream returned non-audio text/HTML/JSON payload' };
   }
 
+  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  const finalContentType =
+    normalizedMime && normalizedMime !== 'application/octet-stream'
+      ? normalizedMime
+      : options?.preferMp4
+      ? 'audio/mp4'
+      : fallbackContentType;
+
+  // Strict Safari / AppleCoreMedia `Range: bytes=0-1` probe compliance:
+  // always reply with HTTP 206, Content-Type (audio/mp4 on iOS), Accept-Ranges: bytes,
+  // Content-Length: 2, and Content-Range: bytes 0-1/<total> (even if upstream widens or omits Content-Length).
+  const isSafariTwoByteProbe = Boolean(
+    options?.requestedRange && /^bytes\s*=\s*0\s*-\s*1$/i.test(options.requestedRange.trim())
+  );
+  if (isSafariTwoByteProbe) {
+    const parsedUpstreamRange = parseContentRangeHeader(upstreamRes.headers.get('content-range'));
+    const parsedFullLength =
+      upstreamRes.status === 200 && contentLengthHeader
+        ? Number.parseInt(contentLengthHeader, 10)
+        : NaN;
+    const totalSize =
+      parsedUpstreamRange && parsedUpstreamRange.start === 0 && parsedUpstreamRange.total >= 2
+        ? parsedUpstreamRange.total
+        : Number.isSafeInteger(parsedFullLength) && parsedFullLength >= 2
+        ? parsedFullLength
+        : null;
+
+    if (totalSize !== null) {
+      let probeBytes: Uint8Array;
+      try {
+        probeBytes = await readExactPrefixBytes(firstChunk, reader, 2);
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+      if (probeBytes.byteLength === 2) {
+        const probeHeaders = new Headers(corsHeaders);
+        probeHeaders.set('Accept-Ranges', 'bytes');
+        probeHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+        probeHeaders.set('Content-Type', finalContentType);
+        probeHeaders.set('Content-Encoding', 'identity');
+        probeHeaders.set('Content-Length', '2');
+        probeHeaders.set('Content-Range', `bytes 0-1/${totalSize}`);
+        mergeVaryRange(probeHeaders, Boolean(options?.preferMp4));
+        return {
+          response: new Response(Buffer.from(probeBytes), {
+            status: 206,
+            headers: probeHeaders,
+          }),
+        };
+      }
+      return { invalidReason: 'Upstream returned fewer than 2 bytes for bytes=0-1 probe' };
+    }
+  }
+
   const initialChunk = firstChunk;
   const validatedStream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -943,17 +1074,11 @@ async function prepareValidatedAudioProxyResponse(
     },
   });
 
-  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
-  const finalContentType =
-    normalizedMime && normalizedMime !== 'application/octet-stream'
-      ? normalizedMime
-      : fallbackContentType;
-
   const responseHeaders = new Headers(corsHeaders);
   responseHeaders.set('Accept-Ranges', 'bytes');
   responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
   responseHeaders.set('Content-Type', finalContentType);
-  mergeVaryRange(responseHeaders);
+  mergeVaryRange(responseHeaders, Boolean(options?.preferMp4));
 
   const upstreamEncoding = upstreamRes.headers.get('content-encoding')?.trim().toLowerCase();
   if (!upstreamEncoding || upstreamEncoding === 'identity') {
@@ -1110,19 +1235,22 @@ export async function GET(req: NextRequest) {
         return corsJson({ error: 'Invalid YouTube video ID' }, { status: 400 }, req);
       }
 
+      const preferMp4 = isIosOrSafariRequest(req, searchParams);
+
       const downloadWithMirrorFallback = async (
         initialTargetId: string,
         canFallbackToMirror = true
       ): Promise<Response> => {
         try {
-          const cachedPath = findCachedFile(initialTargetId);
+          const cachedPath = findCachedFile(initialTargetId, preferMp4);
           if (cachedPath) {
             return await streamFile(cachedPath, req);
           }
           const downloadedPath = await downloadAndCacheYtAudio(
             initialTargetId,
             `https://www.youtube.com/watch?v=${initialTargetId}`,
-            req.signal
+            req.signal,
+            preferMp4
           );
           return await streamFile(downloadedPath, req);
         } catch (dlErr) {
@@ -1130,7 +1258,12 @@ export async function GET(req: NextRequest) {
             throw dlErr;
           }
           if (canFallbackToMirror && initialTargetId === id && (title || artist)) {
-            const mirrorRes = await resolveYtStream(id, { title, artist, signal: req.signal });
+            const mirrorRes = await resolveYtStream(id, {
+              title,
+              artist,
+              signal: req.signal,
+              preferMp4,
+            });
             if (mirrorRes?.mirrorId && !mirrorRes.unavailable) {
               return await downloadWithMirrorFallback(mirrorRes.mirrorId, false);
             }
@@ -1148,7 +1281,8 @@ export async function GET(req: NextRequest) {
 
       // Step A: Serve immediately if cached on disk (original or resolved mirror)
       const cachedDiskFile =
-        findCachedFile(effectiveId) || (effectiveId !== id ? findCachedFile(id) : null);
+        findCachedFile(effectiveId, preferMp4) ||
+        (effectiveId !== id ? findCachedFile(id, preferMp4) : null);
       if (cachedDiskFile) {
         return await streamFile(cachedDiskFile, req);
       }
@@ -1164,8 +1298,8 @@ export async function GET(req: NextRequest) {
       // first so auto-cache never spawns a redundant full disk yt-dlp alongside active playback.
       if (isDownload) {
         const cachedDirect =
-          getCachedYtStream(effectiveId, quality) ||
-          (effectiveId !== id ? getCachedYtStream(id, quality) : null);
+          getCachedYtStream(effectiveId, quality, preferMp4) ||
+          (effectiveId !== id ? getCachedYtStream(id, quality, preferMp4) : null);
 
         let directForDownload: ResolvedYtStream | null = cachedDirect;
         if (!directForDownload) {
@@ -1178,6 +1312,7 @@ export async function GET(req: NextRequest) {
             quality,
             signal: req.signal,
             probeRange: null,
+            preferMp4,
           });
           if (resolvedForDl?.isLive) {
             return liveStreamResponse();
@@ -1211,7 +1346,8 @@ export async function GET(req: NextRequest) {
           const prepared = await prepareValidatedAudioProxyResponse(
             upstreamRes,
             stream.mimeType || 'audio/mp4',
-            corsHeaders
+            corsHeaders,
+            { preferMp4 }
           );
           if ('response' in prepared && prepared.response.status === 200) {
             return { response: prepared.response };
@@ -1222,7 +1358,12 @@ export async function GET(req: NextRequest) {
           }
           if (/\b403\b/.test(prepared.invalidReason)) {
             // Direct un-ranged GET got 403 -> stream full 200 OK file via sequential closed 1 MB chunks
-            const chunked = await tryChunkedFullAudioResponse(stream, corsHeaders, req.signal);
+            const chunked = await tryChunkedFullAudioResponse(
+              stream,
+              corsHeaders,
+              req.signal,
+              preferMp4
+            );
             if ('response' in chunked) {
               return { response: chunked.response };
             }
@@ -1260,6 +1401,7 @@ export async function GET(req: NextRequest) {
                 quality,
                 signal: req.signal,
                 forceRefresh: true,
+                preferMp4,
               });
               if (refreshedDl?.isLive) return liveStreamResponse();
               if (refreshedDl?.unavailable) return unavailableResponse();
@@ -1301,6 +1443,7 @@ export async function GET(req: NextRequest) {
         quality,
         signal: req.signal,
         probeRange: upstreamRange,
+        preferMp4,
       });
       if (resolved?.isLive) {
         return liveStreamResponse();
@@ -1315,7 +1458,7 @@ export async function GET(req: NextRequest) {
 
       effectiveId = resolved?.mirrorId || effectiveId;
       if (effectiveId !== id) {
-        const mirrorDiskFile = findCachedFile(effectiveId);
+        const mirrorDiskFile = findCachedFile(effectiveId, preferMp4);
         if (mirrorDiskFile) {
           return await streamFile(mirrorDiskFile, req);
         }
@@ -1382,7 +1525,8 @@ export async function GET(req: NextRequest) {
                 const fastPrepared = await prepareValidatedAudioProxyResponse(
                   fastRes,
                   stream.mimeType || 'audio/mp4',
-                  corsHeaders
+                  corsHeaders,
+                  { requestedRange: upstreamRange, preferMp4 }
                 );
                 if ('response' in fastPrepared) {
                   return { response: fastPrepared.response };
@@ -1414,7 +1558,8 @@ export async function GET(req: NextRequest) {
               const candidate = await prepareValidatedAudioProxyResponse(
                 upstreamRes,
                 stream.mimeType || 'audio/mp4',
-                corsHeaders
+                corsHeaders,
+                { requestedRange: upstreamRange, preferMp4 }
               );
               if ('response' in candidate) {
                 return { response: candidate.response };
@@ -1462,7 +1607,12 @@ export async function GET(req: NextRequest) {
 
             // Un-ranged GET returning 403: serve full 200 OK file by sequentially streaming closed 1 MB chunks
             if (is403 && !upstreamRange && !req.signal.aborted) {
-              const chunked = await tryChunkedFullAudioResponse(stream, corsHeaders, req.signal);
+              const chunked = await tryChunkedFullAudioResponse(
+              stream,
+              corsHeaders,
+              req.signal,
+              preferMp4
+            );
               if ('response' in chunked) {
                 return { response: chunked.response };
               }
@@ -1553,6 +1703,7 @@ export async function GET(req: NextRequest) {
             signal: req.signal,
             forceRefresh: true,
             probeRange: upstreamRange,
+            preferMp4,
           });
           if (refreshedResolved?.isLive) {
             return liveStreamResponse();
@@ -1588,6 +1739,7 @@ export async function GET(req: NextRequest) {
             skipInnertube: true,
             forceYtDlp: true,
             skipAnonymous: true,
+            preferMp4,
           });
           if (fallbackResolved?.isLive) {
             return liveStreamResponse();

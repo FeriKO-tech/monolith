@@ -2116,16 +2116,71 @@ function formatFriendlyPlaybackError(
   }
   const isYoutube = Boolean(track && (track.source === 'youtube' || track.id.startsWith('yt-')));
   const lower = (rawMessage || '').trim().toLowerCase();
+  const isConfirmedUnavailable =
+    lower.includes('video_unavailable') ||
+    lower.includes('track unavailable on youtube') ||
+    lower.includes('unavailable on youtube') ||
+    /\b(?:404|410)\b/.test(lower);
+  const isDecodeOrFormatError =
+    lower.includes('media_err_decode') ||
+    lower.includes('media_err_src_not_supported') ||
+    lower.includes('demuxer_error') ||
+    lower.includes('pipelinestatus') ||
+    lower.includes('pipeline_error') ||
+    lower.includes('no_supported_streams') ||
+    lower.includes('no supported source') ||
+    lower.includes('format error');
+  const isNetworkError =
+    lower.includes('media_err_network') ||
+    lower.includes('network error') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('reconnect') ||
+    lower.includes('recovery exhausted') ||
+    /\b503\b/.test(lower);
   const isRawBrowserMediaError =
     !lower || RAW_MEDIA_ERROR_PATTERNS.some((pat) => lower.includes(pat));
 
-  if (isRawBrowserMediaError) {
-    if (isYoutube) {
-      return t(
-        locale,
-        mode === 'skipping' ? 'player.trackUnavailableYtSkipping' : 'player.trackUnavailableYt'
-      );
+  if (isYoutube && isConfirmedUnavailable) {
+    return t(
+      locale,
+      mode === 'skipping' ? 'player.trackUnavailableYtSkipping' : 'player.trackUnavailableYt'
+    );
+  }
+
+  if (isDecodeOrFormatError) {
+    if (locale === 'ru') {
+      return mode === 'skipping'
+        ? 'Ошибка формата или декодирования аудио, переключение на следующий'
+        : 'Ошибка формата или декодирования аудио. Попробуйте снова или другой трек';
     }
+    if (locale === 'uk') {
+      return mode === 'skipping'
+        ? 'Помилка формату або декодування аудіо, перемикання на наступний'
+        : 'Помилка формату або декодування аудіо. Спробуйте ще раз або інший трек';
+    }
+    return mode === 'skipping'
+      ? 'Audio format or decoder error, skipping to next'
+      : 'Audio format or decoder error. Please retry or pick another track';
+  }
+
+  if (isNetworkError) {
+    if (locale === 'ru') {
+      return mode === 'skipping'
+        ? 'Ошибка сети при загрузке аудио, переключение на следующий'
+        : 'Ошибка сети при загрузке аудио. Проверьте соединение и попробуйте снова';
+    }
+    if (locale === 'uk') {
+      return mode === 'skipping'
+        ? 'Помилка мережі під час завантаження аудіо, перемикання на наступний'
+        : "Помилка мережі під час завантаження аудіо. Перевірте з'єднання та спробуйте ще раз";
+    }
+    return mode === 'skipping'
+      ? 'Network error loading audio, skipping to next'
+      : 'Network error loading audio. Check your connection and retry';
+  }
+
+  if (isRawBrowserMediaError) {
     return t(
       locale,
       mode === 'skipping' ? 'player.streamUnavailableSkipping' : 'player.streamUnavailable'
@@ -2276,6 +2331,18 @@ function handleAudioPlaybackFailure(rawMessage: string, sourceReqToken?: number)
   const state = useMonolithStore.getState();
   const failedTrack = state.currentTrack;
   const capturedToken = playbackRequestToken;
+  const activeEl = audioEngine.activeAudioElement;
+  const mediaErr = activeEl?.error;
+  console.warn('[PLAYER ERROR] Audio playback failed:', {
+    trackId: failedTrack?.id || null,
+    source: failedTrack?.source || null,
+    rawMessage,
+    mediaErrorCode: mediaErr?.code ?? null,
+    mediaErrorMessage: mediaErr?.message || '',
+    readyState: activeEl?.readyState ?? null,
+    networkState: activeEl?.networkState ?? null,
+    directMode: audioEngine.isDirectElementMode,
+  });
 
   const isOfflineNow =
     (typeof navigator !== 'undefined' && !navigator.onLine) ||

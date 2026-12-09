@@ -411,6 +411,47 @@ export const MonolitikGuideModal: React.FC = () => {
   const [canScrollCatsRight, setCanScrollCatsRight] = useState(false);
   const [isDraggingCats, setIsDraggingCats] = useState(false);
 
+  // Interactive draggable mobile bottom sheet state (compact 78dvh <-> expanded 94dvh, swipe down to close)
+  const COMPACT_SHEET_VH = 78;
+  const EXPANDED_SHEET_VH = 94;
+  const [isDesktopSheet, setIsDesktopSheet] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [isSheetDragging, setIsSheetDragging] = useState(false);
+  const [sheetDragDeltaY, setSheetDragDeltaY] = useState(0);
+  const sheetDragRef = useRef<{
+    active: boolean;
+    startY: number;
+    startTime: number;
+    lastY: number;
+    fromHandleOnly: boolean;
+    startExpanded: boolean;
+  }>({
+    active: false,
+    startY: 0,
+    startTime: 0,
+    lastY: 0,
+    fromHandleOnly: false,
+    startExpanded: false,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 640px)');
+    const sync = () => setIsDesktopSheet(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!isGuideModalOpen) {
+      sheetDragRef.current.active = false;
+      setSheetExpanded(false);
+      setIsSheetDragging(false);
+      setSheetDragDeltaY(0);
+    }
+  }, [isGuideModalOpen]);
+
   const updateCategoryScrollButtons = useCallback(() => {
     const el = categoryScrollRef.current;
     if (!el) {
@@ -522,6 +563,137 @@ export const MonolitikGuideModal: React.FC = () => {
     } catch {}
     setGuideModalOpen(false);
   }, [setGuideModalOpen]);
+
+  const handleSheetDragStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, fromHandleOnly: boolean) => {
+      if (isDesktopSheet) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (!fromHandleOnly && targetEl?.closest('button, a, input, [role="tab"]')) {
+        return;
+      }
+
+      const startY = e.clientY;
+      const startExpanded = sheetExpanded;
+      sheetDragRef.current = {
+        active: true,
+        startY,
+        startTime: performance.now(),
+        lastY: startY,
+        fromHandleOnly,
+        startExpanded,
+      };
+      setIsSheetDragging(true);
+      setSheetDragDeltaY(0);
+
+      const onMove = (moveEv: PointerEvent) => {
+        if (!sheetDragRef.current.active) return;
+        sheetDragRef.current.lastY = moveEv.clientY;
+        setSheetDragDeltaY(moveEv.clientY - sheetDragRef.current.startY);
+      };
+
+      const onTouchMove = (touchEv: TouchEvent) => {
+        if (sheetDragRef.current.active && touchEv.cancelable) {
+          touchEv.preventDefault();
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        window.removeEventListener('touchmove', onTouchMove);
+      };
+
+      const onEnd = () => {
+        const drag = sheetDragRef.current;
+        if (!drag.active) {
+          cleanup();
+          return;
+        }
+        drag.active = false;
+        cleanup();
+
+        const dy = drag.lastY - drag.startY;
+        const dtMs = Math.max(16, performance.now() - drag.startTime);
+        const velocityY = dy / dtMs; // px per ms (+ downward, - upward)
+        const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+        const collapseSpanPx = Math.max(80, ((EXPANDED_SHEET_VH - COMPACT_SHEET_VH) / 100) * vh);
+
+        setIsSheetDragging(false);
+        setSheetDragDeltaY(0);
+
+        if (drag.fromHandleOnly && Math.abs(dy) < 6) {
+          setSheetExpanded(!drag.startExpanded);
+          return;
+        }
+
+        if (drag.startExpanded) {
+          if (dy > collapseSpanPx + 100 || (velocityY > 1.05 && dy > 130)) {
+            markSeenAndClose();
+          } else if (dy > 55 || (velocityY > 0.45 && dy > 24)) {
+            setSheetExpanded(false);
+          } else {
+            setSheetExpanded(true);
+          }
+        } else {
+          if (dy < -55 || (velocityY < -0.45 && dy < -24)) {
+            setSheetExpanded(true);
+          } else if (dy > 100 || (velocityY > 0.55 && dy > 42)) {
+            markSeenAndClose();
+          } else {
+            setSheetExpanded(false);
+          }
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
+    },
+    [isDesktopSheet, sheetExpanded, markSeenAndClose]
+  );
+
+  const mobileSheetStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (isDesktopSheet) return undefined;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const compactPx = (COMPACT_SHEET_VH / 100) * vh;
+    const expandedPx = (EXPANDED_SHEET_VH / 100) * vh;
+    const maxPx = 0.96 * vh;
+    const basePx = sheetExpanded ? expandedPx : compactPx;
+
+    let heightValue: string = `${sheetExpanded ? EXPANDED_SHEET_VH : COMPACT_SHEET_VH}dvh`;
+    let translateY = 0;
+
+    if (isSheetDragging) {
+      if (sheetDragDeltaY < 0) {
+        const nextHeight = Math.min(maxPx, basePx - sheetDragDeltaY);
+        heightValue = `${Math.round(nextHeight)}px`;
+      } else if (sheetDragDeltaY > 0) {
+        if (sheetExpanded) {
+          const shrunk = basePx - sheetDragDeltaY;
+          if (shrunk >= compactPx) {
+            heightValue = `${Math.round(shrunk)}px`;
+          } else {
+            heightValue = `${Math.round(compactPx)}px`;
+            translateY = Math.round(compactPx - shrunk);
+          }
+        } else {
+          translateY = Math.round(sheetDragDeltaY);
+        }
+      }
+    }
+
+    return {
+      height: heightValue,
+      maxHeight: '96dvh',
+      transform: `translate3d(0, ${translateY}px, 0)`,
+      transition: isSheetDragging
+        ? 'none'
+        : 'height 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+    };
+  }, [isDesktopSheet, sheetExpanded, isSheetDragging, sheetDragDeltaY]);
 
   // React to contextual deep-link openGuideTopic(topicId)
   useEffect(() => {
@@ -1011,22 +1183,28 @@ export const MonolitikGuideModal: React.FC = () => {
             className="fixed inset-0 bg-black/80 backdrop-blur-md touch-none"
           />
 
-          {/* Guide Card / Mobile Bottom Sheet */}
+          {/* Guide Card / Mobile Interactive Bottom Sheet */}
           <motion.div
             initial={{ opacity: 0, y: 28, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('guide.navLabel')}
-            className={`relative z-10 w-full flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[22px] bg-[#0b0c12]/[0.98] border border-b-0 sm:border-b border-[var(--border-active)] shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-white transition-[max-width] duration-200 ${
-              isDirectory
-                ? 'sm:max-w-2xl h-[90dvh] sm:h-auto sm:max-h-[86dvh]'
-                : 'sm:max-w-lg max-h-[90dvh]'
+            className={`relative z-10 w-full flex justify-center transition-[max-width] duration-200 ${
+              isDirectory ? 'sm:max-w-2xl' : 'sm:max-w-lg'
             }`}
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('guide.navLabel')}
+              data-guide-sheet="true"
+              data-sheet-state={sheetExpanded ? 'expanded' : 'compact'}
+              style={mobileSheetStyle}
+              className={`relative w-full flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[22px] bg-[#0b0c12]/[0.98] border border-b-0 sm:border-b border-[var(--border-active)] shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-white ${
+                isDirectory ? 'sm:h-auto sm:max-h-[86dvh]' : 'sm:h-auto sm:max-h-[90dvh]'
+              }`}
+            >
             {/* Subtle top accent glow bar */}
             <div
               className="absolute inset-x-10 top-0 h-[2px] rounded-full opacity-80 pointer-events-none"
@@ -1035,13 +1213,25 @@ export const MonolitikGuideModal: React.FC = () => {
               }}
             />
 
-            {/* Mobile bottom-sheet handle */}
-            <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
-              <div className="w-10 h-1 rounded-full bg-white/20" />
+            {/* Interactive Mobile bottom-sheet drag handle */}
+            <div
+              data-guide-drag-handle="true"
+              onPointerDown={(e) => handleSheetDragStart(e, true)}
+              className="sm:hidden flex justify-center items-center pt-3 pb-2 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+              aria-hidden="true"
+            >
+              <div
+                className={`w-11 h-1.5 rounded-full transition-colors ${
+                  isSheetDragging ? 'bg-white/55' : 'bg-white/25'
+                }`}
+              />
             </div>
 
-            {/* Sticky Top Header + Mode Tabs */}
-            <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-3 border-b border-white/[0.08] space-y-3 shrink-0">
+            {/* Sticky Top Header + Mode Tabs (top area also drags sheet on mobile; buttons stay clickable) */}
+            <div
+              onPointerDown={(e) => handleSheetDragStart(e, false)}
+              className="px-4 sm:px-6 pt-1 sm:pt-5 pb-3 border-b border-white/[0.08] space-y-3 shrink-0 touch-none sm:touch-auto"
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
@@ -1644,6 +1834,7 @@ export const MonolitikGuideModal: React.FC = () => {
                 </div>
               </div>
             )}
+            </div>
           </motion.div>
         </div>
       )}

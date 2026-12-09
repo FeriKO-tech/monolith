@@ -126,11 +126,15 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const MAX_GRID_VERTICES = 20 * 12;
     const gridX = new Float32Array(MAX_GRID_VERTICES);
     const gridY = new Float32Array(MAX_GRID_VERTICES);
+    const smoothedMeshBins = new Float32Array(MAX_GRID_VERTICES).fill(0.08);
     const BAR_ALPHA_BUCKETS = 12;
     const MAX_BARS = 96;
     const barHeights = new Float32Array(MAX_BARS);
+    const smoothedBars = new Float32Array(MAX_BARS);
     const barBuckets = new Uint8Array(MAX_BARS);
     const bucketCounts = new Uint8Array(BAR_ALPHA_BUCKETS);
+    const MAX_WAVE_POINTS = 256;
+    const smoothedWave = new Float32Array(MAX_WAVE_POINTS).fill(1);
     const desktopTauri = isTauri();
 
     const resizeCanvas = () => {
@@ -139,7 +143,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       viewHeight = Math.max(rect.height, 50);
       isMobileViewport =
         viewWidth < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-      const maxDpr = isMobileViewport || fullscreen || desktopTauri ? 1 : 1.5;
+      // Keep desktop Tauri & desktop fullscreen capped at 1.0 DPR; allow crisp up to 1.5 DPR on mobile phones
+      const maxDpr = desktopTauri ? 1 : isMobileViewport ? 1.5 : fullscreen ? 1 : 1.5;
       const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       currentDpr = dpr;
 
@@ -201,17 +206,23 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         const idleNow = currentlyPlaying ? 0 : now * 0.003;
         const freqSpan = freqData.length * 0.65;
         const activeMix = 1 - waveIdleMix;
+        const attackAlpha = dt > 0 ? 1 - Math.exp(-22 * dt) : 1;
+        const releaseAlpha = dt > 0 ? 1 - Math.exp(-10 * dt) : 1;
 
         bucketCounts.fill(0);
         let hasCaps = false;
         for (let i = 0; i < barCount; i++) {
           const sampleIndex = Math.floor((i / barCount) * freqSpan);
-          const rawVal = (freqData[sampleIndex] || 0) / 255;
-          const activeBarH = Math.max(2, rawVal * height * 0.85);
+          const targetVal = currentlyPlaying ? (freqData[sampleIndex] || 0) / 255 : 0;
+          const prevVal = smoothedBars[i];
+          const nextVal =
+            prevVal + (targetVal - prevVal) * (targetVal > prevVal ? attackAlpha : releaseAlpha);
+          smoothedBars[i] = nextVal;
+          const activeBarH = Math.max(2, nextVal * height * 0.85);
           const idleBarH = 3 + Math.sin(idleNow + i * 0.2) * 2;
           const barHeight = activeBarH * activeMix + idleBarH * waveIdleMix;
           barHeights[i] = barHeight;
-          const bucket = Math.min(BAR_ALPHA_BUCKETS - 1, Math.floor(rawVal * BAR_ALPHA_BUCKETS));
+          const bucket = Math.min(BAR_ALPHA_BUCKETS - 1, Math.floor(nextVal * BAR_ALPHA_BUCKETS));
           barBuckets[i] = bucket;
           bucketCounts[bucket]++;
           if (barHeight > 8) hasCaps = true;
@@ -266,30 +277,35 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       phase += (currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012) * frameScale;
 
       if (visualizerMode === 'wave') {
-        // Mode 1: Oscilloscope (2-pass cheap glow stroke without shadowBlur, smooth idle breath on pause)
+        // Mode 1: Oscilloscope (dt-smoothed downsampled path for silky 60/90/120Hz motion, 0 allocs)
         ctx.save();
         ctx.strokeStyle = accent;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        const len = timeData.length || 1;
-        const sliceWidth = width / len;
-        let x = 0;
+        const rawLen = timeData.length || 1;
+        const sampleCount = mini ? 72 : isMobileViewport ? 128 : MAX_WAVE_POINTS;
+        const denom = Math.max(1, sampleCount - 1);
+        const waveLerp = dt > 0 ? 1 - Math.exp(-24 * dt) : 1;
 
-        for (let i = 0; i < len; i++) {
-          const norm = i / len;
-          const liveV = (timeData[i] || 128) / 128.0;
+        for (let i = 0; i < sampleCount; i++) {
+          const norm = i / denom;
+          const srcIdx = Math.min(rawLen - 1, Math.floor(norm * (rawLen - 1)));
+          const liveV = (timeData[srcIdx] || 128) / 128.0;
           const envelope = Math.sin(norm * Math.PI);
           const idleV =
             1 +
             (Math.sin(phase * 1.5 + norm * Math.PI * 4) * 0.045 +
               Math.sin(phase * 0.8 - norm * Math.PI * 7) * 0.02) *
               envelope;
-          const v = liveV * (1 - waveIdleMix) + idleV * waveIdleMix;
+          const targetV = liveV * (1 - waveIdleMix) + idleV * waveIdleMix;
+          const v = smoothedWave[i] + (targetV - smoothedWave[i]) * waveLerp;
+          smoothedWave[i] = v;
+          const x = norm * width;
           const y = (v * height) / 2;
           if (i === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
-          x += sliceWidth;
         }
-        ctx.lineTo(width, height / 2);
 
         ctx.lineWidth = mini ? 3.5 : 5;
         ctx.globalAlpha = 0.14 + bassReaction * 0.18;
@@ -313,6 +329,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         const gridSpan = cols + rows * 0.5;
         const bassWaveAmp = 0.45 + bassReaction * 0.85;
         const midWaveAmp = 0.18 + midReaction * 0.6;
+        const meshBinAlpha = dt > 0 ? 1 - Math.exp(-14 * dt) : 1;
 
         for (let r = 0; r < rows; r++) {
           const depthProgress = r / rowDenom;
@@ -327,15 +344,18 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
               freqLen - 1,
               Math.floor(((c + r * 0.5) / gridSpan) * (freqLen * 0.45))
             );
-            const rawBin = currentlyPlaying ? (freqData[binIdx] || 0) / 255 : 0.08;
+            const idx = rowOffset + c;
+            const targetBin = currentlyPlaying ? (freqData[binIdx] || 0) / 255 : 0.08;
+            const smoothBin =
+              smoothedMeshBins[idx] + (targetBin - smoothedMeshBins[idx]) * meshBinAlpha;
+            smoothedMeshBins[idx] = smoothBin;
             const waveOffset =
               Math.sin(xNorm * 6.5 + phase * 1.15 + depthProgress * 2.4) *
                 Math.cos(depthProgress * 4.2 - phase * 0.9) *
                 bassWaveAmp +
               Math.sin(xNorm * 11 - phase * 1.6 + r * 0.65) * midWaveAmp;
 
-            const liftY = (waveOffset * 0.55 + rawBin * 0.85) * ampScale * persp;
-            const idx = rowOffset + c;
+            const liftY = (waveOffset * 0.55 + smoothBin * 0.85) * ampScale * persp;
             gridX[idx] = width * 0.5 + xNorm * spanWidth;
             gridY[idx] = rowBaseY - liftY;
           }
@@ -422,10 +442,10 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       isVisible &&
       isPlayingRef.current;
 
-    const render = () => {
+    const render = (rafNow: number) => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      drawFrame(performance.now());
+      drawFrame(rafNow);
       animId = requestAnimationFrame(render);
     };
 
@@ -445,6 +465,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           midSmooth = 0.06;
           highSmooth = 0.05;
           waveIdleMix = 1;
+          smoothedBars.fill(0);
+          smoothedWave.fill(1);
+          smoothedMeshBins.fill(0.08);
           const now = performance.now();
           lastFrameTime = now;
           drawFrame(now);

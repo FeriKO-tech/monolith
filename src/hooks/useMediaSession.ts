@@ -45,8 +45,26 @@ function resolveCoverForNative(rawUrl?: string): string {
   return '';
 }
 
+function buildMediaSessionArtwork(coverUrl?: string): MediaImage[] {
+  const resolvedCover = resolveCoverForNative(coverUrl);
+  if (resolvedCover) {
+    // Omit forced MIME type so iOS/Safari lockscreen accepts JPEG, PNG, or WebP covers seamlessly
+    return [
+      { src: resolvedCover, sizes: '96x96' },
+      { src: resolvedCover, sizes: '256x256' },
+      { src: resolvedCover, sizes: '512x512' },
+    ];
+  }
+  const icon192 = resolveCoverForNative('/icons/icon-192.png') || '/icons/icon-192.png';
+  const icon512 = resolveCoverForNative('/icons/icon-512.png') || '/icons/icon-512.png';
+  return [
+    { src: icon192, sizes: '192x192', type: 'image/png' },
+    { src: icon512, sizes: '512x512', type: 'image/png' },
+  ];
+}
+
 /**
- * Integrates the MONOLITH playback engine with OS / Hardware Media Session Controls:
+ * Integrates the ECHOLITH playback engine with OS / Hardware Media Session Controls:
  * Lockscreen cover art, hardware Play/Pause/Prev/Next buttons, scrubber seek handlers,
  * native Capacitor Android MediaSession bridge, and live timeline position HUD synchronization.
  */
@@ -146,7 +164,7 @@ export function useMediaSession() {
           ? Math.max(0.25, Math.min(4, state.playbackRate))
           : 1;
 
-      const enginePos = audioEngine.isPlaying ? audioEngine.getCurrentTime() : NaN;
+      const enginePos = audioEngine.hasActiveSource() ? audioEngine.getCurrentTime() : NaN;
       const rawPos =
         typeof forcePositionSec === 'number' && Number.isFinite(forcePositionSec)
           ? forcePositionSec
@@ -214,19 +232,7 @@ export function useMediaSession() {
       return;
     }
 
-    const artwork: MediaImage[] = [];
-    if (currentTrack.coverUrl) {
-      artwork.push(
-        { src: currentTrack.coverUrl, sizes: '96x96', type: 'image/jpeg' },
-        { src: currentTrack.coverUrl, sizes: '256x256', type: 'image/jpeg' },
-        { src: currentTrack.coverUrl, sizes: '512x512', type: 'image/jpeg' }
-      );
-    } else {
-      artwork.push(
-        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }
-      );
-    }
+    const artwork = buildMediaSessionArtwork(currentTrack.coverUrl);
 
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -348,16 +354,7 @@ export function useMediaSession() {
       if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
       try {
         if (track) {
-          const artwork: MediaImage[] = track.coverUrl
-            ? [
-                { src: track.coverUrl, sizes: '96x96', type: 'image/jpeg' },
-                { src: track.coverUrl, sizes: '256x256', type: 'image/jpeg' },
-                { src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' },
-              ]
-            : [
-                { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-                { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-              ];
+          const artwork = buildMediaSessionArtwork(track.coverUrl);
           navigator.mediaSession.metadata = new MediaMetadata({
             title: track.title || 'Untitled Track',
             artist: track.artist || 'ECHOLITH Artist',
@@ -374,9 +371,16 @@ export function useMediaSession() {
       syncBrowserPositionState();
     };
 
+    const handleVisibilitySync = () => {
+      handleDeckSwitched();
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('monolith-native-media', handleNativeMediaEvent);
       window.addEventListener('monolith-deck-switched', handleDeckSwitched);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilitySync);
     }
 
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
@@ -384,6 +388,9 @@ export function useMediaSession() {
         if (typeof window !== 'undefined') {
           window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
           window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
+        }
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilitySync);
         }
       };
     }
@@ -430,6 +437,9 @@ export function useMediaSession() {
       if (typeof window !== 'undefined') {
         window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
         window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilitySync);
       }
       safeHandler('play', null);
       safeHandler('pause', null);

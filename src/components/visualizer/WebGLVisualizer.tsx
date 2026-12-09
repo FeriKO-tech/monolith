@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import audioEngine from '@/lib/audioEngine';
+import { isTauri } from '@/lib/platform';
 import { useMonolithStore } from '@/lib/store';
 
 interface WebGLVisualizerProps {
@@ -223,10 +224,14 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const width = container.clientWidth || 300;
     const height = container.clientHeight || 200;
-    const isMobileViewport =
-      width < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
+    const desktopTauri = isTauri();
+    const checkIsMobileViewport = (viewW: number) =>
+      !desktopTauri && (viewW < 768 || (typeof window !== 'undefined' && window.innerWidth < 768));
+    const isMobileViewport = checkIsMobileViewport(width);
+    const sphereRadius = mini ? 1.2 : 1.55;
+    const baseCameraZ = mini ? 5.2 : fullscreen ? 4.4 : 4.8;
 
-    // Dynamic Resolution Scaling state (fullscreen only: downshifts once to 0.75 if sustained < 50 FPS)
+    // Dynamic Resolution Scaling state (fullscreen only: downshifts once if sustained FPS drops)
     let drsApplied = false;
     let drsWarmupFrames = 0;
     let drsFrameCount = 0;
@@ -234,18 +239,34 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     let drsSlowWindows = 0;
 
     const computePixelRatio = (viewW: number) => {
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      if (checkIsMobileViewport(viewW)) {
+        return Math.min(dpr, drsApplied ? 1.0 : 1.5);
+      }
       if (!fullscreen) return 1;
       if (drsApplied) return 0.75;
-      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
       const isWideViewport =
         viewW >= 1600 || (typeof window !== 'undefined' && window.innerWidth >= 1600);
       return Math.min(dpr, isWideViewport ? 0.9 : 1.0);
     };
 
+    const computeCameraZ = (aspect: number, fovDeg: number) => {
+      if (!Number.isFinite(aspect) || aspect <= 0 || aspect >= 1) {
+        return baseCameraZ;
+      }
+      const halfFovTan = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+      // Keep the entire outer halo (1.42 * sphereRadius) framed with side margin on narrow portrait screens
+      const targetHalfWidth = sphereRadius * (fullscreen ? 1.62 : 1.56);
+      const fitHorizontalZ = targetHalfWidth / (halfFovTan * Math.max(0.38, aspect));
+      const scaledZ = baseCameraZ / Math.max(0.45, Math.pow(aspect, 0.78));
+      return Math.max(baseCameraZ, Math.min(16, Math.max(fitHorizontalZ, scaledZ)));
+    };
+
     // 1. Scene, Camera, Renderer (opaque swap-chain in fullscreen eliminates DWM alpha-compositing cost)
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.z = mini ? 5.2 : fullscreen ? 4.4 : 4.8;
+    const initialAspect = width / height;
+    const camera = new THREE.PerspectiveCamera(45, initialAspect, 0.1, 100);
+    camera.position.z = computeCameraZ(initialAspect, camera.fov);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -272,11 +293,12 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     canvas.style.display = 'block';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
+    canvas.dataset.cameraZ = camera.position.z.toFixed(2);
+    canvas.dataset.aspect = initialAspect.toFixed(3);
     container.appendChild(canvas);
 
-    // 2. Central Sphere Geometry & ShaderMaterial (lean polycount tuned for 100-144 FPS in WebView2 iGPU)
-    const detailLevel = mini ? 12 : fullscreen ? 14 : isMobileViewport ? 12 : 14;
-    const sphereRadius = mini ? 1.2 : 1.55;
+    // 2. Central Sphere Geometry & ShaderMaterial (lean polycount tuned for smooth mobile & 144Hz WebView2 iGPU)
+    const detailLevel = mini ? 12 : isMobileViewport ? 12 : 14;
     const geometry = new THREE.IcosahedronGeometry(sphereRadius, detailLevel);
 
     const initialAccent = parseThreeColorSafe(themeColorsRef.current.accent, 0xffffff);
@@ -367,9 +389,13 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
+      const nextAspect = w / h;
       renderer.setPixelRatio(computePixelRatio(w));
-      camera.aspect = w / h;
+      camera.aspect = nextAspect;
+      camera.position.z = computeCameraZ(nextAspect, camera.fov);
       camera.updateProjectionMatrix();
+      canvas.dataset.cameraZ = camera.position.z.toFixed(2);
+      canvas.dataset.aspect = nextAspect.toFixed(3);
       renderer.setSize(w, h);
       if (!animId && canPaintStatic()) {
         renderer.render(scene, camera);
@@ -390,6 +416,9 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
 
     const drawScene = (now: number) => {
       const rawDeltaMs = now - lastFrameTime;
+      if (rawDeltaMs < 0) {
+        lastFrameTime = now;
+      }
       const dt = Math.min(0.05, Math.max(0, rawDeltaMs * 0.001));
       lastFrameTime = now;
       elapsed += dt;
@@ -409,9 +438,9 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
               drsSlowWindows++;
               if (drsSlowWindows >= 2) {
                 drsApplied = true;
-                renderer.setPixelRatio(0.75);
                 const w = container.clientWidth || width;
                 const h = container.clientHeight || height;
+                renderer.setPixelRatio(computePixelRatio(w));
                 if (w > 0 && h > 0) {
                   renderer.setSize(w, h, false);
                 }
@@ -473,10 +502,10 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       isVisible &&
       isPlayingRef.current;
 
-    const render = () => {
+    const render = (rafNow: number) => {
       animId = 0;
       if (!shouldRunLoop()) return;
-      drawScene(performance.now());
+      drawScene(rafNow);
       animId = requestAnimationFrame(render);
     };
 
