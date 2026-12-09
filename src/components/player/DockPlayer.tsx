@@ -32,7 +32,7 @@ import {
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
-import { isTauri } from '@/lib/platform';
+import { isDesktopApp } from '@/lib/platform';
 import { toggleMiniPlayer } from '@/lib/tauriBridge';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
@@ -177,7 +177,7 @@ export const DockPlayer: React.FC = () => {
   const suppressMiniClickRef = useRef(false);
 
   useEffect(() => {
-    setIsDesktopTauri(isTauri());
+    setIsDesktopTauri(isDesktopApp());
   }, []);
 
   // Brief floating emoji pop above DockPlayer when a Jam reaction fires

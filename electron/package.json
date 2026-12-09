@@ -1,0 +1,50 @@
+{
+  "name": "echolith-desktop",
+  "productName": "ECHOLITH",
+  "version": "3.1.0",
+  "description": "ECHOLITH Windows desktop shell (Electron)",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.monolith.audio",
+    "productName": "ECHOLITH",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "discordRpc.js",
+      "build-config.json",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ECHOLITH",
+      "artifactName": "ECHOLITH-${version}-x64-setup.exe"
+    }
+  }
+}

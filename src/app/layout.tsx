@@ -128,7 +128,7 @@ export default function RootLayout({
           id="monolith-platform-init"
           dangerouslySetInnerHTML={{
             __html:
-              "try{var r=document.documentElement;if('__TAURI_INTERNALS__'in window||'__TAURI__'in window){r.classList.add('is-tauri');}var raw=localStorage.getItem('monolith_settings');var mono=true;if(raw){var s=JSON.parse(raw);if(s&&s.isMonochromeCover===false)mono=false;}if(mono)r.classList.add('monochrome-covers');}catch(e){try{document.documentElement.classList.add('monochrome-covers');}catch(_){}}",
+              "try{var r=document.documentElement;if(!('__ECHOLITH_DESKTOP__'in window)&&('__TAURI_INTERNALS__'in window||'__TAURI__'in window)){r.classList.add('is-tauri');}var raw=localStorage.getItem('monolith_settings');var mono=true;if(raw){var s=JSON.parse(raw);if(s&&s.isMonochromeCover===false)mono=false;}if(mono)r.classList.add('monochrome-covers');}catch(e){try{document.documentElement.classList.add('monochrome-covers');}catch(_){}}",
           }}
         />
         <script

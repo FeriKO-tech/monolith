@@ -10,7 +10,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
-import { isCapacitor, isTauri } from './platform';
+import { isCapacitor, isDesktopApp } from './platform';
 
 export interface RemoteDeviceTrack {
   id: string;
@@ -104,7 +104,7 @@ export function getLocalDeviceMeta(): { id: string; name: string; platform: stri
   }
   const ua = navigator.userAgent || '';
 
-  if (isTauri()) {
+  if (isDesktopApp()) {
     if (/Mac/i.test(ua)) return { id, name: 'macOS Desktop', platform: 'desktop' };
     if (/Linux/i.test(ua)) return { id, name: 'Linux Desktop', platform: 'desktop' };
     return { id, name: 'Windows Desktop', platform: 'desktop' };

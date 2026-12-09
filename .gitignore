@@ -80,3 +80,9 @@ promo/
 # Signing keystores
 *.jks
 *.keystore
+
+# Electron
+!electron/assets/
+!electron/assets/**
+electron/node_modules/
+electron/dist/

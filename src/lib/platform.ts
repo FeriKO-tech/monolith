@@ -3,21 +3,46 @@
 
 export const APP_VERSION = '2.3.4';
 
-type CapacitorWindow = Window & {
+export interface EcholithDesktopBridge {
+  platform: 'electron';
+  getVersion: () => Promise<string>;
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  listen: <T = unknown>(event: string, cb: (payload: T) => void) => () => void;
+}
+
+type DesktopAndCapacitorWindow = Window & {
+  __ECHOLITH_DESKTOP__?: EcholithDesktopBridge;
+  __TAURI__?: {
+    core?: {
+      invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    };
+  };
+  __TAURI_INTERNALS__?: {
+    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
   };
 };
 
-export function isTauri(): boolean {
+export function isElectron(): boolean {
   if (typeof window === 'undefined') return false;
+  return Boolean((window as DesktopAndCapacitorWindow).__ECHOLITH_DESKTOP__);
+}
+
+export function isTauri(): boolean {
+  if (typeof window === 'undefined' || isElectron()) return false;
   return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+}
+
+export function isDesktopApp(): boolean {
+  return isElectron() || isTauri();
 }
 
 export function getCapacitorPlatform(): 'android' | 'ios' | 'web' {
   if (typeof window === 'undefined') return 'web';
-  const cap = (window as CapacitorWindow).Capacitor;
+  const cap = (window as DesktopAndCapacitorWindow).Capacitor;
   if (!cap?.isNativePlatform?.()) return 'web';
   const platform = cap.getPlatform?.();
   if (platform === 'android' || platform === 'ios') return platform;
@@ -26,7 +51,7 @@ export function getCapacitorPlatform(): 'android' | 'ios' | 'web' {
 
 export function isCapacitor(): boolean {
   if (typeof window === 'undefined') return false;
-  return Boolean((window as CapacitorWindow).Capacitor?.isNativePlatform?.());
+  return Boolean((window as DesktopAndCapacitorWindow).Capacitor?.isNativePlatform?.());
 }
 
 export function isAndroidApp(): boolean {
@@ -65,14 +90,61 @@ export function isIOS(): boolean {
  */
 export function isIOSBrowser(): boolean {
   if (typeof window === 'undefined') return false;
-  if (isTauri() || isCapacitor() || isStandalonePwa()) return false;
+  if (isDesktopApp() || isCapacitor() || isStandalonePwa()) return false;
   if (!isIOS()) return false;
   const ua = window.navigator.userAgent || '';
   return /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
 }
 
 export function isNativeApp(): boolean {
-  return isTauri() || isCapacitor();
+  return isDesktopApp() || isCapacitor();
+}
+
+export async function getNativeAppVersion(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as DesktopAndCapacitorWindow;
+
+  if (win.__ECHOLITH_DESKTOP__) {
+    try {
+      const version =
+        typeof win.__ECHOLITH_DESKTOP__.getVersion === 'function'
+          ? await win.__ECHOLITH_DESKTOP__.getVersion()
+          : await win.__ECHOLITH_DESKTOP__.invoke<string>('get_app_version');
+      if (typeof version === 'string' && version.trim().length > 0) {
+        return version.trim();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  if (isTauri()) {
+    try {
+      const invoke =
+        typeof win.__TAURI__?.core?.invoke === 'function'
+          ? win.__TAURI__.core.invoke.bind(win.__TAURI__.core)
+          : typeof win.__TAURI_INTERNALS__?.invoke === 'function'
+          ? win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__)
+          : null;
+      if (!invoke) return null;
+      const version = await invoke<string>('get_app_version');
+      return typeof version === 'string' && version.trim().length > 0 ? version.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (isAndroidApp()) {
+    try {
+      const { getAndroidAppVersion } = await import('./androidUpdater');
+      return await getAndroidAppVersion();
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 interface ParsedSemver {

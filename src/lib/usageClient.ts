@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react';
 import { getPlaybackStartPriorityRemainingMs, useMonolithStore } from './store';
-import { isCapacitor, isTauri } from './platform';
+import { isCapacitor, isDesktopApp } from './platform';
 import {
   awaitStreamNodeResolution,
   getStreamNodeSnapshot,
@@ -22,7 +22,7 @@ const MAX_PENDING_TRACKS_BUFFER = 5;
 let heartbeatRequestInFlight = false;
 
 export function detectClientUsagePlatform(): ClientUsagePlatform {
-  if (isTauri()) return 'desktop';
+  if (isDesktopApp()) return 'desktop';
   if (isCapacitor()) return 'mobile';
   return 'web';
 }

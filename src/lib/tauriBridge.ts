@@ -1,7 +1,7 @@
-// MONOLITH — Safe Tauri v2 Desktop Bridge (Discord RPC, Mini-Player & 1-Click Installer Updater)
+// ECHOLITH - Safe Desktop Bridge for Electron and Tauri v2 (Discord RPC, Mini-Player & Updater)
 'use client';
 
-import { isTauri } from './platform';
+import { type EcholithDesktopBridge, isDesktopApp, isElectron, isTauri } from './platform';
 
 export interface DesktopUpdateProgress {
   percent: number;
@@ -76,6 +76,12 @@ interface TauriInternalsApi {
   invoke?: TauriInvokeFn;
 }
 
+function getElectronBridge(): EcholithDesktopBridge | null {
+  if (typeof window === 'undefined' || !isElectron()) return null;
+  const win = window as unknown as { __ECHOLITH_DESKTOP__?: EcholithDesktopBridge };
+  return win.__ECHOLITH_DESKTOP__ ?? null;
+}
+
 function getTauriInvoke(): TauriInvokeFn | null {
   if (typeof window === 'undefined' || !isTauri()) return null;
   const win = window as unknown as {
@@ -99,11 +105,46 @@ function getTauriEventListen() {
     : null;
 }
 
+export async function invokeDesktop<T = unknown>(
+  cmd: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  const electron = getElectronBridge();
+  if (electron && typeof electron.invoke === 'function') {
+    return electron.invoke<T>(cmd, args);
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<T>(cmd, args);
+  }
+  throw new Error('Desktop bridge is unavailable outside Electron or Tauri.');
+}
+
+export async function listenDesktop<T = unknown>(
+  event: string,
+  cb: (payload: T) => void
+): Promise<() => void> {
+  const electron = getElectronBridge();
+  if (electron && typeof electron.listen === 'function') {
+    return electron.listen<T>(event, cb);
+  }
+  const tauriListen = getTauriEventListen();
+  if (tauriListen) {
+    return tauriListen<T>(event, (ev) => {
+      cb(ev?.payload as T);
+    });
+  }
+  return () => {};
+}
+
 export async function getDesktopAppVersion(): Promise<string | null> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return null;
+  if (!isDesktopApp()) return null;
   try {
-    const version = await invoke<string>('get_app_version');
+    const electron = getElectronBridge();
+    const version =
+      electron && typeof electron.getVersion === 'function'
+        ? await electron.getVersion()
+        : await invokeDesktop<string>('get_app_version');
     return typeof version === 'string' && version.trim().length > 0 ? version.trim() : null;
   } catch {
     return null;
@@ -111,18 +152,16 @@ export async function getDesktopAppVersion(): Promise<string | null> {
 }
 
 export async function setDesktopTrayLocale(locale: 'ru' | 'uk' | 'en'): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+  if (!isDesktopApp()) return;
   try {
-    await invoke('set_tray_locale', { locale });
+    await invokeDesktop('set_tray_locale', { locale });
   } catch {
-    // Silent no-op outside Tauri or on older native binaries
+    // Silent no-op outside desktop app or on older native binaries
   }
 }
 
 export async function syncDiscordPresence(payload: DiscordPresencePayload): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+  if (!isDesktopApp()) return;
 
   try {
     const rawCover = payload.coverUrl?.trim();
@@ -156,7 +195,7 @@ export async function syncDiscordPresence(payload: DiscordPresencePayload): Prom
         ? rawJamUrl
         : null;
 
-    await invoke('update_discord_rpc', {
+    await invokeDesktop('update_discord_rpc', {
       title: payload.title,
       artist: payload.artist,
       album: payload.album?.trim() || null,
@@ -186,11 +225,10 @@ export async function syncDiscordPresence(payload: DiscordPresencePayload): Prom
 }
 
 export async function clearDiscordPresence(): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+  if (!isDesktopApp()) return;
 
   try {
-    await invoke('clear_discord_rpc');
+    await invokeDesktop('clear_discord_rpc');
   } catch {
     // Silent no-op
   }
@@ -200,20 +238,18 @@ export async function installDesktopUpdate(
   downloadUrl: string,
   onProgress?: (progress: DesktopUpdateProgress) => void
 ): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) {
-    throw new Error('Desktop updater is only available inside the Tauri app.');
+  if (!isDesktopApp()) {
+    throw new Error('Desktop updater is only available inside the desktop app.');
   }
 
   let unlisten: (() => void) | null = null;
-  const listen = getTauriEventListen();
-  if (listen && onProgress) {
+  if (onProgress) {
     try {
-      unlisten = await listen<DesktopUpdateProgress>(
+      unlisten = await listenDesktop<DesktopUpdateProgress>(
         'monolith-update-progress',
-        (ev) => {
-          if (ev?.payload && typeof ev.payload.percent === 'number') {
-            onProgress(ev.payload);
+        (payload) => {
+          if (payload && typeof payload.percent === 'number') {
+            onProgress(payload);
           }
         }
       );
@@ -223,7 +259,7 @@ export async function installDesktopUpdate(
   }
 
   try {
-    await invoke('download_and_install_update', { downloadUrl });
+    await invokeDesktop('download_and_install_update', { downloadUrl });
   } finally {
     if (unlisten) {
       try {
@@ -233,23 +269,34 @@ export async function installDesktopUpdate(
   }
 }
 
-export async function toggleMiniPlayer(): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+export async function focusMainWindow(): Promise<void> {
+  if (!isDesktopApp()) return;
   try {
-    await invoke('toggle_mini_player');
+    if (isElectron()) {
+      await invokeDesktop('focus_main_window');
+    } else {
+      await invokeDesktop('mini_player_action', { action: 'show_main' });
+    }
   } catch {
-    // Silent no-op outside Tauri or if unavailable
+    // Silent no-op
+  }
+}
+
+export async function toggleMiniPlayer(): Promise<void> {
+  if (!isDesktopApp()) return;
+  try {
+    await invokeDesktop('toggle_mini_player');
+  } catch {
+    // Silent no-op outside desktop app or if unavailable
   }
 }
 
 export async function broadcastMiniPlayerState(
   payload: MiniPlayerStatePayload
 ): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+  if (!isDesktopApp()) return;
   try {
-    await invoke('broadcast_mini_state', { payload });
+    await invokeDesktop('broadcast_mini_state', { payload });
   } catch {
     // Silent no-op when mini window is closed
   }
@@ -277,10 +324,9 @@ function normalizeMiniPlayerState(raw: unknown): MiniPlayerStatePayload | null {
 }
 
 export async function getMiniPlayerState(): Promise<MiniPlayerStatePayload | null> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return null;
+  if (!isDesktopApp()) return null;
   try {
-    const raw = await invoke<unknown>('get_mini_state');
+    const raw = await invokeDesktop<unknown>('get_mini_state');
     return normalizeMiniPlayerState(raw);
   } catch {
     return null;
@@ -288,17 +334,17 @@ export async function getMiniPlayerState(): Promise<MiniPlayerStatePayload | nul
 }
 
 export async function sendMiniPlayerAction(action: MiniPlayerAction): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
+  if (!isDesktopApp()) return;
   try {
-    await invoke('mini_player_action', { action });
+    await invokeDesktop('mini_player_action', { action });
   } catch {
     // Silent no-op
   }
 }
 
 export async function startMiniWindowDrag(): Promise<void> {
-  if (typeof window === 'undefined' || !isTauri()) return;
+  // Electron drags the frameless mini-player natively via CSS -webkit-app-region: drag
+  if (typeof window === 'undefined' || isElectron() || !isTauri()) return;
   try {
     const win = window as unknown as { __TAURI__?: TauriGlobalApi };
     const currentWin = win.__TAURI__?.window?.getCurrentWindow?.();
@@ -345,10 +391,9 @@ export function listenTrayAction(onAction: (action: string) => void): () => void
   };
   window.addEventListener('monolith-tray-action', domListener);
 
-  const listen = getTauriEventListen();
-  if (listen) {
-    void listen<string>('monolith-tray-action', (ev) => {
-      deliver(ev?.payload);
+  if (isDesktopApp()) {
+    void listenDesktop<string>('monolith-tray-action', (payload) => {
+      deliver(payload);
     })
       .then((unsub) => {
         if (disposed) {
@@ -401,10 +446,9 @@ export function listenMiniPlayerState(
   };
   window.addEventListener('monolith-mini-state', domListener);
 
-  const listen = getTauriEventListen();
-  if (listen) {
-    void listen<MiniPlayerStatePayload>('monolith-mini-state', (ev) => {
-      deliver(ev?.payload);
+  if (isDesktopApp()) {
+    void listenDesktop<MiniPlayerStatePayload>('monolith-mini-state', (payload) => {
+      deliver(payload);
     })
       .then((unsub) => {
         if (disposed) {
@@ -453,10 +497,9 @@ export function listenMiniPlayerVisibility(
   };
   window.addEventListener('monolith-mini-visibility', domListener);
 
-  const listen = getTauriEventListen();
-  if (listen) {
-    void listen<boolean>('monolith-mini-visibility', (ev) => {
-      deliver(ev?.payload);
+  if (isDesktopApp()) {
+    void listenDesktop<boolean>('monolith-mini-visibility', (payload) => {
+      deliver(payload);
     })
       .then((unsub) => {
         if (disposed) {

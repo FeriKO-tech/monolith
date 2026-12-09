@@ -23,6 +23,9 @@ import {
 import { formatDuration, formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 
+const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as React.CSSProperties;
+const NO_DRAG_REGION_STYLE = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
+
 const INITIAL_MINI_STATE: MiniPlayerStatePayload = {
   title: '',
   artist: '',
@@ -196,6 +199,7 @@ export const MiniPlayerWindow: React.FC = () => {
   return (
     <div
       data-tauri-drag-region
+      style={DRAG_REGION_STYLE}
       onMouseDown={handleRootMouseDown}
       className="relative w-screen h-screen overflow-hidden select-none bg-[var(--bg-base)] text-white border border-[var(--border-active)] flex flex-col justify-between shadow-2xl cursor-grab active:cursor-grabbing"
     >
@@ -288,12 +292,14 @@ export const MiniPlayerWindow: React.FC = () => {
 
         <div
           data-no-drag="true"
+          style={NO_DRAG_REGION_STYLE}
           className="flex items-center gap-1 shrink-0"
           onMouseDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'prev')}
             title={t('player.previous')}
             aria-label={t('player.previous')}
@@ -305,6 +311,7 @@ export const MiniPlayerWindow: React.FC = () => {
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'toggle_play')}
             title={state.isPlaying ? t('player.pause') : t('player.play')}
             aria-label={state.isPlaying ? t('player.pause') : t('player.play')}
@@ -320,6 +327,7 @@ export const MiniPlayerWindow: React.FC = () => {
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'next')}
             title={t('player.next')}
             aria-label={t('player.next')}
@@ -331,6 +339,7 @@ export const MiniPlayerWindow: React.FC = () => {
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'toggle_like')}
             disabled={!hasTrack}
             title={t('miniPlayer.toggleLike')}
@@ -349,6 +358,7 @@ export const MiniPlayerWindow: React.FC = () => {
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'show_main')}
             title={t('miniPlayer.expandMain')}
             aria-label={t('miniPlayer.expandMain')}
@@ -360,6 +370,7 @@ export const MiniPlayerWindow: React.FC = () => {
           <button
             type="button"
             data-no-drag="true"
+            style={NO_DRAG_REGION_STYLE}
             onClick={(e) => handleAction(e, 'close_mini')}
             title={t('miniPlayer.hideMini')}
             aria-label={t('miniPlayer.hideMini')}

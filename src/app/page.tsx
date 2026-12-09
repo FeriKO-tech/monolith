@@ -138,7 +138,7 @@ import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
-import { isTauri } from '@/lib/platform';
+import { isDesktopApp } from '@/lib/platform';
 import {
   syncDiscordPresence,
   clearDiscordPresence,
@@ -727,7 +727,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
 
   const pushMiniStateRef = useRef<() => void>(() => {});
   pushMiniStateRef.current = () => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     const s = useMonolithStore.getState();
     const ct = s.currentTrack;
     const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
@@ -754,7 +754,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   };
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     return listenMiniPlayerVisibility((visible) => {
       setIsMiniPlayerVisible(visible);
       if (visible) {
@@ -763,15 +763,15 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     });
   }, []);
 
-  // Keep Rust's last_mini_state snapshot fresh on track/playback/like changes even when mini is hidden
+  // Keep native last_mini_state snapshot fresh on track/playback/like changes even when mini is hidden
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     pushMiniStateRef.current();
   }, [currentTrack?.id, currentTrack?.duration, currentTrack?.coverUrl, isPlaying, isCurrentLiked]);
 
   // Fetch synced lyrics once per track when mini-player is visible
   useEffect(() => {
-    if (!isTauri() || !isMiniPlayerVisible || !currentTrack) return;
+    if (!isDesktopApp() || !isMiniPlayerVisible || !currentTrack) return;
     let cancelled = false;
     const trackId = currentTrack.id;
 
@@ -811,7 +811,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
 
   // Live 1s heartbeat + immediate push on seek jumps or lyric-line changes while mini-player is visible
   useEffect(() => {
-    if (!isTauri() || !isMiniPlayerVisible) return;
+    if (!isDesktopApp() || !isMiniPlayerVisible) return;
     pushMiniStateRef.current();
 
     const unsubSeek = useMonolithStore.subscribe((state, prev) => {
@@ -861,7 +861,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     playbackRate: 1,
   });
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     if (!currentTrack || !isPlaying) {
       const timer = setTimeout(() => {
         void clearDiscordPresence();
@@ -971,13 +971,13 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   ]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopApp()) return;
     void setDesktopTrayLocale(locale);
   }, [locale]);
 
   useEffect(() => {
     return () => {
-      if (isTauri()) {
+      if (isDesktopApp()) {
         void clearDiscordPresence();
       }
     };
@@ -1048,11 +1048,11 @@ function MonolithMainApp() {
     }
   }, [isTheaterMode, hasMountedTheater]);
 
-  // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled ONLY in Tauri desktop shell)
+  // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled in desktop Electron/Tauri shells)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (isTauri()) {
+    if (isDesktopApp()) {
       const TAURI_SW_CLEANED_KEY = 'monolith_tauri_sw_cleaned_v1';
       let alreadyCleaned = false;
       try {

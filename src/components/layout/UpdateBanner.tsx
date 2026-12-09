@@ -5,19 +5,18 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Download, Loader2, Sparkles, X } from 'lucide-react';
 import {
   APP_VERSION,
+  getNativeAppVersion,
   isAndroidApp,
+  isDesktopApp,
   isNativeApp,
   isNewerVersion,
-  isTauri,
 } from '@/lib/platform';
 import {
   DesktopUpdateProgress,
-  getDesktopAppVersion,
   installDesktopUpdate,
 } from '@/lib/tauriBridge';
 import {
   downloadAndInstallAndroidUpdate,
-  getAndroidAppVersion,
 } from '@/lib/androidUpdater';
 import { useTranslation } from '@/lib/i18n';
 
@@ -64,7 +63,7 @@ function isSafeHttpsUrl(raw?: string): raw is string {
 function resolveReleaseDownloadUrl(release: GithubLatestRelease): string {
   const assets = Array.isArray(release.assets) ? release.assets : [];
 
-  if (isTauri()) {
+  if (isDesktopApp()) {
     const desktopAsset = assets.find((a) => {
       const name = (a?.name || '').toLowerCase();
       return (
@@ -138,20 +137,14 @@ export const UpdateBanner: React.FC = () => {
         if (cancelled || !data?.tag_name) return;
         const cleanTag = data.tag_name.trim();
 
-        let installedVersion = APP_VERSION;
-        if (isTauri()) {
-          const nativeVer = await getDesktopAppVersion();
-          installedVersion = nativeVer || APP_VERSION;
-        } else if (isAndroidApp()) {
-          const nativeVer = await getAndroidAppVersion();
-          installedVersion = nativeVer || APP_VERSION;
-        }
+        const nativeVer = await getNativeAppVersion();
+        const installedVersion = nativeVer || APP_VERSION;
 
         if (cancelled || !isNewerVersion(cleanTag, installedVersion)) return;
 
         const resolvedUrl = resolveReleaseDownloadUrl(data);
         const canDirectInstallExe =
-          isTauri() &&
+          isDesktopApp() &&
           resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
           resolvedUrl.toLowerCase().endsWith('.exe');
         const canDirectInstallApk =

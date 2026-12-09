@@ -32,7 +32,7 @@ import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
-import { isCapacitor, isTauri } from '@/lib/platform';
+import { isNativeApp } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
 import { signOutUser } from '@/lib/firebase';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
@@ -115,7 +115,7 @@ export const Sidebar: React.FC = () => {
   const [isNative, setIsNative] = useState(false);
 
   useEffect(() => {
-    setIsNative(isTauri() || isCapacitor());
+    setIsNative(isNativeApp());
   }, []);
   const profileContainerRef = useRef<HTMLDivElement | null>(null);
 

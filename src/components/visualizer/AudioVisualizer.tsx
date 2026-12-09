@@ -3,7 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import audioEngine from '@/lib/audioEngine';
-import { isTauri } from '@/lib/platform';
+import { isElectron, isTauri } from '@/lib/platform';
 import { useMonolithStore } from '@/lib/store';
 
 const WebGLVisualizer = dynamic(
@@ -142,7 +142,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const orbitBins = new Float32Array(ORBIT_SEGMENTS).fill(0.08);
     const orbitX = new Float32Array(ORBIT_SEGMENTS);
     const orbitY = new Float32Array(ORBIT_SEGMENTS);
-    const desktopTauri = isTauri();
+    const desktopTauri = isTauri() && !isElectron();
 
     const resizeCanvas = () => {
       const rect = canvas.getBoundingClientRect();
