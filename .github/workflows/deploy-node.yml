@@ -7,6 +7,8 @@ on:
       - "**.md"
       - "docs/**"
       - "promo/**"
+      - "discord-bot/**"
+      - ".github/workflows/deploy-discord-bot.yml"
   workflow_dispatch:
 
 permissions:

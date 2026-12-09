@@ -1,0 +1,81 @@
+name: Deploy ECHOLITH Discord Bot
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "discord-bot/**"
+      - "docker-compose.yml"
+      - ".github/workflows/deploy-discord-bot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-discord-bot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy discord-bot to Oracle VPS
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -e
+          TOKEN_CLEAN=$(printf '%s' "${DISCORD_BOT_TOKEN:-}" | tr -d '\r\n')
+          if [ -z "$TOKEN_CLEAN" ]; then
+            echo "DISCORD_BOT_TOKEN secret is not set. Skipping discord-bot deployment."
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s' "$SSH_KEY_B64" | tr -d '[:space:]' | base64 -d > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keygen -y -f ~/.ssh/id_deploy > /dev/null
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "mkdir -p ~/monolith"
+          scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes docker-compose.yml "$VPS_USER@$VPS_HOST:~/monolith/docker-compose.yml"
+          tar --exclude='.env' --exclude='.env.*' --exclude='node_modules' -czf - discord-bot \
+            | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "rm -rf ~/monolith/discord-bot/src && tar -xzf - -C ~/monolith"
+
+          printf '%s\n' "$TOKEN_CLEAN" | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" '
+            set -e
+            IFS= read -r BOT_TOKEN
+            mkdir -p ~/monolith/discord-bot
+            umask 077
+            {
+              printf "DISCORD_BOT_TOKEN=%s\n" "$BOT_TOKEN"
+              printf "DISCORD_CLIENT_ID=1577212261662064741\n"
+              printf "DISCORD_GUILD_ID=1580349992344879268\n"
+            } > ~/monolith/discord-bot/.env.tmp
+            chmod 600 ~/monolith/discord-bot/.env.tmp
+            mv ~/monolith/discord-bot/.env.tmp ~/monolith/discord-bot/.env
+            unset BOT_TOKEN
+
+            cd ~/monolith
+            sudo docker compose --env-file discord-bot/.env --profile discord-bot up -d --build --no-deps discord-bot
+            sudo docker image prune -f
+            sleep 5
+
+            RUNNING=$(sudo docker compose --env-file discord-bot/.env --profile discord-bot ps --status running --services discord-bot 2>/dev/null || true)
+            if [ "$RUNNING" != "discord-bot" ]; then
+              echo "ERROR: discord-bot container is not running!"
+              sudo docker compose --env-file discord-bot/.env --profile discord-bot logs --tail=40 discord-bot || true
+              exit 1
+            fi
+
+            sudo docker ps --filter "name=discord-bot" --format "table {{.Names}}\t{{.Status}}"
+            sudo docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}"
+          '
