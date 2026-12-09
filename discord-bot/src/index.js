@@ -1,10 +1,29 @@
 import { assertConfig, config } from './config.js';
 import { discordRest } from './discordApi.js';
 import {
+  applyVoiceStateUpdate,
+  setVoiceSnapshot,
+  state,
+} from './guildState.js';
+import { runGuildBootstrap } from './bootstrap.js';
+import {
+  cancelPendingTempDelete,
+  clearAllPendingTempDeletes,
+  fetchListenerCount,
+  handleMemberJoin,
+  handleShowcaseMessage,
+  handleVoiceChange,
+  probeNodeHealth,
+  scheduleEmptyTempDelete,
+  startLiveStatsScheduler,
+  stopLiveStatsScheduler,
+} from './features.js';
+import {
+  buildCardResponse,
   buildDownloadResponse,
   buildJamResponse,
+  buildPromptResponse,
   buildStatusResponse,
-  getGuildMeta,
 } from './commands.js';
 import { registerGuildCommands } from './register.js';
 
@@ -13,6 +32,8 @@ assertConfig();
 const DEFAULT_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const INTENT_GUILDS = 1 << 0;
 const INTENT_GUILD_MEMBERS = 1 << 1;
+const INTENT_GUILD_VOICE_STATES = 1 << 7;
+const INTENT_GUILD_MESSAGES = 1 << 9;
 
 const PRESENCE = {
   since: null,
@@ -30,11 +51,11 @@ let ws = null;
 let heartbeatTimeout = null;
 let heartbeatTimer = null;
 let reconnectTimer = null;
+let bootstrapFallbackTimer = null;
 let heartbeatAcked = true;
 let lastSeq = null;
 let sessionId = null;
 let resumeGatewayUrl = null;
-let allowMembersIntent = true;
 let reconnectAttempt = 0;
 let shuttingDown = false;
 
@@ -79,9 +100,8 @@ function startHeartbeat(intervalMs) {
 }
 
 function sendIdentify() {
-  const intents = allowMembersIntent
-    ? INTENT_GUILDS | INTENT_GUILD_MEMBERS
-    : INTENT_GUILDS;
+  const baseIntents = INTENT_GUILDS | INTENT_GUILD_VOICE_STATES | INTENT_GUILD_MESSAGES;
+  const intents = state.allowMembersIntent ? baseIntents | INTENT_GUILD_MEMBERS : baseIntents;
   sendGateway({
     op: 2,
     d: {
@@ -108,58 +128,22 @@ function sendResume() {
   });
 }
 
-async function handleMemberAdd(member) {
-  try {
-    const user = member?.user;
-    const guildId = member?.guild_id;
-    if (!user || user.bot || !guildId) return;
-
-    const meta = await getGuildMeta(guildId);
-    if (meta.listenerRoleId) {
-      const r = await discordRest(
-        'PUT',
-        `/guilds/${guildId}/members/${user.id}/roles/${meta.listenerRoleId}`,
-        { reason: 'Auto-assign Listener role on join' }
-      );
-      if (!r.ok) {
-        console.warn(`[BOT] Could not assign Listener to ${user.id}: ${r.error}`);
-      }
-    }
-
-    const guildRes = await discordRest('GET', `/guilds/${guildId}?with_counts=true`);
-    const memberCount = guildRes.ok ? guildRes.data?.approximate_member_count : null;
-    if (typeof memberCount === 'number' && memberCount < config.earlyAdopterLimit) {
-      if (meta.earlyAdopterRoleId) {
-        const er = await discordRest(
-          'PUT',
-          `/guilds/${guildId}/members/${user.id}/roles/${meta.earlyAdopterRoleId}`,
-          { reason: 'Auto-assign Early Adopter role (<50 members)' }
-        );
-        if (!er.ok) {
-          console.warn(`[BOT] Could not assign Early Adopter to ${user.id}: ${er.error}`);
-        }
-      }
-
-      if (meta.generalChannelId) {
-        await discordRest('POST', `/channels/${meta.generalChannelId}/messages`, {
-          body: {
-            content: `Welcome to **ECHOLITH**, <@${user.id}>.`,
-            allowed_mentions: { users: [user.id] },
-            embeds: [
-              {
-                color: 0x22d3ee,
-                description:
-                  `You are listener **#${memberCount}**, so you received the limited **Early Adopter** role. Open **echolith.web.app**, tune your DSP rack, or jump into a Jam room.`,
-                footer: { text: 'ECHOLITH // EARLY ADOPTER' },
-              },
-            ],
-          },
-        });
-      }
-    }
-  } catch (err) {
-    console.warn('[BOT] GuildMemberAdd error:', err?.message || err);
+function triggerBootstrapOnce() {
+  if (state.bootstrapStarted) return;
+  state.bootstrapStarted = true;
+  if (bootstrapFallbackTimer) {
+    clearTimeout(bootstrapFallbackTimer);
+    bootstrapFallbackTimer = null;
   }
+  runGuildBootstrap({
+    probeNodeHealth,
+    fetchListenerCount,
+    scheduleEmptyTempDelete,
+  })
+    .catch((err) => console.warn('[BOOTSTRAP] Unexpected error:', err?.message || err))
+    .finally(() => {
+      if (!shuttingDown) startLiveStatsScheduler();
+    });
 }
 
 async function handleInteraction(interaction) {
@@ -170,7 +154,7 @@ async function handleInteraction(interaction) {
 
   try {
     if (cmdName === 'jam') {
-      const data = await buildJamResponse(interaction);
+      const data = buildJamResponse(interaction);
       await discordRest('POST', `/interactions/${id}/${token}/callback`, {
         body: { type: 4, data },
         auth: false,
@@ -178,15 +162,25 @@ async function handleInteraction(interaction) {
       return;
     }
 
-    if (cmdName === 'status' || cmdName === 'download') {
+    if (
+      cmdName === 'status' ||
+      cmdName === 'download' ||
+      cmdName === 'card' ||
+      cmdName === 'prompt'
+    ) {
+      const isEphemeralDefer = cmdName === 'prompt';
       const ack = await discordRest('POST', `/interactions/${id}/${token}/callback`, {
-        body: { type: 5 },
+        body: isEphemeralDefer ? { type: 5, data: { flags: 64 } } : { type: 5 },
         auth: false,
       });
       if (!ack.ok) return;
 
-      const data =
-        cmdName === 'status' ? await buildStatusResponse() : await buildDownloadResponse();
+      let data;
+      if (cmdName === 'status') data = await buildStatusResponse();
+      else if (cmdName === 'download') data = await buildDownloadResponse();
+      else if (cmdName === 'card') data = await buildCardResponse(interaction);
+      else data = await buildPromptResponse(interaction);
+
       await discordRest('PATCH', `/webhooks/${config.clientId}/${token}/messages/@original`, {
         body: data,
         auth: false,
@@ -206,8 +200,11 @@ function handleDispatch(eventName, data) {
     reconnectAttempt = 0;
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
     console.log(
-      `[BOT] Online as ${data.user?.username} (membersIntent=${allowMembersIntent}, rss=${rssMb}MB)`
+      `[BOT] Online as ${data.user?.username} (membersIntent=${state.allowMembersIntent}, rss=${rssMb}MB)`
     );
+    if (!state.bootstrapStarted && !bootstrapFallbackTimer) {
+      bootstrapFallbackTimer = setTimeout(() => triggerBootstrapOnce(), 5000);
+    }
     return;
   }
   if (eventName === 'RESUMED') {
@@ -215,8 +212,34 @@ function handleDispatch(eventName, data) {
     console.log('[BOT] Gateway session resumed.');
     return;
   }
+  if (eventName === 'GUILD_CREATE' && data?.id === config.guildId) {
+    state.readyGuildReceived = true;
+    setVoiceSnapshot(data.voice_states);
+    triggerBootstrapOnce();
+    return;
+  }
+  if (eventName === 'CHANNEL_UPDATE' && data?.id && typeof data.name === 'string') {
+    state.channelNames.set(data.id, data.name);
+    return;
+  }
+  if (eventName === 'CHANNEL_DELETE' && data?.id) {
+    cancelPendingTempDelete(data.id);
+    state.tempJamChannels.delete(data.id);
+    state.channelNames.delete(data.id);
+    state.voiceOccupants.delete(data.id);
+    return;
+  }
   if (eventName === 'GUILD_MEMBER_ADD') {
-    void handleMemberAdd(data);
+    void handleMemberJoin(data);
+    return;
+  }
+  if (eventName === 'VOICE_STATE_UPDATE' && data?.guild_id === config.guildId) {
+    const { oldChannelId, newChannelId } = applyVoiceStateUpdate(data);
+    void handleVoiceChange(data, oldChannelId, newChannelId);
+    return;
+  }
+  if (eventName === 'MESSAGE_CREATE') {
+    void handleShowcaseMessage(data);
     return;
   }
   if (eventName === 'INTERACTION_CREATE') {
@@ -284,16 +307,16 @@ function connectGateway() {
   ws.addEventListener('close', (event) => {
     clearHeartbeat();
     const code = event.code;
-    if (code === 4014 && allowMembersIntent) {
+    if (code === 4014 && state.allowMembersIntent) {
       console.warn(
-        '[BOT] Server Members Intent is disabled in Discord Developer Portal. Falling back to slash commands only (enable SERVER MEMBERS INTENT to auto-assign join roles).'
+        '[BOT] Server Members Intent is disabled in Discord Developer Portal. Reconnecting without GUILD_MEMBERS (enable SERVER MEMBERS INTENT for automatic join roles and Listener Pass cards).'
       );
-      allowMembersIntent = false;
+      state.allowMembersIntent = false;
       scheduleReconnect(true);
       return;
     }
     if (code === 4004) {
-      console.error('[BOT] Authentication failed (HTTP/WS 4004). Check DISCORD_BOT_TOKEN.');
+      console.error('[BOT] Authentication failed (code=4004). Check DISCORD_BOT_TOKEN.');
       process.exit(1);
     }
     const nonResumable = code === 4003 || code === 4007 || code === 4009;
@@ -311,6 +334,9 @@ function shutdown(signal) {
   shuttingDown = true;
   clearHeartbeat();
   clearTimeout(reconnectTimer);
+  clearTimeout(bootstrapFallbackTimer);
+  stopLiveStatsScheduler();
+  clearAllPendingTempDeletes();
   console.log(`[BOT] Shutting down on ${signal}...`);
   try {
     ws?.close(1000, 'Shutdown');

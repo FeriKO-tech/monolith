@@ -1,11 +1,20 @@
 import { config } from './config.js';
-import { discordRest, normalizeName } from './discordApi.js';
+import { discordRest } from './discordApi.js';
+import { reactionIdentifier, state } from './guildState.js';
+import {
+  extractPlatformNames,
+  getUserAvatarUrl,
+  pickPromptTopic,
+  resolveMemberRank,
+  sanitizeDashes,
+  validateEcholithJamUrl,
+} from './formatters.js';
+import { probeNodeHealth } from './features.js';
 
 const RELEASE_CACHE_TTL_MS = 5 * 60 * 1000;
-const META_CACHE_TTL_MS = 5 * 60 * 1000;
-
 let releaseCache = { data: null, expiresAt: 0 };
-const guildMetaCache = new Map();
+
+export { validateEcholithJamUrl };
 
 export const COMMAND_DEFINITIONS = [
   {
@@ -39,54 +48,35 @@ export const COMMAND_DEFINITIONS = [
       },
     ],
   },
+  {
+    name: 'card',
+    description: 'Display a personal ECHOLITH Listener Pass card',
+    type: 1,
+    options: [
+      {
+        name: 'user',
+        description: 'Member to inspect (defaults to yourself)',
+        type: 6,
+        required: false,
+      },
+    ],
+  },
+  {
+    name: 'prompt',
+    description: 'Post a TRACK OF THE DAY discussion card in #share-music (Admin only)',
+    type: 1,
+    default_member_permissions: '8',
+    options: [
+      {
+        name: 'topic',
+        description: 'Custom discussion topic (leave empty for a random prompt)',
+        type: 3,
+        required: false,
+        max_length: 280,
+      },
+    ],
+  },
 ];
-
-export async function getGuildMeta(guildId) {
-  const now = Date.now();
-  const cached = guildMetaCache.get(guildId);
-  if (cached && cached.expiresAt > now) return cached;
-
-  const [rolesRes, channelsRes] = await Promise.all([
-    discordRest('GET', `/guilds/${guildId}/roles`),
-    discordRest('GET', `/guilds/${guildId}/channels`),
-  ]);
-
-  const roles = rolesRes.ok && Array.isArray(rolesRes.data) ? rolesRes.data : [];
-  const channels = channelsRes.ok && Array.isArray(channelsRes.data) ? channelsRes.data : [];
-
-  const findRoleId = (names) =>
-    roles.find((r) => !r.managed && names.includes(normalizeName(r.name)))?.id || null;
-
-  const meta = {
-    listenerRoleId: findRoleId(['listener', 'member']),
-    earlyAdopterRoleId: findRoleId(['early adopter', 'early member']),
-    jamPingsRoleId: findRoleId(['jam pings']),
-    generalChannelId:
-      channels.find((c) => c.type === 0 && normalizeName(c.name) === 'general')?.id || null,
-    expiresAt: now + META_CACHE_TTL_MS,
-  };
-
-  if (rolesRes.ok && channelsRes.ok) {
-    guildMetaCache.set(guildId, meta);
-  }
-  return meta;
-}
-
-export function validateEcholithJamUrl(rawUrl) {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed)) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password || parsed.port) return null;
-  const host = parsed.hostname.toLowerCase();
-  if (host !== 'echolith.web.app' && host !== 'www.echolith.web.app') return null;
-  return parsed.toString();
-}
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -94,7 +84,7 @@ function formatBytes(bytes) {
   return `${Math.round(bytes / 1024)} KB`;
 }
 
-async function probeEndpoint(url, method = 'GET') {
+async function probeWeb(url, method = 'HEAD') {
   const started = performance.now();
   try {
     const res = await fetch(url, {
@@ -134,7 +124,6 @@ async function getLatestRelease() {
       exe: pick('.exe'),
       apk: pick('.apk'),
       ipa: pick('.ipa'),
-      publishedAt: raw.published_at || null,
     };
     releaseCache = { data: parsed, expiresAt: now + RELEASE_CACHE_TTL_MS };
     return parsed;
@@ -145,10 +134,10 @@ async function getLatestRelease() {
 
 export async function buildStatusResponse() {
   const [nodeProbe, webHead] = await Promise.all([
-    probeEndpoint(config.nodeHealthUrl, 'GET'),
-    probeEndpoint(config.webUrl, 'HEAD'),
+    probeNodeHealth(),
+    probeWeb(config.webUrl, 'HEAD'),
   ]);
-  const webProbe = webHead.ok ? webHead : await probeEndpoint(config.webUrl, 'GET');
+  const webProbe = webHead.ok ? webHead : await probeWeb(config.webUrl, 'GET');
   const nodeUp = nodeProbe.ok;
 
   return {
@@ -193,13 +182,6 @@ export async function buildDownloadResponse() {
   const apkUrl = rel?.apk?.browser_download_url || releaseUrl;
   const ipaUrl = rel?.ipa?.browser_download_url || releaseUrl;
 
-  const buttons = [
-    { type: 2, style: 5, label: 'Web App', url: config.webUrl },
-    { type: 2, style: 5, label: 'Windows (.exe)', url: exeUrl },
-    { type: 2, style: 5, label: 'Android (.apk)', url: apkUrl },
-    { type: 2, style: 5, label: 'iOS (.ipa)', url: ipaUrl },
-  ];
-
   return {
     embeds: [
       {
@@ -232,11 +214,21 @@ export async function buildDownloadResponse() {
         footer: { text: 'ECHOLITH // OFFICIAL RELEASES' },
       },
     ],
-    components: [{ type: 1, components: buttons }],
+    components: [
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 5, label: 'Web App', url: config.webUrl },
+          { type: 2, style: 5, label: 'Windows (.exe)', url: exeUrl },
+          { type: 2, style: 5, label: 'Android (.apk)', url: apkUrl },
+          { type: 2, style: 5, label: 'iOS (.ipa)', url: ipaUrl },
+        ],
+      },
+    ],
   };
 }
 
-export async function buildJamResponse(interaction) {
+export function buildJamResponse(interaction) {
   const opts = interaction.data?.options || [];
   const rawLink = opts.find((o) => o.name === 'link')?.value || '';
   const rawNote = String(opts.find((o) => o.name === 'note')?.value || '').trim();
@@ -258,9 +250,8 @@ export async function buildJamResponse(interaction) {
 
   const user = interaction.member?.user || interaction.user;
   const hostName = interaction.member?.nick || user?.global_name || user?.username || 'Listener';
-  const safeNote = rawNote.replace(/[\u2013\u2014]/g, '-');
-  const meta = interaction.guild_id ? await getGuildMeta(interaction.guild_id) : null;
-  const jamRoleId = meta?.jamPingsRoleId || null;
+  const safeNote = sanitizeDashes(rawNote);
+  const jamRoleId = state.roles.jamPingsId;
 
   return {
     ...(jamRoleId
@@ -287,5 +278,146 @@ export async function buildJamResponse(interaction) {
         components: [{ type: 2, style: 5, label: 'Join Jam Session', url: safeUrl }],
       },
     ],
+  };
+}
+
+export async function buildCardResponse(interaction) {
+  const opts = interaction.data?.options || [];
+  const requestedId = opts.find((o) => o.name === 'user')?.value || null;
+  const selfUser = interaction.member?.user || interaction.user;
+
+  let targetUser = selfUser;
+  let targetMember = interaction.member || null;
+
+  if (requestedId && requestedId !== selfUser?.id) {
+    targetUser = interaction.data?.resolved?.users?.[requestedId] || null;
+    targetMember = interaction.data?.resolved?.members?.[requestedId] || null;
+    if ((!targetUser || !targetMember) && interaction.guild_id) {
+      const memRes = await discordRest(
+        'GET',
+        `/guilds/${interaction.guild_id}/members/${requestedId}`
+      );
+      if (memRes.ok && memRes.data) {
+        targetMember = memRes.data;
+        targetUser = memRes.data.user || targetUser;
+      }
+    }
+  }
+
+  if (!targetUser) {
+    return {
+      flags: 64,
+      embeds: [
+        {
+          color: 0xf43f5e,
+          title: 'Member Not Found',
+          description: 'Could not load the requested listener profile.',
+        },
+      ],
+    };
+  }
+
+  const roleIds = targetMember?.roles || [];
+  const rank = resolveMemberRank(roleIds, state.roles);
+  const platforms = extractPlatformNames(roleIds, state.roles.platforms);
+  const joinedMs = targetMember?.joined_at ? Date.parse(targetMember.joined_at) : Number.NaN;
+  const joinedText = Number.isFinite(joinedMs)
+    ? `<t:${Math.floor(joinedMs / 1000)}:D>`
+    : 'Unknown';
+  const displayName =
+    targetMember?.nick || targetUser.global_name || targetUser.username || 'Listener';
+
+  return {
+    embeds: [
+      {
+        color: rank.color,
+        title: 'ECHOLITH LISTENER PASS',
+        thumbnail: { url: getUserAvatarUrl(targetUser) },
+        fields: [
+          { name: 'Listener', value: `**${displayName}**\n<@${targetUser.id}>`, inline: true },
+          { name: 'Status', value: `**${rank.label}**`, inline: true },
+          { name: 'Joined', value: joinedText, inline: true },
+          {
+            name: 'Platforms',
+            value: platforms.length > 0 ? platforms.join(' · ') : 'Not selected yet',
+            inline: false,
+          },
+        ],
+        footer: { text: 'ECHOLITH // AUDIO LAB' },
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [{ type: 2, style: 5, label: 'Open ECHOLITH', url: config.webUrl }],
+      },
+    ],
+  };
+}
+
+export async function buildPromptResponse(interaction) {
+  let isAdmin = false;
+  try {
+    isAdmin = (BigInt(interaction.member?.permissions || '0') & 8n) === 8n;
+  } catch {
+    isAdmin = false;
+  }
+  if (!isAdmin) {
+    return {
+      flags: 64,
+      embeds: [
+        {
+          color: 0xf43f5e,
+          title: 'Admin Only',
+          description: 'Only server administrators can publish a TRACK OF THE DAY prompt.',
+        },
+      ],
+    };
+  }
+
+  const opts = interaction.data?.options || [];
+  const customTopic = opts.find((o) => o.name === 'topic')?.value || '';
+  const picked = pickPromptTopic(customTopic, state.lastPromptIndex);
+  state.lastPromptIndex = picked.index;
+
+  const targetChannelId = state.channels.shareMusicId || interaction.channel_id;
+  const sent = await discordRest('POST', `/channels/${targetChannelId}/messages`, {
+    body: {
+      embeds: [
+        {
+          color: 0x8b5cf6,
+          title: 'TRACK OF THE DAY',
+          description: `**${picked.topic}**\n\nDrop your reply below with a link, artist name, or ECHOLITH Share Card.`,
+          timestamp: new Date().toISOString(),
+          footer: { text: 'ECHOLITH // COMMUNITY PROMPT' },
+        },
+      ],
+    },
+  });
+
+  if (!sent.ok) {
+    return {
+      flags: 64,
+      embeds: [
+        {
+          color: 0xf43f5e,
+          title: 'Failed to Publish Prompt',
+          description: `Discord API returned: ${sent.error}`,
+        },
+      ],
+    };
+  }
+
+  if (sent.data?.id) {
+    const boltReact = reactionIdentifier(state.emojis.bolt, '⚡');
+    await discordRest(
+      'PUT',
+      `/channels/${targetChannelId}/messages/${sent.data.id}/reactions/${boltReact}/@me`
+    );
+  }
+
+  return {
+    flags: 64,
+    content: `Published TRACK OF THE DAY prompt in <#${targetChannelId}>.`,
   };
 }

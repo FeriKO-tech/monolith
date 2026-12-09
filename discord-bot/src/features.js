@@ -1,0 +1,342 @@
+import { config } from './config.js';
+import { discordRest } from './discordApi.js';
+import {
+  getVoiceChannelCount,
+  pruneCooldownMap,
+  reactionIdentifier,
+  state,
+} from './guildState.js';
+import {
+  buildListenerPassEmbed,
+  formatShowcaseThreadName,
+  formatStatNames,
+  formatTempJamRoomName,
+} from './formatters.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const STATS_INTERVAL_MS = 12 * 60 * 1000;
+const STATS_INITIAL_DELAY_MS = 15 * 1000;
+const SHOWCASE_COOLDOWN_MS = 20 * 1000;
+const JAM_CREATE_COOLDOWN_MS = 4 * 1000;
+const TEMP_JAM_OVERWRITE_ALLOW = String((1n << 4n) | (1n << 24n));
+
+let statsInitialTimer = null;
+let statsIntervalTimer = null;
+
+export async function probeNodeHealth() {
+  const started = performance.now();
+  try {
+    const res = await fetch(config.nodeHealthUrl, {
+      method: 'GET',
+      headers: { 'User-Agent': 'ECHOLITH-Bot/1.0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    return { ok: res.ok, status: res.status, latencyMs };
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    return { ok: false, status: err?.name === 'TimeoutError' ? 'TIMEOUT' : 'ERR', latencyMs };
+  }
+}
+
+export async function fetchListenerCount(guildId) {
+  const guildRes = await discordRest('GET', `/guilds/${guildId}?with_counts=true`);
+  const approx = guildRes.ok ? guildRes.data?.approximate_member_count : null;
+
+  if (state.allowMembersIntent && (typeof approx !== 'number' || approx <= 100)) {
+    const memRes = await discordRest('GET', `/guilds/${guildId}/members?limit=100`);
+    if (memRes.ok && Array.isArray(memRes.data)) {
+      const bots = memRes.data.filter((m) => Boolean(m.user?.bot)).length;
+      state.knownBotCount = Math.max(1, bots);
+      return memRes.data.length - bots;
+    }
+  }
+
+  if (typeof approx === 'number') {
+    return Math.max(0, approx - state.knownBotCount);
+  }
+  return null;
+}
+
+export async function updateLiveStatsOnce() {
+  const guildId = config.guildId;
+  const { statListenersId, statEarlyId, statNodeId } = state.channels;
+  if (!statListenersId && !statEarlyId && !statNodeId) return;
+
+  try {
+    const [listenerCount, nodeProbe] = await Promise.all([
+      fetchListenerCount(guildId),
+      probeNodeHealth(),
+    ]);
+    const desired = formatStatNames(
+      listenerCount ?? 0,
+      nodeProbe.ok,
+      config.earlyAdopterLimit
+    );
+
+    const targets = [
+      listenerCount !== null && statListenersId ? { id: statListenersId, name: desired.listeners } : null,
+      listenerCount !== null && statEarlyId ? { id: statEarlyId, name: desired.early } : null,
+      statNodeId ? { id: statNodeId, name: desired.node } : null,
+    ].filter(Boolean);
+
+    for (const target of targets) {
+      const currentName = state.channelNames.get(target.id);
+      if (currentName === target.name) continue;
+      const res = await discordRest('PATCH', `/channels/${target.id}`, {
+        body: { name: target.name },
+        reason: 'Refresh ECHOLITH live stats counter',
+      });
+      if (res.ok) {
+        state.channelNames.set(target.id, target.name);
+        console.log(`[STATS] Updated channel ${target.id} -> "${target.name}"`);
+      } else {
+        console.warn(`[STATS] Could not update "${target.name}": ${res.error}`);
+      }
+      await sleep(450);
+    }
+  } catch (err) {
+    console.warn('[STATS] Update error:', err?.message || err);
+  }
+}
+
+export function startLiveStatsScheduler() {
+  stopLiveStatsScheduler();
+  statsInitialTimer = setTimeout(() => {
+    statsInitialTimer = null;
+    void updateLiveStatsOnce();
+    statsIntervalTimer = setInterval(() => {
+      void updateLiveStatsOnce();
+    }, STATS_INTERVAL_MS);
+  }, STATS_INITIAL_DELAY_MS);
+}
+
+export function stopLiveStatsScheduler() {
+  if (statsInitialTimer) {
+    clearTimeout(statsInitialTimer);
+    statsInitialTimer = null;
+  }
+  if (statsIntervalTimer) {
+    clearInterval(statsIntervalTimer);
+    statsIntervalTimer = null;
+  }
+}
+
+export async function handleMemberJoin(member) {
+  try {
+    const user = member?.user;
+    const guildId = member?.guild_id;
+    if (!user || user.bot || !guildId) return;
+
+    if (state.roles.listenerId) {
+      const r = await discordRest(
+        'PUT',
+        `/guilds/${guildId}/members/${user.id}/roles/${state.roles.listenerId}`,
+        { reason: 'Auto-assign Listener role on join' }
+      );
+      if (!r.ok) console.warn(`[ARRIVALS] Listener role failed for ${user.id}: ${r.error}`);
+    }
+
+    const listenerCount = (await fetchListenerCount(guildId)) ?? 1;
+    const isEarly = listenerCount < config.earlyAdopterLimit;
+
+    if (isEarly && state.roles.earlyAdopterId) {
+      const er = await discordRest(
+        'PUT',
+        `/guilds/${guildId}/members/${user.id}/roles/${state.roles.earlyAdopterId}`,
+        { reason: 'Auto-assign Early Adopter role (<50 listeners)' }
+      );
+      if (!er.ok) console.warn(`[ARRIVALS] Early Adopter role failed for ${user.id}: ${er.error}`);
+    }
+
+    const targetChannelId = state.channels.arrivalsId || state.channels.generalId;
+    if (!targetChannelId) return;
+
+    const displayName = member.nick || user.global_name || user.username || 'Listener';
+    const embed = buildListenerPassEmbed({
+      user,
+      displayName,
+      memberCount: listenerCount,
+      isEarly,
+      earlyLimit: config.earlyAdopterLimit,
+      channels: state.channels,
+    });
+
+    const sent = await discordRest('POST', `/channels/${targetChannelId}/messages`, {
+      body: {
+        content: `<@${user.id}>`,
+        allowed_mentions: { users: [user.id] },
+        embeds: [embed],
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 5, label: 'Open Web App', url: config.webUrl },
+              { type: 2, style: 5, label: 'Download App', url: config.githubReleasesPageUrl },
+            ],
+          },
+        ],
+      },
+    });
+
+    if (sent.ok && sent.data?.id) {
+      const boltReact = reactionIdentifier(state.emojis.bolt, '⚡');
+      await discordRest(
+        'PUT',
+        `/channels/${targetChannelId}/messages/${sent.data.id}/reactions/${boltReact}/@me`
+      );
+    }
+  } catch (err) {
+    console.warn('[ARRIVALS] handleMemberJoin error:', err?.message || err);
+  }
+}
+
+export function cancelPendingTempDelete(channelId) {
+  const timer = state.pendingJamDeletes.get(channelId);
+  if (timer) {
+    clearTimeout(timer);
+    state.pendingJamDeletes.delete(channelId);
+  }
+}
+
+export function scheduleEmptyTempDelete(channelId, delayMs = 3000) {
+  if (!channelId || !state.tempJamChannels.has(channelId)) return;
+  cancelPendingTempDelete(channelId);
+  const timer = setTimeout(async () => {
+    state.pendingJamDeletes.delete(channelId);
+    if (!state.tempJamChannels.has(channelId)) return;
+    if (getVoiceChannelCount(channelId) > 0) return;
+    const del = await discordRest('DELETE', `/channels/${channelId}`, {
+      reason: 'Remove empty temporary Jam voice room',
+    });
+    if (del.ok || del.status === 404) {
+      state.tempJamChannels.delete(channelId);
+      state.channelNames.delete(channelId);
+      state.voiceOccupants.delete(channelId);
+      console.log(`[VOICE] Deleted empty temp Jam room ${channelId}.`);
+    }
+  }, delayMs);
+  state.pendingJamDeletes.set(channelId, timer);
+}
+
+export function clearAllPendingTempDeletes() {
+  for (const timer of state.pendingJamDeletes.values()) {
+    clearTimeout(timer);
+  }
+  state.pendingJamDeletes.clear();
+}
+
+export async function handleVoiceChange(vs, oldChannelId, newChannelId) {
+  try {
+    const guildId = vs?.guild_id;
+    const userId = vs?.user_id;
+    if (!guildId || !userId || guildId !== config.guildId) return;
+
+    if (newChannelId && state.tempJamChannels.has(newChannelId)) {
+      cancelPendingTempDelete(newChannelId);
+    }
+
+    if (oldChannelId && oldChannelId !== newChannelId && state.tempJamChannels.has(oldChannelId)) {
+      if (getVoiceChannelCount(oldChannelId) === 0) {
+        scheduleEmptyTempDelete(oldChannelId, 3000);
+      }
+    }
+
+    if (newChannelId && newChannelId === state.channels.createJamId && state.channels.voiceCatId) {
+      if (vs.member?.user?.bot) return;
+      const now = Date.now();
+      pruneCooldownMap(state.jamCreateCooldowns, now);
+      if (state.creatingJamUsers.has(userId)) return;
+      if ((state.jamCreateCooldowns.get(userId) || 0) > now) return;
+
+      state.creatingJamUsers.add(userId);
+      state.jamCreateCooldowns.set(userId, now + JAM_CREATE_COOLDOWN_MS);
+      try {
+        const displayName =
+          vs.member?.nick ||
+          vs.member?.user?.global_name ||
+          vs.member?.user?.username ||
+          'Listener';
+        const roomName = formatTempJamRoomName(displayName);
+        const created = await discordRest('POST', `/guilds/${guildId}/channels`, {
+          body: {
+            name: roomName,
+            type: 2,
+            parent_id: state.channels.voiceCatId,
+            permission_overwrites: [
+              { id: userId, type: 1, allow: TEMP_JAM_OVERWRITE_ALLOW, deny: '0' },
+            ],
+          },
+          reason: `Temporary Jam room created for ${userId}`,
+        });
+        if (!created.ok || !created.data?.id) {
+          console.warn(`[VOICE] Failed to create temp Jam room: ${created.error}`);
+          return;
+        }
+        const roomId = created.data.id;
+        state.tempJamChannels.add(roomId);
+        state.channelNames.set(roomId, created.data.name);
+
+        const move = await discordRest('PATCH', `/guilds/${guildId}/members/${userId}`, {
+          body: { channel_id: roomId },
+          reason: 'Move creator into temporary Jam voice room',
+        });
+        if (!move.ok) {
+          scheduleEmptyTempDelete(roomId, 3000);
+        } else {
+          console.log(`[VOICE] Created "${created.data.name}" (${roomId}) for ${userId}.`);
+        }
+      } finally {
+        state.creatingJamUsers.delete(userId);
+      }
+    }
+  } catch (err) {
+    console.warn('[VOICE] handleVoiceChange error:', err?.message || err);
+  }
+}
+
+export async function handleShowcaseMessage(msg) {
+  try {
+    if (!msg || msg.guild_id !== config.guildId) return;
+    if (msg.type !== 0) return;
+    if (!msg.author || msg.author.bot || msg.webhook_id) return;
+
+    const isShare = msg.channel_id === state.channels.shareMusicId;
+    const isTheme = msg.channel_id === state.channels.themeStudioId;
+    if (!isShare && !isTheme) return;
+
+    const now = Date.now();
+    pruneCooldownMap(state.showcaseCooldowns, now);
+    if ((state.showcaseCooldowns.get(msg.author.id) || 0) > now) return;
+    state.showcaseCooldowns.set(msg.author.id, now + SHOWCASE_COOLDOWN_MS);
+
+    const boltReact = reactionIdentifier(state.emojis.bolt, '🔥');
+    const crownReact = reactionIdentifier(state.emojis.crown, '👑');
+    await discordRest(
+      'PUT',
+      `/channels/${msg.channel_id}/messages/${msg.id}/reactions/${boltReact}/@me`
+    );
+    await sleep(280);
+    await discordRest(
+      'PUT',
+      `/channels/${msg.channel_id}/messages/${msg.id}/reactions/${crownReact}/@me`
+    );
+
+    const displayName =
+      msg.member?.nick || msg.author.global_name || msg.author.username || 'listener';
+    const threadName = formatShowcaseThreadName(
+      isTheme ? 'theme-studio' : 'share-music',
+      displayName
+    );
+    await discordRest('POST', `/channels/${msg.channel_id}/messages/${msg.id}/threads`, {
+      body: {
+        name: threadName,
+        auto_archive_duration: 1440,
+      },
+      reason: 'Auto-open showcase discussion thread',
+    });
+  } catch (err) {
+    console.warn('[SHOWCASE] handleShowcaseMessage error:', err?.message || err);
+  }
+}
