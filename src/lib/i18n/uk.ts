@@ -707,7 +707,7 @@ export const uk: Dictionary = {
     updateBtn: 'Оновити',
     updateNowBtn: 'Оновити зараз',
     downloadingPct: 'Завантаження оновлення... {{percent}}%',
-    installingStatus: 'Запуск інсталятора...',
+    installingStatus: 'Встановлення та перезапуск...',
     installError: 'Не вдалося завантажити оновлення. Спробуйте ще раз.',
     androidInstallPermissionHint:
       'Дозвольте встановлення оновлень для ECHOLITH у налаштуваннях Android, а потім натисніть «Оновити зараз» ще раз.',

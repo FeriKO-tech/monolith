@@ -707,7 +707,7 @@ export const ru: Dictionary = {
     updateBtn: 'Обновить',
     updateNowBtn: 'Обновить сейчас',
     downloadingPct: 'Скачивание обновления... {{percent}}%',
-    installingStatus: 'Запуск установщика...',
+    installingStatus: 'Установка и перезапуск...',
     installError: 'Не удалось скачать обновление. Попробуйте ещё раз.',
     androidInstallPermissionHint:
       'Разрешите установку обновлений для ECHOLITH в настройках Android, затем нажмите «Обновить сейчас» повторно.',

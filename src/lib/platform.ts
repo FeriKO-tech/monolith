@@ -10,6 +10,35 @@ export interface EcholithDesktopBridge {
   listen: <T = unknown>(event: string, cb: (payload: T) => void) => () => void;
 }
 
+export interface AndroidUpdateProgress {
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+export interface AndroidInstallUpdateResult {
+  needsPermission: boolean;
+  status: 'installer_launched' | 'permission_required' | 'unavailable';
+}
+
+interface CapacitorPluginListenerHandle {
+  remove: () => Promise<void> | void;
+}
+
+interface AppUpdaterNativePlugin {
+  downloadAndInstall?: (options: {
+    url: string;
+  }) => Promise<{ needsPermission?: boolean; status?: string }>;
+  addListener?: (
+    eventName: 'downloadProgress',
+    listenerFunc: (data: {
+      percent?: number;
+      downloadedBytes?: number;
+      totalBytes?: number;
+    }) => void
+  ) => Promise<CapacitorPluginListenerHandle> | CapacitorPluginListenerHandle;
+}
+
 interface EdgeLockNativePlugin {
   setLockscreenMode?: (options: { enabled: boolean; showWhenLocked?: boolean }) => Promise<void>;
 }
@@ -27,13 +56,19 @@ type DesktopAndCapacitorWindow = Window & {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
+    isPluginAvailable?: (name: string) => boolean;
     Plugins?: {
+      AppUpdater?: AppUpdaterNativePlugin;
       EdgeLock?: EdgeLockNativePlugin;
     };
   };
 };
 
 let cachedEdgeLockPlugin: EdgeLockNativePlugin | null = null;
+let cachedAppUpdaterPlugin: AppUpdaterNativePlugin | null = null;
+
+const TRUSTED_ANDROID_APK_PREFIX =
+  'https://github.com/FeriKO-tech/monolith-releases/releases/download/';
 
 export function isElectron(): boolean {
   if (typeof window === 'undefined') return false;
@@ -138,6 +173,92 @@ export async function setAndroidEdgeLockscreen(
   } catch {
     // Silent no-op on older APK builds without EdgeLockPlugin
   }
+}
+
+/**
+ * Downloads and opens the native Android package installer sheet via AppUpdaterPlugin
+ * (falling back to legacy MonolithUpdaterPlugin on older installed APKs).
+ */
+export async function installAndroidUpdate(
+  url: string,
+  onProgress?: (progress: AndroidUpdateProgress) => void
+): Promise<AndroidInstallUpdateResult> {
+  if (typeof window === 'undefined' || !isAndroidApp()) {
+    return { needsPermission: false, status: 'unavailable' };
+  }
+
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (
+    !trimmed.startsWith(TRUSTED_ANDROID_APK_PREFIX) ||
+    !trimmed.toLowerCase().endsWith('.apk')
+  ) {
+    throw new Error('Blocked: update URL is outside the trusted ECHOLITH release host');
+  }
+
+  const cap = (window as DesktopAndCapacitorWindow).Capacitor;
+  const directPlugin = cap?.Plugins?.AppUpdater;
+  let plugin: AppUpdaterNativePlugin | null =
+    directPlugin && typeof directPlugin.downloadAndInstall === 'function' ? directPlugin : null;
+
+  if (!plugin && cap?.isPluginAvailable?.('AppUpdater')) {
+    if (!cachedAppUpdaterPlugin) {
+      const { registerPlugin } = await import('@capacitor/core');
+      cachedAppUpdaterPlugin = registerPlugin<AppUpdaterNativePlugin>('AppUpdater');
+    }
+    if (typeof cachedAppUpdaterPlugin?.downloadAndInstall === 'function') {
+      plugin = cachedAppUpdaterPlugin;
+    }
+  }
+
+  if (plugin && typeof plugin.downloadAndInstall === 'function') {
+    let listenerHandle: CapacitorPluginListenerHandle | null = null;
+    if (onProgress && typeof plugin.addListener === 'function') {
+      try {
+        listenerHandle = await plugin.addListener('downloadProgress', (data) => {
+          const percent = Math.max(0, Math.min(100, Math.round(Number(data?.percent) || 0)));
+          const downloadedBytes = Math.max(0, Math.round(Number(data?.downloadedBytes) || 0));
+          const totalBytes = Math.max(0, Math.round(Number(data?.totalBytes) || 0));
+          onProgress({ percent, downloadedBytes, totalBytes });
+        });
+      } catch {
+        listenerHandle = null;
+      }
+    }
+
+    try {
+      const res = await plugin.downloadAndInstall({ url: trimmed });
+      const needsPermission = Boolean(
+        res?.needsPermission || res?.status === 'permission_required'
+      );
+      return {
+        needsPermission,
+        status: needsPermission ? 'permission_required' : 'installer_launched',
+      };
+    } finally {
+      if (listenerHandle) {
+        try {
+          await listenerHandle.remove();
+        } catch {}
+      }
+    }
+  }
+
+  // Backward-compatible fallback for older installed APKs exposing only MonolithUpdaterPlugin
+  const { downloadAndInstallAndroidUpdate } = await import('./androidUpdater');
+  const legacyRes = await downloadAndInstallAndroidUpdate(trimmed, (percent) => {
+    onProgress?.({
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      downloadedBytes: 0,
+      totalBytes: 0,
+    });
+  });
+  if (legacyRes.status === 'permission_required') {
+    return { needsPermission: true, status: 'permission_required' };
+  }
+  if (legacyRes.status === 'installer_launched') {
+    return { needsPermission: false, status: 'installer_launched' };
+  }
+  return { needsPermission: false, status: 'unavailable' };
 }
 
 export async function getNativeAppVersion(): Promise<string | null> {

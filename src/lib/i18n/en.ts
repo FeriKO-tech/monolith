@@ -708,7 +708,7 @@ export const en: Dictionary = {
     updateBtn: 'Update',
     updateNowBtn: 'Update Now',
     downloadingPct: 'Downloading update... {{percent}}%',
-    installingStatus: 'Launching installer...',
+    installingStatus: 'Installing & restarting...',
     installError: 'Failed to download update. Try again.',
     androidInstallPermissionHint:
       'Allow installing updates from ECHOLITH in Android Settings, then tap "Update Now" again.',

@@ -6,6 +6,7 @@ import { Download, Loader2, Sparkles, X } from 'lucide-react';
 import {
   APP_VERSION,
   getNativeAppVersion,
+  installAndroidUpdate,
   isAndroidApp,
   isDesktopApp,
   isNativeApp,
@@ -15,9 +16,6 @@ import {
   DesktopUpdateProgress,
   installDesktopUpdate,
 } from '@/lib/tauriBridge';
-import {
-  downloadAndInstallAndroidUpdate,
-} from '@/lib/androidUpdater';
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
@@ -197,30 +195,38 @@ export const UpdateBanner: React.FC = () => {
     setPermissionHint(null);
     setDownloadProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0 });
 
+    let keepInstallingState = false;
     try {
       if (updateInfo.canDirectInstallExe) {
         await installDesktopUpdate(updateInfo.url, (prog) => {
           setDownloadProgress(prog);
         });
+        setDownloadProgress((prev) => ({
+          percent: 100,
+          downloadedBytes: prev?.downloadedBytes ?? 0,
+          totalBytes: prev?.totalBytes ?? prev?.downloadedBytes ?? 0,
+        }));
+        keepInstallingState = true;
         return;
       }
 
       if (updateInfo.canDirectInstallApk) {
-        const res = await downloadAndInstallAndroidUpdate(updateInfo.url, (percent) => {
-          setDownloadProgress({ percent, downloadedBytes: 0, totalBytes: 0 });
+        const res = await installAndroidUpdate(updateInfo.url, (prog) => {
+          setDownloadProgress(prog);
         });
-        if (res.status === 'permission_required') {
+        if (res.needsPermission || res.status === 'permission_required') {
           setPermissionHint(t('update.androidInstallPermissionHint'));
           return;
         }
-        if (res.status === 'fallback_browser') {
-          const opened = window.open(updateInfo.url, '_blank', 'noopener,noreferrer');
-          if (!opened) {
-            window.location.href = updateInfo.url;
-          }
+        if (res.status === 'unavailable') {
+          setInstallError(t('update.installError'));
           return;
         }
-        setDownloadProgress({ percent: 100, downloadedBytes: 0, totalBytes: 0 });
+        setDownloadProgress((prev) => ({
+          percent: 100,
+          downloadedBytes: prev?.downloadedBytes ?? 0,
+          totalBytes: prev?.totalBytes ?? prev?.downloadedBytes ?? 0,
+        }));
       }
     } catch (err) {
       const errorText =
@@ -231,7 +237,9 @@ export const UpdateBanner: React.FC = () => {
           : t('update.installError');
       setInstallError(errorText);
     } finally {
-      setIsInstalling(false);
+      if (!keepInstallingState) {
+        setIsInstalling(false);
+      }
     }
   };
 

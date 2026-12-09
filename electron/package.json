@@ -9,7 +9,9 @@
     "start": "electron .",
     "build:win": "electron-builder --win nsis --x64 --publish never"
   },
-  "dependencies": {},
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^25.1.8"
@@ -20,6 +22,13 @@
     "directories": {
       "output": "dist"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "FeriKO-tech",
+        "repo": "monolith-releases"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -39,8 +48,10 @@
       "icon": "assets/icon.ico"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "ECHOLITH",

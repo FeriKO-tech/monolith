@@ -14,7 +14,12 @@ const {
   shell,
   Tray,
 } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { DiscordRpcClient } = require('./discordRpc');
+
+autoUpdater.autoDownload = false;
+autoUpdater.autoInstallOnAppQuit = true;
+autoUpdater.allowPrerelease = false;
 
 const APP_ID = 'app.monolith.audio';
 const APP_WEB_URL = 'https://echolith.web.app';
@@ -515,19 +520,91 @@ async function renameWithRetry(srcPath, destPath) {
   throw lastErr;
 }
 
-async function downloadAndInstallUpdate(rawUrl) {
-  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-  if (
-    !trimmed.startsWith(ALLOWED_UPDATE_PREFIX) ||
-    !trimmed.toLowerCase().endsWith('.exe')
-  ) {
-    throw new Error('Blocked: update URL is outside the trusted ECHOLITH release host');
-  }
-  if (isUpdateInProgress) {
-    throw new Error('Update download is already in progress');
+async function tryAutoUpdaterInstall() {
+  if (!app.isPackaged) {
+    return false;
   }
 
-  isUpdateInProgress = true;
+  let lastPercent = -1;
+  let lastEmitAt = 0;
+  let lastDownloaded = 0;
+  let lastTotal = 0;
+
+  let resolveDownloaded;
+  let rejectDownloaded;
+  const downloadedPromise = new Promise((resolve, reject) => {
+    resolveDownloaded = resolve;
+    rejectDownloaded = reject;
+  });
+
+  const onProgress = (info) => {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(info?.percent) || 0)));
+    const downloadedBytes = Math.max(0, Math.floor(Number(info?.transferred) || 0));
+    const totalBytes = Math.max(0, Math.floor(Number(info?.total) || 0));
+    lastDownloaded = downloadedBytes;
+    lastTotal = totalBytes;
+    const now = Date.now();
+    if (percent !== lastPercent || now - lastEmitAt >= 180) {
+      lastPercent = percent;
+      lastEmitAt = now;
+      emitUpdateProgress(percent, downloadedBytes, totalBytes);
+    }
+  };
+
+  const onDownloaded = () => {
+    resolveDownloaded();
+  };
+
+  const onError = (err) => {
+    rejectDownloaded(err instanceof Error ? err : new Error(String(err || 'Auto-updater error')));
+  };
+
+  autoUpdater.on('download-progress', onProgress);
+  autoUpdater.once('update-downloaded', onDownloaded);
+  autoUpdater.once('error', onError);
+
+  try {
+    emitUpdateProgress(0, 0, 0);
+    const checkResult = await autoUpdater.checkForUpdates();
+    const remoteVersion =
+      typeof checkResult?.updateInfo?.version === 'string'
+        ? checkResult.updateInfo.version.trim()
+        : '';
+    const hasNewer =
+      Boolean(remoteVersion) &&
+      remoteVersion !== app.getVersion() &&
+      checkResult?.isUpdateAvailable !== false;
+
+    if (!hasNewer) {
+      return false;
+    }
+
+    await Promise.all([autoUpdater.downloadUpdate(), downloadedPromise]);
+
+    emitUpdateProgress(100, lastDownloaded, Math.max(lastTotal, lastDownloaded));
+    isQuitting = true;
+    discordRpc.destroy();
+    setTimeout(() => {
+      try {
+        autoUpdater.quitAndInstall(true, true);
+      } catch {
+        quitApp();
+      }
+    }, 150);
+    return true;
+  } catch (err) {
+    console.warn('[ECHOLITH UPDATER] electron-updater failed, falling back to direct installer:', err?.message || err);
+    return false;
+  } finally {
+    autoUpdater.removeListener('download-progress', onProgress);
+    autoUpdater.removeListener('update-downloaded', onDownloaded);
+    autoUpdater.removeListener('error', onError);
+    // Avoid unhandled rejection if downloadUpdate threw after error event fired
+    downloadedPromise.catch(() => {});
+  }
+}
+
+async function downloadAndInstallUpdateFallback(trimmed) {
   const filePath = path.join(os.tmpdir(), 'echolith-setup-update.exe');
   const partPath = `${filePath}.part`;
   let writeStream = null;
@@ -601,10 +678,11 @@ async function downloadAndInstallUpdate(rawUrl) {
     await renameWithRetry(partPath, filePath);
 
     emitUpdateProgress(100, downloadedBytes, Math.max(totalBytes, downloadedBytes));
+    isQuitting = true;
     discordRpc.destroy();
 
     await new Promise((resolve, reject) => {
-      const child = spawn(filePath, [], {
+      const child = spawn(filePath, ['/S', '--updated'], {
         detached: true,
         stdio: 'ignore',
       });
@@ -615,11 +693,11 @@ async function downloadAndInstallUpdate(rawUrl) {
       });
     });
 
-    isQuitting = true;
     setTimeout(() => {
       quitApp();
     }, 150);
   } catch (err) {
+    isQuitting = false;
     clearTimeout(connectTimer);
     if (writeStream) {
       try {
@@ -629,8 +707,35 @@ async function downloadAndInstallUpdate(rawUrl) {
     await fs.promises.unlink(partPath).catch(() => {});
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(message || 'Failed to download update');
+  }
+}
+
+async function downloadAndInstallUpdate(rawUrl) {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  const hasTrustedExeUrl =
+    trimmed.startsWith(ALLOWED_UPDATE_PREFIX) &&
+    trimmed.toLowerCase().endsWith('.exe');
+  if (trimmed && !hasTrustedExeUrl) {
+    throw new Error('Blocked: update URL is outside the trusted ECHOLITH release host');
+  }
+  if (isUpdateInProgress) {
+    throw new Error('Update download is already in progress');
+  }
+
+  isUpdateInProgress = true;
+  try {
+    const installedViaUpdater = await tryAutoUpdaterInstall();
+    if (installedViaUpdater) {
+      return;
+    }
+    if (!hasTrustedExeUrl) {
+      throw new Error('No direct installer URL available for fallback update');
+    }
+    await downloadAndInstallUpdateFallback(trimmed);
   } finally {
-    isUpdateInProgress = false;
+    if (!isQuitting) {
+      isUpdateInProgress = false;
+    }
   }
 }
 

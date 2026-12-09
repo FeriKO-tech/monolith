@@ -66,11 +66,25 @@ jobs:
       - name: Build Electron NSIS installer
         run: npm --prefix electron run build:win
 
+      - name: Verify Electron updater metadata files
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path "electron/dist" -File | Select-Object Name, Length
+          if (-not (Test-Path "electron/dist/latest.yml")) {
+            throw "Missing electron/dist/latest.yml required by electron-updater"
+          }
+          if (-not (Get-ChildItem -Path "electron/dist/*.blockmap" -ErrorAction SilentlyContinue)) {
+            throw "Missing electron/dist/*.blockmap required by differential electron-updater"
+          }
+
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: echolith-windows-installer
-          path: electron/dist/*.exe
+          path: |
+            electron/dist/*.exe
+            electron/dist/*.blockmap
+            electron/dist/latest.yml
 
       - name: Create GitHub Release for tag builds
         if: startsWith(github.ref, 'refs/tags/v')
@@ -78,6 +92,9 @@ jobs:
         with:
           repository: FeriKO-tech/monolith-releases
           token: ${{ secrets.RELEASES_TOKEN || github.token }}
-          files: electron/dist/*.exe
+          files: |
+            electron/dist/*.exe
+            electron/dist/*.blockmap
+            electron/dist/latest.yml
           draft: false
           prerelease: false
