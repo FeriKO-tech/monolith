@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import audioEngine from '@/lib/audioEngine';
+import { isTauri } from '@/lib/platform';
 import { useMonolithStore } from '@/lib/store';
 
 const WebGLVisualizer = dynamic(
@@ -61,7 +62,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   }, [paused, isPlaying]);
 
   useEffect(() => {
-    const syncColors = () => {
+    const syncColorsFromDom = () => {
       const st = getComputedStyle(document.documentElement);
       const themeAccent = st.getPropertyValue('--theme-accent').trim();
       const accent = st.getPropertyValue('--accent').trim() || themeAccent || '#ffffff';
@@ -72,9 +73,30 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       themeColorRef.current = { accent, accentRgb, secondary, secondaryRgb };
       loopControlRef.current?.sync();
     };
-    syncColors();
-    window.addEventListener('monolith-theme-applied', syncColors);
-    return () => window.removeEventListener('monolith-theme-applied', syncColors);
+    const handleThemeEvent = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          accent?: string;
+          accentRgb?: string;
+          accentSecondary?: string;
+          accentSecondaryRgb?: string;
+        }>
+      ).detail;
+      if (detail?.accent && detail?.accentRgb) {
+        themeColorRef.current = {
+          accent: detail.accent,
+          accentRgb: detail.accentRgb,
+          secondary: detail.accentSecondary || themeColorRef.current.secondary,
+          secondaryRgb: detail.accentSecondaryRgb || themeColorRef.current.secondaryRgb,
+        };
+        loopControlRef.current?.sync();
+        return;
+      }
+      syncColorsFromDom();
+    };
+    syncColorsFromDom();
+    window.addEventListener('monolith-theme-applied', handleThemeEvent);
+    return () => window.removeEventListener('monolith-theme-applied', handleThemeEvent);
   }, []);
 
   useEffect(() => {
@@ -104,6 +126,12 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     const MAX_GRID_VERTICES = 20 * 12;
     const gridX = new Float32Array(MAX_GRID_VERTICES);
     const gridY = new Float32Array(MAX_GRID_VERTICES);
+    const BAR_ALPHA_BUCKETS = 12;
+    const MAX_BARS = 96;
+    const barHeights = new Float32Array(MAX_BARS);
+    const barBuckets = new Uint8Array(MAX_BARS);
+    const bucketCounts = new Uint8Array(BAR_ALPHA_BUCKETS);
+    const desktopTauri = isTauri();
 
     const resizeCanvas = () => {
       const rect = canvas.getBoundingClientRect();
@@ -111,7 +139,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       viewHeight = Math.max(rect.height, 50);
       isMobileViewport =
         viewWidth < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.5);
+      const maxDpr = isMobileViewport || fullscreen || desktopTauri ? 1 : 1.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       currentDpr = dpr;
 
       gridCols = mini ? 12 : isMobileViewport ? 12 : 20;
@@ -157,28 +186,84 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
 
-      // Get Web Audio data (per-frame cached in audioEngine to avoid duplicate FFT readbacks)
+      const currentlyPlaying = isPlayingRef.current;
+      const smoothAlpha = 1 - Math.exp(-(currentlyPlaying ? 15 : 5) * dt);
+      waveIdleMix += ((currentlyPlaying ? 0 : 1) - waveIdleMix) * smoothAlpha;
+
+      const { accent, secondary } = themeColorRef.current;
+
+      if (visualizerMode === 'bars') {
+        // Mode 2: Reactive Spectrum Bars (batched by alpha bucket: 0 string allocs, <= 13 draw calls)
+        const freqData = audioEngine.getFrequencyData();
+        const barCount = mini ? 28 : isMobileViewport ? 48 : fullscreen ? 96 : 64;
+        const slotWidth = width / barCount;
+        const barWidth = Math.max(1, slotWidth - 1.5);
+        const idleNow = currentlyPlaying ? 0 : now * 0.003;
+        const freqSpan = freqData.length * 0.65;
+        const activeMix = 1 - waveIdleMix;
+
+        bucketCounts.fill(0);
+        let hasCaps = false;
+        for (let i = 0; i < barCount; i++) {
+          const sampleIndex = Math.floor((i / barCount) * freqSpan);
+          const rawVal = (freqData[sampleIndex] || 0) / 255;
+          const activeBarH = Math.max(2, rawVal * height * 0.85);
+          const idleBarH = 3 + Math.sin(idleNow + i * 0.2) * 2;
+          const barHeight = activeBarH * activeMix + idleBarH * waveIdleMix;
+          barHeights[i] = barHeight;
+          const bucket = Math.min(BAR_ALPHA_BUCKETS - 1, Math.floor(rawVal * BAR_ALPHA_BUCKETS));
+          barBuckets[i] = bucket;
+          bucketCounts[bucket]++;
+          if (barHeight > 8) hasCaps = true;
+        }
+
+        ctx.save();
+        ctx.fillStyle = accent;
+        for (let b = 0; b < BAR_ALPHA_BUCKETS; b++) {
+          if (bucketCounts[b] === 0) continue;
+          ctx.globalAlpha = 0.25 + ((b + 0.5) / BAR_ALPHA_BUCKETS) * 0.75;
+          ctx.beginPath();
+          for (let i = 0; i < barCount; i++) {
+            if (barBuckets[i] !== b) continue;
+            const bh = barHeights[i];
+            ctx.rect(i * slotWidth, height - bh, barWidth, bh);
+          }
+          ctx.fill();
+        }
+
+        if (hasCaps) {
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          for (let i = 0; i < barCount; i++) {
+            const bh = barHeights[i];
+            if (bh > 8) {
+              ctx.rect(i * slotWidth, height - bh - 2, barWidth, 1.5);
+            }
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Get Web Audio data (cached in audioEngine to avoid duplicate FFT readbacks)
       const bands = audioEngine.getFrequencyBands();
       const freqData = audioEngine.getFrequencyData();
       const timeData = visualizerMode === 'wave' ? audioEngine.getTimeDomainData() : freqData;
 
-      const currentlyPlaying = isPlayingRef.current;
       const targetBass = currentlyPlaying ? bands.bass : 0.08;
       const targetMid = currentlyPlaying ? bands.mid : 0.06;
       const targetHigh = currentlyPlaying ? bands.high : 0.05;
 
       // Frame-rate-independent smooth attack & soft decay on pause (consistent at 60Hz & 144Hz)
-      const smoothAlpha = 1 - Math.exp(-(currentlyPlaying ? 15 : 5) * dt);
       bassSmooth += (targetBass - bassSmooth) * smoothAlpha;
       midSmooth += (targetMid - midSmooth) * smoothAlpha;
       highSmooth += (targetHigh - highSmooth) * smoothAlpha;
-      waveIdleMix += ((currentlyPlaying ? 0 : 1) - waveIdleMix) * smoothAlpha;
 
       const bassReaction = bassSmooth;
       const midReaction = midSmooth;
       const highReaction = highSmooth;
       phase += (currentlyPlaying ? 0.022 + bassReaction * 0.045 : 0.012) * frameScale;
-      const { accent, accentRgb, secondary } = themeColorRef.current;
 
       if (visualizerMode === 'wave') {
         // Mode 1: Oscilloscope (2-pass cheap glow stroke without shadowBlur, smooth idle breath on pause)
@@ -213,33 +298,6 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         ctx.lineWidth = mini ? 1.5 : 2;
         ctx.globalAlpha = Math.min(1, 0.72 + bassReaction * 0.28);
         ctx.stroke();
-        ctx.restore();
-      } else if (visualizerMode === 'bars') {
-        // Mode 2: Reactive Spectrum Bars (ultra-crisp vertical columns without shadowBlur)
-        const barCount = mini ? 28 : isMobileViewport ? 48 : fullscreen ? 96 : 64;
-        const slotWidth = width / barCount;
-        const barWidth = Math.max(1, slotWidth - 1.5);
-        const idleNow = currentlyPlaying ? 0 : performance.now() * 0.003;
-
-        ctx.save();
-        for (let i = 0; i < barCount; i++) {
-          const sampleIndex = Math.floor((i / barCount) * (freqData.length * 0.65));
-          const rawVal = (freqData[sampleIndex] || 0) / 255;
-          const activeBarH = Math.max(2, rawVal * height * 0.85);
-          const idleBarH = 3 + Math.sin(idleNow + i * 0.2) * 2;
-          const barHeight = activeBarH * (1 - waveIdleMix) + idleBarH * waveIdleMix;
-
-          const x = i * slotWidth;
-          const y = height - barHeight;
-
-          ctx.fillStyle = `rgba(${accentRgb}, ${(0.25 + rawVal * 0.75).toFixed(2)})`;
-          ctx.fillRect(x, y, barWidth, barHeight);
-
-          if (barHeight > 8) {
-            ctx.fillStyle = accent;
-            ctx.fillRect(x, y - 2, barWidth, 1.5);
-          }
-        }
         ctx.restore();
       } else {
         // Mode 3: 60 FPS Batched Audio-Reactive Wireframe Mesh (0 shadowBlur, 0 per-frame allocations)

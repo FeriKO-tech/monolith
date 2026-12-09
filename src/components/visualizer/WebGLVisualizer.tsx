@@ -194,9 +194,27 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       themeColorsRef.current = { accent, secondary, bgBase };
       colorSyncRef.current?.(accent, secondary, bgBase);
     };
+    const handleThemeEvent = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          accent?: string;
+          accentSecondary?: string;
+          bgBase?: string;
+        }>
+      ).detail;
+      if (detail?.accent) {
+        const accent = detail.accent;
+        const secondary = detail.accentSecondary || themeColorsRef.current.secondary;
+        const bgBase = detail.bgBase || themeColorsRef.current.bgBase;
+        themeColorsRef.current = { accent, secondary, bgBase };
+        colorSyncRef.current?.(accent, secondary, bgBase);
+        return;
+      }
+      readCssHex();
+    };
     readCssHex();
-    window.addEventListener('monolith-theme-applied', readCssHex);
-    return () => window.removeEventListener('monolith-theme-applied', readCssHex);
+    window.addEventListener('monolith-theme-applied', handleThemeEvent);
+    return () => window.removeEventListener('monolith-theme-applied', handleThemeEvent);
   }, []);
 
   useEffect(() => {
@@ -242,8 +260,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
       console.warn('[WebGLVisualizer] WebGL initialization failed, using fallback:', err);
       return;
     }
-    renderer.setSize(width, height);
     renderer.setPixelRatio(computePixelRatio(width));
+    renderer.setSize(width, height);
     if (fullscreen) {
       renderer.setClearColor(parseThreeColorSafe(themeColorsRef.current.bgBase, 0x06060a), 1);
     } else {
@@ -315,32 +333,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     const outerHaloMesh = new THREE.Mesh(outerHaloGeo, outerHaloMat);
     scene.add(outerHaloMesh);
 
-    colorSyncRef.current = (accentHex: string, secondaryHex: string, bgBaseHex: string) => {
-      uniforms.uAccent.value.copy(parseThreeColorSafe(accentHex, 0xffffff));
-      uniforms.uAccentSecondary.value.copy(parseThreeColorSafe(secondaryHex, 0xa1a1aa));
-      wireframeMat.color.copy(uniforms.uAccent.value);
-      outerHaloMat.color.copy(uniforms.uAccentSecondary.value);
-      if (fullscreen) {
-        renderer.setClearColor(parseThreeColorSafe(bgBaseHex, 0x06060a), 1);
-      }
-    };
-
-    // 4. Responsive Resize
-    const handleResize = () => {
-      if (!container) return;
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (w === 0 || h === 0) return;
-      renderer.setPixelRatio(computePixelRatio(w));
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-
-    const resizeObserver = new ResizeObserver(handleResize);
-    resizeObserver.observe(container);
-
-    // 5. Audio-Reactive Animation Loop (dt-normalized for 60/144Hz; halts completely when hidden, paused, or offscreen)
+    // 4. Animation Loop state flags declared early so colorSync/resize can paint a resting frame
     let animId = 0;
     let isDisposed = false;
     let isVisible = true;
@@ -351,6 +344,42 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     let bassLerp = 0.08;
     let midLerp = 0.06;
     let highLerp = 0.05;
+
+    const canPaintStatic = () =>
+      !isDisposed && !isContextLost && !document.hidden && !pausedRef.current && isVisible;
+
+    colorSyncRef.current = (accentHex: string, secondaryHex: string, bgBaseHex: string) => {
+      uniforms.uAccent.value.copy(parseThreeColorSafe(accentHex, 0xffffff));
+      uniforms.uAccentSecondary.value.copy(parseThreeColorSafe(secondaryHex, 0xa1a1aa));
+      wireframeMat.color.copy(uniforms.uAccent.value);
+      outerHaloMat.color.copy(uniforms.uAccentSecondary.value);
+      if (fullscreen) {
+        renderer.setClearColor(parseThreeColorSafe(bgBaseHex, 0x06060a), 1);
+      }
+      if (!animId && canPaintStatic()) {
+        renderer.render(scene, camera);
+      }
+    };
+
+    // Responsive Resize
+    const handleResize = () => {
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w === 0 || h === 0) return;
+      renderer.setPixelRatio(computePixelRatio(w));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      if (!animId && canPaintStatic()) {
+        renderer.render(scene, camera);
+      }
+    };
+
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
+
+    // 5. Audio-Reactive Animation Loop (dt-normalized for 60/144Hz; halts completely when hidden, paused, stopped, or offscreen)
 
     const stopLoop = () => {
       if (animId) {
@@ -437,7 +466,12 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
     };
 
     const shouldRunLoop = () =>
-      !isDisposed && !isContextLost && !document.hidden && !pausedRef.current && isVisible;
+      !isDisposed &&
+      !isContextLost &&
+      !document.hidden &&
+      !pausedRef.current &&
+      isVisible &&
+      isPlayingRef.current;
 
     const render = () => {
       animId = 0;
@@ -456,6 +490,15 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
         }
       } else {
         stopLoop();
+        // Paint one crisp resting frame when paused/visible, then stay at 0 rAF
+        if (canPaintStatic()) {
+          bassLerp = IDLE_AUDIO_BANDS.bass;
+          midLerp = IDLE_AUDIO_BANDS.mid;
+          highLerp = IDLE_AUDIO_BANDS.high;
+          const now = performance.now();
+          lastFrameTime = now;
+          drawScene(now);
+        }
       }
     };
 
@@ -492,7 +535,6 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
         : null;
     intersectionObserver?.observe(container);
 
-    drawScene(performance.now());
     syncLoop();
 
     // 6. Strict WebGL Context & Resource Disposal

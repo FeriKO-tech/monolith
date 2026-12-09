@@ -93,16 +93,25 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   }, [waveform, currentTrackId, coverSeed]);
 
   useEffect(() => {
-    const syncColors = () => {
+    const syncColorsFromDom = () => {
       const st = getComputedStyle(document.documentElement);
       const accent = st.getPropertyValue('--accent').trim() || '#ffffff';
       const accentRgb = st.getPropertyValue('--accent-rgb').trim() || '255, 255, 255';
       themeAccentRef.current = { accent, accentRgb };
       drawControllerRef.current?.draw(true);
     };
-    syncColors();
-    window.addEventListener('monolith-theme-applied', syncColors);
-    return () => window.removeEventListener('monolith-theme-applied', syncColors);
+    const handleThemeEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ accent?: string; accentRgb?: string }>).detail;
+      if (detail?.accent && detail?.accentRgb) {
+        themeAccentRef.current = { accent: detail.accent, accentRgb: detail.accentRgb };
+        drawControllerRef.current?.draw(true);
+        return;
+      }
+      syncColorsFromDom();
+    };
+    syncColorsFromDom();
+    window.addEventListener('monolith-theme-applied', handleThemeEvent);
+    return () => window.removeEventListener('monolith-theme-applied', handleThemeEvent);
   }, []);
 
   useEffect(() => {

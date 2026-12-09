@@ -299,28 +299,45 @@ export const TheaterMode: React.FC = () => {
     let animId = 0;
     let isDisposed = false;
     let bassAura = 0;
+    let lastTime = performance.now();
+    let lastWrittenAlpha = -1;
+    let lastWrittenScale = -1;
+    let lastWrittenGlowScale = -1;
 
-    const updateAura = () => {
+    const updateAura = (now: number) => {
       animId = 0;
       if (isDisposed || document.hidden || !isPlayingRef.current) return;
+
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) * 0.001));
+      lastTime = now;
 
       const bands = audioEngine.getFrequencyBands();
       const targetBass = bands.bass || 0;
 
-      // Smooth lerp for organic kick
-      bassAura += (targetBass - bassAura) * 0.18;
+      // Frame-rate-independent smoothing (consistent across 60Hz & 144Hz)
+      const smooth = 1 - Math.exp(-12 * dt);
+      bassAura += (targetBass - bassAura) * smooth;
 
       const kick = Math.max(0, bassAura - 0.12) * 1.4;
-      const alpha = Math.min(0.85, Math.max(0.12, kick * 0.72)).toFixed(3);
-      const scale = (1 + kick * 0.035).toFixed(3);
-      const glowScale = (1 + kick * 0.08).toFixed(3);
+      const alphaNum = Math.min(0.85, Math.max(0.12, kick * 0.72));
+      const scaleNum = 1 + kick * 0.035;
+      const glowScaleNum = 1 + kick * 0.08;
 
-      if (coverAuraRef.current) {
+      if (coverAuraRef.current && Math.abs(scaleNum - lastWrittenScale) >= 0.001) {
+        lastWrittenScale = scaleNum;
+        const scale = scaleNum.toFixed(3);
         coverAuraRef.current.style.transform = `scale3d(${scale}, ${scale}, 1)`;
       }
       if (coverAuraGlowRef.current) {
-        coverAuraGlowRef.current.style.opacity = alpha;
-        coverAuraGlowRef.current.style.transform = `scale3d(${glowScale}, ${glowScale}, 1)`;
+        if (Math.abs(alphaNum - lastWrittenAlpha) >= 0.001) {
+          lastWrittenAlpha = alphaNum;
+          coverAuraGlowRef.current.style.opacity = alphaNum.toFixed(3);
+        }
+        if (Math.abs(glowScaleNum - lastWrittenGlowScale) >= 0.001) {
+          lastWrittenGlowScale = glowScaleNum;
+          const glowScale = glowScaleNum.toFixed(3);
+          coverAuraGlowRef.current.style.transform = `scale3d(${glowScale}, ${glowScale}, 1)`;
+        }
       }
 
       animId = requestAnimationFrame(updateAura);
@@ -333,12 +350,14 @@ export const TheaterMode: React.FC = () => {
           animId = 0;
         }
       } else if (!animId && !isDisposed && isPlayingRef.current) {
+        lastTime = performance.now();
         animId = requestAnimationFrame(updateAura);
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
     if (!document.hidden) {
+      lastTime = performance.now();
       animId = requestAnimationFrame(updateAura);
     }
 
@@ -522,7 +541,7 @@ export const TheaterMode: React.FC = () => {
               }`}
               style={{ contain: 'strict' }}
             >
-              {bgReady && <AudioVisualizer fullscreen />}
+              {bgReady && <AudioVisualizer fullscreen paused={isVideoActive} />}
             </div>
           )}
 

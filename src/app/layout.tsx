@@ -125,6 +125,13 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: structuredDataHtml }}
         />
         <script
+          id="monolith-platform-init"
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var r=document.documentElement;if('__TAURI_INTERNALS__'in window||'__TAURI__'in window){r.classList.add('is-tauri');}r.classList.add('monochrome-covers');}catch(e){}",
+          }}
+        />
+        <script
           id="monolith-theme-init"
           dangerouslySetInnerHTML={{ __html: THEME_ZERO_FOUC_SCRIPT }}
         />

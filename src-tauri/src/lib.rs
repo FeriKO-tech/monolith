@@ -42,7 +42,7 @@ const ALLOWED_UPDATE_PREFIX: &str =
 const MONOLITH_WEB_URL: &str = "https://echolith.web.app";
 const DISCORD_CONNECT_BACKOFF: Duration = Duration::from_secs(45);
 const WEBVIEW2_GPU_ARGS: &str =
-    "--use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+    "--use-angle=d3d11 --enable-gpu-rasterization --ignore-gpu-blocklist --disable-smooth-scrolling --disable-features=msExperimentalScrolling";
 
 enum DiscordRpcCommand {
     Update {
@@ -176,7 +176,11 @@ fn spawn_discord_rpc_worker() -> DiscordRpcState {
             false
         };
 
-        while let Ok(cmd) = rx.recv() {
+        while let Ok(mut cmd) = rx.recv() {
+            // Coalesce burst updates so only the latest presence state is sent over Discord IPC
+            while let Ok(newer) = rx.try_recv() {
+                cmd = newer;
+            }
             match cmd {
                 DiscordRpcCommand::Clear => {
                     if connected {
@@ -658,6 +662,9 @@ fn dispatch_tray_action(app: &AppHandle, action: &str) {
 
 fn emit_mini_visibility(app: &AppHandle, visible: bool) {
     let _ = app.emit_to("main", "monolith-mini-visibility", visible);
+    if app.get_webview_window("mini").is_some() {
+        let _ = app.emit_to("mini", "monolith-mini-visibility", visible);
+    }
 }
 
 fn push_state_to_mini_window(app: &AppHandle, payload: &serde_json::Value) {
@@ -708,7 +715,6 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
         .always_on_top(true)
         .resizable(false)
         .skip_taskbar(true)
-        .shadow(true)
         .visible(false)
         .focused(true)
         .build()

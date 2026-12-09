@@ -14,6 +14,7 @@ import {
 import {
   getMiniPlayerState,
   listenMiniPlayerState,
+  listenMiniPlayerVisibility,
   MiniPlayerAction,
   MiniPlayerStatePayload,
   sendMiniPlayerAction,
@@ -41,6 +42,7 @@ export const MiniPlayerWindow: React.FC = () => {
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timeLabelRef = useRef<HTMLDivElement | null>(null);
   const hasReceivedTrackRef = useRef(false);
+  const isMiniVisibleRef = useRef(true);
   const syncProgressLoopRef = useRef<(() => void) | null>(null);
   const clockRef = useRef<{
     baseTime: number;
@@ -125,7 +127,7 @@ export const MiniPlayerWindow: React.FC = () => {
 
     const tick = () => {
       animId = 0;
-      if (isDisposed || document.hidden) return;
+      if (isDisposed || document.hidden || !isMiniVisibleRef.current) return;
       const clk = clockRef.current;
       if (!clk.isPlaying || clk.duration <= 0) {
         paintProgress(clk.baseTime, clk.duration);
@@ -140,7 +142,13 @@ export const MiniPlayerWindow: React.FC = () => {
     const syncLoop = () => {
       const clk = clockRef.current;
       paintProgress(clk.baseTime, clk.duration);
-      if (!isDisposed && !document.hidden && clk.isPlaying && clk.duration > 0) {
+      if (
+        !isDisposed &&
+        !document.hidden &&
+        isMiniVisibleRef.current &&
+        clk.isPlaying &&
+        clk.duration > 0
+      ) {
         if (!animId) {
           animId = requestAnimationFrame(tick);
         }
@@ -152,6 +160,10 @@ export const MiniPlayerWindow: React.FC = () => {
     syncProgressLoopRef.current = syncLoop;
     const onVisibility = () => syncLoop();
     document.addEventListener('visibilitychange', onVisibility);
+    const unsubMiniVis = listenMiniPlayerVisibility((visible) => {
+      isMiniVisibleRef.current = visible;
+      syncLoop();
+    });
     syncLoop();
 
     return () => {
@@ -159,6 +171,7 @@ export const MiniPlayerWindow: React.FC = () => {
       syncProgressLoopRef.current = null;
       stopLoop();
       document.removeEventListener('visibilitychange', onVisibility);
+      unsubMiniVis();
     };
   }, [state.isPlaying, state.duration]);
 

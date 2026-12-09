@@ -84,6 +84,25 @@ body {
   }
 }
 
+/* Tauri Lite Compositor: disable GPU backdrop-filter readback on Windows WebView2 */
+html.is-tauri .glass-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(10, 10, 14, 0.95);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+
+html.is-tauri [class*="backdrop-blur"],
+html.is-tauri [style*="backdrop-filter"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.is-tauri .fixed.inset-0[class*="backdrop-blur"],
+html.is-tauri .fixed.inset-0[style*="backdrop-filter"] {
+  background-color: rgba(0, 0, 0, 0.84);
+}
+
 /* Promote sticky/fixed header & chrome to dedicated GPU compositor layers for 144Hz scroll */
 header.sticky,
 header.fixed {
@@ -112,15 +131,30 @@ header.fixed {
 }
 
 /* Monochrome Cover Art Filter & Hover Color Reveal */
-.monochrome-cover {
-  filter: grayscale(100%) contrast(1.15) brightness(0.95);
-  transition: filter 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease;
+.cover-art-img {
+  transition: opacity 0.2s ease, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.cover-art-img-fallback {
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.monochrome-covers .cover-art-img,
+html.monochrome-covers .cover-art-img-fallback,
+.monochrome-cover {
+  filter: grayscale(100%) contrast(1.15) brightness(0.95);
+  transition: filter 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease;
+}
+
+html.monochrome-covers .cover-art-img-hover:hover,
 .monochrome-cover-hover:hover {
   filter: grayscale(0%) contrast(1.05) brightness(1.05);
   transform: scale(1.025);
   box-shadow: 0 12px 36px rgba(255, 255, 255, 0.08);
+}
+
+.cover-art-img-hover:hover {
+  transform: scale(1.025);
 }
 
 /* Static Film Grain compatibility class (animation disabled for GPU performance over WebGL) */

@@ -8,7 +8,7 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL)
 
 export const SITE_NAME = 'ECHOLITH';
 export const SITE_VERSION = '2.3.4';
-export const OG_IMAGE_PATH = '/og-image.png';
+export const OG_IMAGE_PATH = '/og-image.png?v=2';
 
 export const SITE_TITLE_DEFAULT = 'ECHOLITH | Music Player & DSP Audio Lab';
 export const SITE_DESCRIPTION =
