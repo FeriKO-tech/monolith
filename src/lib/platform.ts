@@ -67,8 +67,10 @@ type DesktopAndCapacitorWindow = Window & {
 let cachedEdgeLockPlugin: EdgeLockNativePlugin | null = null;
 let cachedAppUpdaterPlugin: AppUpdaterNativePlugin | null = null;
 
-const TRUSTED_ANDROID_APK_PREFIX =
-  'https://github.com/FeriKO-tech/monolith-releases/releases/download/';
+const TRUSTED_ANDROID_APK_PREFIXES = [
+  'https://github.com/FeriKO-tech/echolith-releases/releases/download/',
+  'https://github.com/FeriKO-tech/monolith-releases/releases/download/',
+];
 
 export function isElectron(): boolean {
   if (typeof window === 'undefined') return false;
@@ -189,7 +191,7 @@ export async function installAndroidUpdate(
 
   const trimmed = typeof url === 'string' ? url.trim() : '';
   if (
-    !trimmed.startsWith(TRUSTED_ANDROID_APK_PREFIX) ||
+    !TRUSTED_ANDROID_APK_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
     !trimmed.toLowerCase().endsWith('.apk')
   ) {
     throw new Error('Blocked: update URL is outside the trusted ECHOLITH release host');

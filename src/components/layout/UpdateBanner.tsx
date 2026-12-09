@@ -19,9 +19,9 @@ import {
 import { useTranslation } from '@/lib/i18n';
 
 const RELEASES_API_URL =
-  'https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/latest';
+  'https://api.github.com/repos/FeriKO-tech/echolith-releases/releases/latest';
 const FALLBACK_RELEASE_URL =
-  'https://github.com/FeriKO-tech/monolith-releases/releases/latest';
+  'https://github.com/FeriKO-tech/echolith-releases/releases/latest';
 const SESSION_DISMISSED_KEY = 'monolith_update_dismissed_tag';
 
 interface GithubReleaseAsset {
@@ -42,8 +42,10 @@ interface AvailableUpdateInfo {
   canDirectInstallApk: boolean;
 }
 
-const TRUSTED_RELEASE_DOWNLOAD_PREFIX =
-  'https://github.com/FeriKO-tech/monolith-releases/releases/download/';
+const TRUSTED_RELEASE_DOWNLOAD_PREFIXES = [
+  'https://github.com/FeriKO-tech/echolith-releases/releases/download/',
+  'https://github.com/FeriKO-tech/monolith-releases/releases/download/',
+];
 
 let hasCheckedUpdatesThisSession = false;
 let cachedSessionUpdate: AvailableUpdateInfo | null = null;
@@ -141,13 +143,16 @@ export const UpdateBanner: React.FC = () => {
         if (cancelled || !isNewerVersion(cleanTag, installedVersion)) return;
 
         const resolvedUrl = resolveReleaseDownloadUrl(data);
+        const isTrustedDownloadUrl = TRUSTED_RELEASE_DOWNLOAD_PREFIXES.some((prefix) =>
+          resolvedUrl.startsWith(prefix)
+        );
         const canDirectInstallExe =
           isDesktopApp() &&
-          resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
+          isTrustedDownloadUrl &&
           resolvedUrl.toLowerCase().endsWith('.exe');
         const canDirectInstallApk =
           isAndroidApp() &&
-          resolvedUrl.startsWith(TRUSTED_RELEASE_DOWNLOAD_PREFIX) &&
+          isTrustedDownloadUrl &&
           resolvedUrl.toLowerCase().endsWith('.apk');
 
         const nextInfo: AvailableUpdateInfo = {

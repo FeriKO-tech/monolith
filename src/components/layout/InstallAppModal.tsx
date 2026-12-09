@@ -23,9 +23,9 @@ interface InstallAppModalProps {
 }
 
 const RELEASES_API_URL =
-  'https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/latest';
+  'https://api.github.com/repos/FeriKO-tech/echolith-releases/releases/latest';
 const RELEASES_LATEST_URL =
-  'https://github.com/FeriKO-tech/monolith-releases/releases/latest';
+  'https://github.com/FeriKO-tech/echolith-releases/releases/latest';
 
 interface GithubReleaseAsset {
   name?: string;

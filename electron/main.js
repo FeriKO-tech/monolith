@@ -24,8 +24,10 @@ autoUpdater.allowPrerelease = false;
 const APP_ID = 'app.monolith.audio';
 const APP_WEB_URL = 'https://echolith.web.app';
 const MINI_WEB_URL = 'https://echolith.web.app/?mini=1';
-const ALLOWED_UPDATE_PREFIX =
-  'https://github.com/FeriKO-tech/monolith-releases/releases/download/';
+const ALLOWED_UPDATE_PREFIXES = [
+  'https://github.com/FeriKO-tech/echolith-releases/releases/download/',
+  'https://github.com/FeriKO-tech/monolith-releases/releases/download/',
+];
 const PRELOAD_PATH = path.join(__dirname, 'preload.js');
 const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 const MINI_WIDTH = 368;
@@ -713,7 +715,7 @@ async function downloadAndInstallUpdateFallback(trimmed) {
 async function downloadAndInstallUpdate(rawUrl) {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   const hasTrustedExeUrl =
-    trimmed.startsWith(ALLOWED_UPDATE_PREFIX) &&
+    ALLOWED_UPDATE_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) &&
     trimmed.toLowerCase().endsWith('.exe');
   if (trimmed && !hasTrustedExeUrl) {
     throw new Error('Blocked: update URL is outside the trusted ECHOLITH release host');

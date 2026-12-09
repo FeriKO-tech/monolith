@@ -852,8 +852,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "MonolithUpdater")
 public class MonolithUpdaterPlugin extends Plugin {
-    private static final String ALLOWED_PREFIX =
-        "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
+    private static final String[] ALLOWED_PREFIXES = new String[] {
+        "https://github.com/FeriKO-tech/echolith-releases/releases/download/",
+        "https://github.com/FeriKO-tech/monolith-releases/releases/download/"
+    };
+
+    private static boolean isTrustedReleaseUrl(String url) {
+        if (url == null) return false;
+        for (String prefix : ALLOWED_PREFIXES) {
+            if (url.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
     private static final int MAX_REDIRECTS = 6;
     private static final ExecutorService DOWNLOAD_EXECUTOR =
         Executors.newSingleThreadExecutor();
@@ -897,7 +909,7 @@ public class MonolithUpdaterPlugin extends Plugin {
         }
 
         final String trimmedUrl = rawUrl.trim();
-        if (!trimmedUrl.startsWith(ALLOWED_PREFIX)
+        if (!isTrustedReleaseUrl(trimmedUrl)
             || !trimmedUrl.toLowerCase(Locale.US).endsWith(".apk")) {
             call.reject("Blocked: update URL is outside the trusted ECHOLITH release host");
             return;
@@ -1088,8 +1100,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
-    private static final String ALLOWED_PREFIX =
-        "https://github.com/FeriKO-tech/monolith-releases/releases/download/";
+    private static final String[] ALLOWED_PREFIXES = new String[] {
+        "https://github.com/FeriKO-tech/echolith-releases/releases/download/",
+        "https://github.com/FeriKO-tech/monolith-releases/releases/download/"
+    };
+
+    private static boolean isTrustedReleaseUrl(String url) {
+        if (url == null) return false;
+        for (String prefix : ALLOWED_PREFIXES) {
+            if (url.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
     private static final String APK_FILE_NAME = "echolith-update.apk";
     private static final int MAX_REDIRECTS = 6;
     private static final ExecutorService DOWNLOAD_EXECUTOR =
@@ -1113,7 +1137,7 @@ public class AppUpdaterPlugin extends Plugin {
         }
 
         final String trimmedUrl = rawUrl.trim();
-        if (!trimmedUrl.startsWith(ALLOWED_PREFIX)
+        if (!isTrustedReleaseUrl(trimmedUrl)
             || !trimmedUrl.toLowerCase(Locale.US).endsWith(".apk")) {
             call.reject("Blocked: update URL is outside the trusted ECHOLITH release host");
             return;

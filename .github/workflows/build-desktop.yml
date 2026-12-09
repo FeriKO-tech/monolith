@@ -90,7 +90,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          repository: FeriKO-tech/monolith-releases
+          repository: FeriKO-tech/echolith-releases
           token: ${{ secrets.RELEASES_TOKEN || github.token }}
           files: |
             electron/dist/*.exe
