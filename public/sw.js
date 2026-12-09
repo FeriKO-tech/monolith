@@ -1,4 +1,4 @@
-// ECHOLITH — Progressive Web App & Mobile WebView Service Worker
+// ECHOLITH: Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
 const CACHE_NAME = 'monolith-shell-v15';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
@@ -23,7 +23,7 @@ const OFFLINE_FALLBACK_HTML = `<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#09090d" />
-<title>ECHOLITH — Offline</title>
+<title>ECHOLITH - Offline</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#09090d;color:#f4f4f6;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}

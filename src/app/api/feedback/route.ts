@@ -70,8 +70,8 @@ export async function POST(req: NextRequest) {
 
   const header =
     category === 'bug'
-      ? '🐞 MONOLITH Feedback — BUG REPORT'
-      : '💡 MONOLITH Feedback — FEATURE IDEA';
+      ? 'ECHOLITH Feedback [BUG REPORT]'
+      : 'ECHOLITH Feedback [FEATURE IDEA]';
 
   const lines: string[] = [header, '', message];
 

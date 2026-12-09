@@ -1,31 +1,31 @@
 # ECHOLITH
 
-> ECHOLITH (formerly MONOLITH) is a Neo-Noir cross-platform music player and real-time audio laboratory featuring a 10-band Web Audio DSP equalizer, Auto-DJ BPM crossfade, 8D spatial audio, 3D WebGL visualizers, synchronized Jam listening rooms, offline caching, and lossless local file playback.
+> ECHOLITH (formerly MONOLITH) is a cross-platform music player with a real-time 10-band Web Audio DSP equalizer, Auto-DJ BPM crossfade, 8D spatial panning, 3D WebGL visualizers, shared Jam listening rooms, offline caching, and local lossless file playback.
 
 Canonical URL: https://echolith.web.app
 
 ## Main Pages
 
-- [ECHOLITH Player](https://echolith.web.app/): Interactive web music player and real-time DSP audio laboratory (usable immediately as a guest, with optional account cloud sync).
-- [About ECHOLITH & FAQ](https://echolith.web.app/about/): Structured feature overview, supported platforms, multilingual summary (EN/UA/RU), and frequently asked questions.
-- [Sitemap](https://echolith.web.app/sitemap.xml): XML sitemap of public indexable pages.
+- [ECHOLITH Player](https://echolith.web.app/): Interactive web music player and Web Audio DSP lab (usable as a guest, with optional account cloud sync).
+- [About ECHOLITH & FAQ](https://echolith.web.app/about/): Feature overview, supported platforms, EN/UA/RU summaries, and FAQ.
+- [Sitemap](https://echolith.web.app/sitemap.xml): XML sitemap of public pages.
 
 ## Key Capabilities
 
-- **DSP FX Studio (Real-Time Web Audio):** 10-band graphic equalizer (32 Hz – 16 kHz), custom presets, headphone Auto-EQ profiles, 8D binaural spatial panning, stereo IR reverb, Vocal Cut karaoke filter, and playback speed control with optional pitch preservation.
-- **Crossfade, Auto-DJ & Normalizer:** Seamless crossfade (0–8 seconds), Auto-DJ BPM beatmatch transitions (`SYNC`, `0.88–1.14x` tempo alignment without warping wildly mismatched tracks), and Auto-Gain broadcast loudness normalizer.
-- **Offline Ambience & Audio Utilities:** 5 procedurally generated offline ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A–B loop section repeat with processed WAV clip export, sleep timer, stream quality toggle, and Wi-Fi auto-cache for likes.
-- **Visualizers & Player Modes:** 4 live FFT-driven visualizers (`Wave`, `Bars`, `Orbit/Mesh`, `3D WebGL Echolith`), floating Dock Player with waveform scrubbing, fullscreen Zen Theater, high-contrast Car Mode, and a floating always-on-top Mini-Player in the Windows desktop app.
-- **Lyrics & Discovery:** Discover feed, Quick Command Palette (`Ctrl+K` / `⌘K`), My Wave personal mix (5 mood modes), Sonic Radar 2D mood matrix, Taste Onboarding, and time-synced LRCLIB lyrics with timing offset tweak and instant translation.
-- **Social & Analytics:** Synchronized ECHOLITH Jam rooms (shared queue, live chat, emoji reactions, vote-to-skip, automatic return-to-room recovery), Friends & Taste Blend, collaborative playlists, playlist import (public URLs and Text/CSV), ECHOLITH Pulse listening statistics, and Share Card Studio (1:1 and 9:16 PNG export).
+- **DSP FX Studio (Real-Time Web Audio):** 10-band graphic equalizer (32 Hz - 16 kHz), custom presets, headphone Auto-EQ profiles, 8D binaural spatial panning, stereo IR reverb, Vocal Cut karaoke filter, and playback speed control with optional pitch lock.
+- **Crossfade, Auto-DJ & Normalizer:** Smooth crossfade (0-8 seconds), Auto-DJ BPM beatmatch transitions (`SYNC`, `0.88-1.14x` tempo alignment without warping mismatched tracks), and Auto-Gain loudness normalizer.
+- **Offline Ambience & Audio Utilities:** 5 procedural offline ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A-B loop repeat with processed WAV clip export, sleep timer, stream quality toggle, and Wi-Fi auto-cache for likes.
+- **Visualizers & Player Modes:** 4 live FFT visualizers (`Wave`, `Bars`, `Orbit/Mesh`, `3D WebGL Echolith`), floating Dock Player with waveform scrubbing, fullscreen Zen Theater, high-contrast Car Mode, and an always-on-top Mini-Player on Windows.
+- **Lyrics & Discovery:** Discover feed, Quick Command Palette (`Ctrl+K` / `Cmd+K`), My Wave personal mix (5 mood modes), Sonic Radar 2D mood matrix, Taste Onboarding, and time-synced LRCLIB lyrics with timing offset adjustment and instant translation.
+- **Social & Analytics:** Synced ECHOLITH Jam rooms (shared queue, live chat, emoji reactions, vote-to-skip, auto rejoin after refresh), Friends & Taste Blend, shared playlists, playlist import (public URLs and Text/CSV), ECHOLITH Pulse listening stats, and Share Card Studio (1:1 and 9:16 PNG export).
 - **Offline Vault & Local Files:** Pinned offline tracks, full-playlist caching, and Local Drop private playback for `.mp3`, `.wav`, `.ogg`, `.flac`, and `.m4a` stored locally in browser IndexedDB with ID3 tag and artwork parsing.
 - **Personalization & Ecosystem:** Cross-device Connect remote control and Handoff resume, Theme Studio (9 presets, custom HEX colors, glass blur/opacity, ambient gradients, Adaptive Cover Sync, shareable `MNLTH:` codes), ListenBrainz/Last.fm scrobbling, Stream Node status router, and built-in interactive Echolitik guide (`35` topics).
 
 ## Supported Platforms
 
-- **Web / PWA:** Modern Chromium, Firefox, and Safari browsers (offline-ready Progressive Web App, including iOS Safari Add to Home Screen).
-- **Windows Desktop:** Native Tauri application (`.exe`) with a floating always-on-top Mini-Player.
-- **Android:** Native Capacitor application (`.apk`).
+- **Web / PWA:** Modern Chromium, Firefox, and Safari browsers (offline-ready PWA, including iOS Safari Add to Home Screen).
+- **Windows Desktop:** Native Tauri app (`.exe`) with a floating always-on-top Mini-Player.
+- **Android:** Native Capacitor app (`.apk`).
 - **iOS:** Installable PWA and unsigned `.ipa` package for sideloading.
 
 ## Supported Languages
@@ -36,8 +36,8 @@ Canonical URL: https://echolith.web.app
 
 ## Frequently Asked Questions
 
-- **Is an account required?** No. You can play music, use the full DSP rack, visualizers, offline cache, and local files as a guest. Signing in enables cloud sync, ECHOLITH Jam rooms, collaborative playlists, Friends & Blend, Taste Onboarding, and Connect/Handoff across devices.
-- **Does DSP audio processing work locally?** Yes. All EQ, Auto-EQ, 8D spatial panning, reverb, crossfade, Auto-DJ BPM matching, normalizer, and ambient soundscapes run locally via the Web Audio API with zero track restarts.
-- **How does Local Drop handle my audio files?** Dropped `.mp3`, `.wav`, `.ogg`, `.flac`, and `.m4a` files are decoded locally in the browser and stored privately inside IndexedDB — they are never uploaded to external servers.
-- **How does offline mode work?** You can cache individual tracks or entire playlists for offline playback. All 5 ambient soundscapes also work offline without network traffic.
-- **What happens if a Jam participant refreshes the page?** ECHOLITH shows a one-click "Return to Jam" button in the header to immediately rejoin the active synchronized session.
+- **Is an account required?** No. You can play music, use the DSP rack, visualizers, offline cache, and local files as a guest. Signing in enables cloud sync, ECHOLITH Jam rooms, shared playlists, Friends & Blend, Taste Onboarding, and Connect/Handoff across devices.
+- **Does DSP audio processing work locally?** Yes. EQ, Auto-EQ, 8D spatial panning, reverb, crossfade, Auto-DJ BPM matching, normalizer, and ambient soundscapes all run locally via the Web Audio API with no track restarts.
+- **How does Local Drop handle my audio files?** Dropped `.mp3`, `.wav`, `.ogg`, `.flac`, and `.m4a` files are decoded locally in the browser and stored privately inside IndexedDB. They are never uploaded to external servers.
+- **How does offline mode work?** You can cache single tracks or full playlists for offline playback. All 5 ambient soundscapes also work offline without network traffic.
+- **What happens if a Jam participant refreshes the page?** ECHOLITH shows a one-click "Return to Jam" button in the header to immediately rejoin the active synced session.

@@ -147,7 +147,7 @@ export async function redeemInviteWithNode(
   if (!canCallNode) {
     return {
       ok: false,
-      error: 'Stream Node is offline — connect your node to redeem invite links.',
+      error: 'Stream Node is offline. Connect your node to redeem invite links.',
     };
   }
 

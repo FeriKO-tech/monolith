@@ -1210,7 +1210,7 @@ export const PlaylistsView: React.FC = () => {
                         {idx + 1}
                       </span>
                       <span className="font-semibold text-white truncate">{ct.title}</span>
-                      <span className="text-white/45 truncate">— {ct.artist}</span>
+                      <span className="text-white/45 truncate">- {ct.artist}</span>
                     </div>
                     <span className="text-[10px] font-mono text-[var(--accent)] shrink-0 ml-2">
                       {t('playlists.addedBy', { name: ct.addedByName })}
@@ -2281,7 +2281,7 @@ export const PlaylistsView: React.FC = () => {
                             {idx + 1}
                           </span>
                           <span className="font-semibold text-white truncate">{t.title}</span>
-                          <span className="text-white/45 truncate">— {t.artist}</span>
+                          <span className="text-white/45 truncate">- {t.artist}</span>
                         </div>
                         {t.duration > 0 && (
                           <span className="font-mono text-[10px] text-white/40 shrink-0 ml-2">

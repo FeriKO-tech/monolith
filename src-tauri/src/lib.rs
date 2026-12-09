@@ -69,7 +69,7 @@ fn normalize_rpc_text(raw: &str, fallback: &str, max_chars: usize) -> String {
     }
     let mut clipped: String = trimmed.chars().take(max_chars).collect();
     if clipped.chars().count() < 2 {
-        clipped.push_str(" —");
+        clipped.push_str(" -");
     }
     clipped
 }

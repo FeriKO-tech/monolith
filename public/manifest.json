@@ -1,7 +1,7 @@
 {
-  "name": "ECHOLITH — Neo-Noir Audio Player",
+  "name": "ECHOLITH Audio Player",
   "short_name": "ECHOLITH",
-  "description": "Neo-Noir Monochrome Music Player & Real-Time DSP Audio Lab",
+  "description": "Cross-platform music player and live Web Audio DSP lab",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090d",

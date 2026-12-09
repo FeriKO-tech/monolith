@@ -295,7 +295,7 @@ export const ScrobbleModal: React.FC = () => {
                 {lastScrobble ? (
                   <div className="mt-0.5 space-y-0.5">
                     <div className="text-white font-medium truncate">
-                      {lastScrobble.artist} — {lastScrobble.title}
+                      {lastScrobble.artist} - {lastScrobble.title}
                     </div>
                     <div className="text-[10px] font-mono text-white/45">
                       {new Date(lastScrobble.at).toLocaleString()} •{' '}

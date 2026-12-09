@@ -89,7 +89,7 @@ export const FeedbackModal: React.FC = () => {
                 locale,
                 userEmail: authUser?.email || undefined,
                 currentTrack: currentTrack
-                  ? `${currentTrack.artist} — ${currentTrack.title} (${currentTrack.id})`
+                  ? `${currentTrack.artist} - ${currentTrack.title} (${currentTrack.id})`
                   : undefined,
                 appVersion: APP_VERSION,
               },

@@ -66,7 +66,7 @@ export const metadata: Metadata = {
         url: OG_IMAGE_PATH,
         width: 1200,
         height: 630,
-        alt: "ECHOLITH — Neo-Noir Music Player & DSP Audio Lab",
+        alt: "ECHOLITH Music Player & DSP Audio Lab",
       },
     ],
   },

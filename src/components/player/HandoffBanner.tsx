@@ -55,7 +55,7 @@ export const HandoffBanner: React.FC = () => {
                   )}
                 </div>
                 <div className="text-xs font-semibold text-white truncate">
-                  {handoffCandidate.track.artist} — {handoffCandidate.track.title}{' '}
+                  {handoffCandidate.track.artist} - {handoffCandidate.track.title}{' '}
                   <span className="font-mono text-[11px] text-white/55">
                     ({formatTime(handoffCandidate.positionSec)})
                   </span>

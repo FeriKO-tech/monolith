@@ -148,9 +148,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Пошук треків, артистів та альбомів у YouTube й Audius, а також пошук пісні за рядком.',
     },
     description: {
-      en: 'Your home feed for finding anything fast. Switch between YouTube and Audius tabs, filter results by tracks, artists or playlists, and toggle Lyric Phrase Search when you only remember a line from the chorus — ECHOLITH matches it via LRCLIB and finds the audio.',
-      ru: 'Главная точка входа для поиска музыки. Переключайся между YouTube и Audius, фильтруй выдачу по трекам, артистам и плейлистам, а если помнишь только пару слов из припева — включи режим поиска по фразе из текста через LRCLIB.',
-      uk: 'Головна сторінка для швидкого пошуку музики. Перемикайся між YouTube та Audius, фільтруй результати за треками, артистами й плейлистами, а якщо пам’ятаєш лише рядок із приспіву — увімкни пошук за фразою через LRCLIB.',
+      en: 'Your home feed for finding anything fast. Switch between YouTube and Audius tabs, filter results by tracks, artists or playlists, and toggle Lyric Phrase Search when you only remember a line from the chorus: ECHOLITH matches it via LRCLIB and finds the audio.',
+      ru: 'Главная точка входа для поиска музыки. Переключайся между YouTube и Audius, фильтруй выдачу по трекам, артистам и плейлистам, а если помнишь только пару слов из припева, включи режим поиска по фразе из текста через LRCLIB.',
+      uk: 'Головна сторінка для швидкого пошуку музики. Перемикайся між YouTube та Audius, фільтруй результати за треками, артистами й плейлистами, а якщо пам’ятаєш лише рядок із приспіву, увімкни пошук за фразою через LRCLIB.',
     },
     whereDesktop: {
       en: 'Left Sidebar → Discover (first tab), then the main search bar.',
@@ -210,8 +210,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     tip: {
       en: 'Use ArrowUp / ArrowDown + Enter to run commands hands-free, and press Esc to dismiss immediately.',
-      ru: 'Листай пункты стрелками ↑/↓, запускай по Enter и закрывай через Esc — мышь вообще не нужна.',
-      uk: 'Гортай пункти стрілками ↑/↓, запускай через Enter і закривай Esc — миша навіть не потрібна.',
+      ru: 'Листай пункты стрелками ↑/↓, запускай по Enter и закрывай через Esc. Мышь вообще не нужна.',
+      uk: 'Гортай пункти стрілками ↑/↓, запускай через Enter і закривай Esc. Миша навіть не потрібна.',
     },
     keywords: [
       'command', 'palette', 'ctrl+k', 'cmd+k', 'raycast', 'quick search', 'launcher', 'jump',
@@ -249,9 +249,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Розділ «Огляд» → кнопка запуску в банері або блок «Для тебе / Моя хвиля» під пошуком.',
     },
     tip: {
-      en: 'Use the dislike button in the player or track menu when a song misses your vibe — My Wave immediately lowers similar picks.',
-      ru: 'Если трек не зашёл — жми дизлайк в плеере или меню трека: Моя волна быстро уберёт похожее из рекомендаций.',
-      uk: 'Якщо трек не підійшов — тисни дизлайк у плеєрі чи меню треку: Моя хвиля одразу зменшить схожі рекомендації.',
+      en: 'Use the dislike button in the player or track menu when a song misses your vibe, and My Wave immediately lowers similar picks.',
+      ru: 'Если трек не зашёл, жми дизлайк в плеере или меню трека: Моя волна быстро уберёт похожее из рекомендаций.',
+      uk: 'Якщо трек не підійшов, тисни дизлайк у плеєрі чи меню треку: Моя хвиля одразу зменшить схожі рекомендації.',
     },
     keywords: [
       'my wave', 'for you', 'recommendations', 'radio', 'mix', 'night', 'energy', 'repeat', 'feed', 'taste',
@@ -294,9 +294,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Нижня панель → вкладка «Радар».',
     },
     tip: {
-      en: 'Release the dot and wait half a second — ECHOLITH debounces requests smoothly so you can explore corners without lag, then hit Play Mix to queue the whole zone.',
-      ru: 'Отпусти точку и подожди полсекунды — радар сам обновит список без лишних запросов, а кнопкой запуска можно сразу поставить в очередь всю зону.',
-      uk: 'Відпусти точку й зачекай пів секунди — радар автоматично підвантажить треки зони, і ти зможеш запустити весь мікс одним кліком.',
+      en: 'Release the dot and wait half a second: ECHOLITH debounces requests so you can explore corners without lag, then hit Play Mix to queue the whole zone.',
+      ru: 'Отпусти точку и подожди полсекунды: радар сам обновит список без лишних запросов, а кнопкой запуска можно сразу поставить в очередь всю зону.',
+      uk: 'Відпусти точку й зачекай пів секунди: радар автоматично підвантажить треки зони, і ти зможеш запустити весь мікс одним кліком.',
     },
     keywords: [
       'sonic radar', 'mood', 'matrix', '2d', 'vibe', 'energy', 'darkwave', 'ambient', 'vault',
@@ -325,18 +325,18 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Available for signed-in accounts. Choose artists from the curated grid or search any artist by name. ECHOLITH follows them, records positive taste signals, rebuilds your For You feed and syncs your profile to the cloud.',
-      ru: 'Доступна после входа в аккаунт. Отметь любимых исполнителей из подборки или найди любых через поиск — ECHOLITH подпишется на них, сразу соберёт персональную ленту «Для тебя» и сохранит профиль вкусов в облаке.',
-      uk: 'Доступна після входу в акаунт. Обери улюблених виконавців із добірки або знайди будь-кого через пошук — ECHOLITH підпишеться на них, оновить стрічку «Для тебе» й синхронізує смаки в хмарі.',
+      ru: 'Доступна после входа в аккаунт. Отметь любимых исполнителей из подборки или найди любых через поиск, и ECHOLITH подпишется на них, сразу соберёт персональную ленту «Для тебя» и сохранит профиль вкусов в облаке.',
+      uk: 'Доступна після входу в акаунт. Обери улюблених виконавців із добірки або знайди будь-кого через пошук, і ECHOLITH підпишеться на них, оновить стрічку «Для тебе» й синхронізує смаки в хмарі.',
     },
     whereDesktop: {
-      en: 'Appears automatically after first sign-in — or reopen it right here anytime.',
-      ru: 'Открывается автоматически после первого входа — либо запусти заново кнопкой ниже.',
-      uk: 'З’являється автоматично після першого входу — або відкрий знову кнопкою нижче.',
+      en: 'Appears automatically after first sign-in, or reopen it right here anytime.',
+      ru: 'Открывается автоматически после первого входа, либо запусти заново кнопкой ниже.',
+      uk: 'З’являється автоматично після першого входу, або відкрий знову кнопкою нижче.',
     },
     tip: {
       en: 'Pick 3 to 6 distinct artists across your favorite moods for the most balanced My Wave mix.',
-      ru: 'Выбери 3–6 разных артистов под свои любимые настроения — так Моя волна получится самой разнообразной.',
-      uk: 'Обери 3–6 різних артистів під різні настрої — так Моя хвиля буде найцікавішою.',
+      ru: 'Выбери 3-6 разных артистов под свои любимые настроения, так Моя волна получится самой разнообразной.',
+      uk: 'Обери 3-6 різних артистів під різні настрої, так Моя хвиля буде найцікавішою.',
     },
     keywords: [
       'taste', 'onboarding', 'artists', 'preferences', 'personalize', 'cold start', 'seed',
@@ -423,9 +423,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Плаваюча нижня панель на будь-якому екрані.',
     },
     whereMobile: {
-      en: 'Compact mini-player right above the bottom tab bar — tap it to enter Zen Theater.',
-      ru: 'Компактный мини-плеер над нижней навигацией — нажми на него, чтобы открыть Zen Theater.',
-      uk: 'Компактний міні-плеєр над нижньою навігацією — торкнися, щоб відкрити Zen Theater.',
+      en: 'Compact mini-player right above the bottom tab bar. Tap it to enter Zen Theater.',
+      ru: 'Компактный мини-плеер над нижней навигацией. Нажми на него, чтобы открыть Zen Theater.',
+      uk: 'Компактний міні-плеєр над нижньою навігацією. Торкнися, щоб відкрити Zen Theater.',
     },
     tip: {
       en: 'On mobile, swipe the mini-player horizontally to switch to the next or previous track. On desktop, use ←/→ for ±5s and Shift+←/→ to skip.',
@@ -502,8 +502,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     summary: {
       en: 'Real-time Wave, Bars, Orbit/Mesh and 3D WebGL Echolith cube reacting to bass, mids & highs.',
-      ru: 'Режимы Wave, Bars, Orbit (Сетка) и 3D-куб на WebGL — реагируют на бас, середину и высокие.',
-      uk: 'Режими Wave, Bars, Orbit (Сітка) та 3D-куб на WebGL — реагують на бас, середину й високі.',
+      ru: 'Режимы Wave, Bars, Orbit (Сетка) и 3D-куб на WebGL. Реагируют на бас, середину и высокие.',
+      uk: 'Режими Wave, Bars, Orbit (Сітка) та 3D-куб на WebGL. Реагують на бас, середину й високі.',
     },
     description: {
       en: 'Powered by Web Audio FFT analysis and tuned to follow your active Theme Studio accent colors automatically. Switch between smooth analog Wave, classic spectrum Bars, glowing particle Orbit/Mesh, and the rotating 3D WebGL Echolith.',
@@ -521,9 +521,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → рядок «Візуалізатор», а також прямо зверху Zen Theater.',
     },
     tip: {
-      en: 'Try switching modes right below — both the Hero backdrop and Zen Theater update live!',
-      ru: 'Переключи режим прямо ниже — фон в «Обзоре» и Zen Theater обновятся мгновенно!',
-      uk: 'Перемкни режим просто нижче — фон в «Огляді» та Zen Theater оновляться миттєво!',
+      en: 'Try switching modes right below: both the Hero backdrop and Zen Theater update live!',
+      ru: 'Переключи режим прямо ниже: фон в «Обзоре» и Zen Theater обновятся мгновенно!',
+      uk: 'Перемкни режим просто нижче: фон в «Огляді» та Zen Theater оновляться миттєво!',
     },
     keywords: [
       'visualizer', 'wave', 'bars', 'orbit', 'mesh', 'particles', '3d', 'webgl', 'cube', 'fft', 'spectrum',
@@ -547,9 +547,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Дивися кліп синхронно з аудіо та DSP-ефектами ECHOLITH або розтягуй його як Cinema-фон.',
     },
     description: {
-      en: 'For any YouTube track, flip the Cover / Video toggle inside Zen Theater. The video stays muted and auto-synced to the exact playback clock & speed of the audio engine — meaning your EQ, reverb and 8D effects stay active while watching. Cinema mode fills the whole background.',
-      ru: 'Для любого YouTube-трека в Zen Theater доступен переключатель «Обложка / Видео». Видео идёт без собственного звука и жёстко синхронизируется с часами и скоростью аудиодвижка — все твои эффекты EQ, 8D и реверб продолжают работать. Режим Cinema разворачивает клип на весь фон.',
-      uk: 'Для будь-якого YouTube-треку в Zen Theater є перемикач «Обкладинка / Відео». Відео вимкнене за звуком і синхронізується з таймером і швидкістю аудіодвижка — твій EQ, 8D та реверб продовжують працювати. Режим Cinema заповнює кліпом увесь фон.',
+      en: 'For any YouTube track, flip the Cover / Video toggle inside Zen Theater. The video stays muted and auto-synced to the exact playback clock & speed of the audio engine, so your EQ, reverb and 8D effects stay active while watching. Cinema mode fills the whole background.',
+      ru: 'Для любого YouTube-трека в Zen Theater доступен переключатель «Обложка / Видео». Видео идёт без собственного звука и жёстко синхронизируется с часами и скоростью аудиодвижка, поэтому все твои эффекты EQ, 8D и реверб продолжают работать. Режим Cinema разворачивает клип на весь фон.',
+      uk: 'Для будь-якого YouTube-треку в Zen Theater є перемикач «Обкладинка / Відео». Відео вимкнене за звуком і синхронізується з таймером і швидкістю аудіодвижка, тому твій EQ, 8D та реверб продовжують працювати. Режим Cinema заповнює кліпом увесь фон.',
     },
     whereDesktop: {
       en: 'Inside Zen Theater → top bar Cover | Video toggle and Cinema button (YouTube tracks only).',
@@ -604,8 +604,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     tip: {
       en: 'Press Esc on desktop or tap the exit button in the top corner to jump right back where you left off.',
-      ru: 'Выйти можно одной кнопкой вверху или клавишей Esc — воспроизведение не прервётся.',
-      uk: 'Вийти можна однією кнопкою зверху або клавішею Esc — музика не зупиниться.',
+      ru: 'Выйти можно одной кнопкой вверху или клавишей Esc, воспроизведение не прервётся.',
+      uk: 'Вийти можна однією кнопкою зверху або клавішею Esc, музика не зупиниться.',
     },
     keywords: [
       'car', 'drive', 'driving', 'auto', 'big buttons', 'dashboard', 'road',
@@ -634,8 +634,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Exclusive to the native Desktop app (Tauri). Detaches a sleek floating mini-bar (`Always on Top`) showing current track, cover, synced progress, like and play/skip buttons right over your browser, IDE or fullscreen borderless game.',
-      ru: 'Фишка нативного ПК-приложения ECHOLITH (Tauri). Открывает компактную полоску поверх всех окон с обложкой, названием, прогрессом, лайком и кнопками управления — удобно во время работы, учёбы или игр.',
-      uk: 'Фішка нативного ПК-застосунку ECHOLITH (Tauri). Відкриває компактне віконце поверх усіх вікон з обкладинкою, назвою, прогресом, лайком та кнопками керування — зручно під час роботи чи ігор.',
+      ru: 'Фишка нативного ПК-приложения ECHOLITH (Tauri). Открывает компактную полоску поверх всех окон с обложкой, названием, прогрессом, лайком и кнопками управления. Удобно во время работы, учёбы или игр.',
+      uk: 'Фішка нативного ПК-застосунку ECHOLITH (Tauri). Відкриває компактне віконце поверх усіх вікон з обкладинкою, назвою, прогресом, лайком та кнопками керування. Зручно під час роботи чи ігор.',
     },
     whereDesktop: {
       en: 'Inside the Windows Desktop app: click the Mini-Player icon in the bottom Dock Player.',
@@ -675,9 +675,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: '10-смуговий EQ, профілі Auto-EQ під навушники, 8D Spatial Orbit, Vocal Cut, реверб, швидкість/тон і власні пресети.',
     },
     description: {
-      en: 'Full real-time Web Audio rack running locally with zero restarts. Shape 10 bands (32 Hz – 16 kHz), pick quick sound presets or calibrated headphone Auto-EQ curves, turn on 8D Spatial Orbit, remove center vocals for karaoke (Vocal Cut), dial in lush reverb, tweak playback speed with or without pitch lock (Slowed+Reverb / Nightcore), and save your own presets.',
-      ru: 'Полноценная звуковая стойка в реальном времени без перезапуска трека. Настраивай 10 полос (32 Гц – 16 кГц), выбирай пресеты или готовые профили Auto-EQ под модели наушников, включай 8D Spatial Orbit, вырезай вокал (Vocal Cut / караоке), добавляй реверберацию, меняй скорость с привязкой или без привязки тона (Slowed+Reverb / Nightcore) и сохраняй свои пресеты.',
-      uk: 'Повноцінна звукова студія на льоту без переривання треку. Крути 10 смуг (32 Гц – 16 кГц), обирай пресети або профілі Auto-EQ під навушники, вмикай 8D Spatial Orbit, прибирай вокал (Vocal Cut / караоке), додавай реверб, змінюй швидкість із фіксацією чи без фіксації тону (Slowed+Reverb / Nightcore) та зберігай власні пресети.',
+      en: 'Full real-time Web Audio rack running locally with zero restarts. Shape 10 bands (32 Hz - 16 kHz), pick quick sound presets or calibrated headphone Auto-EQ curves, turn on 8D Spatial Orbit, remove center vocals for karaoke (Vocal Cut), dial in reverb, tweak playback speed with or without pitch lock (Slowed+Reverb / Nightcore), and save your own presets.',
+      ru: 'Полноценная звуковая стойка в реальном времени без перезапуска трека. Настраивай 10 полос (32 Гц - 16 кГц), выбирай пресеты или готовые профили Auto-EQ под модели наушников, включай 8D Spatial Orbit, вырезай вокал (Vocal Cut / караоке), добавляй реверберацию, меняй скорость с привязкой или без привязки тона (Slowed+Reverb / Nightcore) и сохраняй свои пресеты.',
+      uk: 'Повноцінна звукова студія на льоту без переривання треку. Крути 10 смуг (32 Гц - 16 кГц), обирай пресети або профілі Auto-EQ під навушники, вмикай 8D Spatial Orbit, прибирай вокал (Vocal Cut / караоке), додавай реверб, змінюй швидкість із фіксацією чи без фіксації тону (Slowed+Reverb / Nightcore) та зберігай власні пресети.',
     },
     whereDesktop: {
       en: 'Top header → DSP / FX button, or the FX tab in the right side drawer.',
@@ -715,14 +715,14 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Плавний кросфейд, Auto-DJ (BPM) і Автогучність',
     },
     summary: {
-      en: 'Gapless transitions (0–8s), live BPM tempo matching (SYNC, 0.88–1.14x) and loudness normalizer.',
-      ru: 'Переходы без пауз (0–8 с), сведение по темпу BPM (SYNC, 0.88–1.14x) и нормалайзер громкости.',
-      uk: 'Переходи без пауз (0–8 с), зведення за темпом BPM (SYNC, 0.88–1.14x) і нормалайзер гучності.',
+      en: 'Gapless transitions (0-8s), live BPM tempo matching (SYNC, 0.88-1.14x) and loudness normalizer.',
+      ru: 'Переходы без пауз (0-8 с), сведение по темпу BPM (SYNC, 0.88-1.14x) и нормалайзер громкости.',
+      uk: 'Переходи без пауз (0-8 с), зведення за темпом BPM (SYNC, 0.88-1.14x) і нормалайзер гучності.',
     },
     description: {
-      en: 'Three smart tools on the very first card of DSP FX Studio that make any playlist flow smoothly:\n• Seamless Crossfade (0–8 sec): gently fades out the end of the current song while bringing in the start of the next one — no awkward silence or abrupt cut.\n• Auto-DJ (BPM Beatmatch, SYNC, 0.88–1.14x): detects the rhythm (BPM) of both tracks and smoothly nudges the next song’s tempo to match during the transition, like a live DJ. If two tracks have wildly different tempos, it stays safe and avoids warping the audio.\n• Auto-Gain / Normalizer (broadcast compressor): balances quiet vintage recordings and loud modern masters so you don’t have to keep reaching for the volume slider.',
-      ru: 'Три умных переключателя на самой первой карточке студии DSP FX, с которыми любой плейлист звучит цельно и комфортно:\n• Плавный кроссфейд (0–8 сек): накладывает конец текущего трека на начало следующего — никакой тишины между песнями и резких обрывов.\n• Auto-DJ (BPM сведение, SYNC, 0.88–1.14x): автоматически определяет ритм (BPM) обоих треков и на время перехода плавно подгоняет темп следующего под текущий, как живой диджей. Если темпы слишком разные — бережно не искажает звук.\n• Автогромкость / Нормалайзер (вещательный компрессор): выравнивает тихие старые записи и громкие современные треки, чтобы не приходилось постоянно крутить громкость руками.',
-      uk: 'Три розумні перемикачі на першій картці студії DSP FX, щоб будь-який плейлист звучав плавно й рівно:\n• Плавний кросфейд (0–8 сек): накладає кінець поточного треку на початок наступного без тиші та різкого обриву.\n• Auto-DJ (BPM зведення, SYNC, 0.88–1.14x): автоматично визначає ритм (BPM) обох треків і під час переходу плавно підганяє темп наступного під поточний, як живий діджей. Якщо темпи занадто різні — дбайливо не спотворює звук.\n• Автогучність / Нормалайзер (мовний компресор): вирівнює тихі старі записи та гучні сучасні треки, щоб не доводилося постійно крутити гучність вручну.',
+      en: 'Three tools on the very first card of DSP FX Studio that keep playlists flowing smoothly:\n• Crossfade (0-8 sec): fades out the end of the current song while bringing in the start of the next one, with no awkward silence or abrupt cut.\n• Auto-DJ (BPM Beatmatch, SYNC, 0.88-1.14x): detects the rhythm (BPM) of both tracks and nudges the next song\'s tempo to match during the transition, like a live DJ. If two tracks are too far apart in tempo, it skips stretching to keep the audio clean.\n• Auto-Gain / Normalizer (broadcast compressor): balances quiet old recordings and loud modern masters so you don\'t have to keep touching the volume slider.',
+      ru: 'Три переключателя на самой первой карточке студии DSP FX, с которыми любой плейлист звучит ровно:\n• Плавный кроссфейд (0-8 сек): накладывает конец текущего трека на начало следующего без тишины между песнями и резких обрывов.\n• Auto-DJ (BPM сведение, SYNC, 0.88-1.14x): автоматически определяет ритм (BPM) обоих треков и на время перехода плавно подгоняет темп следующего под текущий, как живой диджей. Если темпы слишком разные, бережно не искажает звук.\n• Автогромкость / Нормалайзер (вещательный компрессор): выравнивает тихие старые записи и громкие современные треки, чтобы не приходилось постоянно крутить громкость руками.',
+      uk: 'Три перемикачі на першій картці студії DSP FX, щоб будь-який плейлист звучав плавно й рівно:\n• Плавний кросфейд (0-8 сек): накладає кінець поточного треку на початок наступного без тиші та різкого обриву.\n• Auto-DJ (BPM зведення, SYNC, 0.88-1.14x): автоматично визначає ритм (BPM) обох треків і під час переходу плавно підганяє темп наступного під поточний, як живий діджей. Якщо темпи занадто різні, дбайливо не спотворює звук.\n• Автогучність / Нормалайзер (мовний компресор): вирівнює тихі старі записи та гучні сучасні треки, щоб не доводилося постійно крутити гучність вручну.',
     },
     whereDesktop: {
       en: 'Top header → DSP / FX button → very first card at the top of DSP Studio.',
@@ -735,9 +735,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → «Ефекти / FX» → перша картка зверху.',
     },
     tip: {
-      en: 'Turn them ON for party mixes, running, driving and background playlists (2.5–4.5s crossfade feels super natural). Turn them OFF for concept albums with authored track transitions, podcasts, or when you want 100% untouched dynamic range without compression.',
-      ru: 'Когда включать: плейлисты для вечеринок, бега, дороги и фоновой музыки (кроссфейд 2.5–4.5 с звучит максимально естественно). Когда выключать: концептуальные альбомы с авторскими переходами, подкасты или когда хочется 100% оригинальную динамику без компрессии.',
-      uk: 'Коли вмикати: плейлисти для вечірок, бігу, дороги й фонової музики (кросфейд 2.5–4.5 с звучить найбільш природно). Коли вимикати: концептуальні альбоми з авторськими переходами, подкасти або якщо хочеться 100% оригінальну динаміку без компресії.',
+      en: 'Turn them ON for party mixes, running, driving and background playlists (2.5-4.5s crossfade feels natural). Turn them OFF for concept albums with authored track transitions, podcasts, or when you want 100% untouched dynamic range without compression.',
+      ru: 'Когда включать: плейлисты для вечеринок, бега, дороги и фоновой музыки (кроссфейд 2.5-4.5 с звучит максимально естественно). Когда выключать: концептуальные альбомы с авторскими переходами, подкасты или когда хочется 100% оригинальную динамику без компрессии.',
+      uk: 'Коли вмикати: плейлисти для вечірок, бігу, дороги й фонової музики (кросфейд 2.5-4.5 с звучить найбільш природно). Коли вимикати: концептуальні альбоми з авторськими переходами, подкасти або якщо хочеться 100% оригінальну динаміку без компресії.',
     },
     keywords: [
       'crossfade', 'gapless', 'transition', 'fade', 'auto-dj', 'autodj', 'dj', 'bpm', 'beatmatch', 'tempo', 'sync', '0.88', '1.14', 'auto-gain', 'autogain', 'normalizer', 'normalize', 'loudness', 'compressor', 'volume leveling', 'dynamics',
@@ -760,14 +760,14 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Ембієнт, петля A-B, WAV-кліп, Таймер сну та Якість',
     },
     summary: {
-      en: '5 offline background soundscapes, A–B loop with WAV export, Sleep Timer, audio quality & Wi-Fi cache.',
-      ru: '5 офлайн-слоёв фона (дождь, винил, камин…), петля A–B с экспортом в WAV, таймер сна и качество потока.',
-      uk: '5 офлайн-шарів фону (дощ, вініл, камін…), петля A–B з експортом у WAV, таймер сну та якість потоку.',
+      en: '5 offline background soundscapes, A-B loop with WAV export, Sleep Timer, audio quality & Wi-Fi cache.',
+      ru: '5 офлайн-слоёв фона (дождь, винил, камин...), петля A-B с экспортом в WAV, таймер сна и качество потока.',
+      uk: '5 офлайн-шарів фону (дощ, вініл, камін...), петля A-B з експортом у WAV, таймер сну та якість потоку.',
     },
     description: {
-      en: 'Extra utility tools inside DSP FX Studio: mix procedural offline ambience (Rain, Vinyl crackle, Brown noise, Train, Fireplace) over any song; set an A–B loop and export that processed segment as a WAV file; schedule a Sleep Timer (minutes or stop after current track); and choose stream audio quality (High / Data Saver 64K) plus Wi-Fi auto-cache for likes.',
-      ru: 'Дополнительные инструменты в студии DSP FX: 5 процедурных фоновых слоёв, работающих даже офлайн (Дождь, Винил, Brown noise, Поезд, Камин); петля A–B с экспортом обработанного отрывка в WAV; Таймер сна (по минутам или до конца трека); выбор качества потока (Высокое / Экономия 64K) и авто-кэш лайков по Wi-Fi.',
-      uk: 'Додаткові інструменти всередині студії DSP FX: 5 процедурних фонових шарів, що працюють навіть офлайн (Дощ, Вініл, Brown noise, Поїзд, Камін); петля A–B з експортом обробленого фрагмента у WAV; Таймер сну (у хвилинах або до кінця треку); вибір якості потоку та авто-кеш лайків по Wi-Fi.',
+      en: 'Extra utility tools inside DSP FX Studio: mix procedural offline ambience (Rain, Vinyl crackle, Brown noise, Train, Fireplace) over any song; set an A-B loop and export that processed segment as a WAV file; schedule a Sleep Timer (minutes or stop after current track); and choose stream audio quality (High / Data Saver 64K) plus Wi-Fi auto-cache for likes.',
+      ru: 'Дополнительные инструменты в студии DSP FX: 5 процедурных фоновых слоёв, работающих даже офлайн (Дождь, Винил, Brown noise, Поезд, Камин); петля A-B с экспортом обработанного отрывка в WAV; Таймер сна (по минутам или до конца трека); выбор качества потока (Высокое / Экономия 64K) и авто-кэш лайков по Wi-Fi.',
+      uk: 'Додаткові інструменти всередині студії DSP FX: 5 процедурних фонових шарів, що працюють навіть офлайн (Дощ, Вініл, Brown noise, Поїзд, Камін); петля A-B з експортом обробленого фрагмента у WAV; Таймер сну (у хвилинах або до кінця треку); вибір якості потоку та авто-кеш лайків по Wi-Fi.',
     },
     whereDesktop: {
       en: 'Open DSP / FX drawer (top header) and scroll through the studio cards.',
@@ -775,9 +775,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Відкрий панель «Ефекти / FX» (у шапці) і прогорни картки нижче.',
     },
     tip: {
-      en: 'All 5 ambience layers are synthesized procedurally by Web Audio — they consume zero internet traffic and keep playing offline.',
-      ru: 'Все 5 слоёв эмбиента генерируются локально через Web Audio — они не тратят интернет и работают в самолёте или офлайне.',
-      uk: 'Усі 5 шарів ембієнту генеруються локально через Web Audio — нуль трафіку й повна робота в офлайні.',
+      en: 'All 5 ambience layers are synthesized locally by Web Audio, so they use zero internet traffic and keep playing offline.',
+      ru: 'Все 5 слоёв эмбиента генерируются локально через Web Audio: они не тратят интернет и работают в самолёте или офлайне.',
+      uk: 'Усі 5 шарів ембієнту генеруються локально через Web Audio: нуль трафіку й повна робота в офлайні.',
     },
     keywords: [
       'ambience', 'rain', 'vinyl', 'brown noise', 'train', 'fireplace', 'ab loop', 'loop', 'wav', 'export', 'clip', 'sleep timer', 'quality', '64k', 'data saver', 'wifi',
@@ -806,8 +806,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Follow every line highlighted in real time as the song plays. Tap any line to jump straight to that moment, fine-tune the sync offset per track if an upload starts early/late, translate the whole song into your language, or send favorite lines straight into Share Card Studio.',
-      ru: 'Следи за подсветкой строк в реальном времени. Нажми на любую строчку, чтобы перемотать прямо к ней; если текст слегка спешит или отстаёт — подкрути сдвиг тайминга (он запомнится для трека). Доступен мгновенный перевод и отправка выбранных строк в Share Card.',
-      uk: 'Стеж за підсвічуванням рядків у реальному часі. Торкнися будь-якого рядка для миттєвого перемотування; якщо текст трохи поспішає або відстає — підлаштуй зсув (зберігається для треку). Є миттєвий переклад і відправка цитат у Share Card.',
+      ru: 'Следи за подсветкой строк в реальном времени. Нажми на любую строчку, чтобы перемотать прямо к ней; если текст слегка спешит или отстаёт, подкрути сдвиг тайминга (он запомнится для трека). Доступен мгновенный перевод и отправка выбранных строк в Share Card.',
+      uk: 'Стеж за підсвічуванням рядків у реальному часі. Торкнися будь-якого рядка для миттєвого перемотування; якщо текст трохи поспішає або відстає, підлаштуй зсув (зберігається для треку). Є миттєвий переклад і відправка цитат у Share Card.',
     },
     whereDesktop: {
       en: 'Dock Player → Lyrics icon (right side drawer → Lyrics tab), or inside Zen Theater.',
@@ -852,8 +852,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'See everything coming up next and reorder tracks by dragging the handle or using arrow buttons. Flip to the History tab to replay anything you just heard, save the entire queue into a new playlist in one click, and keep Auto-Radio on so music never stops when the queue ends.',
-      ru: 'Управляй порядком ближайших треков перетаскиванием за иконку слева или стрелками. Переключайся на «Историю», чтобы вернуть недавний трек, сохраняй всю очередь как новый плейлист в один клик и держи включённым «Авто-радио» — оно подберёт похожие треки, когда список закончится.',
-      uk: 'Керуй порядком треків перетягуванням або стрілками. Перемикайся на «Історію», щоб повернути недавню пісню, зберігай усю чергу в новий плейлист одним кліком і залишай увімкненим «Авто-радіо» — музика не зупиниться наприкінці списку.',
+      ru: 'Управляй порядком ближайших треков перетаскиванием за иконку слева или стрелками. Переключайся на «Историю», чтобы вернуть недавний трек, сохраняй всю очередь как новый плейлист в один клик и держи включённым «Авто-радио»: оно подберёт похожие треки, когда список закончится.',
+      uk: 'Керуй порядком треків перетягуванням або стрілками. Перемикайся на «Історію», щоб повернути недавню пісню, зберігай усю чергу в новий плейлист одним кліком і залишай увімкненим «Авто-радіо», щоб музика не зупинялась наприкінці списку.',
     },
     whereDesktop: {
       en: 'Press Q or click the Queue icon in the bottom Dock Player.',
@@ -899,7 +899,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Твоя колекція з вкладками: усі треки, вподобані, офлайн, локальні файли й улюблені артисти.',
     },
     description: {
-      en: 'Every track you like, import locally or cache offline lives in your Library Vault. Quickly filter between All tracks, Liked favorites, Offline-ready audio, Local disk imports and Followed Artists — all searchable and synced to the cloud when signed in.',
+      en: 'Every track you like, import locally or cache offline lives in your Library Vault. Quickly filter between All tracks, Liked favorites, Offline-ready audio, Local disk imports and Followed Artists, all searchable and synced to the cloud when signed in.',
       ru: 'Все лайкнутые, загруженные с диска и сохранённые офлайн треки собираются в твоей Медиатеке. Переключай фильтры (Все / Любимые / Офлайн / Локальные / Артисты), ищи по коллекции и запускай воспроизведение без задержек.',
       uk: 'Усі вподобані, локальні та кешовані офлайн треки зберігаються в Медіатеці. Перемикай фільтри (Усі / Вподобані / Офлайн / Локальні / Артисти), шукай у колекції та синхронізуй її з хмарою після входу.',
     },
@@ -989,9 +989,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Перенесення готових добірок за посиланням або з текстового/CSV-файлу з автопідбором треків.',
     },
     description: {
-      en: 'Moving from another service? Paste a public YouTube, Spotify or SoundCloud playlist URL — or paste a plain text list / upload a `.csv` or `.txt` export. ECHOLITH previews the tracks, lets you rename the playlist, matches each song automatically and shows a clean summary of anything skipped.',
-      ru: 'Переезжаешь с другого сервиса? Вставь ссылку на публичный плейлист YouTube, Spotify или SoundCloud — либо загрузи `.csv` / `.txt` список треков. ECHOLITH покажет превью, автоматически подберёт аудио для каждой песни и покажет отчёт, если что-то не нашлось.',
-      uk: 'Переходиш з іншого сервісу? Встав посилання на публічний плейлист YouTube, Spotify чи SoundCloud — або завантаж `.csv` / `.txt` список треків. ECHOLITH покаже прев’ю, автоматично знайде аудіо для кожної пісні й сформує звіт.',
+      en: 'Moving from another service? Paste a public YouTube, Spotify or SoundCloud playlist URL, or paste a plain text list / upload a `.csv` or `.txt` export. ECHOLITH previews the tracks, lets you rename the playlist, matches each song automatically and shows a summary of anything skipped.',
+      ru: 'Переезжаешь с другого сервиса? Вставь ссылку на публичный плейлист YouTube, Spotify или SoundCloud, либо загрузи `.csv` / `.txt` список треков. ECHOLITH покажет превью, автоматически подберёт аудио для каждой песни и покажет отчёт, если что-то не нашлось.',
+      uk: 'Переходиш з іншого сервісу? Встав посилання на публічний плейлист YouTube, Spotify чи SoundCloud, або завантаж `.csv` / `.txt` список треків. ECHOLITH покаже прев’ю, автоматично знайде аудіо для кожної пісні й сформує звіт.',
     },
     whereDesktop: {
       en: 'Playlists page → top-right "Import YT / Spotify" button.',
@@ -999,7 +999,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Розділ «Плейлисти» → кнопка імпорту зверху праворуч.',
     },
     tip: {
-      en: 'Make sure the Spotify or SoundCloud playlist is set to Public — private links cannot be read without your account token. For private lists, paste tracks via Text/CSV!',
+      en: 'Make sure the Spotify or SoundCloud playlist is set to Public, since private links cannot be read without your account token. For private lists, paste tracks via Text/CSV!',
       ru: 'Для импорта по ссылке плейлист должен быть публичным. Приватные списки легко перенести через вкладку Text / CSV.',
       uk: 'Для імпорту за посиланням плейлист має бути публічним. Приватні добірки легко перенести через вкладку Text / CSV.',
     },
@@ -1040,8 +1040,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     tip: {
       en: 'Open ECHOLITH online at least once after updates so the PWA Service Worker refreshes all offline shell files automatically.',
-      ru: 'Открывай ECHOLITH онлайн хотя бы раз после обновления — Service Worker сам обновит файлы для запуска без сети.',
-      uk: 'Відкрий ECHOLITH онлайн хоча б раз після оновлення — Service Worker сам оновить файли оболонки для запуску без мережі.',
+      ru: 'Открывай ECHOLITH онлайн хотя бы раз после обновления, чтобы Service Worker обновил файлы для запуска без сети.',
+      uk: 'Відкрий ECHOLITH онлайн хоча б раз після оновлення, щоб Service Worker оновив файли оболонки для запуску без мережі.',
     },
     keywords: [
       'offline', 'cache', 'download', 'save', 'pinned', 'airplane', 'no internet', 'storage', 'wifi',
@@ -1069,14 +1069,14 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Перетягни MP3, WAV, OGG, FLAC або M4A: читання ID3-тегів, генерація хвилі, збереження в IndexedDB.',
     },
     description: {
-      en: 'Play your own lossless masters, demos or rare unreleased tracks straight in ECHOLITH. Files are parsed locally for ID3 tags, album art and waveform, stored safely inside your browser’s IndexedDB Vault (never uploaded to any server), and get the full 10-band EQ, 8D and visualizers.',
-      ru: 'Слушай собственные lossless-файлы, демки или редкие треки прямо в ECHOLITH. Файлы разбираются локально (ID3-теги, обложка, волна) и хранятся в IndexedDB прямо на устройстве — ничего никуда не загружается. Полностью поддерживаются 10-полосный EQ, 8D и визуализаторы.',
-      uk: 'Слухай власні lossless-файли, демки чи рідкісні треки прямо в ECHOLITH. Файли обробляються локально (ID3-теги, обкладинка, хвиля) і зберігаються в IndexedDB на пристрої — нічого не відправляється на сервер. Працюють усі DSP-ефекти та візуалізатори.',
+      en: 'Play your own lossless masters, demos or rare unreleased tracks straight in ECHOLITH. Files are parsed locally for ID3 tags, album art and waveform, stored safely inside your browser\'s IndexedDB Vault (never uploaded to any server), and get the full 10-band EQ, 8D and visualizers.',
+      ru: 'Слушай собственные lossless-файлы, демки или редкие треки прямо в ECHOLITH. Файлы разбираются локально (ID3-теги, обложка, волна) и хранятся в IndexedDB прямо на устройстве, никуда не загружаясь. Полностью поддерживаются 10-полосный EQ, 8D и визуализаторы.',
+      uk: 'Слухай власні lossless-файли, демки чи рідкісні треки прямо в ECHOLITH. Файли обробляються локально (ID3-теги, обкладинка, хвиля) і зберігаються в IndexedDB на пристрої, без відправки на сервер. Працюють усі DSP-ефекти та візуалізатори.',
     },
     whereDesktop: {
-      en: 'Left Sidebar → Local Files — or simply drop audio files onto ANY screen in ECHOLITH!',
-      ru: 'Левая панель → «Локальные файлы» — или просто перетащи файл в ЛЮБОЕ место окна ECHOLITH!',
-      uk: 'Ліва панель → «Локальні файли» — або просто перетягни файл у БУДЬ-ЯКЕ місце вікна ECHOLITH!',
+      en: 'Left Sidebar → Local Files, or simply drop audio files onto ANY screen in ECHOLITH!',
+      ru: 'Левая панель → «Локальные файлы», или просто перетащи файл в ЛЮБОЕ место окна ECHOLITH!',
+      uk: 'Ліва панель → «Локальні файли», або просто перетягни файл у БУДЬ-ЯКЕ місце вікна ECHOLITH!',
     },
     whereMobile: {
       en: 'Bottom navigation bar → Local tab → tap the drop zone to pick files from your phone.',
@@ -1085,8 +1085,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     tip: {
       en: 'Global window drag-and-drop works from any tab on desktop: drop a track and it imports, queues and starts playing right away.',
-      ru: 'Глобальный drag-and-drop на ПК работает даже из «Обзора» или «Плейлистов»: бросил файл в окно — он сразу импортируется и заиграет.',
-      uk: 'Глобальний drag-and-drop на ПК працює з будь-якої вкладки: кинув файл у вікно — він одразу імпортується й заграє.',
+      ru: 'Глобальный drag-and-drop на ПК работает даже из «Обзора» или «Плейлистов»: бросил файл в окно, и он сразу импортируется и заиграет.',
+      uk: 'Глобальний drag-and-drop на ПК працює з будь-якої вкладки: кинув файл у вікно, і він одразу імпортується й заграє.',
     },
     keywords: [
       'local', 'drop', 'files', 'mp3', 'wav', 'flac', 'ogg', 'm4a', 'lossless', 'id3', 'indexeddb', 'drag', 'upload',
@@ -1117,8 +1117,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Start a live Jam room and invite friends by room code or link. Everyone hears the same track at the same second. Search and add songs to the shared queue, chat live, pop floating emoji reactions on drops, vote to skip tracks by room majority, and toggle whether guests can control playback or only add songs.',
-      ru: 'Создай live-комнату Jam и позови друзей по коду или инвайт-ссылке — все услышат один и тот же трек секунда в секунду. Добавляйте треки в общую очередь, общайтесь в чате, кидайте всплывающие эмодзи-реакции на дропах, голосуйте за пропуск трека, а хост может выбрать права гостей (полное управление или только очередь).',
-      uk: 'Створи live-кімнату Jam і запроси друзів за кодом чи посиланням — усі слухають один трек секунда в секунду. Додавайте треки в спільну чергу, спілкуйтесь у чаті, надсилайте емодзі-реакції, голосуйте за пропуск, а хост може обмежити права гостей лише додаванням до черги.',
+      ru: 'Создай live-комнату Jam и позови друзей по коду или инвайт-ссылке: все услышат один и тот же трек секунда в секунду. Добавляйте треки в общую очередь, общайтесь в чате, кидайте всплывающие эмодзи-реакции на дропах, голосуйте за пропуск трека, а хост может выбрать права гостей (полное управление или только очередь).',
+      uk: 'Створи live-кімнату Jam і запроси друзів за кодом чи посиланням: усі слухають один трек секунда в секунду. Додавайте треки в спільну чергу, спілкуйтесь у чаті, надсилайте емодзі-реакції, голосуйте за пропуск, а хост може обмежити права гостей лише додаванням до черги.',
     },
     whereDesktop: {
       en: 'Top header → Jam button (turns into a live listener pill while inside a room).',
@@ -1132,8 +1132,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     tip: {
       en: 'Accidentally refreshed the page? A "Return to Jam" pill automatically appears in the header so you can jump right back into your live room! If a browser blocks autoplay, hit "Tap to Sync Audio".',
-      ru: 'Случайно обновил вкладку? В шапке появится кнопка «Вернуться в Jam» с авто-возвратом в активную комнату! Если браузер заблокировал звук — нажми «Синхронизировать звук».',
-      uk: 'Випадково оновив сторінку? У шапці з’явиться кнопка «Повернутися в Jam» для миттєвого повернення! Якщо браузер заблокував автозапуск — натисни «Синхронізувати звук».',
+      ru: 'Случайно обновил вкладку? В шапке появится кнопка «Вернуться в Jam» с авто-возвратом в активную комнату! Если браузер заблокировал звук, нажми «Синхронизировать звук».',
+      uk: 'Випадково оновив сторінку? У шапці з’явиться кнопка «Повернутися в Jam» для миттєвого повернення! Якщо браузер заблокував автозапуск, натисни «Синхронізувати звук».',
     },
     keywords: [
       'jam', 'room', 'listen together', 'party', 'sync', 'chat', 'reactions', 'emoji', 'vote skip', 'invite', 'rejoin', 'host',
@@ -1162,7 +1162,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Connect with friends using their profile handle/invite code (requires sign-in). See live listening status when activity sharing is enabled, hop into songs your friends love, and mix your tastes together with Blend.',
-      ru: 'Находи друзей по профилю или коду (нужен вход в аккаунт). Смотри, что они слушают в реальном времени (если включён показ активности — его всегда можно скрыть), открывай их треки и смешивай ваши вкусы в общем миксе Blend.',
+      ru: 'Находи друзей по профилю или коду (нужен вход в аккаунт). Смотри, что они слушают в реальном времени (если включён показ активности, его всегда можно скрыть), открывай их треки и смешивай ваши вкусы в общем миксе Blend.',
       uk: 'Додавай друзів за профілем або кодом (потрібен вхід). Дивися живу активність прослуховування (показ можна будь-коли вимкнути), вмикай їхні треки та об’єднуй ваші смаки у спільному міксі Blend.',
     },
     whereDesktop: {
@@ -1207,8 +1207,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Your personal year-round Wrapped. Works locally even for guests and syncs to your profile when signed in. Check your total minutes, listening streak, morning/afternoon/evening/night peaks, favorite tracks and artists, or hit Play Top Mix to spin your greatest hits.',
-      ru: 'Твои личные итоги прослушивания круглый год — работают локально даже у гостей и синхронизируются с аккаунтом после входа. Показывает общее время, стрик дней, пики активности (утро/день/вечер/ночь), любимых артистов и треки — с кнопкой мгновенного запуска Топ-микса.',
-      uk: 'Твоя особиста статистика цілий рік — працює локально навіть для гостей і синхронізується з акаунтом. Показує загальний час, стрік днів, піки за часом доби (ранок/день/вечір/ніч), топ треків і артистів та запускає Топ-мікс в один клік.',
+      ru: 'Твои личные итоги прослушивания круглый год: работают локально даже у гостей и синхронизируются с аккаунтом после входа. Показывает общее время, стрик дней, пики активности (утро/день/вечер/ночь), любимых артистов и треки с кнопкой мгновенного запуска Топ-микса.',
+      uk: 'Твоя особиста статистика цілий рік: працює локально навіть для гостей і синхронізується з акаунтом. Показує загальний час, стрік днів, піки за часом доби (ранок/день/вечір/ніч), топ треків і артистів та запускає Топ-мікс в один клік.',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → ECHOLITH Pulse (or via Ctrl+K).',
@@ -1252,8 +1252,8 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Turn the currently playing track into a ready-to-post visual card. Pick Square (1:1) or Story (9:16), toggle Noir Art or vivid Color Art, highlight up to 4 synced lyric lines (or cover-only mode), then copy to clipboard, download PNG, or open the native share sheet.',
-      ru: 'Превращает текущий трек в красивую карточку для публикации. Выбирай формат Квадрат (1:1) или Сторис (9:16), стиль Нуар или Цветной арт, отмечай до 4 строчек из текста песни (или только обложку) — и сразу копируй в буфер, скачивай PNG или делись.',
-      uk: 'Перетворює поточний трек на стильну картку для публікації. Обирай Квадрат (1:1) або Сторіз (9:16), Нуар арт чи Кольоровий арт, виділяй до 4 рядків лірики (або лише обкладинку) — і копіюй, завантажуй PNG чи ділися.',
+      ru: 'Превращает текущий трек в красивую карточку для публикации. Выбирай формат Квадрат (1:1) или Сторис (9:16), стиль Нуар или Цветной арт, отмечай до 4 строчек из текста песни (или только обложку) и сразу копируй в буфер, скачивай PNG или делись.',
+      uk: 'Перетворює поточний трек на стильну картку для публікації. Обирай Квадрат (1:1) або Сторіз (9:16), Нуар арт чи Кольоровий арт, виділяй до 4 рядків лірики (або лише обкладинку) і копіюй, завантажуй PNG чи ділися.',
     },
     whereDesktop: {
       en: 'Dock Player → Share Card icon, track "⋯" menu, or inside Live Lyrics.',
@@ -1309,7 +1309,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → кнопка «Увійти».',
     },
     tip: {
-      en: 'Signing in merges your existing guest likes, playlists and theme seamlessly — nothing you saved earlier is lost.',
+      en: 'Signing in automatically merges your existing guest likes, playlists and theme, so nothing you saved earlier is lost.',
       ru: 'При входе твои гостевые лайки, плейлисты и тема аккуратно подхватятся и сохранятся в облако.',
       uk: 'Під час входу гостьові лайки, плейлисти й тема підхопляться та збережуться в хмару.',
     },
@@ -1354,7 +1354,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Іконка пристрою у верхній шапці поруч із пошуком (після входу).',
     },
     tip: {
-      en: 'Both local audio and remote audio won’t overlap — taking over automatically pauses the old device first.',
+      en: 'Local and remote audio won\'t overlap: taking over automatically pauses the old device first.',
       ru: 'Звук не будет дублироваться на двух устройствах: при перехвате старое устройство автоматически ставится на паузу.',
       uk: 'Звук не накладатиметься: при перехопленні попередній пристрій автоматично ставиться на паузу.',
     },
@@ -1400,7 +1400,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → «Студія тем».',
     },
     tip: {
-      en: 'Copy your `MNLTH:...` theme code to share a custom setup with friends, or paste someone else’s code to apply it instantly.',
+      en: 'Copy your `MNLTH:...` theme code to share a custom setup with friends, or paste someone else\'s code to apply it instantly.',
       ru: 'Скопируй код темы `MNLTH:...`, чтобы поделиться своим дизайном с друзьями, или вставь чужой код для мгновенного импорта.',
       uk: 'Скопіюй код теми `MNLTH:...`, щоб поділитися стилем із друзями, або встав чужий код для миттєвого застосування.',
     },
@@ -1431,7 +1431,7 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
     },
     description: {
       en: 'Keep your external listening diary up to date. Paste your ListenBrainz user token and validate it right inside the modal, or expand the advanced Last.fm section. The modal also shows your most recent submitted scrobble timestamp.',
-      ru: 'Веди единую историю музыки на внешних сервисах. Вставь user-токен ListenBrainz и проверь его прямо в окне — либо раскрой расширенную настройку Last.fm. Здесь же отображается последний успешно отправленный скроббл.',
+      ru: 'Веди единую историю музыки на внешних сервисах. Вставь user-токен ListenBrainz и проверь его прямо в окне, либо раскрой расширенную настройку Last.fm. Здесь же отображается последний успешно отправленный скроббл.',
       uk: 'Синхронізуй історію прослуховувань із зовнішніми сервісами. Встав user-токен ListenBrainz та перевір його прямо у вікні або відкрий розширені налаштування Last.fm. Унизу видно час останнього скроблу.',
     },
     whereDesktop: {
@@ -1577,9 +1577,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → перемикач EN | UA | RU.',
     },
     tip: {
-      en: 'Even inside this directory, search understands keywords in all 3 languages at once — and you can flip the language live right below!',
-      ru: 'Поиск в этом справочнике понимает запросы сразу на всех 3 языках — а переключить язык можно прямо здесь!',
-      uk: 'Пошук у цьому довіднику розуміє запити одразу всіма 3 мовами — а перемкнути мову можна просто нижче!',
+      en: 'Even inside this directory, search understands keywords in all 3 languages at once, and you can flip the language live right below!',
+      ru: 'Поиск в этом справочнике понимает запросы сразу на всех 3 языках, а переключить язык можно прямо здесь!',
+      uk: 'Пошук у цьому довіднику розуміє запити одразу всіма 3 мовами, а перемкнути мову можна просто нижче!',
     },
     keywords: [
       'language', 'languages', 'locale', 'english', 'ukrainian', 'russian', 'en', 'ua', 'uk', 'ru', 'i18n',
@@ -1648,9 +1648,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Повідом про баг чи запропонуй ідею, а також підтримай проєкт (бейдж і 3 ексклюзивні теми).',
     },
     description: {
-      en: 'Spotted a glitch or dreamed up a cool feature? Send it directly through the Feedback form. If you want to help keep servers and development running, check out Support — Supporters receive a custom profile badge in Jam/Sidebar and unlock 3 themes (Obsidian Gold, Rose Quartz, Arctic Prism).',
-      ru: 'Нашёл баг или придумал крутую идею? Отправь сообщение прямо через форму обратной связи. А если хочешь поддержать развитие и серверы ECHOLITH — загляни в раздел поддержки: саппортеры получают бейдж в профиле/Jam и 3 эксклюзивные темы (Obsidian Gold, Rose Quartz, Arctic Prism).',
-      uk: 'Помітив баг або маєш круту ідею? Надішли її напряму через форму зворотного зв’язку. А якщо хочеш підтримати сервери й розвиток ECHOLITH — зазирни в «Підтримати»: саппортери отримують бейдж у профілі/Jam і 3 ексклюзивні теми (Obsidian Gold, Rose Quartz, Arctic Prism).',
+      en: 'Spotted a bug or have an idea? Send it directly through the Feedback form. If you want to help keep servers and development running, check out Support: Supporters receive a custom profile badge in Jam/Sidebar and unlock 3 themes (Obsidian Gold, Rose Quartz, Arctic Prism).',
+      ru: 'Нашёл баг или придумал крутую идею? Отправь сообщение прямо через форму обратной связи. А если хочешь поддержать развитие и серверы ECHOLITH, загляни в раздел поддержки: саппортеры получают бейдж в профиле/Jam и 3 эксклюзивные темы (Obsidian Gold, Rose Quartz, Arctic Prism).',
+      uk: 'Помітив баг або маєш круту ідею? Надішли її напряму через форму зворотного зв’язку. А якщо хочеш підтримати сервери й розвиток ECHOLITH, зазирни в «Підтримати»: саппортери отримують бейдж у профілі/Jam і 3 ексклюзивні теми (Obsidian Gold, Rose Quartz, Arctic Prism).',
     },
     whereDesktop: {
       en: 'Left Sidebar → Profile menu at the bottom → Bug / Idea & Support (or via Ctrl+K).',

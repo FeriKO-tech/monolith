@@ -8,9 +8,9 @@ import {
   SITE_VERSION,
 } from '@/lib/siteMeta';
 
-const ABOUT_TITLE = 'About ECHOLITH — Music Player & Audio DSP Lab';
+const ABOUT_TITLE = 'About ECHOLITH | Music Player & Audio Lab';
 const ABOUT_DESCRIPTION =
-  'Explore every capability of ECHOLITH: 10-band Web Audio DSP EQ, Auto-DJ BPM crossfade, 8D spatial audio, 3D WebGL visualizers, synchronized Jam rooms, offline caching, lossless local playback, and FAQ.';
+  'Overview of ECHOLITH features: 10-band Web Audio EQ, BPM crossfade, 8D spatial panning, 3D WebGL visualizers, shared Jam rooms, offline caching, local FLAC playback, and FAQ.';
 
 export const metadata: Metadata = {
   title: 'About & FAQ',
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
         url: OG_IMAGE_PATH,
         width: 1200,
         height: 630,
-        alt: 'ECHOLITH — Neo-Noir Music Player & DSP Audio Lab',
+        alt: 'ECHOLITH Music Player & DSP Audio Lab',
       },
     ],
   },
@@ -50,12 +50,12 @@ const FEATURE_BLOCKS = [
     summary:
       'A real-time Web Audio mastering rack processed locally in your browser or desktop app with zero track restarts.',
     bullets: [
-      '10-band graphic EQ (32 Hz – 16 kHz) with custom user presets and calibrated headphone Auto-EQ profiles.',
-      'Seamless Crossfade (0–8 sec) for gapless transitions between consecutive songs.',
-      'Auto-DJ (BPM Beatmatch, SYNC, 0.88–1.14x) that smoothly aligns tempo during transitions without warping mismatched tracks.',
-      'Auto-Gain broadcast loudness normalizer to balance quiet vintage recordings and loud modern masters.',
+      '10-band graphic EQ (32 Hz - 16 kHz) with custom user presets and calibrated headphone Auto-EQ profiles.',
+      'Smooth Crossfade (0-8 sec) for gapless transitions between tracks.',
+      'Auto-DJ (BPM Beatmatch, SYNC, 0.88-1.14x) that aligns tempo during transitions without warping mismatched tracks.',
+      'Auto-Gain loudness normalizer to balance quiet recordings and loud masters.',
       '8D binaural spatial orbit panning, stereo IR reverb, Vocal Cut karaoke filter, and speed/pitch control.',
-      '5 offline procedural ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A–B loop repeat, WAV clip export, and Sleep Timer.',
+      '5 offline procedural ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A-B loop repeat, WAV clip export, and Sleep Timer.',
     ],
   },
   {
@@ -178,14 +178,13 @@ export default function AboutPage() {
             </div>
 
             <h1 className="font-display font-black text-4xl sm:text-6xl tracking-tight leading-[1.02] text-white max-w-4xl">
-              ECHOLITH — Cross-Platform Music Player &amp; Audio Laboratory
+              ECHOLITH: Music Player &amp; Audio Lab
             </h1>
 
             <p className="text-base sm:text-lg text-white/75 leading-relaxed max-w-3xl">
-              ECHOLITH pairs a distraction-free Neo-Noir interface with studio-grade real-time Web
-              Audio DSP: a 10-band equalizer, headphone Auto-EQ profiles, Auto-DJ BPM beatmatch
-              crossfade, Auto-Gain loudness normalization, 8D spatial panning, 3D WebGL visualizers,
-              synchronized Jam rooms, offline caching, and private lossless local file playback.
+              Dark monochrome player with a live Web Audio DSP rack: 10-band EQ, headphone Auto-EQ
+              profiles, Auto-DJ BPM crossfade, loudness normalizer, 8D panning, 3D WebGL
+              visualizers, synced Jam rooms, offline caching, and private local file playback.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -215,11 +214,11 @@ export default function AboutPage() {
                 RU // КРАТКО О ПЛАТФОРМЕ
               </div>
               <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
-                ECHOLITH — современный кроссплатформенный музыкальный плеер и аудиолаборатория для
-                Web, Windows и Android. Включает 10-полосный DSP-эквалайзер, Auto-EQ под наушники,
-                плавный кроссфейд, Auto-DJ (BPM сведение), нормалайзер громкости, 8D-звук,
-                3D-визуализаторы WebGL, синхронную лирику с переводом, совместные Jam-комнаты,
-                офлайн-кэш и проигрывание локальных FLAC/MP3/WAV-файлов.
+                ECHOLITH - кроссплатформенный музыкальный плеер и аудиолаборатория для Web, Windows
+                и Android. Внутри: 10-полосный DSP-эквалайзер, Auto-EQ под наушники, плавный
+                кроссфейд, Auto-DJ (BPM сведение), нормалайзер громкости, 8D-звук, 3D-визуализаторы
+                WebGL, синхронная лирика с переводом, совместные Jam-комнаты, офлайн-кэш и
+                локальные FLAC/MP3/WAV-файлы.
               </p>
             </article>
 
@@ -228,10 +227,10 @@ export default function AboutPage() {
                 UA // КОРОТКО ПРО ПЛАТФОРМУ
               </div>
               <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
-                ECHOLITH — кросплатформний музичний плеєр та аудіолабораторія для Web, Windows і
-                Android. Пропонує 10-смуговий DSP-еквалайзер, Auto-EQ для навушників, плавний
+                ECHOLITH - кросплатформний музичний плеєр та аудіолабораторія для Web, Windows і
+                Android. Усередині: 10-смуговий DSP-еквалайзер, Auto-EQ для навушників, плавний
                 кросфейд, Auto-DJ (BPM зведення), автогучність, 8D-простір, 3D-візуалізатори WebGL,
-                синхронну лірику з перекладом, спільні Jam-кімнати, офлайн-кеш та локальні
+                синхронна лірика з перекладом, спільні Jam-кімнати, офлайн-кеш та локальні
                 FLAC/MP3/WAV-файли.
               </p>
             </article>
@@ -244,7 +243,7 @@ export default function AboutPage() {
                 CORE CAPABILITIES
               </p>
               <h2 className="font-display font-black text-2xl sm:text-4xl tracking-tight text-white">
-                Built for deep listening &amp; real-time sound control
+                Listening and live sound control in one place
               </h2>
             </div>
 
@@ -325,11 +324,11 @@ export default function AboutPage() {
           <section className="p-7 sm:p-10 rounded-3xl bg-white/[0.04] border border-white/[0.14] flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div className="space-y-2 max-w-xl">
               <h2 className="font-display font-black text-2xl sm:text-3xl text-white">
-                Ready to enter the Audio Lab?
+                Open the player
               </h2>
               <p className="text-sm text-white/65">
-                Launch ECHOLITH straight in your browser — no account required to explore, tweak
-                DSP effects, or play local audio files.
+                Works right in your browser with no account required to listen, adjust DSP, or play
+                local audio files.
               </p>
             </div>
             <Link

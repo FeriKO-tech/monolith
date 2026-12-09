@@ -119,7 +119,7 @@ export function formatFirebaseAuthError(err: unknown): string {
     return 'No account found with this email. Switch to Create Account to register.';
   }
   if (code.includes('weak-password')) {
-    return 'Password is too weak — use at least 6 characters.';
+    return 'Password is too weak. Use at least 6 characters.';
   }
   if (code.includes('invalid-email')) {
     return 'Enter a valid email address.';
@@ -131,7 +131,7 @@ export function formatFirebaseAuthError(err: unknown): string {
     return 'Google sign-in popup was closed before completing authentication.';
   }
   if (code.includes('popup-blocked')) {
-    return 'Popup sign-in was blocked — switching to redirect authentication.';
+    return 'Popup sign-in was blocked. Switching to redirect authentication.';
   }
   if (code.includes('account-exists-with-different-credential')) {
     return 'An account already exists with the same email using a different sign-in method.';
@@ -209,7 +209,7 @@ async function runDynamicAccessCheck(
     return {
       allowed: false,
       reason:
-        'Stream Node is currently offline — dynamic access whitelist and invite links cannot be verified.',
+        'Stream Node is currently offline. Dynamic access whitelist and invite links cannot be verified.',
     };
   }
 
@@ -377,7 +377,7 @@ export async function signUpWithEmail(email: string, password: string): Promise<
     const preCheck = await checkEmailAccessWithNode(normalized, pendingInvite);
     if (!preCheck.reachable) {
       throw new Error(
-        'Stream Node is offline — registration requires an active node to check whitelist or invite.'
+        'Stream Node is offline. Registration requires an active node to check whitelist or invite.'
       );
     }
     if (!preCheck.allowed && (!pendingInvite || !preCheck.inviteValid)) {

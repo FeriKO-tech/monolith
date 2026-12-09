@@ -259,7 +259,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                                 </div>
                                 <div className="text-[11px] font-mono text-white/50 truncate mt-0.5">
                                   {dev.track
-                                    ? `${dev.isPlaying ? '▶ ' : '⏸ '}${dev.track.artist} — ${
+                                    ? `${dev.isPlaying ? '▶ ' : '⏸ '}${dev.track.artist} - ${
                                         dev.track.title
                                       }`
                                     : t('connect.idleStatus')}
@@ -479,7 +479,7 @@ export const RemoteControlBar: React.FC = () => {
             </div>
             <div className="text-xs font-semibold text-white truncate">
               {targetDevice.track
-                ? `${targetDevice.track.artist} — ${targetDevice.track.title}`
+                ? `${targetDevice.track.artist} - ${targetDevice.track.title}`
                 : t('connect.idleStatus')}
             </div>
           </div>

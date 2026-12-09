@@ -111,7 +111,7 @@ function formatTrackAlbumGenre(
   }
 
   return {
-    primary: '—',
+    primary: '-',
     secondary: null,
     primaryIsGenreOnly: true,
   };
@@ -546,7 +546,7 @@ const TrackRow = React.memo<TrackRowProps>(
               ? `${resolvedBpm} BPM`
               : isCurrent && isPlaying
               ? '... BPM'
-              : '— BPM'}
+              : '-- BPM'}
           </span>
         </div>
 

@@ -816,7 +816,7 @@ export const ShareCardModal: React.FC = () => {
   ): Promise<'shared' | 'canceled' | 'unsupported'> => {
     const fileName = buildExportFileName();
     const shareTitle = currentTrack
-      ? `${currentTrack.title} — ${currentTrack.artist}`
+      ? `${currentTrack.title} - ${currentTrack.artist}`
       : 'ECHOLITH Share Card';
 
     if (Capacitor.isNativePlatform()) {
@@ -985,7 +985,7 @@ export const ShareCardModal: React.FC = () => {
                     {t('shareCard.title')}
                   </h2>
                   <p className="text-[10px] font-mono text-white/50 truncate">
-                    {currentTrack.title} — {currentTrack.artist}
+                    {currentTrack.title} - {currentTrack.artist}
                   </p>
                 </div>
               </div>

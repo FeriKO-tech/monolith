@@ -174,16 +174,16 @@ export async function GET(req: NextRequest) {
   const ogTitle =
     type === 'playlist'
       ? title
-        ? `${title} — MONOLITH Playlist`
-        : 'Shared Playlist — MONOLITH'
+        ? `${title} | ECHOLITH Playlist`
+        : 'Shared Playlist | ECHOLITH'
       : title && artist
-      ? `${artist} — ${title}`
-      : title || 'MONOLITH // Audio Lab';
+      ? `${artist} - ${title}`
+      : title || 'ECHOLITH Audio Lab';
 
   const ogDescription =
     type === 'playlist'
-      ? 'Listen to this shared playlist on MONOLITH // Audio Lab — ad-free streaming, live DSP & Sonic Radar.'
-      : 'Listen on MONOLITH // Audio Lab — ad-free streaming, Slowed + Reverb, 8D spatial audio & lyrics.';
+      ? 'Listen to this shared playlist on ECHOLITH: ad-free streaming, live DSP & Sonic Radar.'
+      : 'Listen on ECHOLITH: ad-free streaming, Slowed + Reverb, 8D spatial audio & lyrics.';
 
   const ogType = type === 'playlist' ? 'music.playlist' : 'music.song';
 
@@ -200,7 +200,7 @@ export async function GET(req: NextRequest) {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${escTitle}</title>
   <meta property="og:type" content="${ogType}" />
-  <meta property="og:site_name" content="MONOLITH // Audio Lab" />
+  <meta property="og:site_name" content="ECHOLITH" />
   <meta property="og:title" content="${escTitle}" />
   <meta property="og:description" content="${escDesc}" />
   <meta property="og:image" content="${escImage}" />
@@ -213,7 +213,7 @@ export async function GET(req: NextRequest) {
   <meta http-equiv="refresh" content="0;url=${escTarget}" />
 </head>
 <body style="background:#09090d;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
-  <p style="opacity:0.7;font-size:14px;">Opening <a href="${escTarget}" style="color:#fff;">${escTitle}</a> in MONOLITH…</p>
+  <p style="opacity:0.7;font-size:14px;">Opening <a href="${escTarget}" style="color:#fff;">${escTitle}</a> in ECHOLITH...</p>
   <script>window.location.replace(${jsTarget});</script>
 </body>
 </html>`;

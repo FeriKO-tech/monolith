@@ -1010,7 +1010,7 @@ export const NodeAdminModal: React.FC = () => {
                                   bytes: telemetry.cookiesSizeBytes,
                                   date: telemetry.cookiesUpdatedAt
                                     ? new Date(telemetry.cookiesUpdatedAt).toLocaleString()
-                                    : '—',
+                                    : '-',
                                 })
                               : t('nodeAdmin.cookiesUploadHint')}
                           </div>

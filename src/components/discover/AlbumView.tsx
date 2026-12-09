@@ -165,7 +165,7 @@ export const AlbumView: React.FC = () => {
 
   const handleSaveAsPlaylist = () => {
     if (!syncedTracks.length) return;
-    addImportedPlaylist(`${album!.title} — ${album!.artist}`, syncedTracks);
+    addImportedPlaylist(`${album!.title} - ${album!.artist}`, syncedTracks);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   };

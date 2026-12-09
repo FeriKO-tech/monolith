@@ -874,7 +874,7 @@ export const Sidebar: React.FC = () => {
           </div>
         ) : (
           <div
-            title={`${telemetry.sourceLabel} — ${telemetry.detailLabel}${
+            title={`${telemetry.sourceLabel} - ${telemetry.detailLabel}${
               telemetry.standbyReady ? ` • ${t('sidebar.standbyReady')}` : ''
             }${
               telemetry.dspFlags.length > 0 ? ` [${telemetry.dspFlags.join(', ')}]` : ''

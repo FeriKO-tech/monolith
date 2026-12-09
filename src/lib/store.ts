@@ -1770,12 +1770,12 @@ function isAutoplayBlockedError(err: unknown): boolean {
 function formatAutoplayBlockedToast(locale: Locale, trackTitle?: string): string {
   const suffix = trackTitle ? ` «${trackTitle}»` : '';
   if (locale === 'ru') {
-    return `Трек${suffix} загружен — нажмите Play, чтобы начать воспроизведение`;
+    return `Трек${suffix} загружен, нажмите Play, чтобы начать воспроизведение`;
   }
   if (locale === 'uk') {
-    return `Трек${suffix} завантажено — натисніть Play, щоб почати відтворення`;
+    return `Трек${suffix} завантажено, натисніть Play, щоб почати відтворення`;
   }
-  return `Track${suffix} loaded — press Play to start playback`;
+  return `Track${suffix} loaded, press Play to start playback`;
 }
 
 function buildPreservedJamQueue(

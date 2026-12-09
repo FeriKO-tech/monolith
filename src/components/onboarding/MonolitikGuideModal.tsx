@@ -400,6 +400,116 @@ export const MonolitikGuideModal: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const articleRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const categoryScrollRef = useRef<HTMLDivElement | null>(null);
+  const categoryDragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+  const [canScrollCatsLeft, setCanScrollCatsLeft] = useState(false);
+  const [canScrollCatsRight, setCanScrollCatsRight] = useState(false);
+  const [isDraggingCats, setIsDraggingCats] = useState(false);
+
+  const updateCategoryScrollButtons = useCallback(() => {
+    const el = categoryScrollRef.current;
+    if (!el) {
+      setCanScrollCatsLeft(false);
+      setCanScrollCatsRight(false);
+      return;
+    }
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollCatsLeft(el.scrollLeft > 2);
+    setCanScrollCatsRight(maxScroll - el.scrollLeft > 2);
+  }, []);
+
+  // Enable vertical mouse wheel -> horizontal scroll + arrow visibility on category chip bar
+  useEffect(() => {
+    if (!isMounted || !isGuideModalOpen || activeTab !== 'directory') return;
+    const el = categoryScrollRef.current;
+    if (!el) return;
+
+    const rafId = window.requestAnimationFrame(updateCategoryScrollButtons);
+    const onScroll = () => updateCategoryScrollButtons();
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (delta === 0) return;
+      const prev = el.scrollLeft;
+      el.scrollLeft += delta;
+      if (el.scrollLeft !== prev || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+      }
+      updateCategoryScrollButtons();
+    };
+
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateCategoryScrollButtons);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateCategoryScrollButtons);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('wheel', onWheel);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateCategoryScrollButtons);
+    };
+  }, [isMounted, isGuideModalOpen, activeTab, locale, updateCategoryScrollButtons]);
+
+  const handleCategoryPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = categoryScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+
+    categoryDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      moved: false,
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const drag = categoryDragRef.current;
+      if (!drag.active) return;
+      const dx = moveEvent.clientX - drag.startX;
+      if (!drag.moved && Math.abs(dx) > 5) {
+        drag.moved = true;
+        setIsDraggingCats(true);
+      }
+      if (drag.moved) {
+        el.scrollLeft = drag.startScrollLeft - dx;
+      }
+    };
+
+    const onEnd = () => {
+      categoryDragRef.current.active = false;
+      setIsDraggingCats(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (categoryDragRef.current.moved) {
+        window.setTimeout(() => {
+          categoryDragRef.current.moved = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  }, []);
+
+  const scrollCategoriesBy = useCallback((offset: number) => {
+    const el = categoryScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: offset, behavior: 'smooth' });
+  }, []);
 
   useEffect(() => {
     setIsMounted(true);
@@ -1241,32 +1351,76 @@ export const MonolitikGuideModal: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Horizontal Category Filter Chips */}
-                  <div
-                    className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1"
-                    style={{ scrollbarWidth: 'none' }}
-                  >
-                    {GUIDE_CATEGORY_ORDER.map((cat) => {
-                      const active = selectedCategory === cat;
-                      return (
+                  {/* Horizontal Category Filter Chips (wheel, mouse-drag, touch-swipe & arrow buttons) */}
+                  <div className="relative min-w-0">
+                    {canScrollCatsLeft && (
+                      <div className="absolute left-0 top-0 bottom-0.5 z-10 flex items-center pr-4 bg-gradient-to-r from-[#0d0e15] via-[#0d0e15]/90 to-transparent pointer-events-none">
                         <button
-                          key={cat}
                           type="button"
-                          data-guide-category={cat}
-                          onClick={() => {
-                            setSelectedCategory(cat);
-                            setBounceKey((k) => k + 1);
-                          }}
-                          className={`px-3 py-1.5 rounded-full text-[11px] font-mono whitespace-nowrap transition-all border shrink-0 ${
-                            active
-                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
-                              : 'bg-white/[0.04] border-white/[0.09] text-white/65 hover:text-white hover:bg-white/[0.08]'
-                          }`}
+                          onClick={() => scrollCategoriesBy(-220)}
+                          aria-label={t('guide.prev')}
+                          className="pointer-events-auto w-6 h-6 rounded-full bg-white/[0.1] hover:bg-white/[0.2] border border-white/[0.16] text-white/85 hover:text-white flex items-center justify-center transition-colors shadow-md"
                         >
-                          {categoryLabel(cat)}
+                          <ChevronLeft className="w-3.5 h-3.5" />
                         </button>
-                      );
-                    })}
+                      </div>
+                    )}
+
+                    <div
+                      ref={categoryScrollRef}
+                      onPointerDown={handleCategoryPointerDown}
+                      onClickCapture={(e) => {
+                        if (categoryDragRef.current.moved) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          categoryDragRef.current.moved = false;
+                        }
+                      }}
+                      className={`flex items-center gap-1.5 overflow-x-auto overscroll-x-contain touch-pan-x scrollbar-none select-none pb-0.5 px-0.5 ${
+                        isDraggingCats ? 'cursor-grabbing' : 'cursor-grab'
+                      }`}
+                    >
+                      {GUIDE_CATEGORY_ORDER.map((cat) => {
+                        const active = selectedCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            draggable={false}
+                            data-guide-category={cat}
+                            onClick={(e) => {
+                              setSelectedCategory(cat);
+                              setBounceKey((k) => k + 1);
+                              e.currentTarget.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'nearest',
+                                inline: 'nearest',
+                              });
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-mono whitespace-nowrap transition-all border shrink-0 ${
+                              active
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
+                                : 'bg-white/[0.04] border-white/[0.09] text-white/65 hover:text-white hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {categoryLabel(cat)}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {canScrollCatsRight && (
+                      <div className="absolute right-0 top-0 bottom-0.5 z-10 flex items-center pl-4 bg-gradient-to-l from-[#0d0e15] via-[#0d0e15]/90 to-transparent pointer-events-none">
+                        <button
+                          type="button"
+                          onClick={() => scrollCategoriesBy(220)}
+                          aria-label={t('guide.next')}
+                          className="pointer-events-auto w-6 h-6 rounded-full bg-white/[0.1] hover:bg-white/[0.2] border border-white/[0.16] text-white/85 hover:text-white flex items-center justify-center transition-colors shadow-md"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
