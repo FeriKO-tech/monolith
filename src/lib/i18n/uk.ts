@@ -1268,6 +1268,10 @@ export const uk: Dictionary = {
     adminPromoteFounder: 'Зробити Засновником',
     adminSetSupporter: 'Зробити Прихильником',
     adminRevokeTooltip: 'Зняти статус',
+    discordNavLabel: 'Discord-спільнота',
+    discordCardTitle: 'Приєднуйтесь до Discord ECHOLITH',
+    discordCardDesc: 'Отримайте роль Supporter, повідомляйте про баги, діліться темами та заходьте в живі кімнати Jam.',
+    discordJoinBtn: 'Відкрити',
   },
   feedback: {
     navLabel: 'Баг / Ідея',

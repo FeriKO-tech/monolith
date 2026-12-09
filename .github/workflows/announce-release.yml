@@ -1,4 +1,4 @@
-name: Announce Release (Telegram)
+name: Announce Release (Telegram & Discord)
 
 on:
   push:
@@ -23,10 +23,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Publish Telegram release post
+      - name: Publish release announcements
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          DISCORD_RELEASE_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }}
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -43,9 +45,14 @@ jobs:
 
           bot_token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
           channel_id = (os.environ.get("TELEGRAM_CHANNEL_ID") or "").strip()
+          discord_webhook = (os.environ.get("DISCORD_RELEASE_WEBHOOK") or "").strip()
+          discord_role_id = (os.environ.get("DISCORD_RELEASE_ROLE_ID") or "").strip()
 
-          if not bot_token or not channel_id:
-              print("TELEGRAM_BOT_TOKEN or TELEGRAM_CHANNEL_ID is not set. Skipping announcement.")
+          has_telegram = bool(bot_token and channel_id)
+          has_discord = bool(discord_webhook)
+
+          if not has_telegram and not has_discord:
+              print("Neither Telegram secrets nor DISCORD_RELEASE_WEBHOOK are set. Skipping announcement.")
               sys.exit(0)
 
           tag = (os.environ.get("INPUT_TAG") or "").strip()
@@ -67,7 +74,7 @@ jobs:
           api_url = f"https://api.github.com/repos/FeriKO-tech/echolith-releases/releases/tags/{tag}"
           gh_token = (os.environ.get("GH_TOKEN") or "").strip()
 
-          def fetch_assets():
+          def fetch_release():
               headers = {"Accept": "application/vnd.github+json", "User-Agent": "echolith-ci"}
               if gh_token:
                   headers["Authorization"] = f"Bearer {gh_token}"
@@ -75,7 +82,7 @@ jobs:
               try:
                   with urllib.request.urlopen(req, timeout=15) as resp:
                       data = json.loads(resp.read().decode("utf-8"))
-                      return data.get("assets", [])
+                      return data.get("assets", []), (data.get("body") or "").strip()
               except urllib.error.HTTPError as e:
                   if e.code in (401, 403) and "Authorization" in headers:
                       headers.pop("Authorization", None)
@@ -83,19 +90,22 @@ jobs:
                       try:
                           with urllib.request.urlopen(req2, timeout=15) as resp:
                               data = json.loads(resp.read().decode("utf-8"))
-                              return data.get("assets", [])
+                              return data.get("assets", []), (data.get("body") or "").strip()
                       except Exception:
-                          return []
-                  return []
+                          return [], ""
+                  return [], ""
               except Exception:
-                  return []
+                  return [], ""
 
           exe_url = ""
           apk_url = ""
           ipa_url = ""
+          release_body = ""
 
           for attempt in range(36):
-              assets = fetch_assets()
+              assets, body_text = fetch_release()
+              if body_text:
+                  release_body = body_text
               for asset in assets:
                   name = (asset.get("name") or "").lower()
                   url = asset.get("browser_download_url") or ""
@@ -156,21 +166,85 @@ jobs:
               },
           }
 
-          tg_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-          req = urllib.request.Request(
-              tg_url,
-              data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
-              method="POST",
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  body = json.loads(resp.read().decode("utf-8"))
-                  if not body.get("ok"):
-                      print("Telegram API error:", body)
-                      sys.exit(1)
-                  print("Announcement published! message_id:", body["result"]["message_id"])
-          except urllib.error.HTTPError as e:
-              print("Telegram HTTP error:", e.code, e.read().decode("utf-8", errors="ignore"))
+          telegram_failed = False
+          if has_telegram:
+              tg_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+              req = urllib.request.Request(
+                  tg_url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = json.loads(resp.read().decode("utf-8"))
+                      if not body.get("ok"):
+                          print("Telegram API error:", body)
+                          telegram_failed = True
+                      else:
+                          print("Telegram announcement published! message_id:", body["result"]["message_id"])
+              except urllib.error.HTTPError as e:
+                  print("Telegram HTTP error:", e.code, e.read().decode("utf-8", errors="ignore"))
+                  telegram_failed = True
+          else:
+              print("Telegram secrets are not set. Skipping Telegram announcement.")
+
+          if has_discord:
+              clean_body = release_body.replace("\u2014", "-").replace("\u2013", "-").strip()
+              if clean_body:
+                  discord_desc = clean_body[:1500]
+              elif lines:
+                  discord_desc = "\n".join(
+                      f"- {c.replace(chr(0x2014), '-').replace(chr(0x2013), '-')}" for c in lines
+                  )[:1500]
+              else:
+                  discord_desc = "Official ECHOLITH production release is now live. Windows and Android apps update directly inside the app."
+
+              discord_fields = [
+                  {"name": "Web / iOS PWA", "value": "[Open Web App](https://echolith.web.app)", "inline": True},
+                  {"name": "Windows (.exe)", "value": f"[Download .exe]({exe_url})", "inline": True},
+                  {"name": "Android (.apk)", "value": f"[Download .apk]({apk_url})", "inline": True},
+              ]
+              if ipa_url:
+                  discord_fields.append({"name": "iOS (.ipa)", "value": f"[Download .ipa]({ipa_url})", "inline": True})
+              discord_fields.append({"name": "All Release Files", "value": f"[View {tag} on GitHub]({release_page})", "inline": False})
+
+              discord_payload = {
+                  "username": "ECHOLITH Releases",
+                  "embeds": [
+                      {
+                          "title": f"ECHOLITH {tag} IS OUT",
+                          "url": release_page,
+                          "description": discord_desc,
+                          "color": 0x8B5CF6,
+                          "fields": discord_fields,
+                          "footer": {"text": "ECHOLITH // GITHUB RELEASES"},
+                      }
+                  ],
+              }
+              if discord_role_id.isdigit():
+                  discord_payload["content"] = f"<@&{discord_role_id}>"
+                  discord_payload["allowed_mentions"] = {"roles": [discord_role_id]}
+
+              d_req = urllib.request.Request(
+                  discord_webhook,
+                  data=json.dumps(discord_payload).encode("utf-8"),
+                  headers={
+                      "Content-Type": "application/json",
+                      "User-Agent": "ECHOLITH-Release-CI/1.0",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(d_req, timeout=20) as d_resp:
+                      print("Discord announcement published! status:", d_resp.status)
+              except urllib.error.HTTPError as e:
+                  print("Discord webhook HTTP error:", e.code, e.read().decode("utf-8", errors="ignore")[:300])
+              except Exception as e:
+                  print("Discord webhook error:", str(e))
+          else:
+              print("DISCORD_RELEASE_WEBHOOK is not set. Skipping Discord announcement.")
+
+          if telegram_failed:
               sys.exit(1)
           PY

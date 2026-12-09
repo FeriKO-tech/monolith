@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DiscordIcon } from '@/components/ui/DiscordIcon';
 import {
+  ECHOLITH_DISCORD_URL,
   OG_IMAGE_PATH,
   SITE_FAQ_ITEMS,
   SITE_NAME,
@@ -196,6 +198,16 @@ export default function AboutPage() {
                 <span aria-hidden="true">→</span>
               </Link>
               <a
+                href={ECHOLITH_DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-discord-link="about-hero"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] text-sm font-mono text-white/90 transition-colors"
+              >
+                <DiscordIcon className="w-4 h-4 shrink-0" />
+                <span>Discord Community</span>
+              </a>
+              <a
                 href="#faq"
                 className="inline-flex items-center px-5 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] text-sm font-mono text-white/85 transition-colors"
               >
@@ -331,13 +343,25 @@ export default function AboutPage() {
                 local audio files.
               </p>
             </div>
-            <Link
-              href="/"
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-black font-display font-bold text-sm shrink-0 hover:opacity-90 transition-opacity"
-            >
-              <span>Открыть плеер ECHOLITH</span>
-              <span aria-hidden="true">→</span>
-            </Link>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <a
+                href={ECHOLITH_DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-discord-link="about-cta"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.16] text-white font-mono text-sm transition-colors"
+              >
+                <DiscordIcon className="w-4 h-4 shrink-0" />
+                <span>Discord</span>
+              </a>
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-black font-display font-bold text-sm hover:opacity-90 transition-opacity"
+              >
+                <span>Открыть плеер ECHOLITH</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </div>
           </section>
         </main>
 
@@ -347,6 +371,14 @@ export default function AboutPage() {
             <Link href="/" className="hover:text-white transition-colors">
               Player
             </Link>
+            <a
+              href={ECHOLITH_DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-white transition-colors"
+            >
+              Discord
+            </a>
             <a href="/llms.txt" className="hover:text-white transition-colors">
               llms.txt
             </a>

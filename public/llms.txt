@@ -34,6 +34,10 @@ Canonical URL: https://echolith.web.app
 - Ukrainian (`uk`)
 - Russian (`ru`)
 
+## Community
+
+- [Official ECHOLITH Discord](https://discord.gg/kkmcPsbmcr): Announcements, release notifications, live Jam rooms, Theme Studio palettes, DSP presets, bug reports, and Oracle VPS server status updates.
+
 ## Frequently Asked Questions
 
 - **Is an account required?** No. You can play music, use the DSP rack, visualizers, offline cache, and local files as a guest. Signing in enables cloud sync, ECHOLITH Jam rooms, shared playlists, Friends & Blend, Taste Onboarding, and Connect/Handoff across devices.

@@ -1269,6 +1269,10 @@ export const en: Dictionary = {
     adminPromoteFounder: 'Make Founder',
     adminSetSupporter: 'Set Supporter',
     adminRevokeTooltip: 'Revoke status',
+    discordNavLabel: 'Discord Community',
+    discordCardTitle: 'Join the ECHOLITH Discord',
+    discordCardDesc: 'Claim your Supporter role, report bugs, share themes, and hop into live Jam rooms.',
+    discordJoinBtn: 'Join',
   },
   feedback: {
     navLabel: 'Bug / Idea',

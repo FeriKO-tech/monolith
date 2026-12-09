@@ -1,6 +1,7 @@
 // ECHOLITH: Canonical Site URL, SEO/GEO Metadata & Structured Data (JSON-LD)
 
 export const DEFAULT_SITE_URL = 'https://echolith.web.app';
+export const ECHOLITH_DISCORD_URL = 'https://discord.gg/kkmcPsbmcr';
 
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL)
   .trim()

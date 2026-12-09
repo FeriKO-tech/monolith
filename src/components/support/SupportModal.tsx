@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { useMonolithStore, hasSupporterPerks } from '@/lib/store';
 import { SupporterBadge } from './SupporterBadge';
+import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { useTranslation } from '@/lib/i18n';
 
 function shortenAddress(addr: string): string {
@@ -386,6 +388,33 @@ export const SupportModal: React.FC = () => {
                 </span>
               </div>
             </div>
+
+            {/* Official Discord Community Card */}
+            <a
+              href={ECHOLITH_DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-discord-link="support-modal"
+              className="group flex items-center justify-between gap-3 p-4 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-[var(--radius-sm)] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[var(--accent)] shrink-0">
+                  <DiscordIcon className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-display font-bold text-white truncate">
+                    {t('support.discordCardTitle')}
+                  </div>
+                  <p className="text-[11px] text-white/60 leading-snug">
+                    {t('support.discordCardDesc')}
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 transition-colors">
+                <span>{t('support.discordJoinBtn')}</span>
+                <ExternalLink className="w-3 h-3" />
+              </span>
+            </a>
           </div>
         </motion.div>
       </div>

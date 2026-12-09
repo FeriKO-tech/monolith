@@ -87,5 +87,24 @@ services:
       - ./data:/app/data
       - ytdlp-cache:/tmp/yt-dlp-cache
 
+  discord-bot:
+    build:
+      context: ./discord-bot
+    profiles: ["discord-bot"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 80m
+    memswap_limit: 160m
+    environment:
+      - NODE_ENV=production
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:-}
+      - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
 volumes:
   ytdlp-cache:

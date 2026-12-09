@@ -86,3 +86,8 @@ promo/
 !electron/assets/**
 electron/node_modules/
 electron/dist/
+
+# Discord Bot
+discord-bot/.env
+!discord-bot/.env.example
+discord-bot/node_modules/

@@ -1247,6 +1247,10 @@ export interface Dictionary {
     adminPromoteFounder: string;
     adminSetSupporter: string;
     adminRevokeTooltip: string;
+    discordNavLabel: string;
+    discordCardTitle: string;
+    discordCardDesc: string;
+    discordJoinBtn: string;
   };
   feedback: {
     navLabel: string;

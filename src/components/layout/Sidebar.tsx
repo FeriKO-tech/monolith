@@ -27,11 +27,14 @@ import {
   Heart,
   MessageSquarePlus,
   Smartphone,
+  ExternalLink,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { isNativeApp } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
 import { signOutUser } from '@/lib/firebase';
@@ -587,6 +590,23 @@ export const Sidebar: React.FC = () => {
                     <span className="font-medium truncate">{t('feedback.navLabel')}</span>
                   </span>
                 </button>
+
+                {/* 8. Discord Community */}
+                <a
+                  href={ECHOLITH_DISCORD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  role="menuitem"
+                  data-discord-link="profile-menu"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <DiscordIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium truncate">{t('support.discordNavLabel')}</span>
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+                </a>
 
                 {/* 8. Inline Language Switcher (EN | UA | RU) */}
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.05]">

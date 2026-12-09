@@ -1,0 +1,14 @@
+{
+  "name": "echolith-discord-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight zero-dependency Discord Gateway v10 bot for ECHOLITH",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node --max-old-space-size=48 src/index.js",
+    "register": "node src/register.js"
+  }
+}

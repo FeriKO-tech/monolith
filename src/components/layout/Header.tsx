@@ -28,6 +28,7 @@ import {
   MessageSquarePlus,
   Car,
   ScanLine,
+  ExternalLink,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -35,6 +36,8 @@ import { isMobileEdgeSupported, isNativeApp } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
 
 export const Header: React.FC = () => {
@@ -799,6 +802,21 @@ export const Header: React.FC = () => {
                 <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)]" />
                 <span>{t('feedback.navLabel')}</span>
               </button>
+
+              <a
+                href={ECHOLITH_DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-discord-link="mobile-menu"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90 transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <DiscordIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="truncate">{t('support.discordNavLabel')}</span>
+                </span>
+                <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+              </a>
 
               {!isNative && (
                 <button
