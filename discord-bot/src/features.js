@@ -1,16 +1,21 @@
 import { config } from './config.js';
 import { discordRest } from './discordApi.js';
+import { store } from './store.js';
 import {
   getVoiceChannelCount,
   pruneCooldownMap,
   reactionIdentifier,
+  setInviteSnapshot,
   state,
 } from './guildState.js';
 import {
   buildListenerPassEmbed,
+  detectUsedInvite,
   formatShowcaseThreadName,
   formatStatNames,
   formatTempJamRoomName,
+  getHumanCrownCount,
+  isHallOfFameEmoji,
 } from './formatters.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -150,6 +155,8 @@ export async function handleMemberJoin(member) {
       if (!er.ok) console.warn(`[ARRIVALS] Early Adopter role failed for ${user.id}: ${er.error}`);
     }
 
+    const inviteResult = await trackMemberInvite(guildId, user.id);
+
     const targetChannelId = state.channels.arrivalsId || state.channels.generalId;
     if (!targetChannelId) return;
 
@@ -161,6 +168,8 @@ export async function handleMemberJoin(member) {
       isEarly,
       earlyLimit: config.earlyAdopterLimit,
       channels: state.channels,
+      inviterId: inviteResult.inviterId,
+      inviterUnlockedInsider: inviteResult.unlockedInsider,
     });
 
     const sent = await discordRest('POST', `/channels/${targetChannelId}/messages`, {
@@ -311,6 +320,8 @@ export async function handleShowcaseMessage(msg) {
     if ((state.showcaseCooldowns.get(msg.author.id) || 0) > now) return;
     state.showcaseCooldowns.set(msg.author.id, now + SHOWCASE_COOLDOWN_MS);
 
+    store.incrementUserStat(msg.author.id, isTheme ? 'themesShared' : 'tracksShared');
+
     const boltReact = reactionIdentifier(state.emojis.bolt, '🔥');
     const crownReact = reactionIdentifier(state.emojis.crown, '👑');
     await discordRest(
@@ -338,5 +349,196 @@ export async function handleShowcaseMessage(msg) {
     });
   } catch (err) {
     console.warn('[SHOWCASE] handleShowcaseMessage error:', err?.message || err);
+  }
+}
+
+export function handleInviteCreate(invite) {
+  if (!invite?.code || invite.guild_id !== config.guildId) return;
+  state.invites.set(invite.code, {
+    uses: typeof invite.uses === 'number' ? invite.uses : 0,
+    inviterId: invite.inviter?.id || null,
+    inviterBot: Boolean(invite.inviter?.bot),
+  });
+}
+
+export function handleInviteDelete(invite) {
+  if (!invite?.code || invite.guild_id !== config.guildId) return;
+  state.invites.delete(invite.code);
+}
+
+async function trackMemberInvite(guildId, memberId) {
+  try {
+    const invRes = await discordRest('GET', `/guilds/${guildId}/invites`);
+    if (!invRes.ok || !Array.isArray(invRes.data)) {
+      return { inviterId: null, unlockedInsider: false };
+    }
+    const used = detectUsedInvite(state.invites, invRes.data);
+    setInviteSnapshot(invRes.data);
+    if (!used || used.inviterId === memberId) {
+      return { inviterId: null, unlockedInsider: false };
+    }
+    const { recorded, newCount } = store.recordInvite(memberId, used.inviterId);
+    if (!recorded) {
+      return { inviterId: null, unlockedInsider: false };
+    }
+    let unlockedInsider = false;
+    if (newCount >= config.insiderInviteThreshold && state.roles.insiderId) {
+      const memRes = await discordRest('GET', `/guilds/${guildId}/members/${used.inviterId}`);
+      const existingRoles = memRes.ok && Array.isArray(memRes.data?.roles) ? memRes.data.roles : [];
+      if (memRes.ok && !memRes.data?.user?.bot && !existingRoles.includes(state.roles.insiderId)) {
+        const grant = await discordRest(
+          'PUT',
+          `/guilds/${guildId}/members/${used.inviterId}/roles/${state.roles.insiderId}`,
+          { reason: `Unlocked Insider role (${newCount} invites)` }
+        );
+        if (grant.ok) {
+          unlockedInsider = true;
+          console.log(`[INVITES] Granted Insider role to ${used.inviterId} (invites=${newCount}).`);
+        }
+      }
+    }
+    return { inviterId: used.inviterId, unlockedInsider };
+  } catch (err) {
+    console.warn('[INVITES] trackMemberInvite error:', err?.message || err);
+    return { inviterId: null, unlockedInsider: false };
+  }
+}
+
+export async function handleThreadUpdate(thread) {
+  try {
+    if (!thread?.id || thread.guild_id !== config.guildId) return;
+    const isBug = thread.parent_id === state.channels.bugReportsId;
+    const isFeature = thread.parent_id === state.channels.featureRequestsId;
+    if (!isBug && !isFeature) return;
+
+    const targetTagId = isBug
+      ? state.forumTags.bugFixedTagId
+      : state.forumTags.featureShippedTagId;
+    if (!targetTagId) return;
+
+    const applied = Array.isArray(thread.applied_tags) ? thread.applied_tags : [];
+    if (!applied.includes(targetTagId)) return;
+    if (store.hasRewardedThread(thread.id) || state.rewardedThreadsInFlight.has(thread.id)) return;
+
+    state.rewardedThreadsInFlight.add(thread.id);
+    try {
+      let ownerId = thread.owner_id || null;
+      if (!ownerId) {
+        const chRes = await discordRest('GET', `/channels/${thread.id}`);
+        if (chRes.ok) ownerId = chRes.data?.owner_id || null;
+      }
+      if (!ownerId) return;
+
+      const memRes = await discordRest('GET', `/guilds/${config.guildId}/members/${ownerId}`);
+      if (!memRes.ok || memRes.data?.user?.bot) return;
+
+      if (!store.markThreadRewarded(thread.id)) return;
+      store.incrementUserStat(ownerId, isBug ? 'bugsFixed' : 'featuresShipped');
+
+      const memberRoles = Array.isArray(memRes.data?.roles) ? memRes.data.roles : [];
+      if (state.roles.bugHunterId && !memberRoles.includes(state.roles.bugHunterId)) {
+        const grant = await discordRest(
+          'PUT',
+          `/guilds/${config.guildId}/members/${ownerId}/roles/${state.roles.bugHunterId}`,
+          { reason: `Forum thread marked ${isBug ? 'Fixed' : 'Shipped'}` }
+        );
+        if (!grant.ok) {
+          console.warn(`[FORUM] Could not grant Bug Hunter to ${ownerId}: ${grant.error}`);
+        }
+      }
+
+      const tagWord = isBug ? 'Fixed' : 'Shipped';
+      await discordRest('POST', `/channels/${thread.id}/messages`, {
+        body: {
+          content: `<@${ownerId}>`,
+          allowed_mentions: { users: [ownerId] },
+          embeds: [
+            {
+              color: 0x10b981,
+              title: 'SHIPPED // THANK YOU',
+              description: [
+                `Thanks for helping improve **ECHOLITH**, <@${ownerId}>. This report has been marked **${tagWord}**.`,
+                '',
+                'Badge awarded: **⌖ Bug Hunter**',
+              ].join('\n'),
+              footer: { text: 'ECHOLITH // COMMUNITY FEEDBACK' },
+            },
+          ],
+        },
+      });
+      console.log(`[FORUM] Rewarded ${ownerId} for thread ${thread.id} (${tagWord}).`);
+    } finally {
+      state.rewardedThreadsInFlight.delete(thread.id);
+    }
+  } catch (err) {
+    console.warn('[FORUM] handleThreadUpdate error:', err?.message || err);
+  }
+}
+
+export async function handleReactionAdd(ev) {
+  try {
+    if (!ev || ev.guild_id !== config.guildId) return;
+    if (!ev.user_id || ev.user_id === state.botUserId || ev.member?.user?.bot) return;
+    const isShowcase =
+      ev.channel_id === state.channels.shareMusicId ||
+      ev.channel_id === state.channels.themeStudioId;
+    if (!isShowcase) return;
+    if (!isHallOfFameEmoji(ev.emoji, state.emojis.crown)) return;
+    if (store.hasHallOfFame(ev.message_id) || state.hallOfFameInFlight.has(ev.message_id)) return;
+
+    state.hallOfFameInFlight.add(ev.message_id);
+    try {
+      const msgRes = await discordRest(
+        'GET',
+        `/channels/${ev.channel_id}/messages/${ev.message_id}`
+      );
+      if (!msgRes.ok || !msgRes.data) return;
+      const msg = msgRes.data;
+      if (!msg.author || msg.author.bot || msg.webhook_id) return;
+
+      const humanCrowns = getHumanCrownCount(msg.reactions, state.emojis.crown);
+      if (humanCrowns < config.hallOfFameThreshold) return;
+      if (!store.markHallOfFame(msg.id)) return;
+
+      store.incrementUserStat(msg.author.id, 'hallOfFameCount');
+
+      const pinsRes = await discordRest('GET', `/channels/${ev.channel_id}/pins`);
+      const pinCount = pinsRes.ok && Array.isArray(pinsRes.data) ? pinsRes.data.length : 50;
+      if (pinCount < 45) {
+        const pin = await discordRest('PUT', `/channels/${ev.channel_id}/pins/${msg.id}`, {
+          reason: 'ECHOLITH Certified Hall of Fame pick',
+        });
+        if (pin.ok) {
+          const recent = await discordRest('GET', `/channels/${ev.channel_id}/messages?limit=5`);
+          if (recent.ok && Array.isArray(recent.data)) {
+            for (const m of recent.data) {
+              if (m.type === 6) {
+                await discordRest('DELETE', `/channels/${ev.channel_id}/messages/${m.id}`);
+              }
+            }
+          }
+        }
+      }
+
+      await discordRest('POST', `/channels/${ev.channel_id}/messages`, {
+        body: {
+          message_reference: { message_id: msg.id, fail_if_not_exists: false },
+          allowed_mentions: { replied_user: false, users: [msg.author.id] },
+          embeds: [
+            {
+              color: 0xf5c451,
+              title: 'ECHOLITH CERTIFIED // HALL OF FAME',
+              description: `Pick by <@${msg.author.id}> earned **${humanCrowns}** community crowns and joined the Hall of Fame.`,
+              footer: { text: 'ECHOLITH // CERTIFIED' },
+            },
+          ],
+        },
+      });
+      console.log(`[HOF] Certified message ${msg.id} by ${msg.author.id} (${humanCrowns} crowns).`);
+    } finally {
+      state.hallOfFameInFlight.delete(ev.message_id);
+    }
+  } catch (err) {
+    console.warn('[HOF] handleReactionAdd error:', err?.message || err);
   }
 }

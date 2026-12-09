@@ -568,6 +568,7 @@ export interface Dictionary {
     presetSubBassLabel: string;
     presetSubBassDesc: string;
     presetCustomLabel: string;
+    deepLinkApplied: string;
     tempoSpeed: string;
     preservePitchTitle: string;
     preservePitchOn: string;
@@ -1251,6 +1252,7 @@ export interface Dictionary {
     discordCardTitle: string;
     discordCardDesc: string;
     discordJoinBtn: string;
+    discordOnlineCount: string;
   };
   feedback: {
     navLabel: string;

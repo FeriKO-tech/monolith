@@ -578,6 +578,7 @@ export const ru: Dictionary = {
     presetSubBassLabel: 'Усиление баса',
     presetSubBassDesc: '+8дБ саб-бас • Пиковый лимитер',
     presetCustomLabel: 'Свой',
+    deepLinkApplied: 'Применён пресет Audio Lab: {{name}}',
     tempoSpeed: 'СКОРОСТЬ ТЕМПА',
     preservePitchTitle: 'Сохранять тон вокала',
     preservePitchOn: 'Таймстретч без сдвига тона',
@@ -1272,6 +1273,7 @@ export const ru: Dictionary = {
     discordCardTitle: 'Присоединяйтесь к Discord ECHOLITH',
     discordCardDesc: 'Получите роль Supporter, сообщайте о багах, делитесь темами и заходите в живые комнаты Jam.',
     discordJoinBtn: 'Открыть',
+    discordOnlineCount: '{{count}} онлайн',
   },
   feedback: {
     navLabel: 'Баг / Идея',

@@ -5,6 +5,9 @@ import dynamic from 'next/dynamic';
 import { useShallow } from 'zustand/react/shallow';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
+import { flushPendingStorageNow } from '@/lib/storage';
+import { buildUrlWithoutDspParams, parseDspDeepLink } from '@/lib/dspDeepLink';
+import { t as translateKey } from '@/lib/i18n/core';
 
 // Core first-paint shell components (static)
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -1048,6 +1051,13 @@ function MonolithMainApp() {
 
   // Keep lazy TheaterMode chunk mounted after first open so AnimatePresence exit transition completes cleanly
   const [hasMountedTheater, setHasMountedTheater] = useState(false);
+  const [dspDeepLinkToast, setDspDeepLinkToast] = useState<string | null>(null);
+  const dspToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (dspToastTimerRef.current) clearTimeout(dspToastTimerRef.current);
+    };
+  }, []);
   useEffect(() => {
     if (isTheaterMode && !hasMountedTheater) {
       setHasMountedTheater(true);
@@ -1161,6 +1171,55 @@ function MonolithMainApp() {
         setTracksLoaded(true);
 
         if (!isCancelled) {
+          if (typeof window !== 'undefined' && window.location.search) {
+            const store = useMonolithStore.getState();
+            const dspLink = parseDspDeepLink(window.location.search, store.eqGains);
+            if (dspLink) {
+              if (typeof dspLink.playbackRate === 'number') {
+                store.setPlaybackRate(dspLink.playbackRate);
+                try { audioEngine.setPlaybackRate(dspLink.playbackRate); } catch {}
+              }
+              if (typeof dspLink.preservesPitch === 'boolean') {
+                try { store.setPreservesPitch(dspLink.preservesPitch); } catch {}
+              }
+              if (typeof dspLink.reverbWet === 'number') {
+                store.setReverbWet(dspLink.reverbWet);
+                try { audioEngine.setReverbWet(dspLink.reverbWet); } catch {}
+              }
+              if (typeof dspLink.is8D === 'boolean') {
+                store.setIs8D(dspLink.is8D);
+                try { audioEngine.toggle8D(dspLink.is8D); } catch {}
+              }
+              if (dspLink.eqGains) {
+                store.setEQGains(dspLink.eqGains);
+                dspLink.eqGains.forEach((gain, idx) => {
+                  try { audioEngine.setEQBand(idx, gain); } catch {}
+                });
+              }
+              store.setDSPPreset('custom');
+              flushPendingStorageNow();
+
+              const cleanUrl = buildUrlWithoutDspParams(
+                window.location.pathname,
+                window.location.search,
+                window.location.hash
+              );
+              try {
+                window.history.replaceState(window.history.state, '', cleanUrl);
+              } catch {}
+
+              const notice = translateKey(store.locale, 'dsp.deepLinkApplied', {
+                name: dspLink.label,
+              });
+              setDspDeepLinkToast(notice);
+              if (dspToastTimerRef.current) clearTimeout(dspToastTimerRef.current);
+              dspToastTimerRef.current = setTimeout(() => {
+                dspToastTimerRef.current = null;
+                setDspDeepLinkToast(null);
+              }, 3800);
+            }
+          }
+
           let hasPendingSessionDeepLink = false;
           if (typeof window !== 'undefined') {
             try {
@@ -1381,6 +1440,20 @@ function MonolithMainApp() {
       {isFeedbackModalOpen && <FeedbackModal />}
       {isScrobbleModalOpen && <ScrobbleModal />}
       <RemoteControlBar />
+      {dspDeepLinkToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-dsp-deeplink-toast="true"
+          className="fixed top-[max(4.25rem,calc(env(safe-area-inset-top)+3.75rem))] left-1/2 -translate-x-1/2 z-[110] max-w-[calc(100vw-2rem)] px-4 py-2 rounded-full bg-[#0c0d14]/95 border border-[var(--border-active)] shadow-[var(--glow-shadow)] text-xs font-mono text-white/95 flex items-center gap-2 pointer-events-none"
+        >
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] shrink-0"
+          />
+          <span className="truncate">{dspDeepLinkToast}</span>
+        </div>
+      )}
       {isCarModeOpen && <CarModeOverlay />}
       {edgeModeOpen && <EdgeModeOverlay />}
     </div>

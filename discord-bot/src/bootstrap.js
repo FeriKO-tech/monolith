@@ -7,6 +7,7 @@ import {
   STAT_PREFIX_NODE,
   TEMP_JAM_RE,
   getVoiceChannelCount,
+  setInviteSnapshot,
   state,
 } from './guildState.js';
 import { formatStatNames } from './formatters.js';
@@ -27,6 +28,8 @@ export function hydrateRolesAndEmojis(roles, emojis) {
   state.roles.coreTeamId = findRoleId(['core team']);
   state.roles.supporterId = findRoleId(['supporter']);
   state.roles.earlyAdopterId = findRoleId(['early adopter', 'early member']);
+  state.roles.bugHunterId = findRoleId(['bug hunter']);
+  state.roles.insiderId = findRoleId(['insider']);
   state.roles.listenerId = findRoleId(['listener', 'member']);
   state.roles.jamPingsId = findRoleId(['jam pings']);
 
@@ -43,10 +46,24 @@ export function hydrateRolesAndEmojis(roles, emojis) {
   state.emojis.crown = crown ? { id: crown.id, name: crown.name } : null;
 }
 
+export function hydrateForumTags(channel) {
+  if (!channel || !Array.isArray(channel.available_tags)) return;
+  if (channel.id === state.channels.bugReportsId) {
+    const fixed = channel.available_tags.find((t) => normalizeName(t.name) === 'fixed');
+    state.forumTags.bugFixedTagId = fixed?.id || null;
+  } else if (channel.id === state.channels.featureRequestsId) {
+    const shipped = channel.available_tags.find((t) => normalizeName(t.name) === 'shipped');
+    state.forumTags.featureShippedTagId = shipped?.id || null;
+  }
+}
+
 export function hydrateChannels(channels) {
   const list = Array.isArray(channels) ? channels : [];
   const findCat = (key) => list.find((c) => c.type === 4 && normalizeName(c.name).includes(key));
   const findText = (keys) => list.find((c) => c.type === 0 && keys.includes(normalizeName(c.name)));
+  const findForumOrText = (keys) =>
+    list.find((c) => c.type === 15 && keys.includes(normalizeName(c.name))) ||
+    list.find((c) => c.type === 0 && keys.includes(normalizeName(c.name)));
   const findVoiceExact = (keys) =>
     list.find((c) => c.type === 2 && keys.includes(normalizeName(c.name)));
   const findVoicePrefix = (prefix) =>
@@ -67,6 +84,12 @@ export function hydrateChannels(channels) {
   ch.generalId = findText(['general'])?.id || null;
   ch.shareMusicId = findText(['share music'])?.id || null;
   ch.themeStudioId = findText(['theme studio'])?.id || null;
+  const bugForum = findForumOrText(['bug reports']);
+  const featForum = findForumOrText(['feature requests']);
+  ch.bugReportsId = bugForum?.id || null;
+  ch.featureRequestsId = featForum?.id || null;
+  hydrateForumTags(bugForum);
+  hydrateForumTags(featForum);
   ch.adminLogsId =
     list.find((c) => c.type === 0 && normalizeName(c.name).includes('admin logs'))?.id || null;
   ch.listeningLoungeId = findVoiceExact(['listening lounge'])?.id || null;
@@ -444,6 +467,65 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
     }
   } catch (err) {
     console.warn('[BOOTSTRAP] Step 5 (Onboarding) error:', err?.message || err);
+  }
+
+  // 6. Enable Discord Server Widget for live online counter on /about
+  try {
+    const widgetRes = await discordRest('PATCH', `/guilds/${guildId}/widget`, {
+      body: { enabled: true, channel_id: state.channels.welcomeId || null },
+      reason: 'Enable server widget for live Discord badge on echolith.web.app/about',
+    });
+    if (widgetRes.ok) {
+      console.log('[BOOTSTRAP] Discord Server Widget enabled.');
+    } else {
+      console.warn(`[BOOTSTRAP] Server Widget update skipped: ${widgetRes.error}`);
+    }
+    await sleep(350);
+  } catch (err) {
+    console.warn('[BOOTSTRAP] Step 6 (Server Widget) error:', err?.message || err);
+  }
+
+  // 7. Ensure non-hoisted ecosystem roles: Bug Hunter and Insider
+  try {
+    const roleSpecs = [
+      { field: 'bugHunterId', name: '⌖ Bug Hunter', color: 0x10b981 },
+      { field: 'insiderId', name: '✦ Insider', color: 0xec4899 },
+    ];
+    for (const spec of roleSpecs) {
+      if (state.roles[spec.field]) continue;
+      const crt = await discordRest('POST', `/guilds/${guildId}/roles`, {
+        body: {
+          name: spec.name,
+          color: spec.color,
+          hoist: false,
+          permissions: '0',
+          mentionable: false,
+        },
+        reason: `Create ECHOLITH badge role ${spec.name}`,
+      });
+      if (crt.ok && crt.data?.id) {
+        state.roles[spec.field] = crt.data.id;
+        console.log(`[BOOTSTRAP] Created role "${crt.data.name}" (${crt.data.id}).`);
+      } else {
+        console.warn(`[BOOTSTRAP] Role "${spec.name}" skipped: ${crt.error}`);
+      }
+      await sleep(350);
+    }
+  } catch (err) {
+    console.warn('[BOOTSTRAP] Step 7 (badge roles) error:', err?.message || err);
+  }
+
+  // 8. Cache active guild invites for silent Invite Tracker
+  try {
+    const invRes = await discordRest('GET', `/guilds/${guildId}/invites`);
+    if (invRes.ok && Array.isArray(invRes.data)) {
+      setInviteSnapshot(invRes.data);
+      console.log(`[BOOTSTRAP] Cached ${state.invites.size} guild invite(s).`);
+    } else {
+      console.warn(`[BOOTSTRAP] Could not fetch guild invites: ${invRes.error}`);
+    }
+  } catch (err) {
+    console.warn('[BOOTSTRAP] Step 8 (invite cache) error:', err?.message || err);
   }
 
   console.log('[BOOTSTRAP] Complete.');

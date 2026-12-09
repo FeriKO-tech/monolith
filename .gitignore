@@ -90,4 +90,5 @@ electron/dist/
 # Discord Bot
 discord-bot/.env
 !discord-bot/.env.example
+discord-bot/data/
 discord-bot/node_modules/

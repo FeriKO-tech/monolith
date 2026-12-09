@@ -7,6 +7,7 @@ export const STAT_PREFIX_NODE = '● Node:';
 export const TEMP_JAM_RE = /^◉ .+'s Jam$/;
 
 export const state = {
+  botUserId: null,
   readyGuildReceived: false,
   bootstrapStarted: false,
   allowMembersIntent: true,
@@ -16,6 +17,8 @@ export const state = {
     coreTeamId: null,
     supporterId: null,
     earlyAdopterId: null,
+    bugHunterId: null,
+    insiderId: null,
     listenerId: null,
     jamPingsId: null,
     platforms: new Map(),
@@ -35,6 +38,8 @@ export const state = {
     generalId: null,
     shareMusicId: null,
     themeStudioId: null,
+    bugReportsId: null,
+    featureRequestsId: null,
     adminLogsId: null,
     listeningLoungeId: null,
     createJamId: null,
@@ -44,6 +49,11 @@ export const state = {
     statEarlyId: null,
     statNodeId: null,
   },
+  forumTags: {
+    bugFixedTagId: null,
+    featureShippedTagId: null,
+  },
+  invites: new Map(),
   channelNames: new Map(),
   emojis: {
     bolt: null,
@@ -56,8 +66,23 @@ export const state = {
   jamCreateCooldowns: new Map(),
   pendingJamDeletes: new Map(),
   showcaseCooldowns: new Map(),
+  rewardedThreadsInFlight: new Set(),
+  hallOfFameInFlight: new Set(),
   lastPromptIndex: -1,
 };
+
+export function setInviteSnapshot(invitesList) {
+  state.invites.clear();
+  if (!Array.isArray(invitesList)) return;
+  for (const inv of invitesList) {
+    if (!inv?.code) continue;
+    state.invites.set(inv.code, {
+      uses: typeof inv.uses === 'number' ? inv.uses : 0,
+      inviterId: inv.inviter?.id || null,
+      inviterBot: Boolean(inv.inviter?.bot),
+    });
+  }
+}
 
 export function reactionIdentifier(emojiObj, fallbackUnicode) {
   if (emojiObj?.id && emojiObj?.name) {

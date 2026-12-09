@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { DiscordLiveBadge } from '@/components/about/DiscordLiveBadge';
 import {
   ECHOLITH_DISCORD_URL,
   OG_IMAGE_PATH,
@@ -202,10 +203,11 @@ export default function AboutPage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 data-discord-link="about-hero"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] text-sm font-mono text-white/90 transition-colors"
+                className="inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] text-sm font-mono text-white/90 transition-colors"
               >
                 <DiscordIcon className="w-4 h-4 shrink-0" />
                 <span>Discord Community</span>
+                <DiscordLiveBadge />
               </a>
               <a
                 href="#faq"

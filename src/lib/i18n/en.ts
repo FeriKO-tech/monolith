@@ -579,6 +579,7 @@ export const en: Dictionary = {
     presetSubBassLabel: 'Sub-Bass Boost',
     presetSubBassDesc: '+8dB sub shelf • Peak limiter',
     presetCustomLabel: 'Custom',
+    deepLinkApplied: 'Applied Audio Lab preset: {{name}}',
     tempoSpeed: 'TEMPO SPEED',
     preservePitchTitle: 'Preserve Vocal Pitch',
     preservePitchOn: 'Key-locked timestretch',
@@ -1273,6 +1274,7 @@ export const en: Dictionary = {
     discordCardTitle: 'Join the ECHOLITH Discord',
     discordCardDesc: 'Claim your Supporter role, report bugs, share themes, and hop into live Jam rooms.',
     discordJoinBtn: 'Join',
+    discordOnlineCount: '{{count}} online',
   },
   feedback: {
     navLabel: 'Bug / Idea',

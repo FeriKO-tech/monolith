@@ -47,8 +47,8 @@ jobs:
 
           ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "mkdir -p ~/monolith"
           scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes docker-compose.yml "$VPS_USER@$VPS_HOST:~/monolith/docker-compose.yml"
-          tar --exclude='.env' --exclude='.env.*' --exclude='node_modules' -czf - discord-bot \
-            | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "rm -rf ~/monolith/discord-bot/src && tar -xzf - -C ~/monolith"
+          tar --exclude='.env' --exclude='.env.*' --exclude='node_modules' --exclude='data' -czf - discord-bot \
+            | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "rm -rf ~/monolith/discord-bot/src && tar -xzf - -C ~/monolith && mkdir -p ~/monolith/discord-bot/data && sudo chown -R 1000:1000 ~/monolith/discord-bot/data"
 
           printf '%s\n' "$TOKEN_CLEAN" | ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" '
             set -e

@@ -97,9 +97,12 @@ services:
     memswap_limit: 160m
     environment:
       - NODE_ENV=production
+      - BOT_DATA_DIR=/app/data
       - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:-}
       - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:-}
+    volumes:
+      - ./discord-bot/data:/app/data
     logging:
       driver: json-file
       options:
