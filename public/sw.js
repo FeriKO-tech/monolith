@@ -1,6 +1,6 @@
 // ECHOLITH: Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
-const CACHE_NAME = 'monolith-shell-v15';
+const CACHE_NAME = 'monolith-shell-v16';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 2500;

@@ -24,7 +24,7 @@ Canonical URL: https://echolith.web.app
 ## Supported Platforms
 
 - **Web / PWA:** Modern Chromium, Firefox, and Safari browsers (offline-ready PWA, including iOS Safari Add to Home Screen).
-- **Windows Desktop:** Native Tauri app (`.exe`) with a floating always-on-top Mini-Player.
+- **Windows Desktop:** Native Electron app (`.exe`) with a floating always-on-top Mini-Player.
 - **Android:** Native Capacitor app (`.apk`).
 - **iOS:** Installable PWA and unsigned `.ipa` package for sideloading.
 

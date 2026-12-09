@@ -63,12 +63,12 @@ jobs:
               print("No release tag found.")
               sys.exit(1)
 
-          release_page = f"https://github.com/FeriKO-tech/monolith-releases/releases/tag/{tag}"
-          api_url = f"https://api.github.com/repos/FeriKO-tech/monolith-releases/releases/tags/{tag}"
+          release_page = f"https://github.com/FeriKO-tech/echolith-releases/releases/tag/{tag}"
+          api_url = f"https://api.github.com/repos/FeriKO-tech/echolith-releases/releases/tags/{tag}"
           gh_token = (os.environ.get("GH_TOKEN") or "").strip()
 
           def fetch_assets():
-              headers = {"Accept": "application/vnd.github+json", "User-Agent": "monolith-ci"}
+              headers = {"Accept": "application/vnd.github+json", "User-Agent": "echolith-ci"}
               if gh_token:
                   headers["Authorization"] = f"Bearer {gh_token}"
               req = urllib.request.Request(api_url, headers=headers)
@@ -92,6 +92,7 @@ jobs:
 
           exe_url = ""
           apk_url = ""
+          ipa_url = ""
 
           for attempt in range(36):
               assets = fetch_assets()
@@ -102,11 +103,13 @@ jobs:
                       exe_url = url
                   elif name.endswith(".apk") and url:
                       apk_url = url
+                  elif name.endswith(".ipa") and url:
+                      ipa_url = url
               if exe_url and apk_url:
-                  print(f"Found both .exe and .apk on attempt {attempt + 1}")
+                  print(f"Found both .exe and .apk on attempt {attempt + 1} (ipa={bool(ipa_url)})")
                   break
               if attempt < 35:
-                  print(f"Waiting for assets ({attempt + 1}/36)... exe={bool(exe_url)} apk={bool(apk_url)}")
+                  print(f"Waiting for assets ({attempt + 1}/36)... exe={bool(exe_url)} apk={bool(apk_url)} ipa={bool(ipa_url)}")
                   time.sleep(25)
 
           exe_url = exe_url or release_page
@@ -132,20 +135,24 @@ jobs:
               f"<b>Что нового:</b>\n{changelog}"
           )
 
+          inline_keyboard = [
+              [{"text": "Открыть Web", "url": "https://echolith.web.app"}],
+              [
+                  {"text": "Windows (.exe)", "url": exe_url},
+                  {"text": "Android (.apk)", "url": apk_url},
+              ],
+          ]
+          if ipa_url:
+              inline_keyboard.append([{"text": "iOS (.ipa)", "url": ipa_url}])
+          inline_keyboard.append([{"text": "Все файлы релиза", "url": release_page}])
+
           payload = {
               "chat_id": channel_id,
               "text": text,
               "parse_mode": "HTML",
               "disable_web_page_preview": True,
               "reply_markup": {
-                  "inline_keyboard": [
-                      [{"text": " Открыть Web", "url": "https://echolith.web.app"}],
-                      [
-                          {"text": " Windows (.exe)", "url": exe_url},
-                          {"text": " Android (.apk)", "url": apk_url},
-                      ],
-                      [{"text": " Все файлы релиза", "url": release_page}],
-                  ]
+                  "inline_keyboard": inline_keyboard
               },
           }
 

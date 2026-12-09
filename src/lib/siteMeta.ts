@@ -93,7 +93,7 @@ export const SITE_FAQ_ITEMS: SiteFaqItem[] = [
   {
     question: 'Which platforms and languages are supported?',
     answer:
-      'ECHOLITH works in modern browsers as an installable PWA (including iOS Safari Home Screen), as a native Windows app built with Tauri (with a floating mini-player), and on Android/iOS via Capacitor. The UI and built-in Echolitik guide support English (EN), Ukrainian (UA), and Russian (RU).',
+      'ECHOLITH works in modern browsers as an installable PWA (including iOS Safari Home Screen), as a native Windows app built with Electron (with a floating mini-player), and on Android/iOS via Capacitor. The UI and built-in Echolitik guide support English (EN), Ukrainian (UA), and Russian (RU).',
   },
 ];
 

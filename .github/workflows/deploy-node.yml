@@ -1,4 +1,4 @@
-name: Build & Deploy MONOLITH Node
+name: Build & Deploy ECHOLITH Node
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - "promo/**"
   workflow_dispatch:
 
 permissions:
@@ -106,16 +107,16 @@ jobs:
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose up -d --remove-orphans
 
             HEALTHY=0
-            for i in \$(seq 1 35); do
+            for i in \$(seq 1 25); do
               if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
                 HEALTHY=1
                 break
               fi
-              sleep 1
+              sleep 3
             done
 
             if [ \"\$HEALTHY\" -ne 1 ]; then
-              echo 'ERROR: Healthcheck failed after 35s!'
+              echo 'ERROR: Healthcheck failed after 75s!'
               sudo docker compose logs --tail=40 monolith || true
               if [ \"\$HAS_PREV\" -eq 1 ]; then
                 echo 'Rolling back to monolith-node:prev...'

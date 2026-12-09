@@ -106,7 +106,7 @@ const PLATFORMS = [
   },
   {
     name: 'Windows Desktop',
-    detail: 'Native Tauri application (.exe) featuring a floating always-on-top Mini-Player and release update alerts.',
+    detail: 'Native Electron application (.exe) featuring a floating always-on-top Mini-Player and release update alerts.',
   },
   {
     name: 'Android App',
