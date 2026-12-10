@@ -11,6 +11,7 @@ import {
   RemoteDeviceDoc,
   resetConnectPermissionState,
 } from './remoteConnect';
+import type { FriendRequestDoc } from './socialProfiles';
 import {
   saveLikedToStorage,
   loadLikedFromStorage,
@@ -154,6 +155,7 @@ import {
   isLocalOrigin,
   cancelPendingYoutubePrefetch,
   prefetchYoutubeTrackNow,
+  shouldSkipBackgroundPrefetch,
 } from './streamNode';
 import {
   PublicSupportConfig,
@@ -354,6 +356,8 @@ interface MonolithState {
   tasteOnboardingDone: boolean;
   shareActivityPublicly: boolean;
   friendUids: string[];
+  incomingFriendRequests: FriendRequestDoc[];
+  pendingFriendCode: string | null;
   isFriendsModalOpen: boolean;
   activeFriendUid: string | null;
   supporterTier: SupporterTier;
@@ -558,6 +562,8 @@ interface MonolithState {
   toggleFollowArtist: (artist: { id?: string; name: string; thumbnail?: string }) => boolean;
   addFriendUid: (uid: string) => void;
   removeFriendUid: (uid: string) => void;
+  setIncomingFriendRequests: (requests: FriendRequestDoc[]) => void;
+  setPendingFriendCode: (code: string | null) => void;
   setFriendsModalOpen: (open: boolean) => void;
   openFriendProfile: (uid: string | null) => void;
   setSupportModalOpen: (open: boolean) => void;
@@ -2446,6 +2452,7 @@ async function resolvePlayableUrlForPreload(track: TrackItem): Promise<string | 
 
 async function preloadStandbyDeckForNextTrack(): Promise<void> {
   if (isStandbyPreloading) return;
+  if (shouldSkipBackgroundPrefetch()) return;
   isStandbyPreloading = true;
   const preloadGen = ++standbyPreloadToken;
   try {
@@ -2524,6 +2531,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   tasteOnboardingDone: true, // Will be computed cleanly in hydrateStorage so it doesn't flash before hydration
   shareActivityPublicly: true,
   friendUids: [],
+  incomingFriendRequests: [],
+  pendingFriendCode: null,
   isFriendsModalOpen: false,
   activeFriendUid: null,
   supporterTier: 'none',
@@ -5445,6 +5454,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     scheduleCloudSync();
   },
 
+  setIncomingFriendRequests: (requests) => set({ incomingFriendRequests: requests }),
+
+  setPendingFriendCode: (code) => set({ pendingFriendCode: code }),
+
   setFriendsModalOpen: (open) => {
     if (open && !get().authUser) {
       get().promptAuthForAction(t(get().locale, 'auth.guestPromptSocial'));
@@ -6382,6 +6395,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           playlists: [],
           followedArtists: [],
           friendUids: [],
+          incomingFriendRequests: [],
+          pendingFriendCode: null,
           audioQuality: 'high',
           autoCacheLikesWifi: false,
           tasteOnboardingDone: true,

@@ -79,6 +79,30 @@ export function isDataSaverActive(): boolean {
   }
 }
 
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+/**
+ * Returns true when background track prefetching should pause to protect weak
+ * mobile connections (offline, browser Data Saver, 2g, or slow-2g).
+ */
+export function shouldSkipBackgroundPrefetch(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (!navigator.onLine) return true;
+  const nav = navigator as Navigator & {
+    connection?: NetworkInformationLike;
+    mozConnection?: NetworkInformationLike;
+    webkitConnection?: NetworkInformationLike;
+  };
+  const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
+  if (!conn) return false;
+  if (conn.saveData === true) return true;
+  const eff = typeof conn.effectiveType === 'string' ? conn.effectiveType.toLowerCase() : '';
+  return eff === '2g' || eff === 'slow-2g';
+}
+
 export function getLastWorkingNodeUrl(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -153,7 +177,7 @@ export async function prefetchYoutubeTrackNow(
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (externalSignal?.aborted) return false;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  if (shouldSkipBackgroundPrefetch()) return false;
   if (!isLocalOrigin() && nodeState.status !== 'online') return false;
 
   const videoId = extractYoutubeId(track);
@@ -189,7 +213,7 @@ export function prefetchYoutubeTrack(
   track?: { id?: string; source?: string; title?: string; artist?: string } | null
 ): void {
   if (typeof window === 'undefined') return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (shouldSkipBackgroundPrefetch()) return;
   if (!isLocalOrigin() && nodeState.status !== 'online') return;
 
   const videoId = extractYoutubeId(track);
@@ -211,7 +235,7 @@ export function prefetchYoutubeTrack(
 
   pendingPrefetchTimer = setTimeout(() => {
     pendingPrefetchTimer = null;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (shouldSkipBackgroundPrefetch()) return;
     if (!isLocalOrigin() && nodeState.status !== 'online') return;
     if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
 

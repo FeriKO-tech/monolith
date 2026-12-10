@@ -9,7 +9,10 @@ import {
   state,
 } from './guildState.js';
 import {
+  STAT_PATCH_MIN_INTERVAL_MS,
   buildListenerPassEmbed,
+  computeHumanCount,
+  computeStatPatchDelayMs,
   detectUsedInvite,
   formatShowcaseThreadName,
   formatStatNames,
@@ -22,12 +25,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const STATS_INTERVAL_MS = 12 * 60 * 1000;
 const STATS_INITIAL_DELAY_MS = 15 * 1000;
+const STATS_MEMBER_DEBOUNCE_MS = 30 * 1000;
 const SHOWCASE_COOLDOWN_MS = 20 * 1000;
 const JAM_CREATE_COOLDOWN_MS = 4 * 1000;
 const TEMP_JAM_OVERWRITE_ALLOW = String((1n << 4n) | (1n << 24n));
 
 let statsInitialTimer = null;
 let statsIntervalTimer = null;
+let statsMemberDebounceTimer = null;
+let statsDeferredTimer = null;
+let statsDeferredDueAt = 0;
+let statsDeferredIncludeNode = false;
 
 export async function probeNodeHealth() {
   const started = performance.now();
@@ -45,61 +53,127 @@ export async function probeNodeHealth() {
   }
 }
 
-export async function fetchListenerCount(guildId) {
-  const guildRes = await discordRest('GET', `/guilds/${guildId}?with_counts=true`);
-  const approx = guildRes.ok ? guildRes.data?.approximate_member_count : null;
-
-  if (state.allowMembersIntent && (typeof approx !== 'number' || approx <= 100)) {
-    const memRes = await discordRest('GET', `/guilds/${guildId}/members?limit=100`);
+export async function fetchListenerCount(guildId, { forceMemberSync = false } = {}) {
+  if (state.allowMembersIntent && (forceMemberSync || !state.humanMembersSynced)) {
+    const memRes = await discordRest('GET', `/guilds/${guildId}/members?limit=1000`);
     if (memRes.ok && Array.isArray(memRes.data)) {
-      const bots = memRes.data.filter((m) => Boolean(m.user?.bot)).length;
+      const nextHumans = new Set();
+      let bots = 0;
+      for (const m of memRes.data) {
+        if (m?.user?.bot) {
+          bots += 1;
+        } else if (m?.user?.id) {
+          nextHumans.add(m.user.id);
+        }
+      }
       state.knownBotCount = Math.max(1, bots);
-      return memRes.data.length - bots;
+      if (memRes.data.length < 1000) {
+        state.humanMemberIds = nextHumans;
+        state.humanMembersSynced = true;
+      } else {
+        state.humanMembersSynced = false;
+      }
     }
   }
 
-  if (typeof approx === 'number') {
-    return Math.max(0, approx - state.knownBotCount);
+  if (state.allowMembersIntent && state.humanMembersSynced) {
+    return computeHumanCount({
+      humanMembersSynced: true,
+      humanSetSize: state.humanMemberIds.size,
+      approxMemberCount: null,
+      knownBotCount: state.knownBotCount,
+    });
   }
-  return null;
+
+  const guildRes = await discordRest('GET', `/guilds/${guildId}?with_counts=true`);
+  const approx = guildRes.ok ? guildRes.data?.approximate_member_count : null;
+  return computeHumanCount({
+    humanMembersSynced: false,
+    humanSetSize: 0,
+    approxMemberCount: approx,
+    knownBotCount: state.knownBotCount,
+  });
 }
 
-export async function updateLiveStatsOnce() {
+function scheduleDeferredStatsRetry(delayMs, includeNode) {
+  const safeDelay = Math.max(1000, Math.ceil(delayMs));
+  const targetAt = Date.now() + safeDelay;
+  statsDeferredIncludeNode = statsDeferredIncludeNode || Boolean(includeNode);
+  if (statsDeferredTimer && statsDeferredDueAt <= targetAt) {
+    return;
+  }
+  if (statsDeferredTimer) {
+    clearTimeout(statsDeferredTimer);
+  }
+  statsDeferredDueAt = targetAt;
+  statsDeferredTimer = setTimeout(() => {
+    const withNode = statsDeferredIncludeNode;
+    statsDeferredTimer = null;
+    statsDeferredDueAt = 0;
+    statsDeferredIncludeNode = false;
+    void updateLiveStatsOnce({ skipNodeProbe: !withNode });
+  }, safeDelay);
+}
+
+export function scheduleMemberStatsRefresh(delayMs = STATS_MEMBER_DEBOUNCE_MS) {
+  if (statsMemberDebounceTimer) {
+    clearTimeout(statsMemberDebounceTimer);
+  }
+  statsMemberDebounceTimer = setTimeout(() => {
+    statsMemberDebounceTimer = null;
+    void updateLiveStatsOnce({ skipNodeProbe: true });
+  }, Math.max(1000, delayMs));
+}
+
+export async function updateLiveStatsOnce({ skipNodeProbe = false } = {}) {
   const guildId = config.guildId;
   const { statListenersId, statEarlyId, statNodeId } = state.channels;
   if (!statListenersId && !statEarlyId && !statNodeId) return;
 
   try {
-    const [listenerCount, nodeProbe] = await Promise.all([
-      fetchListenerCount(guildId),
-      probeNodeHealth(),
-    ]);
+    const listenerCount = await fetchListenerCount(guildId);
+    const nodeProbe = !skipNodeProbe && statNodeId ? await probeNodeHealth() : null;
     const desired = formatStatNames(
       listenerCount ?? 0,
-      nodeProbe.ok,
+      nodeProbe ? nodeProbe.ok : true,
       config.earlyAdopterLimit
     );
 
     const targets = [
       listenerCount !== null && statListenersId ? { id: statListenersId, name: desired.listeners } : null,
       listenerCount !== null && statEarlyId ? { id: statEarlyId, name: desired.early } : null,
-      statNodeId ? { id: statNodeId, name: desired.node } : null,
+      nodeProbe && statNodeId ? { id: statNodeId, name: desired.node } : null,
     ].filter(Boolean);
 
+    let shortestWaitMs = Number.POSITIVE_INFINITY;
     for (const target of targets) {
       const currentName = state.channelNames.get(target.id);
       if (currentName === target.name) continue;
+      const waitMs = computeStatPatchDelayMs(
+        state.lastStatPatchAt.get(target.id),
+        Date.now(),
+        STAT_PATCH_MIN_INTERVAL_MS
+      );
+      if (waitMs > 0) {
+        shortestWaitMs = Math.min(shortestWaitMs, waitMs);
+        continue;
+      }
       const res = await discordRest('PATCH', `/channels/${target.id}`, {
         body: { name: target.name },
         reason: 'Refresh ECHOLITH live stats counter',
       });
       if (res.ok) {
         state.channelNames.set(target.id, target.name);
+        state.lastStatPatchAt.set(target.id, Date.now());
         console.log(`[STATS] Updated channel ${target.id} -> "${target.name}"`);
       } else {
         console.warn(`[STATS] Could not update "${target.name}": ${res.error}`);
       }
       await sleep(450);
+    }
+
+    if (Number.isFinite(shortestWaitMs)) {
+      scheduleDeferredStatsRetry(shortestWaitMs + 250, !skipNodeProbe);
     }
   } catch (err) {
     console.warn('[STATS] Update error:', err?.message || err);
@@ -126,6 +200,26 @@ export function stopLiveStatsScheduler() {
     clearInterval(statsIntervalTimer);
     statsIntervalTimer = null;
   }
+  if (statsMemberDebounceTimer) {
+    clearTimeout(statsMemberDebounceTimer);
+    statsMemberDebounceTimer = null;
+  }
+  if (statsDeferredTimer) {
+    clearTimeout(statsDeferredTimer);
+    statsDeferredTimer = null;
+  }
+  statsDeferredDueAt = 0;
+  statsDeferredIncludeNode = false;
+}
+
+export function handleMemberRemove(payload) {
+  const user = payload?.user;
+  const guildId = payload?.guild_id;
+  if (!user?.id || user.bot || guildId !== config.guildId) return;
+  if (state.allowMembersIntent && state.humanMembersSynced) {
+    state.humanMemberIds.delete(user.id);
+  }
+  scheduleMemberStatsRefresh();
 }
 
 export async function handleMemberJoin(member) {
@@ -133,6 +227,11 @@ export async function handleMemberJoin(member) {
     const user = member?.user;
     const guildId = member?.guild_id;
     if (!user || user.bot || !guildId) return;
+
+    if (state.allowMembersIntent && state.humanMembersSynced && user.id) {
+      state.humanMemberIds.add(user.id);
+    }
+    scheduleMemberStatsRefresh();
 
     if (state.roles.listenerId) {
       const r = await discordRest(

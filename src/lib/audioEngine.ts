@@ -147,6 +147,7 @@ class AudioEngine {
   private _pauseFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private _seekFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private _visibilityListenerAttached = false;
+  private _onlineListenerAttached = false;
 
   // Stall Guard & Stream Telemetry State
   private _activeSourceType: StreamSourceType = 'YT STREAM';
@@ -266,6 +267,7 @@ class AudioEngine {
             }
           });
         }
+        this.attachOnlineRecoveryListener();
         this.syncPlaybackTicker();
         this._onTelemetryChange?.();
         return;
@@ -374,6 +376,7 @@ class AudioEngine {
           }
         });
       }
+      this.attachOnlineRecoveryListener();
 
       this._initialized = true;
       // Ticker stays idle (0 rAF / 0 timers) until playback actually starts
@@ -1041,6 +1044,27 @@ class AudioEngine {
     } else {
       this.antiClickGain.gain.linearRampToValueAtTime(clampedTarget, now + durationSec);
     }
+  }
+
+  private attachOnlineRecoveryListener() {
+    if (this._onlineListenerAttached || typeof window === 'undefined') return;
+    this._onlineListenerAttached = true;
+    window.addEventListener('online', () => {
+      if (!this._isUsingElement || !this._isPlaying || this._isRecoveringStall) return;
+      const deck = this._directElementMode
+        ? this.deckA
+        : this.activeDeckId === 'deckA'
+        ? this.deckA
+        : this.deckB;
+      if (!deck?.audio) return;
+      const sourceUrl = this._baseStreamUrl || deck.streamUrl || '';
+      if (!this.buildCacheBustedUrl(sourceUrl)) return;
+      if (deck.audio.readyState < 3 || deck.audio.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+        this.clearStallTimer();
+        this._stallRecoverAttempts = 0;
+        void this.attemptDeckRecovery(deck);
+      }
+    });
   }
 
   private clearStallTimer() {

@@ -59,6 +59,7 @@ export const Sidebar: React.FC = () => {
     setJamModalOpen,
     setFriendsModalOpen,
     friendUids,
+    incomingFriendRequestCount,
     supporterTier,
     setSupportModalOpen,
     setFeedbackModalOpen,
@@ -94,6 +95,7 @@ export const Sidebar: React.FC = () => {
       setJamModalOpen: s.setJamModalOpen,
       setFriendsModalOpen: s.setFriendsModalOpen,
       friendUids: s.friendUids,
+      incomingFriendRequestCount: s.incomingFriendRequests.length,
       supporterTier: s.supporterTier,
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
@@ -472,8 +474,16 @@ export const Sidebar: React.FC = () => {
                     <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="font-medium truncate">{t('friends.navLabel')}</span>
                   </span>
-                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
-                    {friendUids.length > 0 ? `${friendUids.length}` : 'BLEND'}
+                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                    {incomingFriendRequestCount > 0 ? (
+                      <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-black text-[9px] shadow-[0_0_8px_var(--accent)]">
+                        {incomingFriendRequestCount}
+                      </span>
+                    ) : friendUids.length > 0 ? (
+                      `${friendUids.length}`
+                    ) : (
+                      'BLEND'
+                    )}
                   </span>
                 </button>
 
@@ -729,6 +739,12 @@ export const Sidebar: React.FC = () => {
                     <span
                       className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
                     />
+                    {incomingFriendRequestCount > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--accent)] border-2 border-[var(--bg-surface)] animate-pulse"
+                      />
+                    )}
                   </div>
 
                   <div className="min-w-0 text-left">
@@ -785,6 +801,12 @@ export const Sidebar: React.FC = () => {
                 <span
                   className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-surface)] ${nodeDotColorClass}`}
                 />
+                {incomingFriendRequestCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--accent)] border-2 border-[var(--bg-surface)] animate-pulse"
+                  />
+                )}
               </button>
             )
           ) : !sidebarCollapsed ? (

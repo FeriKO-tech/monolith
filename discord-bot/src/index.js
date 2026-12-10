@@ -14,6 +14,7 @@ import {
   handleInviteCreate,
   handleInviteDelete,
   handleMemberJoin,
+  handleMemberRemove,
   handleReactionAdd,
   handleShowcaseMessage,
   handleThreadUpdate,
@@ -27,6 +28,7 @@ import {
   buildCardResponse,
   buildDownloadResponse,
   buildEventResponse,
+  buildFriendResponse,
   buildJamResponse,
   buildPresetResponse,
   buildPromptResponse,
@@ -169,13 +171,15 @@ async function handleInteraction(interaction) {
   if (!cmdName || !id || !token) return;
 
   try {
-    if (cmdName === 'jam' || cmdName === 'vibe' || cmdName === 'preset') {
+    if (cmdName === 'jam' || cmdName === 'vibe' || cmdName === 'preset' || cmdName === 'friend') {
       const data =
         cmdName === 'jam'
           ? buildJamResponse(interaction)
           : cmdName === 'vibe'
           ? buildVibeResponse(interaction)
-          : buildPresetResponse(interaction);
+          : cmdName === 'preset'
+          ? buildPresetResponse(interaction)
+          : buildFriendResponse(interaction);
       await discordRest('POST', `/interactions/${id}/${token}/callback`, {
         body: { type: 4, data },
         auth: false,
@@ -256,6 +260,10 @@ function handleDispatch(eventName, data) {
   }
   if (eventName === 'GUILD_MEMBER_ADD') {
     void handleMemberJoin(data);
+    return;
+  }
+  if (eventName === 'GUILD_MEMBER_REMOVE') {
+    handleMemberRemove(data);
     return;
   }
   if (eventName === 'VOICE_STATE_UPDATE' && data?.guild_id === config.guildId) {

@@ -7,6 +7,11 @@ import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/
 import audioEngine from '@/lib/audioEngine';
 import { flushPendingStorageNow } from '@/lib/storage';
 import { buildUrlWithoutDspParams, parseDspDeepLink } from '@/lib/dspDeepLink';
+import {
+  PENDING_FRIEND_CODE_STORAGE_KEY,
+  buildUrlWithoutFriendParam,
+  parseFriendCodeParam,
+} from '@/lib/friendDeepLink';
 import { t as translateKey } from '@/lib/i18n/core';
 
 // Core first-paint shell components (static)
@@ -140,6 +145,9 @@ import {
 import {
   publishPublicProfile,
   clearNowPlayingPublicProfile,
+  subscribeIncomingFriendRequests,
+  subscribeAcceptedOutgoingFriendRequests,
+  markFriendRequestSynced,
 } from '@/lib/socialProfiles';
 import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -370,6 +378,60 @@ const CloudSocialBridges: React.FC = React.memo(() => {
       setDynamicCoverColors: s.setDynamicCoverColors,
     }))
   );
+
+  const syncedOutgoingFriendReqsRef = useRef<Set<string>>(new Set());
+
+  // Mutual friend requests: consume queued /?friend= deep-link & subscribe while authenticated
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid) {
+      syncedOutgoingFriendReqsRef.current.clear();
+      useMonolithStore.getState().setIncomingFriendRequests([]);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const queued = parseFriendCodeParam(
+          window.sessionStorage.getItem(PENDING_FRIEND_CODE_STORAGE_KEY)
+        );
+        if (queued) {
+          window.sessionStorage.removeItem(PENDING_FRIEND_CODE_STORAGE_KEY);
+          const st = useMonolithStore.getState();
+          st.setPendingFriendCode(queued);
+          st.setFriendsModalOpen(true);
+        }
+      } catch {}
+    }
+
+    if (!isOnline) return;
+
+    const unsubIncoming = subscribeIncomingFriendRequests(uid, (requests) => {
+      useMonolithStore.getState().setIncomingFriendRequests(requests);
+    });
+    const unsubOutgoing = subscribeAcceptedOutgoingFriendRequests(uid, (requests) => {
+      const st = useMonolithStore.getState();
+      for (const req of requests) {
+        if (syncedOutgoingFriendReqsRef.current.has(req.id)) continue;
+        syncedOutgoingFriendReqsRef.current.add(req.id);
+        const alreadyAdded = st.friendUids.includes(req.toUid);
+        st.addFriendUid(req.toUid);
+        if (!alreadyAdded) {
+          st.showPlaylistToast(
+            translateKey(st.locale, 'friends.outgoingAcceptedToast', {
+              code: req.toCode || req.toUid.slice(0, 8),
+            })
+          );
+        }
+        void markFriendRequestSynced(req.id);
+      }
+    });
+
+    return () => {
+      unsubIncoming();
+      unsubOutgoing();
+    };
+  }, [authUser?.uid, isOnline]);
 
   // MONOLITH Connect: Cross-device presence heartbeat & incoming remote command listener
   useEffect(() => {
@@ -1217,6 +1279,38 @@ function MonolithMainApp() {
                 dspToastTimerRef.current = null;
                 setDspDeepLinkToast(null);
               }, 3800);
+            }
+
+            const friendCode = parseFriendCodeParam(
+              new URLSearchParams(window.location.search).get('friend')
+            );
+            if (friendCode) {
+              const cleanFriendUrl = buildUrlWithoutFriendParam(
+                window.location.pathname,
+                window.location.search,
+                window.location.hash
+              );
+              try {
+                window.history.replaceState(window.history.state, '', cleanFriendUrl);
+              } catch {}
+              const latestStore = useMonolithStore.getState();
+              if (latestStore.authUser?.uid) {
+                latestStore.setPendingFriendCode(friendCode);
+                latestStore.setFriendsModalOpen(true);
+              } else {
+                try {
+                  window.sessionStorage.setItem(PENDING_FRIEND_CODE_STORAGE_KEY, friendCode);
+                } catch {}
+                const guestHint = translateKey(latestStore.locale, 'friends.deepLinkGuestHint', {
+                  code: friendCode,
+                });
+                setDspDeepLinkToast(guestHint);
+                if (dspToastTimerRef.current) clearTimeout(dspToastTimerRef.current);
+                dspToastTimerRef.current = setTimeout(() => {
+                  dspToastTimerRef.current = null;
+                  setDspDeepLinkToast(null);
+                }, 4200);
+              }
             }
           }
 

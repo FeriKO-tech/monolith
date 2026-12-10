@@ -224,7 +224,7 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
 
     if (state.channels.liveStatsCatId) {
       const [listenerCount, nodeProbe] = await Promise.all([
-        fetchListenerCount(guildId),
+        fetchListenerCount(guildId, { forceMemberSync: true }),
         probeNodeHealth(),
       ]);
       const names = formatStatNames(

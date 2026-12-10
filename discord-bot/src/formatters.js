@@ -11,6 +11,10 @@ export const DSP_REVERB_MIN = 0;
 export const DSP_REVERB_MAX = 100;
 export const DSP_BASS_MIN = -12;
 export const DSP_BASS_MAX = 12;
+export const STAT_PATCH_MIN_INTERVAL_MS = 6 * 60 * 1000;
+
+const FRIEND_CODE_FULL_RE = /^MNL-[A-Z0-9]{4,10}$/;
+const FRIEND_CODE_BARE_RE = /^[A-Z0-9]{6}$/;
 
 export const DSP_VIBE_RECIPES = {
   'night-drive': {
@@ -134,6 +138,50 @@ export function buildDspDeepLinkUrl(
 export function formatMemberNumber(count) {
   const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
   return `Listener #${String(safe).padStart(3, '0')}`;
+}
+
+export function normalizeFriendCode(raw) {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (!upper) return null;
+  const candidate = FRIEND_CODE_BARE_RE.test(upper) ? `MNL-${upper}` : upper;
+  return FRIEND_CODE_FULL_RE.test(candidate) ? candidate : null;
+}
+
+export function buildFriendDeepLinkUrl(code, baseUrl = 'https://echolith.web.app') {
+  const normalized = normalizeFriendCode(code);
+  if (!normalized) return null;
+  const url = new URL(baseUrl);
+  url.searchParams.set('friend', normalized);
+  return url.toString();
+}
+
+export function computeHumanCount({
+  humanMembersSynced = false,
+  humanSetSize = 0,
+  approxMemberCount = null,
+  knownBotCount = 1,
+}) {
+  if (humanMembersSynced && Number.isFinite(humanSetSize) && humanSetSize >= 0) {
+    return Math.floor(humanSetSize);
+  }
+  if (typeof approxMemberCount === 'number' && Number.isFinite(approxMemberCount)) {
+    const safeBots = Number.isFinite(knownBotCount) && knownBotCount >= 0 ? Math.floor(knownBotCount) : 0;
+    return Math.max(1, Math.floor(approxMemberCount) - safeBots);
+  }
+  return null;
+}
+
+export function computeStatPatchDelayMs(
+  lastPatchedAt,
+  now = Date.now(),
+  minIntervalMs = STAT_PATCH_MIN_INTERVAL_MS
+) {
+  if (typeof lastPatchedAt !== 'number' || !Number.isFinite(lastPatchedAt) || lastPatchedAt <= 0) {
+    return 0;
+  }
+  const elapsed = now - lastPatchedAt;
+  if (elapsed >= minIntervalMs) return 0;
+  return Math.max(0, Math.ceil(minIntervalMs - elapsed));
 }
 
 export function formatStatNames(listenerCount, nodeOnline, earlyLimit = 50) {

@@ -120,6 +120,10 @@ export function buildStructuredDataJsonLd() {
         isAccessibleForFree: true,
         image: ogImageUrl,
         screenshot: ogImageUrl,
+        sameAs: [
+          ECHOLITH_DISCORD_URL,
+          'https://github.com/FeriKO-tech/echolith-releases',
+        ],
         featureList: SITE_FEATURE_LIST,
         offers: {
           '@type': 'Offer',

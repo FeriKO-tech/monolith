@@ -12,19 +12,19 @@ Canonical URL: https://echolith.web.app
 
 ## Key Capabilities
 
-- **DSP FX Studio (Real-Time Web Audio):** 10-band graphic equalizer (32 Hz - 16 kHz), custom presets, headphone Auto-EQ profiles, 8D binaural spatial panning, stereo IR reverb, Vocal Cut karaoke filter, and playback speed control with optional pitch lock.
+- **DSP FX Studio (Real-Time Web Audio):** 10-band graphic equalizer (32 Hz - 16 kHz), custom presets, shareable DSP deep-links (`/?vibe=night-drive|2am-slowed|cyberpunk-focus|bass-mode|lofi-chill` or explicit `speed`, `reverb`, `bass`, `spatial`, `preset` params), headphone Auto-EQ profiles, 8D binaural spatial panning, stereo IR reverb, Vocal Cut karaoke filter, and playback speed control with optional pitch lock.
 - **Crossfade, Auto-DJ & Normalizer:** Smooth crossfade (0-8 seconds), Auto-DJ BPM beatmatch transitions (`SYNC`, `0.88-1.14x` tempo alignment without warping mismatched tracks), and Auto-Gain loudness normalizer.
-- **Offline Ambience & Audio Utilities:** 5 procedural offline ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A-B loop repeat with processed WAV clip export, sleep timer, stream quality toggle, and Wi-Fi auto-cache for likes.
-- **Visualizers & Player Modes:** 4 live FFT visualizers (`Wave`, `Bars`, `Orbit/Mesh`, `3D WebGL Echolith`), floating Dock Player with waveform scrubbing, fullscreen Zen Theater, high-contrast Car Mode, and an always-on-top Mini-Player on Windows.
+- **Offline Ambience & Audio Utilities:** 5 procedural offline ambient soundscapes (Rain, Vinyl, Brown noise, Train, Fireplace), A-B loop repeat with processed WAV clip export, sleep timer, stream quality toggle, adaptive prefetch pause on Data Saver/2G mobile networks with reconnect buffer recovery, and Wi-Fi auto-cache for likes.
+- **Visualizers & Player Modes:** 4 live FFT visualizers (`Wave`, `Bars`, `Orbit/Mesh`, `3D WebGL Echolith`), mobile pure-black OLED Edge Mode perimeter visualizer (`Aurora`, `Bars`, `Wave`), floating Dock Player with waveform scrubbing, fullscreen Zen Theater, high-contrast Car Mode, and an always-on-top Mini-Player on Windows.
 - **Lyrics & Discovery:** Discover feed, Quick Command Palette (`Ctrl+K` / `Cmd+K`), My Wave personal mix (5 mood modes), Sonic Radar 2D mood matrix, Taste Onboarding, and time-synced LRCLIB lyrics with timing offset adjustment and instant translation.
-- **Social & Analytics:** Synced ECHOLITH Jam rooms (shared queue, live chat, emoji reactions, vote-to-skip, auto rejoin after refresh), Friends & Taste Blend, shared playlists, playlist import (public URLs and Text/CSV), ECHOLITH Pulse listening stats, and Share Card Studio (1:1 and 9:16 PNG export).
+- **Social & Analytics:** Synced ECHOLITH Jam rooms (shared queue, live chat, emoji reactions, vote-to-skip, auto rejoin after refresh), mutual friend requests with shareable deep-links (`/?friend=MNL-XXXXXX`), Friends & Taste Blend, shared playlists, playlist import (public URLs and Text/CSV), ECHOLITH Pulse listening stats, and Share Card Studio (1:1 and 9:16 PNG export).
 - **Offline Vault & Local Files:** Pinned offline tracks, full-playlist caching, and Local Drop private playback for `.mp3`, `.wav`, `.ogg`, `.flac`, and `.m4a` stored locally in browser IndexedDB with ID3 tag and artwork parsing.
-- **Personalization & Ecosystem:** Cross-device Connect remote control and Handoff resume, Theme Studio (9 presets, custom HEX colors, glass blur/opacity, ambient gradients, Adaptive Cover Sync, shareable `MNLTH:` codes), ListenBrainz/Last.fm scrobbling, Stream Node status router, and built-in interactive Echolitik guide (`35` topics).
+- **Personalization & Ecosystem:** Cross-device Connect remote control and Handoff resume, Windows Discord Rich Presence, Theme Studio (9 presets, custom HEX colors, glass blur/opacity, ambient gradients, Adaptive Cover Sync, shareable `MNLTH:` codes), ListenBrainz/Last.fm scrobbling, Stream Node status router, and built-in interactive Echolitik guide (`35` topics).
 
 ## Supported Platforms
 
 - **Web / PWA:** Modern Chromium, Firefox, and Safari browsers (offline-ready PWA, including iOS Safari Add to Home Screen).
-- **Windows Desktop:** Native Electron app (`.exe`) with a floating always-on-top Mini-Player.
+- **Windows Desktop:** Native Electron app (`.exe`) with a floating always-on-top Mini-Player and Discord Rich Presence.
 - **Android:** Native Capacitor app (`.apk`).
 - **iOS:** Installable PWA and unsigned `.ipa` package for sideloading.
 

@@ -21,14 +21,17 @@ import {
 } from 'lucide-react';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
 import {
+  FriendRequestDoc,
   PublicUserProfile,
-  buildProfileShareUrl,
+  buildFriendShareUrl,
   computeTasteCompatibility,
   extractProfileTargetFromInput,
   fetchPublicProfileByUid,
   findPublicProfileByCode,
   getFriendCodeForUid,
   isNowPlayingLive,
+  respondToFriendRequest,
+  sendFriendRequestOrAcceptReverse,
   subscribeFriendProfiles,
 } from '@/lib/socialProfiles';
 import { formatFirestoreSocialError, hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
@@ -47,6 +50,9 @@ export const FriendsModal: React.FC = () => {
     authUser,
     setAuthModalOpen,
     friendUids,
+    incomingFriendRequests,
+    pendingFriendCode,
+    setPendingFriendCode,
     addFriendUid,
     removeFriendUid,
     shareActivityPublicly,
@@ -64,6 +70,9 @@ export const FriendsModal: React.FC = () => {
       authUser: s.authUser,
       setAuthModalOpen: s.setAuthModalOpen,
       friendUids: s.friendUids,
+      incomingFriendRequests: s.incomingFriendRequests,
+      pendingFriendCode: s.pendingFriendCode,
+      setPendingFriendCode: s.setPendingFriendCode,
       addFriendUid: s.addFriendUid,
       removeFriendUid: s.removeFriendUid,
       shareActivityPublicly: s.shareActivityPublicly,
@@ -82,6 +91,8 @@ export const FriendsModal: React.FC = () => {
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isBlending, setIsBlending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [busyRequestIds, setBusyRequestIds] = useState<Record<string, boolean>>({});
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
   const friendProfilesRef = useRef<Record<string, PublicUserProfile>>({});
@@ -98,12 +109,24 @@ export const FriendsModal: React.FC = () => {
       setViewedProfile(null);
       setAddInput('');
       setErrorMsg(null);
+      setInfoMsg(null);
+      setBusyRequestIds({});
       setCopiedType(null);
     }
   }, [authUser?.uid]);
 
+  // Prefill friend code arriving via /?friend=MNL-XXXXXX deep-link
+  useEffect(() => {
+    if (!isFriendsModalOpen || !pendingFriendCode) return;
+    setTab('friends');
+    setAddInput(pendingFriendCode);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setPendingFriendCode(null);
+  }, [isFriendsModalOpen, pendingFriendCode, setPendingFriendCode]);
+
   const myCode = authUser ? getFriendCodeForUid(authUser.uid) : '';
-  const myLink = authUser ? buildProfileShareUrl(authUser.uid) : '';
+  const myLink = authUser ? buildFriendShareUrl(myCode) : '';
 
   // Subscribe to all added friends' public profiles while modal is open
   useEffect(() => {
@@ -192,8 +215,14 @@ export const FriendsModal: React.FC = () => {
     e.preventDefault();
     const trimmed = addInput.trim();
     if (!trimmed || isLookingUp) return;
+    if (!authUser) {
+      setFriendsModalOpen(false);
+      setAuthModalOpen(true);
+      return;
+    }
     setIsLookingUp(true);
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       const target = extractProfileTargetFromInput(trimmed);
       let found: PublicUserProfile | null = null;
@@ -207,19 +236,70 @@ export const FriendsModal: React.FC = () => {
         setErrorMsg(t('friends.profileNotFound'));
         return;
       }
-      if (authUser && found.uid === authUser.uid) {
+      if (found.uid === authUser.uid) {
         setErrorMsg(t('friends.cannotAddSelf'));
         return;
       }
+      if (friendUids.includes(found.uid)) {
+        setErrorMsg(t('friends.alreadyFriends'));
+        return;
+      }
+
+      const outcome = await sendFriendRequestOrAcceptReverse({
+        fromUser: authUser,
+        targetProfile: found,
+      });
+
+      if (outcome === 'sent') {
+        const msg = t('friends.requestSentToast', { name: found.displayName });
+        setAddInput('');
+        setInfoMsg(msg);
+        showPlaylistToast(msg);
+        return;
+      }
+
       addFriendUid(found.uid);
       setFriendProfiles((prev) => ({ ...prev, [found!.uid]: found! }));
       setAddInput('');
+      const msg =
+        outcome === 'accepted_mutual'
+          ? t('friends.requestAcceptedToast', { name: found.displayName })
+          : t('friends.fallbackAddedToast', { name: found.displayName });
+      setInfoMsg(msg);
+      showPlaylistToast(msg);
       setViewedProfile(found);
       openFriendProfile(found.uid);
     } catch (err) {
       setErrorMsg(formatFirestoreSocialError(err, 'Friends'));
     } finally {
       setIsLookingUp(false);
+    }
+  };
+
+  const handleRespondRequest = async (
+    req: FriendRequestDoc,
+    decision: 'accepted' | 'declined'
+  ) => {
+    if (busyRequestIds[req.id]) return;
+    setBusyRequestIds((prev) => ({ ...prev, [req.id]: true }));
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      await respondToFriendRequest(req.id, decision);
+      if (decision === 'accepted') {
+        addFriendUid(req.fromUid);
+        const msg = t('friends.requestAcceptedToast', { name: req.fromName });
+        setInfoMsg(msg);
+        showPlaylistToast(msg);
+      }
+    } catch (err) {
+      setErrorMsg(formatFirestoreSocialError(err, 'Friends'));
+    } finally {
+      setBusyRequestIds((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
     }
   };
 
@@ -318,13 +398,24 @@ export const FriendsModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setTab('friends')}
-              className={`px-3.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono font-bold border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono font-bold border transition-colors ${
                 tab === 'friends'
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                   : 'bg-white/[0.04] text-white/65 border-[var(--border-subtle)] hover:text-white'
               }`}
             >
-              {t('friends.tabMyFriends', { count: friendUids.length })}
+              <span>{t('friends.tabMyFriends', { count: friendUids.length })}</span>
+              {incomingFriendRequests.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-mono font-black ${
+                    tab === 'friends'
+                      ? 'bg-black/25 text-[var(--accent-foreground)]'
+                      : 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                  }`}
+                >
+                  +{incomingFriendRequests.length}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -350,6 +441,20 @@ export const FriendsModal: React.FC = () => {
                   type="button"
                   onClick={() => setErrorMsg(null)}
                   className="text-amber-200/70 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {infoMsg && (
+              <div className="flex items-start gap-2.5 p-3 rounded-[var(--radius-md)] bg-emerald-500/10 border border-emerald-400/35 text-xs font-mono text-emerald-200">
+                <Check className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
+                <span className="flex-1">{infoMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setInfoMsg(null)}
+                  className="text-emerald-200/70 hover:text-white"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -397,7 +502,7 @@ export const FriendsModal: React.FC = () => {
                             <Share2 className="w-3.5 h-3.5" />
                           )}
                           <span>
-                            {copiedType === 'link' ? t('common.copied') : t('friends.copyProfileLinkBtn')}
+                            {copiedType === 'link' ? t('common.copied') : t('friends.copyFriendLinkBtn')}
                           </span>
                         </button>
                       </div>
@@ -462,9 +567,76 @@ export const FriendsModal: React.FC = () => {
                     ) : (
                       <UserPlus className="w-3.5 h-3.5" />
                     )}
-                    <span>{t('friends.addFriendBtn')}</span>
+                    <span>{t('friends.sendRequestBtn')}</span>
                   </button>
                 </form>
+
+                {/* Incoming Mutual Friend Requests */}
+                {incomingFriendRequests.length > 0 && (
+                  <div className="space-y-2 p-3.5 rounded-[var(--radius-md)] bg-[var(--accent)]/[0.06] border border-[var(--border-active)]">
+                    <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+                      <span>
+                        {t('friends.incomingRequestsTitle', {
+                          count: incomingFriendRequests.length,
+                        })}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {incomingFriendRequests.map((req) => {
+                        const isBusy = Boolean(busyRequestIds[req.id]);
+                        return (
+                          <div
+                            key={req.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 rounded-[var(--radius-sm)] bg-black/45 border border-[var(--border-subtle)]"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <CoverArt
+                                seed={req.fromUid.length * 31}
+                                coverUrl={req.fromPhoto}
+                                size={36}
+                                className="rounded-full shrink-0"
+                                alt={req.fromName}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-display font-bold text-xs text-white truncate">
+                                  {req.fromName}
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45">
+                                  {req.fromCode}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRespondRequest(req, 'accepted')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold disabled:opacity-45"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Check className="w-3 h-3" />
+                                )}
+                                <span>{t('friends.acceptRequestBtn')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRespondRequest(req, 'declined')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[11px] font-mono text-white/75 hover:text-white disabled:opacity-45"
+                              >
+                                <X className="w-3 h-3" />
+                                <span>{t('friends.declineRequestBtn')}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Friends List */}
                 {friendUids.length === 0 ? (

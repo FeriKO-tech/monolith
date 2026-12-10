@@ -18,8 +18,41 @@ import {
   sanitizeForFirestore,
   toSocialTrackSnapshot,
 } from './firestoreSocialUtils';
+import { buildFriendShareUrl, parseFriendCodeParam } from './friendDeepLink';
 import type { Playlist, TrackItem } from './store';
 import type { SupporterTier } from './supportTypes';
+
+export { buildFriendShareUrl, parseFriendCodeParam };
+
+export type FriendRequestStatus = 'pending' | 'accepted' | 'declined' | 'synced';
+
+export interface FriendRequestDoc {
+  id: string;
+  fromUid: string;
+  fromCode: string;
+  fromName: string;
+  fromPhoto?: string;
+  toUid: string;
+  toCode: string;
+  status: FriendRequestStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SendFriendRequestOutcome = 'accepted_mutual' | 'sent' | 'fallback_one_way';
+
+export function isFirestorePermissionDenied(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code.toLowerCase() : '';
+  const message = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    message.includes('missing or insufficient permissions') ||
+    message.includes('permission_denied')
+  );
+}
 
 export interface PublicNowPlaying {
   id: string;
@@ -88,11 +121,16 @@ export function extractProfileTargetFromInput(raw: string): {
 } {
   const clean = raw.trim();
   if (!clean) return {};
-  if (/^MNL-[A-Z0-9]{6}$/i.test(clean)) {
-    return { friendCode: clean.toUpperCase() };
+  const parsedCode = parseFriendCodeParam(clean);
+  if (parsedCode) {
+    return { friendCode: parsedCode };
   }
   try {
     const parsed = new URL(clean);
+    const f = parseFriendCodeParam(parsed.searchParams.get('friend'));
+    if (f) {
+      return { friendCode: f };
+    }
     const p = parsed.searchParams.get('profile');
     if (p && p.trim().length > 4) {
       return { uid: p.trim() };
@@ -268,4 +306,157 @@ export function computeTasteCompatibility(
   const jaccard = union > 0 ? shared / union : 0;
   // Friendly baseline 42%..99% so Blend always feels informative
   return Math.min(99, Math.max(42, Math.round(42 + jaccard * 57)));
+}
+
+/**
+ * Sends a mutual friend request to targetProfile, or immediately accepts an existing
+ * pending incoming request from them. Falls back gracefully when Firestore rules for
+ * friendRequests have not been deployed yet.
+ */
+export async function sendFriendRequestOrAcceptReverse(params: {
+  fromUser: {
+    uid: string;
+    displayName?: string | null;
+    email?: string | null;
+    photoURL?: string | null;
+  };
+  targetProfile: PublicUserProfile;
+}): Promise<SendFriendRequestOutcome> {
+  if (!isFirebaseConfigured || !db || !params.fromUser.uid || !params.targetProfile.uid) {
+    return 'fallback_one_way';
+  }
+  const fromUid = params.fromUser.uid;
+  const toUid = params.targetProfile.uid;
+  const now = Date.now();
+  const reverseId = `${toUid}_${fromUid}`;
+  const outgoingId = `${fromUid}_${toUid}`;
+
+  try {
+    const reverseRef = doc(db, 'friendRequests', reverseId);
+    const reverseSnap = await getDoc(reverseRef);
+    if (reverseSnap.exists()) {
+      const data = reverseSnap.data() as Partial<FriendRequestDoc>;
+      if (data.status === 'pending') {
+        await setDoc(
+          reverseRef,
+          { status: 'accepted', updatedAt: now },
+          { merge: true }
+        );
+        return 'accepted_mutual';
+      }
+    }
+
+    const fromName =
+      (params.fromUser.displayName || '').trim() ||
+      (params.fromUser.email ? params.fromUser.email.split('@')[0] : '') ||
+      'ECHOLITH Listener';
+    const payload = sanitizeForFirestore<FriendRequestDoc>({
+      id: outgoingId,
+      fromUid,
+      fromCode: getFriendCodeForUid(fromUid),
+      fromName: fromName.slice(0, 64),
+      ...(params.fromUser.photoURL ? { fromPhoto: params.fromUser.photoURL } : {}),
+      toUid,
+      toCode: params.targetProfile.friendCode || getFriendCodeForUid(toUid),
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await setDoc(doc(db, 'friendRequests', outgoingId), payload);
+    return 'sent';
+  } catch (err) {
+    if (isFirestorePermissionDenied(err)) {
+      return 'fallback_one_way';
+    }
+    throw err;
+  }
+}
+
+export async function respondToFriendRequest(
+  requestId: string,
+  decision: 'accepted' | 'declined'
+): Promise<void> {
+  if (!isFirebaseConfigured || !db || !requestId) return;
+  await setDoc(
+    doc(db, 'friendRequests', requestId),
+    { status: decision, updatedAt: Date.now() },
+    { merge: true }
+  );
+}
+
+export async function markFriendRequestSynced(requestId: string): Promise<void> {
+  if (!isFirebaseConfigured || !db || !requestId) return;
+  try {
+    await setDoc(
+      doc(db, 'friendRequests', requestId),
+      { status: 'synced', updatedAt: Date.now() },
+      { merge: true }
+    );
+  } catch (err) {
+    if (!isFirestorePermissionDenied(err)) {
+      console.warn('[FRIEND REQUESTS] Could not mark synced:', err);
+    }
+  }
+}
+
+export function subscribeIncomingFriendRequests(
+  uid: string,
+  onUpdate: (requests: FriendRequestDoc[]) => void
+): () => void {
+  if (!isFirebaseConfigured || !db || !uid) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'friendRequests'),
+    where('toUid', '==', uid),
+    where('status', '==', 'pending')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => ({ ...(d.data() as FriendRequestDoc), id: d.id }))
+        .filter((r) => Boolean(r.fromUid && r.toUid === uid))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      onUpdate(rows);
+    },
+    (err) => {
+      onUpdate([]);
+      if (!isFirestorePermissionDenied(err)) {
+        console.warn('[FRIEND REQUESTS] Incoming subscription error:', err);
+      }
+    }
+  );
+}
+
+export function subscribeAcceptedOutgoingFriendRequests(
+  uid: string,
+  onUpdate: (requests: FriendRequestDoc[]) => void
+): () => void {
+  if (!isFirebaseConfigured || !db || !uid) {
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'friendRequests'),
+    where('fromUid', '==', uid),
+    where('status', '==', 'accepted')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) return;
+      const rows = snap.docs
+        .map((d) => ({ ...(d.data() as FriendRequestDoc), id: d.id }))
+        .filter((r) => Boolean(r.toUid && r.fromUid === uid));
+      if (rows.length > 0) {
+        onUpdate(rows);
+      }
+    },
+    (err) => {
+      if (!isFirestorePermissionDenied(err)) {
+        console.warn('[FRIEND REQUESTS] Outgoing subscription error:', err);
+      }
+    }
+  );
 }

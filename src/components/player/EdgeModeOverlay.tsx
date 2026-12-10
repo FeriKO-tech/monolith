@@ -1692,7 +1692,7 @@ export const EdgeModeOverlay: React.FC = () => {
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
           style={{ ['--edge-bass' as string]: '0' }}
-          className="fixed inset-0 z-[120] bg-black text-white select-none overflow-hidden flex flex-col justify-between px-7 pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.4rem,calc(env(safe-area-inset-bottom)+0.7rem))]"
+          className="fixed inset-0 z-[120] bg-black text-white select-none overflow-hidden flex flex-col justify-between pl-[max(1.75rem,calc(env(safe-area-inset-left)+1.25rem))] pr-[max(1.75rem,calc(env(safe-area-inset-right)+1.25rem))] pt-[max(1.75rem,calc(env(safe-area-inset-top)+1.15rem))] pb-[max(1.6rem,calc(env(safe-area-inset-bottom)+1.05rem))]"
         >
           {/* Full-bleed OLED Perimeter Canvas */}
           <canvas
@@ -1753,7 +1753,7 @@ export const EdgeModeOverlay: React.FC = () => {
                 transition={{ duration: 0.16 }}
                 onPointerDown={bumpSettingsAutoHide}
                 onChange={bumpSettingsAutoHide}
-                className="fixed left-1/2 -translate-x-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-30 w-[min(calc(100vw-3rem),21.5rem)] rounded-2xl bg-[#08080c]/[0.96] border border-white/15 p-4 shadow-2xl space-y-3.5"
+                className="fixed left-1/2 -translate-x-1/2 top-[max(4.75rem,calc(env(safe-area-inset-top)+4.1rem))] z-30 w-[min(calc(100vw-3rem),21.5rem)] rounded-2xl bg-[#08080c]/[0.96] border border-white/15 p-4 shadow-2xl space-y-3.5"
               >
                 {/* Style Selector: Aurora / Bars / Wave */}
                 <div className="space-y-1.5">

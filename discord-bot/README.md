@@ -24,16 +24,17 @@ Runs once after connect (every step isolated in `try/catch`):
 ## Live Mechanics (`src/features.js`)
 - **Presence:** `online`, `Listening to ECHOLITH · echolith.web.app`.
 - **Listener Pass Arrivals (`GUILD_MEMBER_ADD`):** assigns `♪ Listener` (plus `⚡ Early Adopter` below 50 listeners), tracks inviter usage silently (awards `✦ Insider` at 3 unique invites without spamming `#general`), posts `NEW LISTENER CONNECTED` in `✦┃arrivals`, and reacts with `echo_bolt`.
-- **Rate-Limit-Safe Live Counters:** refreshes 15s after start and every 12 minutes; renames a channel only when its display text changes.
+- **Rate-Limit-Safe Live Counters:** when `GUILD_MEMBERS` is available, loads `/members?limit=1000` once into an in-memory human-only `Set` updated on `GUILD_MEMBER_ADD` and `GUILD_MEMBER_REMOVE` (falling back to `max(1, approximate_member_count - knownBotCount)` otherwise). Join/leave events debounce counter refreshes by 30s with a strict 6-minute minimum cooldown per channel (deferred retry if a rename arrives inside the window), while the regular 12-minute interval checks `● Node: Online` / `● Node: Restarting`.
 - **Join-to-Create Temp Jam Rooms (`VOICE_STATE_UPDATE`):** entering `＋ Create Jam Room` spawns `◉ {displayName}'s Jam` with `MANAGE_CHANNELS` / `MOVE_MEMBERS` for its creator and deletes it 3s after emptying.
 - **Auto-Showcase & Quiet Counters (`MESSAGE_CREATE`):** on top-level human messages in `#♪┃share-music` and `#✧┃theme-studio` (20s cooldown per user), increments `tracksShared` / `themesShared`, reacts with `echo_bolt` and `echo_crown`, and opens a 24h thread.
 - **Forum Auto-Reward (`THREAD_UPDATE`):** marking a thread `Fixed` (`bug-reports`) or `Shipped` (`feature-requests`) rewards the non-bot thread author once with `⌖ Bug Hunter`, increments their stat, and posts `SHIPPED // THANK YOU`.
 - **Hall of Fame (`MESSAGE_REACTION_ADD`):** when a human post in `#♪┃share-music` or `#✧┃theme-studio` reaches 4 non-bot `echo_crown` (or `👑`) reactions, certifies it once, increments `hallOfFameCount`, pins it (if under 45 pins), and replies with `ECHOLITH CERTIFIED // HALL OF FAME`.
 
-## Slash Commands (8 guild-scoped commands, auto-registered on startup)
+## Slash Commands (9 guild-scoped commands, auto-registered on startup)
 - `/status`: probes `https://monolith-node.duckdns.org/api/health` (5s timeout) and `https://echolith.web.app`.
 - `/download`: fetches the latest `FeriKO-tech/echolith-releases` release (5-minute cache) with direct download buttons.
 - `/jam link:<url> [note:<text>]`: validates `https://echolith.web.app` URLs and shares a `#8B5CF6` invite card (pinging `Jam Pings` if present).
+- `/friend code:<string> [note:<text>]`: normalizes `MNL-XXXXXX` (or bare 6-character codes) and posts a `#22D3EE` Neo-Noir card with a 1-click `Add Friend in ECHOLITH` button linking to `https://echolith.web.app/?friend=MNL-XXXXXX`.
 - `/vibe mood:<choice>`: outputs one of 5 Audio Lab vibe recipes (`Night Drive`, `2 AM Slowed`, `Cyberpunk Focus`, `Bass Mode`, `Lo-Fi Chill`) with a 1-click `Apply in ECHOLITH` deep-link button.
 - `/preset name:<string> [speed] [reverb] [bass] [spatial] [note]`: builds a validated deep-link card with a 1-click `Apply in ECHOLITH` button.
 - `/card [user:<user>]`: displays the member's **ECHOLITH Listener Pass** with all earned badges, platform roles, join date, and quiet community stats.

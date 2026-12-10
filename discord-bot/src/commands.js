@@ -11,9 +11,11 @@ import {
   DSP_SPEED_MIN,
   DSP_VIBE_RECIPES,
   buildDspDeepLinkUrl,
+  buildFriendDeepLinkUrl,
   clampNumber,
   extractPlatformNames,
   getUserAvatarUrl,
+  normalizeFriendCode,
   pickPromptTopic,
   resolveMemberBadges,
   resolveMemberRank,
@@ -193,6 +195,27 @@ export const COMMAND_DEFINITIONS = [
         type: 3,
         required: false,
         max_length: 400,
+      },
+    ],
+  },
+  {
+    name: 'friend',
+    description: 'Share your ECHOLITH friend code with a 1-click Add Friend button',
+    type: 1,
+    options: [
+      {
+        name: 'code',
+        description: 'Your friend code (e.g. MNL-72ZLBN or 72ZLBN)',
+        type: 3,
+        required: true,
+        max_length: 20,
+      },
+      {
+        name: 'note',
+        description: 'Optional favorite genres or Taste Blend note',
+        type: 3,
+        required: false,
+        max_length: 160,
       },
     ],
   },
@@ -764,5 +787,64 @@ export async function buildEventResponse(interaction) {
   return {
     flags: 64,
     content: `Scheduled **${created.data.name}** (<t:${startUnix}:R>) and posted the announcement in <#${announceId}>.`,
+  };
+}
+
+export function buildFriendResponse(interaction) {
+  const opts = interaction.data?.options || [];
+  const rawCode = opts.find((o) => o.name === 'code')?.value || '';
+  const rawNote = String(opts.find((o) => o.name === 'note')?.value || '').trim();
+  const normalizedCode = normalizeFriendCode(rawCode);
+
+  if (!normalizedCode) {
+    return {
+      flags: 64,
+      embeds: [
+        {
+          color: 0xf43f5e,
+          title: 'Invalid Friend Code',
+          description:
+            'Use format `MNL-XXXXXX` (4 to 10 letters/digits after `MNL-`, or pass a bare 6-character code like `72ZLBN`). You can copy your code inside **Friends & Blend** in ECHOLITH.',
+        },
+      ],
+    };
+  }
+
+  const friendUrl = buildFriendDeepLinkUrl(normalizedCode, config.webUrl);
+  const user = interaction.member?.user || interaction.user;
+  const displayName = sanitizeDashes(
+    interaction.member?.nick || user?.global_name || user?.username || 'Listener'
+  );
+  const safeNote = sanitizeDashes(rawNote).slice(0, 160);
+
+  const lines = [
+    `**${displayName}** shared their ECHOLITH friend code for live listening status and Taste Blend.`,
+  ];
+  if (safeNote) {
+    lines.push('', `> ${safeNote}`);
+  }
+
+  return {
+    allowed_mentions: { parse: [] },
+    embeds: [
+      {
+        color: 0x22d3ee,
+        title: `ADD FRIEND · ${displayName}`,
+        thumbnail: { url: getUserAvatarUrl(user) },
+        description: lines.join('\n'),
+        fields: [
+          { name: 'Friend Code', value: `\`${normalizedCode}\``, inline: true },
+          { name: 'Listener', value: user?.id ? `<@${user.id}>` : displayName, inline: true },
+        ],
+        timestamp: new Date().toISOString(),
+        footer: { text: 'ECHOLITH // FRIENDS & BLEND' },
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [{ type: 2, style: 5, label: 'Add Friend in ECHOLITH', url: friendUrl }],
+      },
+    ],
   };
 }

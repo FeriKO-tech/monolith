@@ -12,6 +12,9 @@ export const state = {
   bootstrapStarted: false,
   allowMembersIntent: true,
   knownBotCount: 1,
+  humanMembersSynced: false,
+  humanMemberIds: new Set(),
+  lastStatPatchAt: new Map(),
   roles: {
     founderId: null,
     coreTeamId: null,

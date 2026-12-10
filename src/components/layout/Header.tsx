@@ -109,6 +109,7 @@ export const Header: React.FC = () => {
   const tasteOnboardingDone = useMonolithStore((s) => s.tasteOnboardingDone);
   const isAuthModalOpen = useMonolithStore((s) => s.isAuthModalOpen);
   const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
+  const incomingFriendRequestCount = useMonolithStore((s) => s.incomingFriendRequests.length);
 
   // Auto-launch Monolitik interactive tour once for newcomers (never overlapping Taste Onboarding or Auth)
   React.useEffect(() => {
@@ -472,12 +473,15 @@ export const Header: React.FC = () => {
                 mobileMenuOpen ? 'rotate-180 opacity-100' : 'opacity-65'
               }`}
             />
-            {(!isOnline || jamRoom || Boolean(rejoinableJamRoom && authUser)) && (
+            {(!isOnline ||
+              jamRoom ||
+              Boolean(rejoinableJamRoom && authUser) ||
+              incomingFriendRequestCount > 0) && (
               <span
                 className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-[#0a0b10] ${
                   !isOnline
                     ? 'bg-amber-400'
-                    : jamRoom
+                    : jamRoom || incomingFriendRequestCount > 0
                     ? 'bg-[var(--accent)] animate-pulse'
                     : 'bg-emerald-400 animate-pulse'
                 }`}
@@ -661,10 +665,17 @@ export const Header: React.FC = () => {
                   setFriendsModalOpen(true);
                   setMobileMenuOpen(false);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.08] text-white/85 font-mono text-[11px]"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.08] text-white/85 font-mono text-[11px]"
               >
-                <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span className="truncate">{t('friends.navLabel')}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="truncate">{t('friends.navLabel')}</span>
+                </span>
+                {incomingFriendRequestCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black shrink-0">
+                    {incomingFriendRequestCount}
+                  </span>
+                )}
               </button>
 
               <button
