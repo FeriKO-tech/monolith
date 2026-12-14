@@ -10,6 +10,7 @@ import {
   isStrictTitleMatchForLyrics,
   LyricsCandidate,
   LyricsResult,
+  LyricsSearchAttempt,
   LyricsSource,
   normalizeLyricsCompareText,
   normalizeTrackQuery,
@@ -176,26 +177,27 @@ function buildResultFromLrclibItem(
 }
 
 /**
- * Stage 1: Smart multi-query LRCLIB cascade with collab artist iteration and strict artist verification.
+ * Stage 1: Smart multi-attempt LRCLIB cascade with YouTube reupload parsing,
+ * collab artist iteration, and strict artist verification across embeddedArtist + trackArtist.
  */
 async function resolveFromLrclib(params: {
-  title: string;
-  artist: string;
-  artists: string[];
+  attempts: LyricsSearchAttempt[];
+  fallbackArtist: string;
+  fallbackTitle: string;
   duration?: number;
   album?: string;
 }): Promise<{ best: LyricsResult | null; candidates: LyricsCandidate[] }> {
-  const { title, artist, artists, duration, album } = params;
-  const primaryArtist = artists[0] || artist;
+  const { attempts, fallbackArtist, fallbackTitle, duration, album } = params;
   const allCandidatesMap = new Map<string, { item: any; score: number }>();
 
-  const registerItems = (items: any[], strictArtist: boolean) => {
+  const registerItems = (items: any[], attempt: LyricsSearchAttempt, strictArtist: boolean) => {
     if (!Array.isArray(items)) return;
     for (const item of items) {
       const score = scoreLyricsCandidate(item, {
-        artist,
-        artists,
-        title,
+        artist: attempt.artist,
+        artists: attempt.artists,
+        allowedArtists: attempt.allowedArtists,
+        title: attempt.title,
         targetDuration: duration,
         strictArtist,
       });
@@ -225,72 +227,79 @@ async function resolveFromLrclib(params: {
     );
   };
 
-  // 1A. Exact /api/get
-  if (primaryArtist && title) {
-    const qs = new URLSearchParams({
-      artist_name: artist || primaryArtist,
-      track_name: title,
-    });
-    if (album) qs.set('album_name', album);
-    if (duration && duration > 0) qs.set('duration', String(Math.round(duration)));
-    const exact = await fetchJsonWithTimeout(
-      `https://lrclib.net/api/get?${qs.toString()}`,
-      { headers: LRCLIB_HEADERS },
-      SOURCE_TIMEOUT_MS
-    );
-    if (exact && !exact.statusCode) {
-      registerItems([exact], false);
-      if (hasSyncedWinner()) {
-        const ranked = getRankedBest();
-        const candidates = ranked.slice(0, 8).map((r, i) => toCandidate(r.item, i, 'lrclib'));
-        return {
-          best: buildResultFromLrclibItem(ranked[0].item, primaryArtist, title, candidates),
-          candidates,
-        };
+  for (const attempt of attempts) {
+    if (hasSyncedWinner()) break;
+    const { title, artist, artists } = attempt;
+    const primaryArtist = artists[0] || artist;
+    if (!title) continue;
+
+    // 1A. Exact /api/get
+    if (primaryArtist) {
+      const qs = new URLSearchParams({
+        artist_name: artist || primaryArtist,
+        track_name: title,
+      });
+      if (album) qs.set('album_name', album);
+      if (duration && duration > 0) qs.set('duration', String(Math.round(duration)));
+      const exact = await fetchJsonWithTimeout(
+        `https://lrclib.net/api/get?${qs.toString()}`,
+        { headers: LRCLIB_HEADERS },
+        SOURCE_TIMEOUT_MS
+      );
+      if (exact && !exact.statusCode) {
+        registerItems([exact], attempt, false);
+        if (hasSyncedWinner()) {
+          const ranked = getRankedBest();
+          const candidates = ranked.slice(0, 8).map((r, i) => toCandidate(r.item, i, 'lrclib'));
+          return {
+            best: buildResultFromLrclibItem(ranked[0].item, primaryArtist, title, candidates),
+            candidates,
+          };
+        }
       }
     }
-  }
 
-  // 1B. Search cleanTitle + primaryArtist
-  if (title && primaryArtist) {
-    const list = await fetchJsonWithTimeout(
-      `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
-      { headers: LRCLIB_HEADERS },
-      SOURCE_TIMEOUT_MS
-    );
-    registerItems(list, true);
-  }
+    // 1B. Search title + primaryArtist
+    if (primaryArtist && !hasSyncedWinner()) {
+      const list = await fetchJsonWithTimeout(
+        `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
+        { headers: LRCLIB_HEADERS },
+        SOURCE_TIMEOUT_MS
+      );
+      registerItems(list, attempt, true);
+    }
 
-  // 1C. Collab searches: cleanTitle + secondArtist / swapped artist order
-  if (!hasSyncedWinner() && title && artists.length > 1) {
-    const collabQueries = [
-      `${title} ${artists[1]}`,
-      `${artists[1]} ${artists[0]} ${title}`,
-    ];
-    const settled = await Promise.allSettled(
-      collabQueries.map((q) =>
-        fetchJsonWithTimeout(
-          `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
-          { headers: LRCLIB_HEADERS },
-          SOURCE_TIMEOUT_MS
+    // 1C. Collab searches: title + secondArtist / swapped artist order
+    if (!hasSyncedWinner() && artists.length > 1) {
+      const collabQueries = [
+        `${title} ${artists[1]}`,
+        `${artists[1]} ${artists[0]} ${title}`,
+      ];
+      const settled = await Promise.allSettled(
+        collabQueries.map((q) =>
+          fetchJsonWithTimeout(
+            `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
+            { headers: LRCLIB_HEADERS },
+            SOURCE_TIMEOUT_MS
+          )
         )
-      )
-    );
-    for (const s of settled) {
-      if (s.status === 'fulfilled' && Array.isArray(s.value)) {
-        registerItems(s.value, true);
+      );
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && Array.isArray(s.value)) {
+          registerItems(s.value, attempt, true);
+        }
       }
     }
-  }
 
-  // 1D. Title-only search with STRICT artist match (wrong artist can NEVER pass!)
-  if (!hasSyncedWinner() && title) {
-    const list = await fetchJsonWithTimeout(
-      `https://lrclib.net/api/search?q=${encodeURIComponent(title)}`,
-      { headers: LRCLIB_HEADERS },
-      SOURCE_TIMEOUT_MS
-    );
-    registerItems(list, true);
+    // 1D. Title-only search with STRICT artist match (accepts embeddedArtist OR trackArtist)
+    if (!hasSyncedWinner()) {
+      const list = await fetchJsonWithTimeout(
+        `https://lrclib.net/api/search?q=${encodeURIComponent(title)}`,
+        { headers: LRCLIB_HEADERS },
+        SOURCE_TIMEOUT_MS
+      );
+      registerItems(list, attempt, true);
+    }
   }
 
   const ranked = getRankedBest();
@@ -300,7 +309,7 @@ async function resolveFromLrclib(params: {
   }
 
   return {
-    best: buildResultFromLrclibItem(ranked[0].item, primaryArtist || artist, title, candidates),
+    best: buildResultFromLrclibItem(ranked[0].item, fallbackArtist, fallbackTitle, candidates),
     candidates,
   };
 }
@@ -498,10 +507,19 @@ async function resolveFromNetease(params: {
   title: string;
   artist: string;
   artists: string[];
+  allowedArtists?: string[];
   duration?: number;
 }): Promise<LyricsResult | null> {
-  const { title, artist, artists, duration } = params;
+  const { title, artist, artists, allowedArtists, duration } = params;
   const primaryArtist = artists[0] || artist;
+  const validationArtists =
+    allowedArtists && allowedArtists.length > 0
+      ? allowedArtists
+      : artists.length > 0
+      ? artists
+      : primaryArtist
+      ? [primaryArtist]
+      : [];
   if (!title || !primaryArtist) return null;
 
   const query = `${primaryArtist} ${title}`.trim();
@@ -528,8 +546,8 @@ async function resolveFromNetease(params: {
     const songArtistStr = songArtists.join(', ');
     if (!Number.isFinite(songId) || songId <= 0 || !songName || !songArtistStr) continue;
 
-    // STRICT validation: both artist AND title must match cleanly
-    if (!isStrictArtistMatchForLyrics(songArtistStr, artists.length > 0 ? artists : [primaryArtist])) {
+    // STRICT validation: both artist (embeddedArtist OR trackArtist) AND title must match cleanly
+    if (!isStrictArtistMatchForLyrics(songArtistStr, validationArtists)) {
       continue;
     }
     const titleMatch = isStrictTitleMatchForLyrics(songName, title);
@@ -650,9 +668,18 @@ async function resolveFromPlainFallbacks(params: {
   title: string;
   artist: string;
   artists: string[];
+  allowedArtists?: string[];
 }): Promise<LyricsResult | null> {
-  const { title, artist, artists } = params;
+  const { title, artist, artists, allowedArtists } = params;
   const primaryArtist = artists[0] || artist;
+  const validationArtists =
+    allowedArtists && allowedArtists.length > 0
+      ? allowedArtists
+      : artists.length > 0
+      ? artists
+      : primaryArtist
+      ? [primaryArtist]
+      : [];
   if (!title || !primaryArtist) return null;
 
   // 4A. lyrics.ovh
@@ -700,7 +727,7 @@ async function resolveFromPlainFallbacks(params: {
       const hitTitle = String(hit?.title || '');
       const hitArtist = String(hit?.artist_names || hit?.primary_artist?.name || '');
       return (
-        isStrictArtistMatchForLyrics(hitArtist, artists.length > 0 ? artists : [primaryArtist]) &&
+        isStrictArtistMatchForLyrics(hitArtist, validationArtists) &&
         isStrictTitleMatchForLyrics(hitTitle, title).matched
       );
     });
@@ -740,7 +767,17 @@ async function resolveMusicLyricsCascade(params: {
   const normalized = normalizeTrackQuery(params.rawTitle, params.rawArtist);
   const title = normalized.title || cleanTrackTitleForLyrics(params.rawTitle);
   const artist = normalized.artist || cleanArtistForLyrics(params.rawArtist);
-  const artists = normalized.artists;
+  const attempts: LyricsSearchAttempt[] =
+    normalized.attempts.length > 0
+      ? normalized.attempts
+      : [
+          {
+            artist,
+            artists: normalized.artists,
+            title,
+            allowedArtists: normalized.allAllowedArtists,
+          },
+        ];
 
   if (!title && !artist) {
     return {
@@ -755,11 +792,11 @@ async function resolveMusicLyricsCascade(params: {
   let bestPlain: LyricsResult | null = null;
   let allCandidates: LyricsCandidate[] = [];
 
-  // 1. LRCLIB smart multi-query cascade
+  // 1. LRCLIB smart multi-attempt cascade (reupload Artist - Track + bracket stripping)
   const lrc = await resolveFromLrclib({
-    title,
-    artist,
-    artists,
+    attempts,
+    fallbackArtist: artist,
+    fallbackTitle: title,
     duration: params.duration,
     album: params.album,
   });
@@ -789,24 +826,27 @@ async function resolveMusicLyricsCascade(params: {
     }
   }
 
-  // 3. Netease Cloud Music (strictly verified for synced lyrics, or plain if none yet)
-  const neteaseRes = await resolveFromNetease({
-    title,
-    artist,
-    artists,
-    duration: params.duration,
-  });
-  if (neteaseRes?.synced) {
-    return {
-      ...neteaseRes,
-      candidates: allCandidates.length > 0 ? allCandidates : undefined,
-    };
-  }
-  if (!bestPlain && neteaseRes?.success) {
-    bestPlain = {
-      ...neteaseRes,
-      candidates: allCandidates.length > 0 ? allCandidates : undefined,
-    };
+  // 3. Netease Cloud Music (strictly verified across prioritized attempts)
+  for (const attempt of attempts.slice(0, 3)) {
+    const neteaseRes = await resolveFromNetease({
+      title: attempt.title,
+      artist: attempt.artist,
+      artists: attempt.artists,
+      allowedArtists: attempt.allowedArtists,
+      duration: params.duration,
+    });
+    if (neteaseRes?.synced) {
+      return {
+        ...neteaseRes,
+        candidates: allCandidates.length > 0 ? allCandidates : undefined,
+      };
+    }
+    if (!bestPlain && neteaseRes?.success) {
+      bestPlain = {
+        ...neteaseRes,
+        candidates: allCandidates.length > 0 ? allCandidates : undefined,
+      };
+    }
   }
 
   // Return best plain candidate found across Stages 1-3
@@ -817,13 +857,20 @@ async function resolveMusicLyricsCascade(params: {
     };
   }
 
-  // 4. Plain-only fallbacks (lyrics.ovh / Genius public page)
-  const plainRes = await resolveFromPlainFallbacks({ title, artist, artists });
-  if (plainRes?.success) {
-    return {
-      ...plainRes,
-      candidates: allCandidates.length > 0 ? allCandidates : undefined,
-    };
+  // 4. Plain-only fallbacks (lyrics.ovh / Genius public page across prioritized attempts)
+  for (const attempt of attempts.slice(0, 3)) {
+    const plainRes = await resolveFromPlainFallbacks({
+      title: attempt.title,
+      artist: attempt.artist,
+      artists: attempt.artists,
+      allowedArtists: attempt.allowedArtists,
+    });
+    if (plainRes?.success) {
+      return {
+        ...plainRes,
+        candidates: allCandidates.length > 0 ? allCandidates : undefined,
+      };
+    }
   }
 
   return {
@@ -866,9 +913,10 @@ export async function GET(req: NextRequest) {
   const normalized = normalizeTrackQuery(rawTitle, rawArtist);
   const durBucket = duration ? Math.round(duration / 5) * 5 : 0;
   const cacheKey = [
-    'v1',
+    'v2',
     normalizeLyricsCompareText(normalized.artist),
-    normalizeLyricsCompareText(normalized.title),
+    normalizeLyricsCompareText(normalized.trackArtist),
+    normalizeLyricsCompareText(normalized.baseTitle || normalized.title),
     videoId || '',
     durBucket,
   ].join('::');

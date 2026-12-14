@@ -60,11 +60,44 @@ export interface LyricsResult {
   cached?: boolean;
 }
 
-const CHANNEL_HINT_RE =
-  /(?:VEVO|Topic|Official|Records|Recordings|Music|Audio|TV|Channel|Network|Archives?|Studios?|812Legion|Sounds|Phonk|Beats|Productions?|Media)$/i;
+export interface LyricsSearchAttempt {
+  artist: string;
+  artists: string[];
+  title: string;
+  /** Union of allowed artists (embeddedArtist + trackArtist + collabs) for strict candidate validation */
+  allowedArtists: string[];
+}
+
+export interface NormalizedTrackLyricsQuery {
+  /** Primary title to query first (baseTitle when embeddedArtist extracted, else cleanTitle) */
+  title: string;
+  /** Title with standard YouTube noise stripped (keeps non-noise brackets) */
+  cleanTitle: string;
+  /** Title with all (...) / [...] / {...} / 【...】 tails stripped when >= 1 char remains */
+  baseTitle: string;
+  /** Primary artist to query first (embeddedArtist when extracted, else trackArtist) */
+  artist: string;
+  /** Primary artist split into collab tokens (plus feat. artists) */
+  artists: string[];
+  /** Artist extracted from "Artist - Track" / "Artist | Track" inside title, if any */
+  embeddedArtist: string | null;
+  /** Right-hand title segment extracted from "Artist - Track", if any */
+  embeddedTitle: string | null;
+  /** Cleaned original track.artist field */
+  trackArtist: string;
+  /** Deduplicated union of embeddedArtist, trackArtist, collab splits, and feat. artists */
+  allAllowedArtists: string[];
+  /** Ordered prioritized search attempts for client & server cascades */
+  attempts: LyricsSearchAttempt[];
+}
 
 const GENERIC_ARTIST_RE =
   /^(?:release|youtube\s*(?:artist|creator|audio|music)?|unknown(?:\s*artist)?|various\s*artists?|audius\s*creator)$/i;
+
+const NON_TITLE_RIGHT_SIDE_RE =
+  /^(?:(?:official\s*)?(?:music\s*)?(?:video|audio|visualizer|visualiser|lyric\s*video|lyrics?|clip|mv|m\/v|topic|hd|4k|8k|hq|explicit|clean|instrumental|karaoke|acoustic|live|demo|unplugged|extended|original|radio|album|single|club|vip|dub|rework|cover|mashup|edit|mix|remix|version|remaster(?:ed)?|slowed(?:\s*(?:\+|&|and)?\s*reverb)?|reverb|sped\s*up|speed\s*up|nightcore|8d(?:\s*audio)?|bass\s*boost(?:ed)?|tiktok(?:\s*version)?|\d+\s*hours?|loop|амв|amv|клип|текст|кавер|ремикс|премьера)(?:\s+\d{4})?[\s\d.,/+&-]*)+$/i;
+
+const TRACK_NUMBER_LEFT_RE = /^\s*(?:\d{1,3}|[a-d]\d{1,2})\.?\s*$/i;
 
 const BRACKET_NOISE_PATTERNS: RegExp[] = [
   /\s*[\(\[\{【]\s*(?:official\s*(?:music\s*)?(?:video|audio|visualizer|lyric\s*video|lyrics?|hd|4k|8k|hq|remaster(?:ed)?|clip|mv)?|music\s*video|lyric\s*video|lyrics?|audio(?:\s*only)?|visualizer|visualiser|explicit|clean(?:\s*version)?|hq|hd|4k|8k|remaster(?:ed)?(?:\s*\d{4})?|clip\s*officiel|mv|m\/v|премьера(?:\s*(?:клипа|трека))?|официальный\s*(?:клип|звук|аудио)|клип|лирик\s*видео|текст)\s*[\)\]\}】]/gi,
@@ -112,6 +145,112 @@ export function cleanTrackTitleForLyrics(raw: string): string {
   return trimmed || initial;
 }
 
+/**
+ * Second-level cleaner: strips ALL parenthesized / bracketed tails `(...)`, `[...]`, `{...}`, `【...】`
+ * (including truncated trailing unclosed brackets like `(Synthwave / Blade Runner ambience...`)
+ * as well as stray trailing `| ...` pipe tags, ONLY if a meaningful >= 1 char title remains.
+ */
+export function stripAnyBracketsForLyrics(raw: string): string {
+  const clean = cleanTrackTitleForLyrics(raw);
+  if (!clean) return '';
+
+  let working = clean;
+  // Iteratively strip balanced bracketed segments (handles nested brackets safely)
+  for (let pass = 0; pass < 4; pass++) {
+    const next = working
+      .replace(/\s*\([^()]*\)/g, ' ')
+      .replace(/\s*\[[^\[\]]*\]/g, ' ')
+      .replace(/\s*\{[^{}]*\}/g, ' ')
+      .replace(/\s*【[^【】]*】/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (next === working) break;
+    working = next;
+  }
+
+  // Strip truncated trailing unclosed bracket tails like "(Synthwave / Blade Runner..."
+  working = working
+    .replace(/\s*[\(\[\{【][^\)\]\}】]{2,}$/g, '')
+    .replace(/\s+\|\s+[^|]+$/g, '')
+    .replace(/^[\s"«»\-–—|/·]+|[\s"«»\-–—|/·]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (working.length >= 1 && /[\p{L}\p{N}]/u.test(working)) {
+    return working;
+  }
+  return clean;
+}
+
+/**
+ * Extracts `embeddedArtist` and `embeddedTitle` when a YouTube title follows
+ * `Artist - Track`, `Artist — Track`, `Artist – Track`, or `Artist | Track`
+ * (ignoring separators inside brackets and guarding against `Track - Slowed` / `01 - Track`).
+ */
+export function extractEmbeddedArtistAndTitle(
+  rawTitle: string
+): { embeddedArtist: string; embeddedTitle: string } | null {
+  const headline = (rawTitle || '').replace(/\s+/g, ' ').trim();
+  if (!headline) return null;
+
+  // Strip known trailing noise tags like " - Official Video" / " | Lyrics" first so they are not split as titles
+  let scanTarget = headline;
+  for (const re of TRAILING_NOISE_PATTERNS) {
+    const next = scanTarget.replace(re, ' ').replace(/\s+/g, ' ').trim();
+    if (next.length > 0) scanTarget = next;
+  }
+
+  let depth = 0;
+  let splitStart = -1;
+  let splitEnd = -1;
+
+  for (let i = 0; i < scanTarget.length; i++) {
+    const ch = scanTarget[i];
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '【') {
+      depth++;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}' || ch === '】') {
+      if (depth > 0) depth--;
+      continue;
+    }
+    if (depth !== 0) continue;
+
+    // Match spaced separators: " - ", " — ", " – ", " | "
+    if (ch === '-' || ch === '—' || ch === '–' || ch === '|') {
+      const prevChar = i > 0 ? scanTarget[i - 1] : '';
+      const nextChar = i + 1 < scanTarget.length ? scanTarget[i + 1] : '';
+      if (prevChar === ' ' && nextChar === ' ') {
+        splitStart = i - 1;
+        splitEnd = i + 2;
+        break;
+      }
+    }
+  }
+
+  if (splitStart <= 0 || splitEnd >= scanTarget.length) return null;
+
+  const leftRaw = scanTarget.slice(0, splitStart).trim();
+  const rightRaw = scanTarget.slice(splitEnd).trim();
+  if (!leftRaw || !rightRaw) return null;
+  if (leftRaw.length > 80 || TRACK_NUMBER_LEFT_RE.test(leftRaw)) return null;
+  if (!/[\p{L}\p{N}]/u.test(leftRaw) || !/[\p{L}\p{N}]/u.test(rightRaw)) return null;
+
+  // Guard against "Track Name - Slowed" / "Track Name - Remastered 2011" / "Track Name - Radio Edit"
+  const rightUnbracketed = rightRaw
+    .replace(/^[\(\[\{【]+|[\)\]\}】]+$/g, '')
+    .trim();
+  if (NON_TITLE_RIGHT_SIDE_RE.test(rightUnbracketed)) return null;
+
+  const embeddedArtist = cleanArtistForLyrics(leftRaw);
+  if (!embeddedArtist) return null;
+
+  return {
+    embeddedArtist,
+    embeddedTitle: rightRaw,
+  };
+}
+
 export function cleanArtistForLyrics(raw: string): string {
   const cleaned = (raw || '')
     .replace(/\s*-\s*Topic$/i, '')
@@ -123,62 +262,50 @@ export function cleanArtistForLyrics(raw: string): string {
   return GENERIC_ARTIST_RE.test(cleaned) ? '' : cleaned;
 }
 
+function dedupeArtistList(names: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const cleaned = cleanArtistForLyrics(raw);
+    if (!cleaned) continue;
+    const key = normalizeArtistForMatch(cleaned);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function areArtistGroupsEquivalent(a: string[], b: string[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  return a.some((xa) =>
+    b.some((xb) => {
+      const na = normalizeArtistForMatch(xa);
+      const nb = normalizeArtistForMatch(xb);
+      return Boolean(
+        na &&
+          nb &&
+          (na === nb ||
+            containsNormalizedArtistToken(na, nb) ||
+            containsNormalizedArtistToken(nb, na))
+      );
+    })
+  );
+}
+
 /**
- * Extracts normalized title, clean full artist string, and individual collab artist tokens.
+ * Extracts normalized title, two-level clean/base titles, embedded YouTube reupload artist/title,
+ * union of allowed artists for strict validation, and prioritized search attempts.
  * Preserves short 1-char Unicode titles (e.g. "ЯКОРЪ - Э" -> artist: "ЯКОРЪ", title: "Э").
  */
 export function normalizeTrackQuery(
   rawTitle: string,
   rawArtist: string
-): { title: string; artist: string; artists: string[] } {
-  const cleanedTitle = cleanTrackTitleForLyrics(rawTitle);
-  const cleanedArtist = cleanArtistForLyrics(rawArtist);
-  const rawTrimmedArtist = (rawArtist || '').trim();
+): NormalizedTrackLyricsQuery {
+  const trackArtist = cleanArtistForLyrics(rawArtist);
+  const trackArtistParts = splitCollabArtists(trackArtist);
 
-  const looksLikeChannelOrGeneric =
-    !cleanedArtist ||
-    /^(?:release\s*-\s*topic|release|various\s*artists?|unknown)$/i.test(rawTrimmedArtist) ||
-    CHANNEL_HINT_RE.test(rawTrimmedArtist);
-
-  // Split "Artist - Title" headlines cleanly (supports 1+ character titles like "Э")
-  const dashMatch = cleanedTitle.match(/^(.{1,80}?)\s[-–—]\s(.{1,140})$/);
-  if (dashMatch) {
-    const [, leftSide, rightSide] = dashMatch;
-    const leftClean = cleanArtistForLyrics(leftSide);
-    const leftArtists = splitCollabArtists(leftClean);
-    const artistTokens = splitCollabArtists(cleanedArtist);
-
-    const leftMatchesArtist =
-      artistTokens.length > 0 &&
-      leftArtists.some((la) =>
-        artistTokens.some((at) => {
-          const nL = normalizeArtistForMatch(la);
-          const nA = normalizeArtistForMatch(at);
-          return Boolean(
-            nL &&
-              nA &&
-              (nL === nA ||
-                containsNormalizedArtistToken(nL, nA) ||
-                containsNormalizedArtistToken(nA, nL))
-          );
-        })
-      );
-
-    if (looksLikeChannelOrGeneric || leftMatchesArtist) {
-      const parsedArtist = leftMatchesArtist ? cleanedArtist : leftClean || cleanedArtist;
-      const parsedTitle = cleanTrackTitleForLyrics(rightSide);
-      if (parsedTitle) {
-        const finalArtist = parsedArtist || cleanedArtist;
-        return {
-          artist: finalArtist,
-          title: parsedTitle,
-          artists: splitCollabArtists(finalArtist),
-        };
-      }
-    }
-  }
-
-  // Extract featured artists from rawTitle if present so collab cascade can match them too
+  // Extract featured artists from rawTitle so collab cascade & validation include them too
   const featMatches: string[] = [];
   const featRe = /(?:[\(\[]\s*)?(?:feat\.?|ft\.?|featuring)\s+([^\)\]\-–—\n]+)/gi;
   let fm: RegExpExecArray | null;
@@ -188,12 +315,101 @@ export function normalizeTrackQuery(
     }
   }
 
-  const combinedArtists = splitCollabArtists([cleanedArtist, ...featMatches].filter(Boolean).join(', '));
+  const embedded = extractEmbeddedArtistAndTitle(rawTitle);
+  const embeddedArtist = embedded?.embeddedArtist ?? null;
+  const embeddedTitle = embedded?.embeddedTitle ?? null;
+
+  const rawTitleForCleaning = embeddedTitle ?? rawTitle;
+  const cleanTitle = cleanTrackTitleForLyrics(rawTitleForCleaning);
+  const baseTitle = stripAnyBracketsForLyrics(rawTitleForCleaning) || cleanTitle;
+
+  const embeddedArtistParts = embeddedArtist ? splitCollabArtists(embeddedArtist) : [];
+  const allAllowedArtists = dedupeArtistList([
+    ...embeddedArtistParts,
+    ...featMatches,
+    ...trackArtistParts,
+    ...(embeddedArtist ? [embeddedArtist] : []),
+    ...(trackArtist ? [trackArtist] : []),
+  ]);
+
+  const embeddedMatchesTrackArtist =
+    Boolean(embeddedArtist) && areArtistGroupsEquivalent(embeddedArtistParts, trackArtistParts);
+  const isReuploadMismatch =
+    Boolean(embeddedArtist) && Boolean(trackArtist) && !embeddedMatchesTrackArtist;
+
+  const primaryArtist = embeddedArtist
+    ? embeddedMatchesTrackArtist
+      ? trackArtist || embeddedArtist
+      : embeddedArtist
+    : trackArtist;
+  const primaryArtists = dedupeArtistList([
+    ...(embeddedArtist && !embeddedMatchesTrackArtist ? embeddedArtistParts : trackArtistParts),
+    ...featMatches,
+  ]);
+  const primaryTitle = embeddedArtist ? baseTitle : cleanTitle;
+
+  const attempts: LyricsSearchAttempt[] = [];
+  const seenAttempts = new Set<string>();
+  const pushAttempt = (artistName: string, artistTokens: string[], titleStr: string) => {
+    const normTitle = normalizeLyricsCompareText(titleStr);
+    const normArtist = normalizeArtistForMatch(artistName);
+    if (!normTitle && !normArtist) return;
+    const key = `${normArtist}::${normTitle}`;
+    if (seenAttempts.has(key)) return;
+    seenAttempts.add(key);
+    attempts.push({
+      artist: artistName,
+      artists: artistTokens.length > 0 ? artistTokens : artistName ? [artistName] : [],
+      title: titleStr,
+      allowedArtists:
+        allAllowedArtists.length > 0
+          ? allAllowedArtists
+          : artistTokens.length > 0
+          ? artistTokens
+          : artistName
+          ? [artistName]
+          : [],
+    });
+  };
+
+  if (isReuploadMismatch && embeddedArtist) {
+    // Priority #1: Reupload embedded artist + bracket-stripped base title (e.g. "Mr. Kitty" + "After Dark")
+    const embArtists = dedupeArtistList([...embeddedArtistParts, ...featMatches]);
+    pushAttempt(embeddedArtist, embArtists, baseTitle);
+    if (cleanTitle && cleanTitle !== baseTitle) {
+      pushAttempt(embeddedArtist, embArtists, cleanTitle);
+    }
+    // Priority #2: Original track.artist fallback with cleanTitle / baseTitle
+    const trkArtists = dedupeArtistList([...trackArtistParts, ...featMatches]);
+    pushAttempt(trackArtist, trkArtists, cleanTitle);
+    if (baseTitle && baseTitle !== cleanTitle) {
+      pushAttempt(trackArtist, trkArtists, baseTitle);
+    }
+  } else if (embeddedArtist) {
+    // Embedded artist matches track.artist (or track.artist was generic/empty): prefer baseTitle, then cleanTitle
+    pushAttempt(primaryArtist, primaryArtists, baseTitle);
+    if (cleanTitle && cleanTitle !== baseTitle) {
+      pushAttempt(primaryArtist, primaryArtists, cleanTitle);
+    }
+  } else {
+    // Standard title without "Artist - Track": try cleanTitle first, then baseTitle (without brackets)
+    pushAttempt(primaryArtist, primaryArtists, cleanTitle);
+    if (baseTitle && baseTitle !== cleanTitle) {
+      pushAttempt(primaryArtist, primaryArtists, baseTitle);
+    }
+  }
 
   return {
-    artist: cleanedArtist,
-    title: cleanedTitle,
-    artists: combinedArtists,
+    title: primaryTitle,
+    cleanTitle,
+    baseTitle,
+    artist: primaryArtist,
+    artists: primaryArtists.length > 0 ? primaryArtists : allAllowedArtists,
+    embeddedArtist,
+    embeddedTitle,
+    trackArtist,
+    allAllowedArtists,
+    attempts,
   };
 }
 
@@ -259,26 +475,35 @@ export function isStrictTitleMatchForLyrics(
   candidateTitle: string,
   requestedTitle: string
 ): { matched: boolean; exact: boolean; score: number } {
-  const target = normalizeLyricsCompareText(cleanTrackTitleForLyrics(requestedTitle));
-  const cand = normalizeLyricsCompareText(cleanTrackTitleForLyrics(candidateTitle));
+  const targetClean = normalizeLyricsCompareText(cleanTrackTitleForLyrics(requestedTitle));
+  const targetBase = normalizeLyricsCompareText(stripAnyBracketsForLyrics(requestedTitle));
+  const candClean = normalizeLyricsCompareText(cleanTrackTitleForLyrics(candidateTitle));
+  const candBase = normalizeLyricsCompareText(stripAnyBracketsForLyrics(candidateTitle));
+
+  const target = targetBase || targetClean;
+  const cand = candClean || candBase;
   if (!target || !cand) return { matched: false, exact: false, score: 0 };
 
-  if (cand === target) return { matched: true, exact: true, score: 50 };
+  if (cand === target || (candBase && candBase === target) || (targetClean && cand === targetClean)) {
+    return { matched: true, exact: true, score: 50 };
+  }
 
   // Short 1-2 char titles (like "Э", "Я", "X") require exact match to avoid matching everything
   if (target.length <= 2) {
     return { matched: false, exact: false, score: 0 };
   }
 
-  if (cand.includes(target) || target.includes(cand)) {
-    const ratio = Math.min(cand.length, target.length) / Math.max(cand.length, target.length);
+  const candCompare = candBase || cand;
+  if (candCompare.includes(target) || target.includes(candCompare)) {
+    const ratio =
+      Math.min(candCompare.length, target.length) / Math.max(candCompare.length, target.length);
     if (ratio >= 0.45) {
       return { matched: true, exact: false, score: 30 };
     }
   }
 
   const targetTokens = target.split(' ').filter((w) => w.length >= 2);
-  const candTokens = new Set(cand.split(' ').filter((w) => w.length >= 2));
+  const candTokens = new Set(candCompare.split(' ').filter((w) => w.length >= 2));
   if (targetTokens.length > 0 && candTokens.size > 0) {
     const hits = targetTokens.filter((w) => candTokens.has(w)).length;
     const overlap = hits / targetTokens.length;
@@ -303,6 +528,7 @@ export function scoreLyricsCandidate(
   opts: {
     artist?: string;
     artists?: string[];
+    allowedArtists?: string[];
     title?: string;
     targetDuration?: number;
     strictArtist?: boolean;
@@ -316,7 +542,9 @@ export function scoreLyricsCandidate(
   if (!hasSynced && !hasPlain && !isInstrumental) return -10000;
 
   const requestedArtists =
-    opts.artists && opts.artists.length > 0
+    opts.allowedArtists && opts.allowedArtists.length > 0
+      ? opts.allowedArtists
+      : opts.artists && opts.artists.length > 0
       ? opts.artists
       : opts.artist
       ? splitCollabArtists(opts.artist)

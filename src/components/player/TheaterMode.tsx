@@ -39,7 +39,7 @@ import {
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
-import { isMobileEdgeSupported } from '@/lib/platform';
+import { DISMISS_MOBILE_OVERLAY_EVENT, isMobileEdgeSupported } from '@/lib/platform';
 import { triggerHaptic } from '@/lib/haptics';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -260,8 +260,25 @@ export const TheaterMode: React.FC = () => {
   }, []);
 
   // Auto-hide header & secondary chrome in Video / Cinema mode after 4.5s of mouse inactivity during playback,
-  // but keep controls visible whenever DSP / FX or Queue panel is open inside Zen Theater.
-  const shouldHoldControlsVisible = theaterPanel === 'dsp' || theaterPanel === 'queue';
+  // but keep controls visible whenever Lyrics, DSP / FX, or Queue is active inside Zen Theater.
+  const shouldHoldControlsVisible = theaterPanel !== null;
+  const isMobileInlineLyrics = theaterPanel === 'lyrics' && !isLgViewport;
+  const isMobileBottomSheet =
+    (theaterPanel === 'queue' || theaterPanel === 'dsp') && !isLgViewport;
+
+  // Let Android hardware/gesture Back close inline mobile Lyrics or Queue/DSP sheet before exiting TheaterMode
+  useEffect(() => {
+    if (!isTheaterMode || !theaterPanel) return;
+    const onDismissOverlay = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      setTheaterPanel(null);
+    };
+    window.addEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    return () => {
+      window.removeEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    };
+  }, [isTheaterMode, theaterPanel]);
 
   const resetIdleActivity = useCallback(() => {
     setIsIdleHidden(false);
@@ -875,16 +892,45 @@ export const TheaterMode: React.FC = () => {
             </div>
           </div>
 
-          {/* CENTER STAGE: Cover Art / Inline Video / Cinema Stage + Embedded In-Theater Side Panel */}
+          {/* CENTER STAGE: Cover Art / Inline Video / Frameless Mobile Lyrics + Desktop Side Panel */}
           <div
             className={`relative z-10 flex-1 flex flex-col lg:flex-row items-center ${
-              isCinemaActive
+              isMobileInlineLyrics
+                ? 'justify-stretch my-1.5 sm:my-3'
+                : isCinemaActive
                 ? theaterPanel && isLgViewport
-                  ? 'justify-end lg:items-end lg:justify-between pb-2'
-                  : 'justify-end lg:items-end lg:justify-center pb-2'
-                : 'justify-center'
-            } gap-6 sm:gap-10 xl:gap-12 my-4 min-h-0`}
+                  ? 'justify-end lg:items-end lg:justify-between pb-2 my-4'
+                  : 'justify-end lg:items-end lg:justify-center pb-2 my-4'
+                : 'justify-center my-4'
+            } gap-6 sm:gap-10 xl:gap-12 min-h-0`}
           >
+            {isMobileInlineLyrics ? (
+              <motion.div
+                key="theater-mobile-inline-lyrics"
+                data-lyrics-stage="true"
+                data-theater-panel="lyrics"
+                data-theater-inline-lyrics="true"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                onPointerDown={resetIdleActivity}
+                className="relative w-full max-w-xl mx-auto flex-1 min-h-0 flex flex-col overflow-hidden"
+              >
+                {/* Gentle radial contrast scrim so frameless lyrics stay crisp over live visualizer */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -mx-4 rounded-3xl"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at 50% 50%, rgba(6, 6, 10, 0.52) 0%, rgba(6, 6, 10, 0.24) 68%, transparent 100%)',
+                  }}
+                />
+                <div className="relative z-10 flex-1 min-h-0 flex flex-col">
+                  <LiveLyrics compact isActiveOverride variant="theater-mobile" />
+                </div>
+              </motion.div>
+            ) : (
             <div
               className={`flex flex-col items-center text-center w-full min-w-0 ${
                 isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
@@ -1055,6 +1101,7 @@ export const TheaterMode: React.FC = () => {
                 </div>
               </div>
             </div>
+            )}
 
             {/* Embedded In-Theater Glass Side Panel (Desktop lg+: side-by-side card, never exits fullscreen) */}
             <AnimatePresence>
@@ -1133,7 +1180,9 @@ export const TheaterMode: React.FC = () => {
           {/* BOTTOM STAGE: Scrubber, Transport Controls, Volume Studio & Quick Context Tabs */}
           <div
             onPointerEnter={resetIdleActivity}
-            className="relative z-10 max-w-3xl w-full mx-auto flex flex-col items-center space-y-4"
+            className={`relative z-10 max-w-3xl w-full mx-auto flex flex-col items-center ${
+              isMobileInlineLyrics ? 'space-y-2.5' : 'space-y-4'
+            }`}
             style={{ contain: 'layout style' }}
           >
             {/* Waveform Scrubber (softly dims during idle Cinema playback) */}
@@ -1236,12 +1285,14 @@ export const TheaterMode: React.FC = () => {
                     </button>
                   </div>
 
-                  {/* Zen Theater Volume Capsule (Wheel, Slider, Mute toggle, dynamic % badge) */}
+                  {/* Zen Theater Volume Capsule (hidden on < md while inline lyrics are active to maximize lyric height) */}
                   <div
                     onWheel={handleVolumeWheel}
                     onPointerEnter={() => setIsAdjustingVolume(true)}
                     onPointerLeave={() => setIsAdjustingVolume(false)}
-                    className="group relative justify-self-center md:justify-self-end flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/70 border border-white/10 hover:border-white/20 transition-colors duration-150"
+                    className={`group relative justify-self-center md:justify-self-end ${
+                      isMobileInlineLyrics ? 'hidden md:flex' : 'flex'
+                    } items-center gap-2 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/70 border border-white/10 hover:border-white/20 transition-colors duration-150`}
                   >
                     <button
                       type="button"
@@ -1339,35 +1390,41 @@ export const TheaterMode: React.FC = () => {
           </div>
         </div>
 
-          {/* Mobile / Narrow-Screen (< lg) In-Theater Glass Sheet Overlay (never exits Theater Mode) */}
+          {/* Mobile / Narrow-Screen (< lg) Native Bottom Sheet for Queue & DSP / FX (Lyrics renders frameless inline above) */}
           <AnimatePresence>
-            {theaterPanel && !isLgViewport && (
+            {isMobileBottomSheet && (
               <motion.div
                 key="theater-mobile-sheet"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="absolute inset-0 z-30 flex flex-col justify-end p-2 sm:p-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+                className="absolute inset-0 z-30 flex flex-col justify-end"
               >
                 <div
                   aria-hidden="true"
                   onClick={() => setTheaterPanel(null)}
-                  className="absolute inset-0 bg-black/65"
+                  className="absolute inset-0 bg-black/60"
                 />
 
                 <motion.div
                   data-lyrics-stage="true"
+                  data-mobile-sheet="true"
                   data-theater-panel={theaterPanel}
-                  initial={{ y: 36, opacity: 0.85 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 36, opacity: 0 }}
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
                   transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                   onPointerDown={resetIdleActivity}
-                  className="relative z-10 w-full max-w-xl mx-auto h-[min(78dvh,640px)] flex flex-col rounded-2xl bg-[#09090d]/95 border border-[var(--border-active)] shadow-2xl overflow-hidden"
+                  className="relative z-10 w-full max-w-xl mx-auto h-[min(72dvh,580px)] flex flex-col rounded-t-[24px] bg-[#0a0a0e]/[0.96] border-t border-white/[0.12] shadow-[0_-18px_48px_rgba(0,0,0,0.85)] overflow-hidden pb-[env(safe-area-inset-bottom)]"
                   style={{ contain: 'layout style paint' }}
                 >
-                  <div className="shrink-0 flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--border-subtle)] bg-white/[0.03]">
+                  {/* Native Bottom Sheet Drag Handle */}
+                  <div className="flex justify-center pt-2.5 pb-1 shrink-0" aria-hidden="true">
+                    <div className="w-10 h-1 rounded-full bg-white/20" />
+                  </div>
+
+                  <div className="shrink-0 flex items-center justify-between gap-1.5 px-3 pb-2.5 border-b border-white/[0.08]">
                     <div className="flex items-center gap-1 min-w-0">
                       {(
                         [
@@ -1383,7 +1440,7 @@ export const TheaterMode: React.FC = () => {
                             type="button"
                             onClick={() => setTheaterPanel(id)}
                             aria-pressed={active}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors ${
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono transition-colors ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
                                 : 'text-white/65 hover:text-white hover:bg-white/[0.07]'
@@ -1399,7 +1456,7 @@ export const TheaterMode: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setTheaterPanel(null)}
-                      className="p-1.5 rounded-[var(--radius-sm)] text-white/60 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                      className="p-1.5 rounded-full text-white/60 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                       title={t('common.close')}
                       aria-label={t('common.close')}
                     >
@@ -1408,9 +1465,7 @@ export const TheaterMode: React.FC = () => {
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-hidden">
-                    {theaterPanel === 'lyrics' ? (
-                      <LiveLyrics compact isActiveOverride />
-                    ) : theaterPanel === 'queue' ? (
+                    {theaterPanel === 'queue' ? (
                       <QueuePanel compact />
                     ) : (
                       <DSPPanel compact />

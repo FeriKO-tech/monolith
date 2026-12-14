@@ -12,14 +12,20 @@ import {
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
   computeAutoFlowActiveIndex,
+  extractEmbeddedArtistAndTitle,
   isSectionHeaderLine,
+  isStrictArtistMatchForLyrics,
+  isStrictTitleMatchForLyrics,
   LyricsCandidate,
   LyricsResult,
+  LyricsSearchAttempt,
   LyricsSource,
+  NormalizedTrackLyricsQuery,
   normalizeLyricsCompareText,
   normalizeTrackQuery,
   parseLrc,
   scoreLyricsCandidate,
+  stripAnyBracketsForLyrics,
   SyncedLyricLine,
 } from './lyricsUtils';
 import { splitCollabArtists } from './artistUtils';
@@ -29,7 +35,9 @@ export type {
   AutoFlowLyricLine,
   LyricsCandidate,
   LyricsResult,
+  LyricsSearchAttempt,
   LyricsSource,
+  NormalizedTrackLyricsQuery,
   SyncedLyricLine,
 };
 
@@ -38,9 +46,14 @@ export {
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
   computeAutoFlowActiveIndex,
+  extractEmbeddedArtistAndTitle,
   isSectionHeaderLine,
+  isStrictArtistMatchForLyrics,
+  isStrictTitleMatchForLyrics,
   normalizeTrackQuery,
   parseLrc,
+  scoreLyricsCandidate,
+  stripAnyBracketsForLyrics,
 };
 
 export interface LyricPhraseMatch {
@@ -57,7 +70,7 @@ interface CachedLyricsEntry {
   cachedAt: number;
 }
 
-const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v3';
+const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v4';
 const NEGATIVE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const POSITIVE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_LYRICS_CACHE_ENTRIES = 120;
@@ -69,9 +82,8 @@ function isBrowser(): boolean {
 export function parseTrackLyricsQuery(
   rawTitle: string,
   rawArtist: string
-): { title: string; artist: string } {
-  const parsed = normalizeTrackQuery(rawTitle, rawArtist);
-  return { title: parsed.title, artist: parsed.artist };
+): NormalizedTrackLyricsQuery {
+  return normalizeTrackQuery(rawTitle, rawArtist);
 }
 
 function readCacheMap(): Record<string, CachedLyricsEntry> {
@@ -146,6 +158,7 @@ function rankLrclibMatches(
   opts: {
     artist?: string;
     artists?: string[];
+    allowedArtists?: string[];
     title?: string;
     targetDuration?: number;
     strictArtist?: boolean;
@@ -244,28 +257,29 @@ async function fetchLyricsOvhFallback(
 }
 
 /**
- * Direct client-side LRCLIB collab cascade fallback (used when Oracle node is offline/unreachable).
+ * Direct client-side LRCLIB multi-attempt cascade fallback (used when Oracle node is offline/unreachable).
+ * Iterates prioritized reupload / bracket-stripped attempts (`embeddedArtist + baseTitle`, then `trackArtist + cleanTitle`).
  */
 async function queryClientLrclibCascade(
-  artist: string,
-  artists: string[],
-  title: string,
+  attempts: LyricsSearchAttempt[],
+  fallbackArtist: string,
+  fallbackTitle: string,
   duration?: number,
   externalSignal?: AbortSignal
 ): Promise<LyricsResult> {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   externalSignal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), 8500);
+  const timer = setTimeout(() => controller.abort(), 9500);
 
-  const primaryArtist = artists[0] || artist;
   const candidatePool = new Map<string, { item: any; score: number }>();
 
-  const ingest = (items: any[], strictArtist: boolean) => {
+  const ingest = (items: any[], attempt: LyricsSearchAttempt, strictArtist: boolean) => {
     const ranked = rankLrclibMatches(items, {
-      artist,
-      artists,
-      title,
+      artist: attempt.artist,
+      artists: attempt.artists,
+      allowedArtists: attempt.allowedArtists,
+      title: attempt.title,
       targetDuration: duration,
       strictArtist,
     });
@@ -294,77 +308,87 @@ async function queryClientLrclibCascade(
   };
 
   try {
-    // 1. Exact /api/get
-    if (primaryArtist && title) {
-      const params = new URLSearchParams({
-        artist_name: artist || primaryArtist,
-        track_name: title,
-      });
-      if (duration && duration > 0) params.set('duration', String(Math.round(duration)));
-      try {
-        const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-          signal: controller.signal,
+    for (const attempt of attempts) {
+      if (controller.signal.aborted || hasSynced()) break;
+      const primaryArtist = attempt.artists[0] || attempt.artist;
+      const title = attempt.title;
+      if (!title) continue;
+
+      // 1. Exact /api/get
+      if (primaryArtist) {
+        const params = new URLSearchParams({
+          artist_name: attempt.artist || primaryArtist,
+          track_name: title,
         });
-        if (res.ok) {
-          const exact = await res.json();
-          if (exact && !exact.statusCode) {
-            ingest([exact], false);
-            if (hasSynced()) {
-              const ranked = getRanked();
-              const candidates = ranked.slice(0, 8).map((r, i) => toLrclibCandidate(r.item, i));
-              return toLyricsResult(ranked[0].item, primaryArtist, title, candidates);
+        if (duration && duration > 0) params.set('duration', String(Math.round(duration)));
+        try {
+          const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const exact = await res.json();
+            if (exact && !exact.statusCode) {
+              ingest([exact], attempt, false);
+              if (hasSynced()) {
+                const ranked = getRanked();
+                const candidates = ranked.slice(0, 8).map((r, i) => toLrclibCandidate(r.item, i));
+                return toLyricsResult(ranked[0].item, primaryArtist, title, candidates);
+              }
             }
           }
-        }
-      } catch {}
-    }
+        } catch {}
+      }
 
-    // 2. Search cleanTitle + primaryArtist
-    if (title && primaryArtist && !controller.signal.aborted) {
-      try {
-        const res = await fetch(
-          `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
-          { signal: controller.signal }
-        );
-        if (res.ok) {
-          ingest(await res.json().catch(() => []), true);
-        }
-      } catch {}
-    }
-
-    // 3. Collab searches: cleanTitle + secondArtist / swapped order
-    if (!hasSynced() && title && artists.length > 1 && !controller.signal.aborted) {
-      for (const q of [`${title} ${artists[1]}`, `${artists[1]} ${artists[0]} ${title}`]) {
-        if (controller.signal.aborted || hasSynced()) break;
+      // 2. Search title + primaryArtist
+      if (primaryArtist && !controller.signal.aborted && !hasSynced()) {
         try {
           const res = await fetch(
-            `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
+            `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
             { signal: controller.signal }
           );
           if (res.ok) {
-            ingest(await res.json().catch(() => []), true);
+            ingest(await res.json().catch(() => []), attempt, true);
+          }
+        } catch {}
+      }
+
+      // 3. Collab searches: title + secondArtist / swapped order
+      if (!hasSynced() && attempt.artists.length > 1 && !controller.signal.aborted) {
+        for (const q of [
+          `${title} ${attempt.artists[1]}`,
+          `${attempt.artists[1]} ${attempt.artists[0]} ${title}`,
+        ]) {
+          if (controller.signal.aborted || hasSynced()) break;
+          try {
+            const res = await fetch(
+              `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
+              { signal: controller.signal }
+            );
+            if (res.ok) {
+              ingest(await res.json().catch(() => []), attempt, true);
+            }
+          } catch {}
+        }
+      }
+
+      // 4. Title-only search with STRICT artist check (accepts embeddedArtist OR trackArtist)
+      if (!hasSynced() && !controller.signal.aborted) {
+        try {
+          const res = await fetch(
+            `https://lrclib.net/api/search?q=${encodeURIComponent(title)}`,
+            { signal: controller.signal }
+          );
+          if (res.ok) {
+            ingest(await res.json().catch(() => []), attempt, true);
           }
         } catch {}
       }
     }
 
-    // 4. Title-only search with STRICT artist check
-    if (!hasSynced() && title && !controller.signal.aborted) {
-      try {
-        const res = await fetch(
-          `https://lrclib.net/api/search?q=${encodeURIComponent(title)}`,
-          { signal: controller.signal }
-        );
-        if (res.ok) {
-          ingest(await res.json().catch(() => []), true);
-        }
-      } catch {}
-    }
-
     const ranked = getRanked();
     const candidates = ranked.slice(0, 8).map((r, i) => toLrclibCandidate(r.item, i));
     if (ranked.length > 0) {
-      return toLyricsResult(ranked[0].item, primaryArtist || artist, title, candidates);
+      return toLyricsResult(ranked[0].item, fallbackArtist, fallbackTitle, candidates);
     }
   } catch {
     // Fall through to lyrics.ovh
@@ -373,9 +397,13 @@ async function queryClientLrclibCascade(
     externalSignal?.removeEventListener('abort', onAbort);
   }
 
-  if (primaryArtist && title && !externalSignal?.aborted) {
-    const ovh = await fetchLyricsOvhFallback(primaryArtist, title, externalSignal);
-    if (ovh) return ovh;
+  for (const attempt of attempts) {
+    if (externalSignal?.aborted) break;
+    const primaryArtist = attempt.artists[0] || attempt.artist;
+    if (primaryArtist && attempt.title) {
+      const ovh = await fetchLyricsOvhFallback(primaryArtist, attempt.title, externalSignal);
+      if (ovh) return ovh;
+    }
   }
 
   return {
@@ -384,8 +412,8 @@ async function queryClientLrclibCascade(
     syncedLyrics: null,
     plainLyrics: null,
     instrumental: false,
-    resolvedArtist: primaryArtist || artist,
-    resolvedTitle: title,
+    resolvedArtist: fallbackArtist,
+    resolvedTitle: fallbackTitle,
   };
 }
 
@@ -546,14 +574,40 @@ export async function fetchTrackLyrics(
     if (cached) return cached;
   }
 
+  const rawQueryTitle = (options?.customTitle ?? track.title).trim();
+  const rawQueryArtist = (options?.customArtist ?? track.artist).trim();
   const parsed =
     options?.customTitle || options?.customArtist
-      ? {
-          title: cleanTrackTitleForLyrics((options.customTitle ?? track.title).trim()),
-          artist: cleanArtistForLyrics((options.customArtist ?? track.artist).trim()),
-          artists: splitCollabArtists(cleanArtistForLyrics((options.customArtist ?? track.artist).trim())),
-        }
-      : normalizeTrackQuery(track.title, track.artist);
+      ? (() => {
+          const cleaned = cleanTrackTitleForLyrics(rawQueryTitle);
+          const base = stripAnyBracketsForLyrics(rawQueryTitle) || cleaned;
+          const cleanArt = cleanArtistForLyrics(rawQueryArtist);
+          const artParts = splitCollabArtists(cleanArt);
+          const customAttempts: LyricsSearchAttempt[] = [
+            { artist: cleanArt, artists: artParts, title: cleaned, allowedArtists: artParts },
+          ];
+          if (base && base !== cleaned) {
+            customAttempts.push({
+              artist: cleanArt,
+              artists: artParts,
+              title: base,
+              allowedArtists: artParts,
+            });
+          }
+          return {
+            title: cleaned,
+            cleanTitle: cleaned,
+            baseTitle: base,
+            artist: cleanArt,
+            artists: artParts,
+            embeddedArtist: null,
+            embeddedTitle: null,
+            trackArtist: cleanArt,
+            allAllowedArtists: artParts,
+            attempts: customAttempts,
+          };
+        })()
+      : normalizeTrackQuery(rawQueryTitle, rawQueryArtist);
 
   let videoId = extractYtVideoId(track.id, track.source) || undefined;
   if (!videoId && track.streamUrl) {
@@ -565,10 +619,11 @@ export async function fetchTrackLyrics(
   }
 
   // 1. Primary multi-source server cascade on Oracle (/api/music/lyrics)
+  // Pass raw title & artist so the server also sees embedded "Artist - Track" AND uploader channel for its full cascade.
   const serverResult = await fetchFromServerLyricsApi(
     {
-      title: parsed.title || track.title,
-      artist: parsed.artist || track.artist,
+      title: rawQueryTitle || parsed.title,
+      artist: rawQueryArtist || parsed.artist,
       duration: track.duration,
       videoId,
       album: track.album,
@@ -594,9 +649,9 @@ export async function fetchTrackLyrics(
 
   // 2. Client-side direct LRCLIB + lyrics.ovh fallback if Oracle node is unreachable
   const fallbackResult = await queryClientLrclibCascade(
-    parsed.artist,
-    parsed.artists,
-    parsed.title,
+    parsed.attempts,
+    parsed.artist || rawQueryArtist,
+    parsed.title || rawQueryTitle,
     track.duration,
     options?.signal
   );

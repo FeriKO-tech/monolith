@@ -37,8 +37,10 @@ import { useTranslation } from '@/lib/i18n';
 
 interface LiveLyricsProps {
   compact?: boolean;
-  /** Optional explicit visibility override when hosted inside Zen Theater tabbed side panel. */
+  /** Optional explicit visibility override when hosted inside Zen Theater. */
   isActiveOverride?: boolean;
+  /** Frameless, airy layout used inline inside mobile TheaterMode (replaces cover art without heavy chrome). */
+  variant?: 'default' | 'theater-mobile';
 }
 
 const LYRICS_OFFSET_PREFIX = 'monolith_lyrics_offset_';
@@ -123,6 +125,8 @@ function computeSyncedActiveIndex(
 
 function formatSourceTag(source?: LyricsSource): string {
   switch (source) {
+    case 'lrclib':
+      return 'LRCLIB';
     case 'ytmusic':
       return 'YT MUSIC';
     case 'netease':
@@ -131,16 +135,19 @@ function formatSourceTag(source?: LyricsSource): string {
       return 'LYRICS.OVH';
     case 'genius':
       return 'GENIUS';
-    case 'lrclib':
+    case 'custom':
+      return 'CUSTOM';
     default:
-      return 'LRCLIB';
+      return '';
   }
 }
 
 export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   compact = false,
   isActiveOverride,
+  variant = 'default',
 }) => {
+  const isTheaterMobile = variant === 'theater-mobile';
   const { currentTrack, isPlaying, isPanelActive, setCurrentTime, setShareCardModalOpen } =
     useMonolithStore(
       useShallow((s) => ({
@@ -785,299 +792,534 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
 
   const showOffsetControls = hasSynced || isAutoFlowActive;
 
+  const sourceTag = formatSourceTag(lyricsSource);
   const badgeLabel = hasSynced
-    ? lyricsSource && lyricsSource !== 'lrclib'
-      ? `SYNCED · ${formatSourceTag(lyricsSource)}`
+    ? sourceTag
+      ? `${t('lyrics.syncedBadge')} · ${sourceTag}`
       : t('lyrics.syncedBadge')
     : plainLyrics
     ? plainDisplayMode === 'auto-flow'
-      ? `${t('lyrics.autoFlowBadge')}${lyricsSource ? ` · ${formatSourceTag(lyricsSource)}` : ''}`
+      ? `${t('lyrics.autoFlowBadge')}${sourceTag ? ` · ${sourceTag}` : ''}`
+      : sourceTag
+      ? `${t('lyrics.textLyricsBadge')} · ${sourceTag}`
       : t('lyrics.textLyricsBadge')
     : t('lyrics.engineBadge');
 
+  const compactBadgeLabel = hasSynced
+    ? t('lyrics.syncedBadge')
+    : plainLyrics
+    ? plainDisplayMode === 'auto-flow'
+      ? t('lyrics.autoFlowBadge')
+      : t('lyrics.staticToggle').toUpperCase()
+    : t('lyrics.engineBadge');
+
+  const handleOpenShareCard = () => {
+    const singablePlain = plainLines
+      .map((s) => s.trim())
+      .filter((s) => Boolean(s) && !isSectionHeaderLine(s));
+
+    let preset: string[] = [];
+    if (hasSynced && activeIndex >= 0) {
+      preset = syncedLines!
+        .slice(activeIndex, activeIndex + 2)
+        .map((l) => l.text.trim())
+        .filter(Boolean);
+    } else if (isAutoFlowActive && approxPlainIndex >= 0) {
+      preset = autoFlowLines
+        .filter((l) => !l.isBlank && !l.isSectionHeader && l.index >= approxPlainIndex)
+        .slice(0, 2)
+        .map((l) => l.text.trim())
+        .filter(Boolean);
+    } else if (hasSynced) {
+      preset = syncedLines!
+        .slice(0, 2)
+        .map((l) => l.text.trim())
+        .filter(Boolean);
+    } else {
+      preset = singablePlain.slice(0, 2);
+    }
+    setShareCardModalOpen(true, preset.length > 0 ? preset : undefined);
+  };
+
   return (
     <div className="flex flex-col h-full select-none">
-      {/* Header Toolbar */}
-      <div
-        className={`@container ${
-          compact ? 'px-3 py-2.5' : 'px-4 py-3'
-        } border-b border-[var(--border-subtle)] flex flex-col gap-2.5 shrink-0`}
-      >
-        {/* Row 1: Source / AUTO-FLOW badge + track title & artist */}
-        <div className="flex flex-col min-w-0 w-full">
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div
-              className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
-              title={isAutoFlowActive ? t('lyrics.autoFlowHint') : undefined}
-            >
-              <Sparkles className="w-3 h-3 shrink-0" />
-              <span className="truncate">{badgeLabel}</span>
-            </div>
-
-            {!hasSynced && Boolean(plainLyrics) && !instrumental && (
-              <div className="inline-flex items-center rounded-full bg-black/45 border border-[var(--border-subtle)] p-0.5 text-[9px] font-mono shrink-0">
+      {/* Header Toolbar: ultra-compact floating strip in frameless mobile TheaterMode, full header elsewhere */}
+      {isTheaterMobile ? (
+        <div className="px-1.5 pt-0.5 pb-1.5 flex flex-col gap-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-sm border border-white/[0.08] min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {!hasSynced && Boolean(plainLyrics) && !instrumental ? (
                 <button
                   type="button"
-                  onClick={() => setPlainDisplayMode('auto-flow')}
-                  className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
-                    plainDisplayMode === 'auto-flow'
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
-                      : 'text-white/55 hover:text-white'
-                  }`}
+                  onClick={() =>
+                    setPlainDisplayMode((prev) => (prev === 'auto-flow' ? 'static' : 'auto-flow'))
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] text-[10px] font-mono uppercase tracking-wider whitespace-nowrap shrink-0"
+                  title={isAutoFlowActive ? t('lyrics.autoFlowHint') : t('lyrics.staticToggle')}
                 >
-                  {t('lyrics.autoFlowToggle')}
+                  <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                  <span>{compactBadgeLabel}</span>
                 </button>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0"
+                  title={badgeLabel}
+                >
+                  <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                  <span>{compactBadgeLabel}</span>
+                </span>
+              )}
+              <span className="text-[11px] text-white/50 truncate min-w-0 hidden min-[400px]:inline">
+                {resolvedMeta?.title || currentTrack.title}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
                 <button
                   type="button"
-                  onClick={() => setPlainDisplayMode('static')}
-                  className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
-                    plainDisplayMode === 'static'
-                      ? 'bg-white/15 text-white font-bold'
-                      : 'text-white/55 hover:text-white'
+                  onClick={handleToggleTranslate}
+                  disabled={isTranslating}
+                  className={`inline-flex items-center justify-center gap-1 h-7 px-2 rounded-full text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                    showTranslation
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                      : 'bg-white/[0.08] text-white/80 hover:text-white'
                   }`}
+                  title={t('lyrics.translateTooltip')}
+                  aria-label={t('lyrics.translateBtn')}
                 >
-                  {t('lyrics.staticToggle')}
+                  {isTranslating ? (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  ) : (
+                    <Languages className="w-3 h-3 shrink-0" />
+                  )}
+                  <span className="hidden min-[380px]:inline">{t('lyrics.translateBtn')}</span>
                 </button>
-              </div>
-            )}
-          </div>
+              )}
 
-          {isAutoFlowActive && (
-            <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-              {t('lyrics.autoFlowHint')}
-            </div>
-          )}
-
-          <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
-            {resolvedMeta?.title || currentTrack.title}
-          </div>
-          <div className="text-[11px] text-white/45 truncate min-w-0 w-full">
-            {resolvedMeta?.artist || currentTrack.artist}
-          </div>
-        </div>
-
-        {/* Row 2: Actions toolbar */}
-        <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0">
-            {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
               <button
                 type="button"
-                onClick={handleToggleTranslate}
-                disabled={isTranslating}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 h-7 rounded-full border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
-                  showTranslation
-                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                    : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
-                }`}
-                title={t('lyrics.translateTooltip')}
+                onClick={handleOpenShareCard}
+                className="w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.08] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors shrink-0"
+                title={t('lyrics.shareQuoteTooltip')}
+                aria-label={t('lyrics.shareQuote')}
               >
-                {isTranslating ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Languages className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>{t('lyrics.translateBtn')}</span>
+                <ImageDown className="w-3.5 h-3.5 shrink-0" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                const singablePlain = plainLines
-                  .map((s) => s.trim())
-                  .filter((s) => Boolean(s) && !isSectionHeaderLine(s));
 
-                let preset: string[] = [];
-                if (hasSynced && activeIndex >= 0) {
-                  preset = syncedLines!
-                    .slice(activeIndex, activeIndex + 2)
-                    .map((l) => l.text.trim())
-                    .filter(Boolean);
-                } else if (isAutoFlowActive && approxPlainIndex >= 0) {
-                  preset = autoFlowLines
-                    .filter((l) => !l.isBlank && !l.isSectionHeader && l.index >= approxPlainIndex)
-                    .slice(0, 2)
-                    .map((l) => l.text.trim())
-                    .filter(Boolean);
-                } else if (hasSynced) {
-                  preset = syncedLines!
-                    .slice(0, 2)
-                    .map((l) => l.text.trim())
-                    .filter(Boolean);
-                } else {
-                  preset = singablePlain.slice(0, 2);
-                }
-                setShareCardModalOpen(true, preset.length > 0 ? preset : undefined);
-              }}
-              className="inline-flex items-center justify-center gap-1.5 h-7 min-w-7 px-2 @[440px]:px-2.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors"
-              title={t('lyrics.shareQuoteTooltip')}
-              aria-label={t('lyrics.shareQuote')}
-            >
-              <ImageDown className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[440px]:inline">{t('lyrics.shareQuote')}</span>
-            </button>
+              {showOffsetControls && (
+                <div
+                  className="inline-flex items-center h-7 rounded-full bg-white/[0.07] overflow-hidden text-[10px] font-mono shrink-0"
+                  title={t('lyrics.syncOffsetLabel')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => updateSyncOffset(syncOffsetSec - 0.5)}
+                    disabled={syncOffsetSec <= -15}
+                    className="px-1.5 h-full text-white/75 hover:text-white disabled:opacity-30 transition-colors"
+                    title="-0.5s"
+                    aria-label="-0.5s"
+                  >
+                    -0.5
+                  </button>
+                  {Math.abs(syncOffsetSec) > 0.01 && (
+                    <button
+                      type="button"
+                      onClick={() => updateSyncOffset(0)}
+                      title={t('lyrics.syncOffsetResetTooltip')}
+                      className="px-1 h-full text-[var(--accent)] font-bold tabular-nums"
+                    >
+                      {syncOffsetSec > 0 ? `+${syncOffsetSec.toFixed(1)}` : syncOffsetSec.toFixed(1)}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => updateSyncOffset(syncOffsetSec + 0.5)}
+                    disabled={syncOffsetSec >= 15}
+                    className="px-1.5 h-full text-white/75 hover:text-white disabled:opacity-30 transition-colors"
+                    title="+0.5s"
+                    aria-label="+0.5s"
+                  >
+                    +0.5
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleToggleSearchPanel}
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  showRefineForm
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                    : 'bg-white/[0.08] text-white/75 hover:text-white'
+                }`}
+                title={t('lyrics.refineTooltip')}
+                aria-label={t('lyrics.refineTooltip')}
+              >
+                {showRefineForm ? <X className="w-3.5 h-3.5" /> : <Search className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 ml-auto">
-            {showOffsetControls && (
-              <div
-                className="inline-flex items-center h-7 rounded-full bg-black/45 border border-[var(--border-subtle)] overflow-hidden text-[10px] font-mono shrink-0"
-                title={t('lyrics.syncOffsetLabel')}
+          <AnimatePresence>
+            {statusNotice && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-[var(--border-active)] text-[11px] font-mono text-white/90 text-center self-center max-w-full truncate"
               >
-                <button
-                  type="button"
-                  onClick={() => updateSyncOffset(syncOffsetSec - 0.5)}
-                  disabled={syncOffsetSec <= -15}
-                  className="px-1.5 h-full text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-30 transition-colors whitespace-nowrap"
-                  title="-0.5s"
-                >
-                  -0.5s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateSyncOffset(0)}
-                  title={t('lyrics.syncOffsetResetTooltip')}
-                  className={`px-1.5 h-full border-x border-[var(--border-subtle)] tabular-nums transition-colors whitespace-nowrap ${
-                    Math.abs(syncOffsetSec) > 0.01
-                      ? 'text-[var(--accent)] font-bold bg-[var(--accent)]/10'
-                      : 'text-white/60 hover:text-white'
-                  }`}
-                >
-                  {syncOffsetSec > 0
-                    ? `+${syncOffsetSec.toFixed(1)}s`
-                    : `${syncOffsetSec.toFixed(1)}s`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateSyncOffset(syncOffsetSec + 0.5)}
-                  disabled={syncOffsetSec >= 15}
-                  className="px-1.5 h-full text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-30 transition-colors whitespace-nowrap"
-                  title="+0.5s"
-                >
-                  +0.5s
-                </button>
+                {statusNotice}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showRefineForm && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden rounded-2xl bg-black/75 backdrop-blur-md border border-white/[0.1] p-2.5 space-y-2"
+              >
+                <form onSubmit={handleRefineSubmit} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={candidateQuery}
+                    onChange={(e) => setCandidateQuery(e.target.value)}
+                    placeholder={t('lyrics.searchQueryPlaceholder')}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-white/15 focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSearchingCandidates || !candidateQuery.trim()}
+                    className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-45 shrink-0"
+                  >
+                    {isSearchingCandidates ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      t('lyrics.searchCandidatesBtn')
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadLyrics({ bypassCache: true })}
+                    disabled={isLoading}
+                    className="w-8 h-8 rounded-[var(--radius-sm)] flex items-center justify-center bg-white/[0.08] text-white/75 hover:text-white shrink-0 disabled:opacity-40"
+                    title={t('lyrics.refetchTooltip')}
+                    aria-label={t('lyrics.refetchTooltip')}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </form>
+
+                {isSearchingCandidates ? (
+                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                    {t('lyrics.searchingCandidates')}
+                  </div>
+                ) : candidates.length > 0 ? (
+                  <div className="max-h-40 overflow-y-auto overscroll-contain scrollbar-none rounded-[var(--radius-sm)] bg-black/50 border border-white/[0.08] divide-y divide-white/[0.05]">
+                    {candidates.map((cand) => (
+                      <button
+                        key={`cand-m-${cand.id}`}
+                        type="button"
+                        onClick={() => handleSelectCandidate(cand)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.06] transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {cand.trackName}
+                          </div>
+                          <div className="text-[10px] font-mono text-white/45 truncate">
+                            {cand.artistName}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {cand.duration > 0 && (
+                            <span className="text-[10px] font-mono text-white/40 tabular-nums">
+                              {formatTime(cand.duration)}
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
+                              cand.hasSynced
+                                ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
+                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/55'
+                            }`}
+                          >
+                            {cand.hasSynced
+                              ? t('lyrics.candidateSyncBadge')
+                              : t('lyrics.candidatePlainBadge')}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : hasSearchedCandidates ? (
+                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                    {t('lyrics.noCandidatesFound')}
+                  </div>
+                ) : null}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      ) : (
+        <div
+          className={`@container ${
+            compact ? 'px-3 py-2.5' : 'px-4 py-3'
+          } border-b border-[var(--border-subtle)] flex flex-col gap-2.5 shrink-0`}
+        >
+          {/* Row 1: Source / AUTO-FLOW badge + track title & artist */}
+          <div className="flex flex-col min-w-0 w-full">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div
+                className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
+                title={isAutoFlowActive ? t('lyrics.autoFlowHint') : undefined}
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span className="truncate">{badgeLabel}</span>
+              </div>
+
+              {!hasSynced && Boolean(plainLyrics) && !instrumental && (
+                <div className="inline-flex items-center rounded-full bg-black/45 border border-[var(--border-subtle)] p-0.5 text-[9px] font-mono shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPlainDisplayMode('auto-flow')}
+                    className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
+                      plainDisplayMode === 'auto-flow'
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    {t('lyrics.autoFlowToggle')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlainDisplayMode('static')}
+                    className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
+                      plainDisplayMode === 'static'
+                        ? 'bg-white/15 text-white font-bold'
+                        : 'text-white/55 hover:text-white'
+                    }`}
+                  >
+                    {t('lyrics.staticToggle')}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {isAutoFlowActive && (
+              <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                {t('lyrics.autoFlowHint')}
               </div>
             )}
-            <button
-              type="button"
-              onClick={handleToggleSearchPanel}
-              className={`w-7 h-7 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
-                showRefineForm
-                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
-                  : 'bg-[var(--surface-2)] text-white/60 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
-              }`}
-              title={t('lyrics.refineTooltip')}
-              aria-label={t('lyrics.refineTooltip')}
-            >
-              {showRefineForm ? <X className="w-3.5 h-3.5" /> : <Search className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => loadLyrics({ bypassCache: true })}
-              disabled={isLoading}
-              className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface-2)] text-white/60 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] shrink-0 transition-colors disabled:opacity-40"
-              title={t('lyrics.refetchTooltip')}
-              aria-label={t('lyrics.refetchTooltip')}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
+
+            <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
+              {resolvedMeta?.title || currentTrack.title}
+            </div>
+            <div className="text-[11px] text-white/45 truncate min-w-0 w-full">
+              {resolvedMeta?.artist || currentTrack.artist}
+            </div>
           </div>
-        </div>
 
-        {/* Status / Translate / Tap-to-Sync Toast */}
-        <AnimatePresence>
-          {statusNotice && (
-            <motion.div
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-[11px] font-mono text-white/85"
-            >
-              {statusNotice}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Candidate Version Selector Panel */}
-        <AnimatePresence>
-          {showRefineForm && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="overflow-hidden pt-1.5 space-y-2"
-            >
-              <form onSubmit={handleRefineSubmit} className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={candidateQuery}
-                  onChange={(e) => setCandidateQuery(e.target.value)}
-                  placeholder={t('lyrics.searchQueryPlaceholder')}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
-                />
+          {/* Row 2: Actions toolbar */}
+          <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
                 <button
-                  type="submit"
-                  disabled={isSearchingCandidates || !candidateQuery.trim()}
-                  className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-45 shrink-0"
+                  type="button"
+                  onClick={handleToggleTranslate}
+                  disabled={isTranslating}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 h-7 rounded-full border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                    showTranslation
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                      : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
+                  }`}
+                  title={t('lyrics.translateTooltip')}
                 >
-                  {isSearchingCandidates ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {isTranslating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    t('lyrics.searchCandidatesBtn')
+                    <Languages className="w-3.5 h-3.5 shrink-0" />
                   )}
+                  <span>{t('lyrics.translateBtn')}</span>
                 </button>
-              </form>
+              )}
+              <button
+                type="button"
+                onClick={handleOpenShareCard}
+                className="inline-flex items-center justify-center gap-1.5 h-7 min-w-7 px-2 @[440px]:px-2.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors"
+                title={t('lyrics.shareQuoteTooltip')}
+                aria-label={t('lyrics.shareQuote')}
+              >
+                <ImageDown className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden @[440px]:inline">{t('lyrics.shareQuote')}</span>
+              </button>
+            </div>
 
-              {isSearchingCandidates ? (
-                <div className="py-2 text-center text-[11px] font-mono text-white/45">
-                  {t('lyrics.searchingCandidates')}
+            <div className="flex items-center gap-1 shrink-0 ml-auto">
+              {showOffsetControls && (
+                <div
+                  className="inline-flex items-center h-7 rounded-full bg-black/45 border border-[var(--border-subtle)] overflow-hidden text-[10px] font-mono shrink-0"
+                  title={t('lyrics.syncOffsetLabel')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => updateSyncOffset(syncOffsetSec - 0.5)}
+                    disabled={syncOffsetSec <= -15}
+                    className="px-1.5 h-full text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-30 transition-colors whitespace-nowrap"
+                    title="-0.5s"
+                  >
+                    -0.5s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSyncOffset(0)}
+                    title={t('lyrics.syncOffsetResetTooltip')}
+                    className={`px-1.5 h-full border-x border-[var(--border-subtle)] tabular-nums transition-colors whitespace-nowrap ${
+                      Math.abs(syncOffsetSec) > 0.01
+                        ? 'text-[var(--accent)] font-bold bg-[var(--accent)]/10'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {syncOffsetSec > 0
+                      ? `+${syncOffsetSec.toFixed(1)}s`
+                      : `${syncOffsetSec.toFixed(1)}s`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSyncOffset(syncOffsetSec + 0.5)}
+                    disabled={syncOffsetSec >= 15}
+                    className="px-1.5 h-full text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-30 transition-colors whitespace-nowrap"
+                    title="+0.5s"
+                  >
+                    +0.5s
+                  </button>
                 </div>
-              ) : candidates.length > 0 ? (
-                <div className="max-h-48 overflow-y-auto overscroll-contain rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
-                  {candidates.map((cand) => (
-                    <button
-                      key={`cand-${cand.id}`}
-                      type="button"
-                      onClick={() => handleSelectCandidate(cand)}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.06] transition-colors"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-white truncate">
-                          {cand.trackName}
+              )}
+              <button
+                type="button"
+                onClick={handleToggleSearchPanel}
+                className={`w-7 h-7 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
+                  showRefineForm
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
+                    : 'bg-[var(--surface-2)] text-white/60 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
+                }`}
+                title={t('lyrics.refineTooltip')}
+                aria-label={t('lyrics.refineTooltip')}
+              >
+                {showRefineForm ? <X className="w-3.5 h-3.5" /> : <Search className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => loadLyrics({ bypassCache: true })}
+                disabled={isLoading}
+                className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface-2)] text-white/60 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] shrink-0 transition-colors disabled:opacity-40"
+                title={t('lyrics.refetchTooltip')}
+                aria-label={t('lyrics.refetchTooltip')}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Status / Translate / Tap-to-Sync Toast */}
+          <AnimatePresence>
+            {statusNotice && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-[11px] font-mono text-white/85"
+              >
+                {statusNotice}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Candidate Version Selector Panel */}
+          <AnimatePresence>
+            {showRefineForm && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden pt-1.5 space-y-2"
+              >
+                <form onSubmit={handleRefineSubmit} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={candidateQuery}
+                    onChange={(e) => setCandidateQuery(e.target.value)}
+                    placeholder={t('lyrics.searchQueryPlaceholder')}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSearchingCandidates || !candidateQuery.trim()}
+                    className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 disabled:opacity-45 shrink-0"
+                  >
+                    {isSearchingCandidates ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      t('lyrics.searchCandidatesBtn')
+                    )}
+                  </button>
+                </form>
+
+                {isSearchingCandidates ? (
+                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                    {t('lyrics.searchingCandidates')}
+                  </div>
+                ) : candidates.length > 0 ? (
+                  <div className="max-h-48 overflow-y-auto overscroll-contain rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
+                    {candidates.map((cand) => (
+                      <button
+                        key={`cand-${cand.id}`}
+                        type="button"
+                        onClick={() => handleSelectCandidate(cand)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.06] transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {cand.trackName}
+                          </div>
+                          <div className="text-[10px] font-mono text-white/45 truncate">
+                            {cand.artistName}
+                          </div>
                         </div>
-                        <div className="text-[10px] font-mono text-white/45 truncate">
-                          {cand.artistName}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {cand.duration > 0 && (
-                          <span className="text-[10px] font-mono text-white/40 tabular-nums">
-                            {formatTime(cand.duration)}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {cand.duration > 0 && (
+                            <span className="text-[10px] font-mono text-white/40 tabular-nums">
+                              {formatTime(cand.duration)}
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
+                              cand.hasSynced
+                                ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
+                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/55'
+                            }`}
+                          >
+                            {cand.hasSynced
+                              ? t('lyrics.candidateSyncBadge')
+                              : t('lyrics.candidatePlainBadge')}
                           </span>
-                        )}
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
-                            cand.hasSynced
-                              ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
-                              : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/55'
-                          }`}
-                        >
-                          {cand.hasSynced
-                            ? t('lyrics.candidateSyncBadge')
-                            : t('lyrics.candidatePlainBadge')}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              ) : hasSearchedCandidates ? (
-                <div className="py-2 text-center text-[11px] font-mono text-white/45">
-                  {t('lyrics.noCandidatesFound')}
-                </div>
-              ) : null}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : hasSearchedCandidates ? (
+                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                    {t('lyrics.noCandidatesFound')}
+                  </div>
+                ) : null}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Main Scrollable Lyrics Stage */}
       <div className="relative flex-1 min-h-0 flex flex-col">
@@ -1087,12 +1329,16 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
           onWheel={pauseAutoScrollTemporarily}
           onTouchStart={pauseAutoScrollTemporarily}
           style={{
-            maskImage:
-              'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
-            WebkitMaskImage:
-              'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+            maskImage: isTheaterMobile
+              ? 'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)'
+              : 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+            WebkitMaskImage: isTheaterMobile
+              ? 'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)'
+              : 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
           }}
-          className="flex-1 overflow-y-auto overscroll-contain select-text px-4 py-8 scroll-smooth"
+          className={`flex-1 overflow-y-auto overscroll-contain select-text scroll-smooth ${
+            isTheaterMobile ? 'scrollbar-none px-2.5 sm:px-5 py-10' : 'px-4 py-8'
+          }`}
         >
           {isLoading ? (
             <div className="flex flex-col items-center justify-center h-48 space-y-3">
@@ -1126,16 +1372,30 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     ref={isActive ? activeLineRef : undefined}
                     type="button"
                     onClick={() => handleSeekToLine(line.time)}
-                    className={`block w-full text-left font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                    className={`block w-full font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                      isTheaterMobile ? 'text-center origin-center' : 'text-left origin-left'
+                    } ${
                       isActive
-                        ? 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] origin-left bg-white/[0.04]'
+                        ? isTheaterMobile
+                          ? 'text-xl sm:text-2xl font-extrabold text-[var(--accent)] scale-[1.03]'
+                          : 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] bg-white/[0.04]'
                         : isPast
-                        ? 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                        ? isTheaterMobile
+                          ? 'text-base font-semibold text-white/35 hover:text-white/80'
+                          : 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                        : isTheaterMobile
+                        ? 'text-base font-semibold text-white/55 hover:text-white/90'
                         : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
                     }`}
                     style={
                       isActive
-                        ? { textShadow: '0 0 16px rgba(var(--accent-rgb), 0.35)' }
+                        ? {
+                            textShadow: isTheaterMobile
+                              ? '0 2px 18px rgba(0, 0, 0, 0.9), 0 0 18px rgba(var(--accent-rgb), 0.45)'
+                              : '0 0 16px rgba(var(--accent-rgb), 0.35)',
+                          }
+                        : isTheaterMobile
+                        ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.85)' }
                         : undefined
                     }
                     title={t('lyrics.jumpToTooltip', {
@@ -1171,7 +1431,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   return (
                     <div
                       key={`af-sec-${line.index}`}
-                      className="pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none"
+                      className={`pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                        isTheaterMobile ? 'text-center' : ''
+                      }`}
                     >
                       {line.text}
                     </div>
@@ -1185,16 +1447,30 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     ref={isActive ? activeLineRef : undefined}
                     type="button"
                     onClick={() => handleTapToSyncAutoFlow(line.index)}
-                    className={`block w-full text-left font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                    className={`block w-full font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                      isTheaterMobile ? 'text-center origin-center' : 'text-left origin-left'
+                    } ${
                       isActive
-                        ? 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] origin-left bg-white/[0.04]'
+                        ? isTheaterMobile
+                          ? 'text-xl sm:text-2xl font-extrabold text-[var(--accent)] scale-[1.03]'
+                          : 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] bg-white/[0.04]'
                         : isPast
-                        ? 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                        ? isTheaterMobile
+                          ? 'text-base font-semibold text-white/35 hover:text-white/80'
+                          : 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                        : isTheaterMobile
+                        ? 'text-base font-semibold text-white/55 hover:text-white/90'
                         : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
                     }`}
                     style={
                       isActive
-                        ? { textShadow: '0 0 16px rgba(var(--accent-rgb), 0.35)' }
+                        ? {
+                            textShadow: isTheaterMobile
+                              ? '0 2px 18px rgba(0, 0, 0, 0.9), 0 0 18px rgba(var(--accent-rgb), 0.45)'
+                              : '0 0 16px rgba(var(--accent-rgb), 0.35)',
+                          }
+                        : isTheaterMobile
+                        ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.85)' }
                         : undefined
                     }
                     title={t('lyrics.tapToSyncTooltip')}
@@ -1227,7 +1503,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   return (
                     <div
                       key={`plain-sec-${idx}`}
-                      className="pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none"
+                      className={`pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                        isTheaterMobile ? 'text-center' : ''
+                      }`}
                     >
                       {trimmed}
                     </div>
@@ -1236,7 +1514,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 return (
                   <p
                     key={`plain-line-${idx}`}
-                    className="font-sans text-sm leading-relaxed rounded-[var(--radius-sm)] px-2 py-0.5 text-white/80"
+                    className={`font-sans text-sm leading-relaxed rounded-[var(--radius-sm)] px-2 py-0.5 ${
+                      isTheaterMobile ? 'text-center text-white/85' : 'text-white/80'
+                    }`}
+                    style={isTheaterMobile ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.85)' } : undefined}
                   >
                     <span className="block">{trimmed}</span>
                     {showTranslation &&
