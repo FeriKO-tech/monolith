@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchArtistProfile } from '@/lib/yt-music-helpers';
+import { normalizeArtistForMatch } from '@/lib/artistUtils';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
@@ -26,7 +27,8 @@ export async function GET(req: NextRequest) {
   }
 
   const normalizedName = name.slice(0, 120);
-  const cacheKey = id ? `artist:id:${id}` : `artist:name:${normalizedName.toLowerCase()}`;
+  const cacheNameKey = normalizeArtistForMatch(normalizedName) || normalizedName.toLowerCase();
+  const cacheKey = id ? `artist:v2:id:${id}` : `artist:v2:name:${cacheNameKey}`;
 
   const { data: profile, cacheStatus } = await getCachedOrCoalesce(
     'entity',

@@ -22,6 +22,7 @@ import { useMonolithStore, TrackItem, hasSupporterPerks } from '@/lib/store';
 import { fetchTrackLyrics } from '@/lib/lyricsProvider';
 import { useTranslation } from '@/lib/i18n';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { buildCoverCascade, isYoutubeHighResProbeUrl } from '@/lib/coverArt';
 
 type CardFormat = 'square' | 'story';
 type CardFrameStyle = 'classic' | 'founder-gold' | 'obsidian-foil';
@@ -152,6 +153,10 @@ function loadCorsSafeImage(url?: string): Promise<HTMLImageElement | null> {
     const timeout = setTimeout(() => resolve(null), 3500);
     img.onload = () => {
       clearTimeout(timeout);
+      if (isYoutubeHighResProbeUrl(url) && img.naturalWidth <= 120) {
+        resolve(null);
+        return;
+      }
       try {
         // Test whether CORS permits canvas pixel export cleanly
         const testCanvas = document.createElement('canvas');
@@ -241,10 +246,11 @@ export const ShareCardModal: React.FC = () => {
     }
 
     let cancelled = false;
-    const candidates = [
+    const candidates = buildCoverCascade(
       currentTrack.coverUrl,
-      ...(currentTrack.coverFallbacks || []),
-    ].filter((u): u is string => Boolean(u));
+      currentTrack.coverFallbacks,
+      'xl'
+    );
 
     async function resolveImage() {
       for (const candidate of candidates) {

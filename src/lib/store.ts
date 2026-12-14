@@ -2,6 +2,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { upgradeSafeBaseCoverUrl } from './coverArt';
 import {
   processPlaybackForScrobble,
   resetScrobbleSession,
@@ -995,20 +996,44 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
 }
 
 function hydrateTrackWithCachedBpm<
-  T extends { id: string; bpm: number; duration: number; source?: string; isLocal?: boolean }
+  T extends {
+    id: string;
+    bpm: number;
+    duration: number;
+    source?: string;
+    isLocal?: boolean;
+    coverUrl?: string;
+    coverFallbacks?: string[];
+  }
 >(track: T): T {
   const nextBpm = resolveVerifiedTrackBpm(track);
   const cachedDuration = getCachedDuration(track.id);
   const nextDuration =
     (!track.duration || track.duration <= 0) && cachedDuration ? cachedDuration : track.duration;
+  const rawCover = track.coverUrl;
+  const upgradedCover = rawCover ? upgradeSafeBaseCoverUrl(rawCover, 'lg') : rawCover;
+  const coverChanged = Boolean(upgradedCover && rawCover && upgradedCover !== rawCover);
 
-  if (nextBpm === track.bpm && nextDuration === track.duration) {
+  if (nextBpm === track.bpm && nextDuration === track.duration && !coverChanged) {
     return track;
   }
+
+  const nextFallbacks = coverChanged
+    ? Array.from(new Set([rawCover!, ...(track.coverFallbacks || [])])).filter(
+        (u) => u && u !== upgradedCover
+      )
+    : track.coverFallbacks;
+
   return {
     ...track,
     bpm: nextBpm,
     duration: nextDuration,
+    ...(coverChanged
+      ? {
+          coverUrl: upgradedCover,
+          coverFallbacks: nextFallbacks,
+        }
+      : {}),
   };
 }
 

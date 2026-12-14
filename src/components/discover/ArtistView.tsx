@@ -23,6 +23,8 @@ import {
 } from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { splitCollabArtists, normalizeArtistForMatch } from '@/lib/artistUtils';
+import { upgradeSafeBaseCoverUrl } from '@/lib/coverArt';
 import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
 
@@ -262,7 +264,12 @@ export const ArtistView: React.FC = () => {
               <div
                 aria-hidden="true"
                 className="absolute inset-0 bg-cover bg-center opacity-15 pointer-events-none"
-                style={{ backgroundImage: `url(${profile.bannerUrl || profile.avatarUrl})` }}
+                style={{
+                  backgroundImage: `url(${upgradeSafeBaseCoverUrl(
+                    profile.bannerUrl || profile.avatarUrl,
+                    'xl'
+                  )})`,
+                }}
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-base)]/95 via-[var(--bg-surface)]/70 to-transparent pointer-events-none" />
@@ -273,6 +280,7 @@ export const ArtistView: React.FC = () => {
                   seed={profile.name.length * 37}
                   coverUrl={profile.avatarUrl}
                   size={136}
+                  quality="lg"
                   className="rounded-full border-2 border-[var(--border-active)] shadow-[var(--glow-shadow)]"
                   alt={profile.name}
                 />
@@ -285,6 +293,32 @@ export const ArtistView: React.FC = () => {
                 <h2 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
                   {profile.name}
                 </h2>
+                {(() => {
+                  const collabParts = splitCollabArtists(artistTarget?.name || '');
+                  if (collabParts.length <= 1) return null;
+                  const activeNorm = normalizeArtistForMatch(profile.name);
+                  return (
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-0.5">
+                      {collabParts.map((part) => {
+                        const isActivePart = normalizeArtistForMatch(part) === activeNorm;
+                        return (
+                          <button
+                            key={part}
+                            type="button"
+                            onClick={() => openArtistPage({ name: part })}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border transition-colors ${
+                              isActivePart
+                                ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)] font-semibold'
+                                : 'bg-white/[0.05] border-[var(--border-subtle)] text-white/75 hover:text-white hover:border-[var(--border-active)]'
+                            }`}
+                          >
+                            {part}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
                 {profile.subscribers && (
                   <p className="text-xs font-mono text-white/60">{profile.subscribers}</p>
                 )}
@@ -401,6 +435,7 @@ export const ArtistView: React.FC = () => {
                         seed={album.title.length * 19}
                         coverUrl={album.coverUrl}
                         size={160}
+                        quality="md"
                         className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                         alt={album.title}
                       />

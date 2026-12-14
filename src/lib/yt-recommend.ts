@@ -3,6 +3,7 @@ import { Innertube, Log } from 'youtubei.js';
 import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { isValidYtVideoId } from './yt-stream-resolver';
+import { upgradeSafeBaseCoverUrl } from './coverArt';
 
 try {
   // Prevent Node.js IPv6 connection stalls / UND_ERR_SOCKET resets on Oracle/cloud VPS
@@ -276,9 +277,15 @@ function buildRecommendedTrack(params: {
   const mqThumb = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
   const zeroThumb = `https://img.youtube.com/vi/${videoId}/0.jpg`;
   const rawThumb = params.thumbnailUrl?.trim();
-  const coverUrl =
-    rawThumb && rawThumb.startsWith('http') ? rawThumb : hqThumb;
-  const coverFallbacks = [hqThumb, mqThumb, zeroThumb].filter((u) => u !== coverUrl);
+  const upgradedThumb =
+    rawThumb && rawThumb.startsWith('http') ? upgradeSafeBaseCoverUrl(rawThumb, 'lg') : '';
+  const coverUrl = upgradedThumb || hqThumb;
+  const coverFallbacks = [
+    rawThumb && rawThumb.startsWith('http') && rawThumb !== coverUrl ? rawThumb : '',
+    hqThumb,
+    mqThumb,
+    zeroThumb,
+  ].filter((u, idx, arr) => Boolean(u) && u !== coverUrl && arr.indexOf(u) === idx);
 
   let seed = 0;
   for (let i = 0; i < videoId.length; i++) {

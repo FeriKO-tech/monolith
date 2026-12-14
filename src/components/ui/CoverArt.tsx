@@ -2,12 +2,20 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { coverToDataURL, isValidImageSrc } from '@/lib/utils';
+import { useMonolithStore } from '@/lib/store';
+import {
+  buildCoverCascade,
+  CoverSizePreset,
+  isLetterboxedYtThumbUrl,
+  isYoutubeHighResProbeUrl,
+} from '@/lib/coverArt';
 
 interface CoverArtProps {
   seed?: number;
   coverUrl?: string;
   coverFallbacks?: string[];
   size?: number;
+  quality?: CoverSizePreset;
   className?: string;
   alt?: string;
   forceMonochrome?: boolean;
@@ -140,80 +148,31 @@ function getCachedProceduralCover(seed: number, px: number): string {
   return url;
 }
 
-function deriveCompactThumbnailUrl(url: string): string | null {
-  const host = extractCoverHost(url);
-  if (!host) return null;
-  if (host === 'i.ytimg.com' || host === 'img.youtube.com') {
-    const compact = url.replace(
-      /\/(?:maxresdefault|sddefault|hqdefault)\.jpg(?=$|\?)/i,
-      '/mqdefault.jpg'
-    );
-    return compact !== url ? compact : null;
-  }
-  if (
-    host === 'lh3.googleusercontent.com' ||
-    host === 'yt3.ggpht.com' ||
-    host === 'yt3.googleusercontent.com'
-  ) {
-    const whMatch = url.match(/=w(\d+)-h(\d+)([^/?#]*)$/);
-    if (whMatch && (Number(whMatch[1]) > 150 || Number(whMatch[2]) > 150)) {
-      return url.replace(/=w\d+-h\d+[^/?#]*$/, '=w120-h120-l90-rj');
-    }
-    const sMatch = url.match(/=s(\d+)([^/?#]*)$/);
-    if (sMatch && Number(sMatch[1]) > 150) {
-      return url.replace(/=s\d+[^/?#]*$/, '=s120-c-k-c0x00ffffff-no-rj');
-    }
-  }
-  return null;
-}
-
-function isCompactArtworkUrl(url: string): boolean {
-  return (
-    /(?:\/|_)150x150(?:\.|_|$|\?)/i.test(url) ||
-    /\/(?:mqdefault|default)\.jpg(?=$|\?)/i.test(url) ||
-    /=w(?:60|80|96|120)-h(?:60|80|96|120)/i.test(url) ||
-    /=s(?:60|80|96|120)(?:-|$)/i.test(url)
-  );
-}
-
 export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   seed = 0,
   coverUrl,
   coverFallbacks,
   size = 200,
+  quality,
   className = '',
   alt = 'Cover Art',
   forceMonochrome = false,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const preferCompactThumb = size <= 64;
+  const dataSaver = useMonolithStore((s) => s.audioQuality === 'saver');
+  const effectiveSizeOrPreset: CoverSizePreset | number = quality ?? size;
+  const isHeroCover =
+    quality === 'lg' || quality === 'xl' || (!quality && size >= 200);
 
-  // List of validated candidate image URLs excluding already-failed / timed-out URLs & dead hosts,
-  // deduplicated by hostname for non-shared CDNs (prevents 480x480 -> 1000x1000 -> 150x150 cascade on dead nodes).
-  // For small thumbnail slots (size <= 64), prefer compact 120-150px / mqdefault URLs with full-res kept as fallback.
+  // List of validated candidate image URLs upgraded for the target slot resolution (respecting Data Saver),
+  // excluding already-failed / timed-out URLs & dead hosts, deduplicated by hostname for non-shared CDNs.
   const candidateUrls = useMemo(() => {
-    const baseRaw = [coverUrl, ...(coverFallbacks || [])]
-      .map((u) => (typeof u === 'string' ? u.trim() : ''))
-      .filter((u): u is string => isValidImageSrc(u));
+    const cascaded = buildCoverCascade(coverUrl, coverFallbacks, effectiveSizeOrPreset, {
+      dataSaver,
+    }).filter((u) => isValidImageSrc(u));
 
-    let orderedRaw = baseRaw;
-    if (preferCompactThumb && baseRaw.length > 0) {
-      const compactFirst: string[] = [];
-      const rest: string[] = [];
-      for (const u of baseRaw) {
-        if (isCompactArtworkUrl(u)) {
-          compactFirst.push(u);
-        } else {
-          const derived = deriveCompactThumbnailUrl(u);
-          if (derived) compactFirst.push(derived);
-          rest.push(u);
-        }
-      }
-      orderedRaw = [...compactFirst, ...rest];
-    }
-
-    const raw = orderedRaw.filter((u) => !isCoverUrlBlocked(u));
+    const raw = cascaded.filter((u) => !isCoverUrlBlocked(u));
 
     const seenUrls = new Set<string>();
     const seenExternalHosts = new Set<string>();
@@ -231,7 +190,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     }
 
     return result;
-  }, [coverUrl, coverFallbacks, preferCompactThumb]);
+  }, [coverUrl, coverFallbacks, effectiveSizeOrPreset, dataSaver]);
   const candidateUrlsKey = candidateUrls.join('|');
 
   const [urlIndex, setUrlIndex] = useState(0);
@@ -318,13 +277,30 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     [candidateUrls]
   );
 
+  const handleVerifiedImageLoad = useCallback(
+    (img: HTMLImageElement | null, src: string | undefined) => {
+      if (!img || !src) return;
+      // YouTube returns a 120x90 grey placeholder (HTTP 200) when maxresdefault/sddefault does not exist
+      if (
+        isYoutubeHighResProbeUrl(src) &&
+        img.naturalWidth > 0 &&
+        img.naturalWidth <= 120
+      ) {
+        advanceToFallback(src, false);
+        return;
+      }
+      setIsLoaded(true);
+    },
+    [advanceToFallback]
+  );
+
   // Handle already-complete cached images + guard visible loads against ERR_CONNECTION_TIMED_OUT hangs
   useEffect(() => {
     if (!shouldRenderImg || isLoaded || !currentImgSrc) return;
     const img = imgRef.current;
     if (img && img.complete) {
       if (img.naturalWidth > 0) {
-        setIsLoaded(true);
+        handleVerifiedImageLoad(img, currentImgSrc);
         return;
       }
       if (isInView) {
@@ -339,14 +315,14 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     const timer = setTimeout(() => {
       const liveImg = imgRef.current;
       if (liveImg && liveImg.complete && liveImg.naturalWidth > 0) {
-        setIsLoaded(true);
+        handleVerifiedImageLoad(liveImg, currentImgSrc);
         return;
       }
       advanceToFallback(currentImgSrc, true);
     }, COVER_LOAD_TIMEOUT_MS);
 
     return () => clearTimeout(timer);
-  }, [shouldRenderImg, isLoaded, isInView, currentImgSrc, advanceToFallback]);
+  }, [shouldRenderImg, isLoaded, isInView, currentImgSrc, advanceToFallback, handleVerifiedImageLoad]);
 
   // Generate & render procedural fallback SVG ONLY when needed (zero hidden <feTurbulence> SVGs under loaded covers)
   const needsProceduralFallback = !shouldRenderImg;
@@ -396,31 +372,42 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
         />
       )}
 
-      {/* 2. External cover image layer with negative-cached instant failover */}
-      {shouldRenderImg && (
-        /* eslint-disable-next-line @next/next/no-img-element */
-        <img
-          ref={imgRef}
-          key={currentImgSrc}
-          src={currentImgSrc}
-          alt=""
-          aria-hidden="true"
-          width={size}
-          height={size}
-          referrerPolicy="no-referrer"
-          decoding="async"
-          loading="lazy"
-          onLoad={() => setIsLoaded(true)}
-          onError={() => advanceToFallback(currentImgSrc, false)}
-          className={`absolute inset-0 w-full h-full object-cover ${
-            isLoaded ? 'opacity-100' : 'opacity-0'
-          } ${
-            forceMonochrome
-              ? 'monochrome-cover monochrome-cover-hover'
-              : 'cover-art-img cover-art-img-hover'
-          }`}
-        />
-      )}
+      {/* 2. External cover image layer with negative-cached instant failover & 4:3 YT letterbox crop */}
+      {shouldRenderImg && (() => {
+        const cropLetterbox = isLetterboxedYtThumbUrl(currentImgSrc);
+        const imgNode = (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            ref={imgRef}
+            key={currentImgSrc}
+            src={currentImgSrc}
+            alt=""
+            aria-hidden="true"
+            width={size}
+            height={size}
+            referrerPolicy="no-referrer"
+            decoding="async"
+            loading={isHeroCover ? 'eager' : 'lazy'}
+            onLoad={(e) => handleVerifiedImageLoad(e.currentTarget, currentImgSrc)}
+            onError={() => advanceToFallback(currentImgSrc, false)}
+            className={`absolute inset-0 w-full h-full object-cover ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
+            } ${
+              forceMonochrome
+                ? 'monochrome-cover monochrome-cover-hover'
+                : 'cover-art-img cover-art-img-hover'
+            }`}
+          />
+        );
+
+        return cropLetterbox ? (
+          <div className="absolute inset-0 w-full h-full scale-[1.35]">
+            {imgNode}
+          </div>
+        ) : (
+          imgNode
+        );
+      })()}
 
       {/* 3. Subtle overlay gradient */}
       <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black/40 via-transparent to-white/[0.03]" />

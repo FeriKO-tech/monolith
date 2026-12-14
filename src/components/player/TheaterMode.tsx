@@ -41,6 +41,7 @@ import audioEngine from '@/lib/audioEngine';
 import { isMobileEdgeSupported } from '@/lib/platform';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { WaveformScrubber } from './WaveformScrubber';
@@ -895,6 +896,7 @@ export const TheaterMode: React.FC = () => {
                       coverUrl={currentTrack.coverUrl}
                       coverFallbacks={currentTrack.coverFallbacks}
                       size={340}
+                      quality="xl"
                       className="w-full h-full"
                     />
                   </div>
@@ -909,19 +911,18 @@ export const TheaterMode: React.FC = () => {
                 {currentTrack.title}
               </h2>
 
-              <button
-                type="button"
-                onClick={() => {
-                  openArtistPage({ name: currentTrack.artist });
+              <ArtistLinks
+                artist={currentTrack.artist}
+                onOpenArtist={(name) => {
+                  openArtistPage({ name });
                   setTheaterMode(false);
                 }}
-                className={`text-white/75 hover:text-white hover:underline text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-opacity duration-300 ${
+                titlePrefix={t('nav.artistProfile')}
+                className={`text-white/75 text-sm sm:text-base font-medium mb-3 truncate max-w-full transition-opacity duration-300 ${
                   isCinemaActive && isIdleHidden ? 'opacity-40 pointer-events-none' : 'opacity-100'
                 }`}
-                title={`${t('nav.artistProfile')}: ${currentTrack.artist}`}
-              >
-                {currentTrack.artist}
-              </button>
+                buttonClassName="hover:text-white hover:underline"
+              />
 
               {/* Secondary Track Badges & Action Row (smooth auto-hide on idle in Video/Cinema) */}
               <div

@@ -20,6 +20,8 @@ import {
 } from '@/lib/bpmDetector';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { ArtistLinks } from '@/components/ui/ArtistLinks';
+import { upgradeSafeBaseCoverUrl } from '@/lib/coverArt';
 import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
 
@@ -223,7 +225,7 @@ export const AlbumView: React.FC = () => {
               <div
                 aria-hidden="true"
                 className="absolute inset-0 bg-cover bg-center opacity-20 blur-2xl scale-110 pointer-events-none"
-                style={{ backgroundImage: `url(${album.coverUrl})` }}
+                style={{ backgroundImage: `url(${upgradeSafeBaseCoverUrl(album.coverUrl, 'lg')})` }}
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-base)]/95 via-[var(--bg-surface)]/70 to-transparent pointer-events-none" />
@@ -233,6 +235,7 @@ export const AlbumView: React.FC = () => {
                 seed={album.title.length * 41}
                 coverUrl={album.coverUrl}
                 size={156}
+                quality="lg"
                 className="rounded-[var(--radius-md)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] shrink-0"
                 alt={album.title}
               />
@@ -245,13 +248,12 @@ export const AlbumView: React.FC = () => {
                   {album.title}
                 </h2>
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs font-mono text-white/70">
-                  <button
-                    type="button"
-                    onClick={() => openArtistPage({ name: album.artist })}
-                    className="text-white font-semibold hover:text-[var(--accent)] hover:underline transition-colors"
-                  >
-                    {album.artist}
-                  </button>
+                  <ArtistLinks
+                    artist={album.artist}
+                    onOpenArtist={(name) => openArtistPage({ name })}
+                    className="text-white font-semibold"
+                    buttonClassName="hover:text-[var(--accent)] hover:underline transition-colors"
+                  />
                   {album.year && (
                     <>
                       <span className="text-white/30">•</span>

@@ -35,6 +35,7 @@ import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { isDesktopApp } from '@/lib/platform';
 import { toggleMiniPlayer } from '@/lib/tauriBridge';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { ConnectDevicesButton } from './ConnectDevicesPopover';
@@ -387,14 +388,13 @@ export const DockPlayer: React.FC = () => {
               {currentTrack.title}
             </div>
             <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-              <button
-                type="button"
-                onClick={() => openArtistPage({ name: currentTrack.artist })}
-                className="min-w-0 text-xs text-white/60 hover:text-white hover:underline truncate text-left transition-colors"
-                title={`${t('nav.artistProfile')}: ${currentTrack.artist}`}
-              >
-                {currentTrack.artist}
-              </button>
+              <ArtistLinks
+                artist={currentTrack.artist}
+                onOpenArtist={(name) => openArtistPage({ name })}
+                titlePrefix={t('nav.artistProfile')}
+                className="min-w-0 text-xs text-white/60 truncate text-left"
+                buttonClassName="hover:text-white hover:underline transition-colors"
+              />
               {currentTrack.source && (
                 <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.08] text-white/70 border border-white/[0.1] shrink-0">
                   {currentTrack.source === 'youtube' ? 'YT' : currentTrack.source}
@@ -796,16 +796,14 @@ export const DockPlayer: React.FC = () => {
               {currentTrack.title}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-white/55 min-w-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openArtistPage({ name: currentTrack.artist });
-                }}
-                className="truncate text-left hover:text-white hover:underline min-w-0"
-              >
-                {currentTrack.artist}
-              </button>
+              <ArtistLinks
+                artist={currentTrack.artist}
+                onOpenArtist={(name) => openArtistPage({ name })}
+                stopPropagation
+                titlePrefix={t('nav.artistProfile')}
+                className="truncate text-left min-w-0"
+                buttonClassName="hover:text-white hover:underline"
+              />
               {isOffline && (
                 <span className="text-[8px] font-mono uppercase px-1 py-0.2 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
                   {t('common.offline')}

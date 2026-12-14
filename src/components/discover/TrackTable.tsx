@@ -35,6 +35,7 @@ import {
 import audioEngine from '@/lib/audioEngine';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
 import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
@@ -434,19 +435,18 @@ const TrackRow = React.memo<TrackRowProps>(
               {displayTitle}
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenArtist(track.artist);
-                }}
-                className={`text-[11px] truncate text-left hover:underline ${
-                  isCurrent ? 'opacity-80 hover:opacity-100' : 'text-white/50 hover:text-white'
+              <ArtistLinks
+                artist={track.artist}
+                onOpenArtist={onOpenArtist}
+                stopPropagation
+                titlePrefix={t('nav.artistProfile')}
+                className={`text-[11px] truncate text-left ${
+                  isCurrent ? 'opacity-80' : 'text-white/50'
                 }`}
-                title={`${t('nav.artistProfile')}: ${track.artist}`}
-              >
-                {track.artist}
-              </button>
+                buttonClassName={
+                  isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
+                }
+              />
               <span
                 className={`font-mono text-[8px] sm:text-[9px] px-1 py-0.2 rounded-[var(--radius-sm)] border shrink-0 ${
                   isCurrent

@@ -15,6 +15,11 @@ interface YTPlayerInstance {
   mute: () => void;
   setVolume: (volume: number) => void;
   setPlaybackRate: (suggestedRate: number) => void;
+  setPlaybackQuality?: (suggestedQuality: string) => void;
+  setPlaybackQualityRange?: (minQuality: string, maxQuality?: string) => void;
+  getAvailableQualityLevels?: () => string[];
+  getPlaybackQuality?: () => string;
+  setSize?: (width: number, height: number) => void;
   getPlaybackRate?: () => number;
   getAvailablePlaybackRates?: () => number[];
   getCurrentTime?: () => number;
@@ -61,6 +66,7 @@ declare global {
 }
 
 const DEFAULT_YT_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const PREFERRED_YT_QUALITIES = ['hd1080', 'hd720', 'large'] as const;
 const EMBED_RESTRICTED_CODES = new Set([100, 101, 150]);
 // Wait 4500ms of uninterrupted PLAYING (with live opacity-100 iframe under the opaque z-20 cover mask) so YouTube's auto-hiding UI / center pause bezel (||) disappears completely
 const SETTLE_REVEAL_DELAY_MS = 4500;
@@ -159,6 +165,81 @@ function disableCaptions(player: YTPlayerInstance): void {
   try {
     player.setOption?.('cc', 'track', {});
   } catch {}
+}
+
+function requestPreferredPlaybackQuality(player: YTPlayerInstance): void {
+  if (useMonolithStore.getState().audioQuality === 'saver') return;
+  let targetMax: string = 'hd1080';
+  let targetMin: string = 'hd720';
+  try {
+    const levels = player.getAvailableQualityLevels?.();
+    if (Array.isArray(levels) && levels.length > 0) {
+      const best = PREFERRED_YT_QUALITIES.find((q) => levels.includes(q));
+      if (best) {
+        targetMax = best;
+        targetMin = levels.includes('hd720') ? 'hd720' : best;
+      }
+    }
+  } catch {}
+  try {
+    player.setPlaybackQualityRange?.(targetMin, targetMax);
+  } catch {}
+  try {
+    player.setPlaybackQuality?.(targetMax);
+  } catch {}
+}
+
+function waitForMeasurableHost(
+  host: HTMLElement,
+  isCancelled: () => boolean
+): Promise<{ width: number; height: number }> {
+  const readSize = () => {
+    const rect = host.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+  };
+
+  const initial = readSize();
+  if (initial.width >= 160 && initial.height >= 90) {
+    return Promise.resolve(initial);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let ro: ResizeObserver | null = null;
+    let rafId = 0;
+
+    const finish = (size: { width: number; height: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      resolve(size);
+    };
+
+    const check = () => {
+      if (isCancelled()) {
+        finish(readSize());
+        return;
+      }
+      const next = readSize();
+      if (next.width >= 160 && next.height >= 90) {
+        finish(next);
+      }
+    };
+
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => check());
+      ro.observe(host);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => check());
+    }
+    const timer = setTimeout(() => finish(readSize()), 600);
+  });
 }
 
 interface SyncedYouTubeVideoProps {
@@ -401,8 +482,11 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
 
     let localPlayer: YTPlayerInstance | null = null;
 
-    loadYouTubeIframeApi()
-      .then((YT) => {
+    Promise.all([
+      loadYouTubeIframeApi(),
+      waitForMeasurableHost(host, () => cancelled),
+    ])
+      .then(([YT, hostSize]) => {
         if (cancelled || !hostRef.current) return;
 
         const initialTime = Math.max(0, audioEngine.getCurrentTime());
@@ -411,12 +495,17 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           typeof window !== 'undefined' && window.location.origin.startsWith('http')
             ? window.location.origin
             : undefined;
+        const isDataSaver = useMonolithStore.getState().audioQuality === 'saver';
+        // Give YouTube's initial ABR estimator a full HD-class player size attribute
+        // while CSS keeps the iframe cleanly responsive at 100% x 100% of its container
+        const initialPlayerWidth = isDataSaver ? Math.max(640, hostSize.width) : Math.max(1280, hostSize.width);
+        const initialPlayerHeight = isDataSaver ? Math.max(360, hostSize.height) : Math.max(720, hostSize.height);
 
         localPlayer = new YT.Player(mountTarget, {
           host: 'https://www.youtube-nocookie.com',
           videoId,
-          width: '100%',
-          height: '100%',
+          width: initialPlayerWidth,
+          height: initialPlayerHeight,
           playerVars: {
             autoplay: 1,
             mute: 1,
@@ -431,6 +520,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
             modestbranding: 1,
             enablejsapi: 1,
             origin: safeOrigin,
+            ...(isDataSaver ? {} : { vq: 'hd1080' }),
           },
           events: {
             onReady: ({ target }) => {
@@ -445,6 +535,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               playerReadyRef.current = true;
               styleIframeElement(target.getIframe?.() ?? hostRef.current?.querySelector('iframe'));
               disableCaptions(target);
+              requestPreferredPlaybackQuality(target);
 
               try {
                 target.mute();
@@ -493,6 +584,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
             onApiChange: ({ target }) => {
               if (!cancelled) {
                 disableCaptions(target);
+                requestPreferredPlaybackQuality(target);
               }
             },
             onStateChange: ({ target, data }) => {
@@ -500,6 +592,10 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
               try {
                 target.mute();
               } catch {}
+
+              if (data === 1 || data === 3 || data === 5) {
+                requestPreferredPlaybackQuality(target);
+              }
 
               ytStateRef.current = data;
               setYtState(data);
@@ -959,6 +1055,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           coverUrl={coverUrl}
           coverFallbacks={coverFallbacks}
           size={640}
+          quality="xl"
           className="!w-full !h-full object-cover opacity-90 rounded-none border-0"
         />
 
