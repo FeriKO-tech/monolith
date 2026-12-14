@@ -1352,10 +1352,11 @@ export const DiscoverSearch: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Live Search & Provider Filter Bar */}
-      <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-3.5 relative z-20">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-3 relative z-20">
+        {/* Top Row: Full-width Search Input + By Lyrics Toggle (never squished by source tabs on 960-1440px) */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full">
           {/* Search Input + Dropdown */}
-          <div ref={searchBoxRef} className="relative flex-1">
+          <div ref={searchBoxRef} className="relative flex-1 min-w-0 sm:min-w-[260px]">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1547,29 +1548,29 @@ export const DiscoverSearch: React.FC = () => {
             <Quote className="w-3.5 h-3.5 shrink-0" />
             <span>{t('discover.byLyricsBtn')}</span>
           </button>
+        </div>
 
-          {/* Provider Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap border ${
-                    isActive
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                      : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Bottom Row: Source Provider Tabs (clean full-width row underneath search input) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 md:flex-wrap scrollbar-none w-full">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border ${
+                  isActive
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                    : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Result Type Filter Chips when Searching Online */}

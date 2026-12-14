@@ -4,9 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
-import { isDesktopApp } from '@/lib/platform';
+import { isDesktopApp, isElectron } from '@/lib/platform';
 import {
   closeDesktopWindow,
+  getDesktopAppVersion,
+  isDesktopWindowDecorated,
   isDesktopWindowFullscreen,
   isDesktopWindowMaximized,
   minimizeDesktopWindow,
@@ -25,6 +27,29 @@ interface NavHistoryEntry {
 
 export const DESKTOP_NAV_BACK_EVENT = 'echolith-desktop-nav-back';
 export const DESKTOP_NAV_FORWARD_EVENT = 'echolith-desktop-nav-forward';
+const MIN_FRAMELESS_DESKTOP_VERSION = '3.4.0';
+
+function parseSemverTuple(raw?: string | null): [number, number, number] | null {
+  if (!raw) return null;
+  const match = raw.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [
+    Number.parseInt(match[1], 10),
+    Number.parseInt(match[2], 10),
+    Number.parseInt(match[3], 10),
+  ];
+}
+
+function isVersionAtLeast(raw: string | null, minVersion: string): boolean {
+  const cur = parseSemverTuple(raw);
+  const min = parseSemverTuple(minVersion);
+  if (!cur || !min) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (cur[i] > min[i]) return true;
+    if (cur[i] < min[i]) return false;
+  }
+  return true;
+}
 
 function entryKey(entry: NavHistoryEntry): string {
   return `${entry.page}::${entry.artistTarget?.id || ''}::${entry.artistTarget?.name || ''}::${entry.albumTargetId || ''}`;
@@ -36,6 +61,7 @@ export const DesktopTitlebar: React.FC = () => {
     activePage,
     artistTarget,
     albumTargetId,
+    sidebarCollapsed,
     setActivePage,
     openArtistPage,
     openAlbumPage,
@@ -49,6 +75,7 @@ export const DesktopTitlebar: React.FC = () => {
       activePage: s.activePage,
       artistTarget: s.artistTarget,
       albumTargetId: s.albumTargetId,
+      sidebarCollapsed: s.sidebarCollapsed,
       setActivePage: s.setActivePage,
       openArtistPage: s.openArtistPage,
       openAlbumPage: s.openAlbumPage,
@@ -61,6 +88,8 @@ export const DesktopTitlebar: React.FC = () => {
   );
 
   const [isDesktop, setIsDesktop] = useState(false);
+  // null = check pending (never flash a second titlebar on older decorated .exe builds)
+  const [framelessSupport, setFramelessSupport] = useState<boolean | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -172,13 +201,48 @@ export const DesktopTitlebar: React.FC = () => {
     };
   }, [isDesktop, handleNavBack, handleNavForward]);
 
-  // Detect desktop shell + sync maximized/fullscreen states on resize
+  // Detect desktop shell, guard against double window frames on older/decorated .exe builds,
+  // and sync maximized/fullscreen states on resize
   useEffect(() => {
     const desktop = isDesktopApp();
     setIsDesktop(desktop);
-    if (!desktop) return;
+    if (!desktop) {
+      setFramelessSupport(false);
+      return;
+    }
 
     let alive = true;
+
+    const verifyFramelessWindow = async () => {
+      const [decorated, appVersion] = await Promise.all([
+        isDesktopWindowDecorated(),
+        getDesktopAppVersion(),
+      ]);
+      if (!alive) return;
+
+      // Never render custom titlebar when the OS window still has native decorations
+      if (decorated === true) {
+        setFramelessSupport(false);
+        return;
+      }
+
+      // Never render custom titlebar on .exe builds older than 3.4.0 (native Windows frame enabled)
+      const versionMeetsMin = isVersionAtLeast(appVersion, MIN_FRAMELESS_DESKTOP_VERSION);
+      if (appVersion !== null && !versionMeetsMin) {
+        setFramelessSupport(false);
+        return;
+      }
+
+      // Electron builds must explicitly confirm decorated === false so native-frame Electron windows never double-bar
+      if (isElectron()) {
+        setFramelessSupport(decorated === false && versionMeetsMin);
+        return;
+      }
+
+      // Tauri: enable once frameless decorations === false OR version >= 3.4.0 is confirmed
+      setFramelessSupport(decorated === false || versionMeetsMin);
+    };
+
     const syncWindowState = async () => {
       const [maxed, full] = await Promise.all([
         isDesktopWindowMaximized(),
@@ -189,6 +253,7 @@ export const DesktopTitlebar: React.FC = () => {
       setIsFullscreen(full);
     };
 
+    void verifyFramelessWindow();
     void syncWindowState();
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -214,7 +279,12 @@ export const DesktopTitlebar: React.FC = () => {
   }, []);
 
   const isVisible =
-    isDesktop && !isTheaterMode && !isCarModeOpen && !edgeModeOpen && !isFullscreen;
+    isDesktop &&
+    framelessSupport === true &&
+    !isTheaterMode &&
+    !isCarModeOpen &&
+    !edgeModeOpen &&
+    !isFullscreen;
 
   // Expose titlebar height via CSS variable so fixed overlays (RightPanel) align cleanly underneath
   useEffect(() => {
@@ -252,24 +322,35 @@ export const DesktopTitlebar: React.FC = () => {
       data-desktop-titlebar="true"
       className="relative z-[60] flex items-center justify-between h-8 w-full shrink-0 bg-[#07070b] border-b border-white/[0.06] select-none"
     >
-      {/* Left: Brand Logo + Internal Back / Forward Navigation */}
-      <div className="flex items-center gap-1.5 pl-3 pr-2 shrink-0" data-no-drag="true">
-        <button
-          type="button"
-          onClick={() => setActivePage('discover')}
-          className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors pr-1.5"
-          title="ECHOLITH"
-          aria-label="ECHOLITH"
-        >
-          <span className="w-4 h-4 rounded-[4px] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
-            <BrandLogo className="w-2.5 h-2.5" />
-          </span>
-          <span className="font-display font-black text-[11px] tracking-[0.18em] text-white/90">
-            ECHOLITH
-          </span>
-        </button>
+      {/* Left: Internal Back / Forward Navigation (mini brand mark shown ONLY when Sidebar is collapsed) */}
+      <div className="flex items-center gap-1.5 pl-2.5 pr-2 shrink-0" data-no-drag="true">
+        {sidebarCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setActivePage('discover')}
+            className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors pr-1.5"
+            title="ECHOLITH"
+            aria-label="ECHOLITH"
+          >
+            <span className="w-4 h-4 rounded-[4px] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
+              <BrandLogo className="w-2.5 h-2.5" />
+            </span>
+            <span className="font-display font-black text-[11px] tracking-[0.18em] text-white/90">
+              ECHOLITH
+            </span>
+          </button>
+        ) : (
+          <span
+            aria-hidden="true"
+            className="w-1.5 h-1.5 rounded-full bg-white/30 ml-1 mr-1 shrink-0"
+          />
+        )}
 
-        <div className="flex items-center gap-0.5 pl-1 border-l border-white/[0.07]">
+        <div
+          className={`flex items-center gap-0.5 ${
+            sidebarCollapsed ? 'pl-1 border-l border-white/[0.07]' : ''
+          }`}
+        >
           <button
             type="button"
             onClick={() => void handleNavBack()}

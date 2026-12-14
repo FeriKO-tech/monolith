@@ -58,6 +58,7 @@ interface TauriWindowHandle {
   unmaximize?: () => Promise<void>;
   toggleMaximize?: () => Promise<void>;
   isMaximized?: () => Promise<boolean>;
+  isDecorated?: () => Promise<boolean>;
   isFullscreen?: () => Promise<boolean>;
   setFullscreen?: (fullscreen: boolean) => Promise<void>;
   setTitle?: (title: string) => Promise<void>;
@@ -443,6 +444,27 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
     return Boolean(await invokeDesktop<boolean>('window_is_maximized'));
   } catch {
     return false;
+  }
+}
+
+export async function isDesktopWindowDecorated(): Promise<boolean | null> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return null;
+  try {
+    if (isTauri()) {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.isDecorated === 'function') {
+        return Boolean(await currentWin.isDecorated());
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        return Boolean(await invoke<boolean>('plugin:window|is_decorated'));
+      }
+      return null;
+    }
+    const decorated = await invokeDesktop<boolean>('window_is_decorated');
+    return typeof decorated === 'boolean' ? decorated : null;
+  } catch {
+    return null;
   }
 }
 
