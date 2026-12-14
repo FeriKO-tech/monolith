@@ -21,6 +21,11 @@ import {
 } from './artistUtils';
 import { normalizeTrackDedupeKey } from './trackFilterUtils';
 import { upgradeSafeBaseCoverUrl } from './coverArt';
+import {
+  isLikelyMusicTrack,
+  MAX_MUSIC_DURATION_SEC,
+  MusicTrackOrigin,
+} from './musicContentFilter';
 
 const LIGHT_INNERTUBE_INIT_TIMEOUT_MS = 5000;
 
@@ -535,8 +540,8 @@ const FAST_NON_MUSIC_RE =
 const LONG_LIVE_MARKER_RE =
   /(?:\b24\s*\/\s*7\b|\blive\s*stream\b|\blofi\s+hip\s+hop\s+radio\b)/i;
 
-export const MAX_YT_TRACK_DURATION_SEC = 5400;
-export const LONG_MARKER_MAX_DURATION_SEC = 3600;
+export const MAX_YT_TRACK_DURATION_SEC = MAX_MUSIC_DURATION_SEC;
+export const LONG_MARKER_MAX_DURATION_SEC = MAX_MUSIC_DURATION_SEC;
 
 function extractBadgeLabel(badge: unknown): string {
   if (!badge || typeof badge !== 'object') return '';
@@ -629,22 +634,32 @@ export function isLiveYtItem(item: unknown): boolean {
 }
 
 /**
- * Validates that a parsed YouTube result is a finite music track (not a live broadcast or 24/7 radio).
+ * Validates that a parsed YouTube result is a finite music track (not a live broadcast, podcast, or non-music video).
  */
 export function isAcceptableYtAudioTrack(
   durationSec: number,
   title: string,
-  item?: unknown
+  item?: unknown,
+  options?: {
+    origin?: MusicTrackOrigin;
+    artist?: string | null;
+    channel?: string | null;
+  }
 ): boolean {
   if (item && isLiveYtItem(item)) return false;
   if (!title || FAST_NON_MUSIC_RE.test(title)) return false;
-  if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > MAX_YT_TRACK_DURATION_SEC) {
-    return false;
-  }
   if (durationSec > LONG_MARKER_MAX_DURATION_SEC && LONG_LIVE_MARKER_RE.test(title)) {
     return false;
   }
-  return true;
+  return isLikelyMusicTrack(
+    {
+      title,
+      artist: options?.artist,
+      channel: options?.channel,
+      duration: durationSec,
+    },
+    { origin: options?.origin || 'ytmusic-song' }
+  );
 }
 
 export interface FastJsonSearchOptions {
@@ -667,14 +682,6 @@ export interface FastJsonSearchResult {
   artists: ArtistSummary[];
   playlists: PlaylistSummary[];
   debug: FastJsonSearchDebug;
-}
-
-function isAcceptableSearchTrack(
-  parsedDurationSec: number,
-  title: string,
-  item?: unknown
-): boolean {
-  return isAcceptableYtAudioTrack(parsedDurationSec, title, item);
 }
 
 function collectArtistsAndPlaylistsFromItem(
@@ -720,257 +727,221 @@ function collectArtistsAndPlaylistsFromItem(
   });
 }
 
-function parseMusicSearchPayload(
-  musicRes: any,
-  opts: {
-    needTracks: boolean;
-    needArtists: boolean;
-    needPlaylists: boolean;
-    tracks: NormalizedTrackItem[];
-    artists: ArtistSummary[];
-    playlists: PlaylistSummary[];
-    seenVideoIds: Set<string>;
-    seenArtists: Set<string>;
-    seenPlaylists: Set<string>;
+function extractRawChannelName(item: any): string {
+  if (!item || typeof item !== 'object') return '';
+  if (Array.isArray(item.artists) && item.artists.length > 0) {
+    const names = item.artists
+      .map((a: any) => extractText(a?.name ?? a))
+      .filter(Boolean);
+    if (names.length > 0) return names.join(', ');
   }
-): void {
-  if (!musicRes || typeof musicRes !== 'object') return;
-  const {
-    needTracks,
-    needArtists,
-    needPlaylists,
-    tracks,
-    artists,
-    playlists,
-    seenVideoIds,
-    seenArtists,
-    seenPlaylists,
-  } = opts;
+  if (Array.isArray(item.authors) && item.authors.length > 0) {
+    const names = item.authors
+      .map((a: any) => extractText(a?.name ?? a))
+      .filter(Boolean);
+    if (names.length > 0) return names.join(', ');
+  }
+  return extractText(item.author?.name) || extractText(item.author) || extractText(item.channel?.name) || '';
+}
 
-  const pushMusicTrack = (item: any) => {
-    if (!needTracks || tracks.length >= 24) return;
-    if (isLiveYtItem(item)) return;
-    const parsedSec = parseDurationSeconds(item);
-    const normalized = buildTrackFromYtItem(item);
-    if (!normalized) return;
-    const effectiveSec = parsedSec > 0 ? parsedSec : normalized.duration;
-    if (!isAcceptableSearchTrack(effectiveSec, normalized.title, item)) return;
-    const videoId = normalized.id.replace(/^yt-/, '');
-    if (seenVideoIds.has(videoId)) return;
-    seenVideoIds.add(videoId);
-    tracks.push(normalized);
-  };
-
-  // 1. Direct typed buckets when returned by yt.music.search
-  if (needTracks) {
-    for (const item of musicRes?.songs?.contents || []) pushMusicTrack(item);
-    for (const item of musicRes?.videos?.contents || []) pushMusicTrack(item);
-  }
-  if (needArtists) {
-    for (const item of musicRes?.artists?.contents || []) {
-      collectArtistsAndPlaylistsFromItem(item, 'artist', artists, playlists, seenArtists, seenPlaylists);
-    }
-  }
-  if (needPlaylists) {
-    const plLists = [
-      ...(musicRes?.playlists?.contents || []),
-      ...(musicRes?.featured_playlists?.contents || []),
-      ...(musicRes?.community_playlists?.contents || []),
-    ];
-    for (const item of plLists) {
-      collectArtistsAndPlaylistsFromItem(item, 'playlist', artists, playlists, seenArtists, seenPlaylists);
-    }
+function collectMusicItemsFromSearchPayload(
+  res: any,
+  bucket: 'songs' | 'videos'
+): any[] {
+  if (!res || typeof res !== 'object') return [];
+  const collected: any[] = [];
+  const direct = res?.[bucket]?.contents;
+  if (Array.isArray(direct) && direct.length > 0) {
+    collected.push(...direct);
   }
 
-  // 2. General untyped YTMusic shelves (res.contents / res.results)
   const sections = [
-    ...(Array.isArray(musicRes?.contents) ? musicRes.contents : []),
-    ...(Array.isArray(musicRes?.results) ? musicRes.results : []),
+    ...(Array.isArray(res?.contents) ? res.contents : []),
+    ...(Array.isArray(res?.results) ? res.results : []),
   ];
-
   for (const section of sections) {
     if (!section || typeof section !== 'object') continue;
-    const shelfTitle = extractText(section?.title || section?.header?.title).toLowerCase();
-
-    // Check MusicCardShelf top result card if it exposes a direct endpoint
-    const topBrowseId =
-      typeof section?.on_tap?.payload?.browseId === 'string'
-        ? section.on_tap.payload.browseId.trim()
-        : '';
-    if (needArtists && topBrowseId.startsWith('UC') && artists.length < 8) {
-      collectArtistsAndPlaylistsFromItem(
-        {
-          id: topBrowseId,
-          title: section?.title,
-          subtitle: section?.subtitle,
-          thumbnail: section?.thumbnail,
-        },
-        'artist',
-        artists,
-        playlists,
-        seenArtists,
-        seenPlaylists
-      );
-    }
-    const topVideoId = extractCleanVideoId(
-      typeof section?.on_tap?.payload?.videoId === 'string'
-        ? section.on_tap.payload.videoId
-        : null
-    );
-    if (needTracks && topVideoId && !isLiveYtItem(section)) {
-      const subtitleText = extractText(section?.subtitle);
-      const clockMatch = subtitleText.match(/\b(\d{1,3}:\d{2}(?::\d{2})?)\b/);
-      pushMusicTrack({
-        id: topVideoId,
-        title: section?.title,
-        is_live: section?.is_live,
-        is_upcoming: section?.is_upcoming,
-        badges: section?.badges,
-        duration: clockMatch ? clockMatch[1] : undefined,
-        artists: section?.subtitle ? [{ name: subtitleText.split('•')[1] || subtitleText }] : undefined,
-        thumbnail: section?.thumbnail,
-      });
-    }
-
     const items = Array.isArray(section?.contents) ? section.contents : [];
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
       const itemType = String(item?.item_type || '').toLowerCase();
-      const rawVid =
-        item?.id ||
-        item?.video_id ||
-        item?.endpoint?.payload?.videoId ||
-        item?.overlay?.content?.endpoint?.payload?.videoId;
-      const hasVideoId = Boolean(extractCleanVideoId(typeof rawVid === 'string' ? rawVid : null));
-
-      if (itemType === 'artist' || (!itemType && shelfTitle.includes('artist'))) {
-        if (needArtists) {
-          collectArtistsAndPlaylistsFromItem(item, 'artist', artists, playlists, seenArtists, seenPlaylists);
+      if (bucket === 'songs') {
+        if (itemType === 'artist' || itemType === 'playlist' || itemType.includes('album') || itemType === 'video') {
+          continue;
         }
-        continue;
-      }
-
-      if (itemType === 'playlist' || (!itemType && shelfTitle.includes('playlist'))) {
-        if (needPlaylists) {
-          collectArtistsAndPlaylistsFromItem(item, 'playlist', artists, playlists, seenArtists, seenPlaylists);
+      } else {
+        if (itemType === 'artist' || itemType === 'playlist' || itemType.includes('album')) {
+          continue;
         }
-        continue;
       }
-
-      if (
-        needTracks &&
-        (itemType === 'song' ||
-          itemType === 'video' ||
-          (!itemType.includes('album') && hasVideoId))
-      ) {
-        pushMusicTrack(item);
-      }
+      collected.push(item);
     }
   }
+  return collected;
 }
 
-function parseVideoSearchPayload(
-  videoRes: any,
-  tracks: NormalizedTrackItem[],
-  seenVideoIds: Set<string>,
-  limit = 24
-): void {
-  if (!videoRes || typeof videoRes !== 'object') return;
-
-  const rawNodes = [
-    ...(Array.isArray(videoRes?.videos) ? videoRes.videos : []),
-    ...(Array.isArray(videoRes?.results) ? videoRes.results : []),
-  ];
-
-  const flattened: any[] = [];
-  for (const node of rawNodes) {
-    if (!node || typeof node !== 'object') continue;
-    if (Array.isArray(node.contents)) {
-      flattened.push(...node.contents);
-    } else {
-      flattened.push(node);
-    }
-  }
-
-  for (const node of flattened) {
-    if (tracks.length >= limit) break;
-    if (!node || typeof node !== 'object') continue;
-    if (isLiveYtItem(node)) continue;
-
-    const nodeType = String(
-      node?.type || (node?.constructor as { type?: string } | undefined)?.type || ''
-    ).toLowerCase();
-    if (
-      nodeType === 'channel' ||
-      nodeType === 'playlist' ||
-      nodeType === 'reel' ||
-      nodeType === 'shorts' ||
-      nodeType.includes('shelf')
-    ) {
-      continue;
-    }
-
-    const rawVid =
-      node?.video_id ||
-      node?.id ||
-      node?.content_id ||
-      node?.endpoint?.payload?.videoId;
-    const videoId = extractCleanVideoId(typeof rawVid === 'string' ? rawVid : null);
-    if (!videoId || seenVideoIds.has(videoId)) continue;
-
-    const title = extractText(node?.title) || extractText(node?.metadata?.title);
-    const parsedDuration =
-      parseDurationSeconds(node) || parseDurationSeconds({ duration: node?.length_text });
-    if (!isAcceptableSearchTrack(parsedDuration, title, node)) continue;
-
-    const authorText =
-      extractText(node?.author?.name) ||
-      extractText(node?.author) ||
-      extractText(node?.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text);
-    const artist = cleanArtistName(authorText || 'YouTube Audio');
-
-    const thumbs = [
-      ...extractThumbnails(node),
-      ...extractThumbnails({ thumbnails: node?.content_image?.image?.sources }),
-    ];
-    const rawPrimaryCover = thumbs[0] || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-    const primaryCover =
-      upgradeSafeBaseCoverUrl(rawPrimaryCover, 'lg') ||
-      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-    const fallbacks = [
-      rawPrimaryCover !== primaryCover ? rawPrimaryCover : '',
-      ...thumbs.slice(1).map((u) => upgradeSafeBaseCoverUrl(u, 'lg')),
-      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
-      `https://img.youtube.com/vi/${videoId}/0.jpg`,
-    ].filter((u, i, arr) => Boolean(u) && u !== primaryCover && arr.indexOf(u) === i);
-
-    seenVideoIds.add(videoId);
-    tracks.push({
-      id: `yt-${videoId}`,
-      title,
-      artist,
-      album: '',
-      genre: 'Stream Audio',
-      bpm: 0,
-      duration: parsedDuration,
-      mood: { x: 0.1, y: 0 },
-      tags: ['youtube', 'stream'],
-      coverSeed: computeSeed(videoId),
-      coverUrl: primaryCover,
-      coverFallbacks: fallbacks.length > 0 ? fallbacks : undefined,
-      waveform: generateSyntheticWaveform(videoId, 100),
-      streamUrl: `/api/music/stream?provider=youtube&id=${videoId}`,
-      source: 'youtube',
-      bitrate: '256 kbps',
-      sampleRate: '48.0 kHz',
-    });
-  }
+export interface YtMusicVideoCandidateItem {
+  videoId: string;
+  title: string;
+  artist: string;
+  rawChannel: string;
+  duration: number;
 }
 
 /**
- * Primary fast JSON search via singleton Innertube (retrieve_player: false, ipv4first).
- * Runs at most 2 parallel requests: 1 unified yt.music.search() + 1 yt.search({ type: 'video' }).
+ * Queries YouTube Music (`type: 'video'`) via lightweight anonymous Innertube and returns
+ * parsed, non-live, music-filtered video candidates for smart official clip matching.
+ */
+export async function searchYouTubeMusicVideoCandidates(
+  query: string,
+  timeoutMs = 3000
+): Promise<YtMusicVideoCandidateItem[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+
+  const videoRes = await withTimeout(
+    runWithAnonymousInnertubeRetry((yt) => yt.music.search(clean, { type: 'video' })),
+    Math.max(1200, timeoutMs),
+    'YTMusic video-clip search'
+  );
+
+  const rawItems = collectMusicItemsFromSearchPayload(videoRes, 'videos');
+  const candidates: YtMusicVideoCandidateItem[] = [];
+  const seen = new Set<string>();
+
+  for (const item of rawItems) {
+    if (isLiveYtItem(item)) continue;
+    const rawChannel = extractRawChannelName(item);
+    const normalized = buildTrackFromYtItem(item);
+    if (!normalized) continue;
+    const videoId = normalized.id.replace(/^yt-/, '');
+    if (!videoId || seen.has(videoId)) continue;
+    const parsedSec = parseDurationSeconds(item);
+    const duration = parsedSec > 0 ? parsedSec : normalized.duration;
+    if (
+      !isAcceptableYtAudioTrack(duration, normalized.title, item, {
+        origin: 'ytmusic-video',
+        artist: normalized.artist,
+        channel: rawChannel || normalized.artist,
+      })
+    ) {
+      continue;
+    }
+    seen.add(videoId);
+    candidates.push({
+      videoId,
+      title: normalized.title,
+      artist: normalized.artist,
+      rawChannel: rawChannel || normalized.artist,
+      duration,
+    });
+    if (candidates.length >= 16) break;
+  }
+
+  return candidates;
+}
+
+/**
+ * Resolves a single directly pasted YouTube URL videoId without applying the music-only content filter.
+ */
+export async function fetchDirectYoutubeTrackById(
+  rawVideoId: string,
+  timeoutMs = 2600
+): Promise<NormalizedTrackItem | null> {
+  const videoId = extractCleanVideoId(rawVideoId);
+  if (!videoId) return null;
+
+  let title = '';
+  let artist = '';
+  let duration = 0;
+  let thumbs: string[] = [];
+
+  try {
+    const info = await withTimeout(
+      runWithAnonymousInnertubeRetry((yt) => yt.getBasicInfo(videoId)),
+      Math.max(1000, timeoutMs),
+      'Direct YouTube basic info'
+    );
+    const basic = (info as { basic_info?: Record<string, any> } | null)?.basic_info;
+    if (basic) {
+      title = extractText(basic.title);
+      artist = cleanArtistName(extractText(basic.author) || extractText(basic.channel?.name));
+      const dur = Number(basic.duration);
+      if (Number.isFinite(dur) && dur > 0) duration = Math.round(dur);
+      thumbs = extractThumbnails({ thumbnails: basic.thumbnail });
+    }
+  } catch {
+    // Fall through to lightweight yt-search single-video lookup
+  }
+
+  if (!title) {
+    try {
+      const meta = await withTimeout(
+        ytSearch({ videoId }) as Promise<{
+          title?: string;
+          author?: { name?: string };
+          seconds?: number;
+          thumbnail?: string;
+          image?: string;
+        }>,
+        Math.min(2000, Math.max(900, timeoutMs)),
+        'Direct YouTube yt-search lookup'
+      );
+      if (meta) {
+        title = String(meta.title || '').trim();
+        artist = cleanArtistName(meta.author?.name || artist);
+        const dur = Number(meta.seconds);
+        if (Number.isFinite(dur) && dur > 0) duration = Math.round(dur);
+        const rawThumb = meta.thumbnail || meta.image;
+        if (rawThumb && rawThumb.startsWith('http')) {
+          thumbs = [rawThumb, ...thumbs];
+        }
+      }
+    } catch {
+      // Fall back to direct playable placeholder so pasted URLs never fail
+    }
+  }
+
+  const rawPrimaryCover = thumbs[0] || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const primaryCover =
+    upgradeSafeBaseCoverUrl(rawPrimaryCover, 'lg') ||
+    `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const fallbacks = [
+    rawPrimaryCover !== primaryCover ? rawPrimaryCover : '',
+    ...thumbs.slice(1).map((u) => upgradeSafeBaseCoverUrl(u, 'lg')),
+    `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+    `https://img.youtube.com/vi/${videoId}/0.jpg`,
+  ].filter((u, i, arr) => Boolean(u) && u !== primaryCover && arr.indexOf(u) === i);
+
+  return {
+    id: `yt-${videoId}`,
+    title: title || `YouTube Video (${videoId})`,
+    artist: artist || 'YouTube',
+    album: '',
+    genre: 'YouTube Direct',
+    bpm: 0,
+    duration,
+    mood: { x: 0.1, y: 0 },
+    tags: ['youtube', 'direct'],
+    coverSeed: computeSeed(videoId),
+    coverUrl: primaryCover,
+    coverFallbacks: fallbacks.length > 0 ? fallbacks : undefined,
+    waveform: generateSyntheticWaveform(videoId, 100),
+    streamUrl: `/api/music/stream?provider=youtube&id=${videoId}`,
+    source: 'youtube',
+    bitrate: '256 kbps',
+    sampleRate: '48.0 kHz',
+  };
+}
+
+/**
+ * Primary fast JSON search via singleton anonymous Innertube (retrieve_player: false, ipv4first).
+ * Strict YouTube Music FIRST:
+ *   1) yt.music.search(query, { type: 'song' }) -> origin: 'ytmusic-song'
+ *   2) If songs < 6 and budget remains -> yt.music.search(query, { type: 'video' }) -> origin: 'ytmusic-video'
+ *   3) Artists & playlists fetched in parallel from YouTube Music (with LRU cache).
+ * Never queries regular YouTube web search (`yt.search`) on the primary path.
  */
 export async function searchYoutubeFastJSON(
   query: string,
@@ -1010,6 +981,63 @@ export async function searchYoutubeFastJSON(
   const tracks: NormalizedTrackItem[] = [];
   const artists: ArtistSummary[] = [];
   const playlists: PlaylistSummary[] = [];
+  const seenVideoIds = new Set<string>();
+  const seenArtists = new Set<string>();
+  const seenPlaylists = new Set<string>();
+
+  const store = getHelperStore();
+  const cachedEntities =
+    needArtists || needPlaylists
+      ? getCached(store.searchEntities, clean.toLowerCase())
+      : null;
+
+  if (cachedEntities) {
+    if (needArtists) {
+      for (const a of cachedEntities.artists) {
+        if (!seenArtists.has(a.id)) {
+          seenArtists.add(a.id);
+          artists.push(a);
+        }
+      }
+    }
+    if (needPlaylists) {
+      for (const pl of cachedEntities.playlists) {
+        if (!seenPlaylists.has(pl.id)) {
+          seenPlaylists.add(pl.id);
+          playlists.push(pl);
+        }
+      }
+    }
+  }
+
+  const fetchArtistsNow = needArtists && artists.length === 0;
+  const fetchPlaylistsNow = needPlaylists && playlists.length === 0;
+
+  const pushFilteredTrack = (item: any, origin: MusicTrackOrigin) => {
+    if (tracks.length >= 24) return;
+    if (isLiveYtItem(item)) return;
+    const rawChannel = extractRawChannelName(item);
+    const parsedSec = parseDurationSeconds(item);
+    const normalized = buildTrackFromYtItem(item);
+    if (!normalized) return;
+    const effectiveSec = parsedSec > 0 ? parsedSec : normalized.duration;
+    if (
+      !isAcceptableYtAudioTrack(effectiveSec, normalized.title, item, {
+        origin,
+        artist: normalized.artist,
+        channel: rawChannel || normalized.artist,
+      })
+    ) {
+      return;
+    }
+    const videoId = normalized.id.replace(/^yt-/, '');
+    if (seenVideoIds.has(videoId)) return;
+    seenVideoIds.add(videoId);
+    tracks.push({
+      ...normalized,
+      duration: effectiveSec > 0 ? effectiveSec : normalized.duration,
+    });
+  };
 
   try {
     const initStart = performance.now();
@@ -1021,17 +1049,14 @@ export async function searchYoutubeFastJSON(
     initMs = Math.max(0, Math.round(performance.now() - initStart));
 
     const remainingBudget = Math.max(1200, overallBudget - (performance.now() - startedAt));
+    const entityCallBudget = Math.min(remainingBudget, entityBudget);
 
-    const runMusic = async (client: Awaited<ReturnType<typeof getAnonymousInnertube>>) =>
-      isArtistsOnly
-        ? client.music.search(clean, { type: 'artist' })
-        : isPlaylistsOnly
-        ? client.music.search(clean, { type: 'playlist' })
-        : client.music.search(clean);
-
-    const musicCall = (() => {
-      const t0 = performance.now();
-      const rawPromise = runMusic(yt).catch(async (err) => {
+    const runWithSocketRetry = async <T>(
+      op: (client: Awaited<ReturnType<typeof getAnonymousInnertube>>) => Promise<T>
+    ): Promise<T> => {
+      try {
+        return await op(yt);
+      } catch (err) {
         if (!isTransientInnertubeSocketError(err)) throw err;
         resetAnonymousInnertube();
         const freshYt = await withTimeout(
@@ -1039,64 +1064,113 @@ export async function searchYoutubeFastJSON(
           LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
           'Innertube retry init'
         );
-        return runMusic(freshYt);
-      });
-      return withTimeout(rawPromise, remainingBudget, 'YTMusic JSON search').finally(() => {
-        musicMs = Math.max(0, Math.round(performance.now() - t0));
-      });
-    })();
+        return op(freshYt);
+      }
+    };
 
-    const videoCall = needTracks
+    const songsCall = needTracks
       ? (() => {
           const t0 = performance.now();
-          const rawVideo = yt.search(clean, { type: 'video' }).catch(async (err) => {
-            if (!isTransientInnertubeSocketError(err)) throw err;
-            resetAnonymousInnertube();
-            const freshYt = await withTimeout(
-              getAnonymousInnertube(),
-              LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
-              'Innertube retry init'
-            );
-            return freshYt.search(clean, { type: 'video' });
-          });
           return withTimeout(
-            rawVideo,
+            runWithSocketRetry((client) => client.music.search(clean, { type: 'song' })),
             remainingBudget,
-            'YouTube video JSON search'
+            'YTMusic songs search'
           ).finally(() => {
-            videoMs = Math.max(0, Math.round(performance.now() - t0));
+            musicMs = Math.max(0, Math.round(performance.now() - t0));
           });
         })()
       : Promise.resolve(null);
 
-    const [musicSettled, videoSettled] = await Promise.allSettled([musicCall, videoCall]);
+    const artistsCall = fetchArtistsNow
+      ? withTimeout(
+          runWithSocketRetry((client) => client.music.search(clean, { type: 'artist' })),
+          entityCallBudget,
+          'YTMusic artists search'
+        )
+      : Promise.resolve(null);
 
-    const seenVideoIds = new Set<string>();
-    const seenArtists = new Set<string>();
-    const seenPlaylists = new Set<string>();
+    const playlistsCall = fetchPlaylistsNow
+      ? withTimeout(
+          runWithSocketRetry((client) => client.music.search(clean, { type: 'playlist' })),
+          entityCallBudget,
+          'YTMusic playlists search'
+        )
+      : Promise.resolve(null);
 
-    // Official YTMusic tracks + artists + playlists take priority
-    if (musicSettled.status === 'fulfilled' && musicSettled.value) {
-      parseMusicSearchPayload(musicSettled.value, {
-        needTracks,
-        needArtists,
-        needPlaylists,
-        tracks,
-        artists,
-        playlists,
-        seenVideoIds,
-        seenArtists,
-        seenPlaylists,
-      });
+    const [songsSettled, artistsSettled, playlistsSettled] = await Promise.allSettled([
+      songsCall,
+      artistsCall,
+      playlistsCall,
+    ]);
+
+    // 1. Primary YouTube Music Songs (origin: 'ytmusic-song')
+    if (needTracks && songsSettled.status === 'fulfilled' && songsSettled.value) {
+      const songItems = collectMusicItemsFromSearchPayload(songsSettled.value, 'songs');
+      for (const item of songItems) {
+        pushFilteredTrack(item, 'ytmusic-song');
+      }
     }
 
-    // Standard YouTube video results supplement remixes / underground uploads
-    if (needTracks && videoSettled.status === 'fulfilled' && videoSettled.value) {
-      parseVideoSearchPayload(videoSettled.value, tracks, seenVideoIds, 24);
+    // Entities from YouTube Music
+    if (fetchArtistsNow && artistsSettled.status === 'fulfilled' && artistsSettled.value) {
+      for (const item of artistsSettled.value?.artists?.contents || []) {
+        collectArtistsAndPlaylistsFromItem(
+          item,
+          'artist',
+          artists,
+          playlists,
+          seenArtists,
+          seenPlaylists
+        );
+      }
+    }
+
+    if (fetchPlaylistsNow && playlistsSettled.status === 'fulfilled' && playlistsSettled.value) {
+      const plRes = playlistsSettled.value as any;
+      const plLists = [
+        ...(plRes?.playlists?.contents || []),
+        ...(plRes?.featured_playlists?.contents || []),
+        ...(plRes?.community_playlists?.contents || []),
+      ];
+      for (const item of plLists) {
+        collectArtistsAndPlaylistsFromItem(
+          item,
+          'playlist',
+          artists,
+          playlists,
+          seenArtists,
+          seenPlaylists
+        );
+      }
+    }
+
+    // 2. Supplement with YouTube Music Videos ONLY if songs < 6 and budget remains
+    if (needTracks && tracks.length < 6) {
+      const videoRemainingBudget = Math.round(tracksBudget - (performance.now() - startedAt));
+      if (videoRemainingBudget >= 450) {
+        const t0 = performance.now();
+        try {
+          const ytVideoRes = await withTimeout(
+            runWithSocketRetry((client) => client.music.search(clean, { type: 'video' })),
+            videoRemainingBudget,
+            'YTMusic videos supplement'
+          );
+          const videoItems = collectMusicItemsFromSearchPayload(ytVideoRes, 'videos');
+          for (const item of videoItems) {
+            pushFilteredTrack(item, 'ytmusic-video');
+          }
+        } catch (err) {
+          console.warn(
+            '[SEARCH YTMUSIC VIDEO SUPPLEMENT]',
+            err instanceof Error ? err.message : err
+          );
+        } finally {
+          videoMs = Math.max(0, Math.round(performance.now() - t0));
+        }
+      }
     }
 
     if (needArtists && needPlaylists && (artists.length > 0 || playlists.length > 0)) {
-      const store = getHelperStore();
       setCached(
         store.searchEntities,
         clean.toLowerCase(),
@@ -1139,9 +1213,16 @@ export async function searchYouTubeSongsFast(
   const seen = new Set<string>();
   for (const item of items) {
     if (isLiveYtItem(item)) continue;
+    const rawChannel = extractRawChannelName(item);
     const normalized = buildTrackFromYtItem(item);
     if (!normalized || seen.has(normalized.id)) continue;
-    if (!isAcceptableYtAudioTrack(normalized.duration, normalized.title, item)) {
+    if (
+      !isAcceptableYtAudioTrack(normalized.duration, normalized.title, item, {
+        origin: 'ytmusic-song',
+        artist: normalized.artist,
+        channel: rawChannel || normalized.artist,
+      })
+    ) {
       continue;
     }
     seen.add(normalized.id);
@@ -1737,9 +1818,16 @@ export async function fetchArtistProfile(params: {
                 v.seconds || (v as { duration?: { seconds?: number } }).duration?.seconds || 0;
               const sec =
                 typeof rawSec === 'number' && Number.isFinite(rawSec) ? Math.round(rawSec) : 0;
-              if (!isAcceptableYtAudioTrack(sec, v.title || '', v)) continue;
-
               const rawAuthor = v.author?.name || '';
+              if (
+                !isAcceptableYtAudioTrack(sec, v.title || '', v, {
+                  origin: 'youtube-web',
+                  artist: rawAuthor,
+                  channel: rawAuthor,
+                })
+              ) {
+                continue;
+              }
               const cleanedAuthor = cleanArtistName(rawAuthor);
               const rawThumb =
                 v.thumbnail || v.image || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;

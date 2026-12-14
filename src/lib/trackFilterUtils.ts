@@ -1,7 +1,7 @@
 // MONOLITH — Shared Track Deduplication, Non-Music Junk Filtering & Artist Diversity Spacing
 // Safe for both Next.js Server Routes and Client Browser Bundle (zero Node/DOM dependencies).
 
-export const MIN_RECOMMEND_DURATION_SEC = 60;
+export const MIN_RECOMMEND_DURATION_SEC = 40;
 export const MAX_RECOMMEND_DURATION_SEC = 600; // 10 minutes
 export const DEFAULT_MIN_ARTIST_GAP = 3; // At least 3 other tracks between same artist
 

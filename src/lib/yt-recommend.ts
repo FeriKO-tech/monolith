@@ -1,9 +1,15 @@
 import dns from 'node:dns';
 import { Innertube, Log } from 'youtubei.js';
-import ytSearch from 'yt-search';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { isValidYtVideoId } from './yt-stream-resolver';
 import { upgradeSafeBaseCoverUrl } from './coverArt';
+import {
+  filterMusicOnlyTracks,
+  isLikelyMusicTrack,
+  MAX_MUSIC_DURATION_SEC,
+  MIN_MUSIC_DURATION_SEC,
+  MusicTrackOrigin,
+} from './musicContentFilter';
 
 try {
   // Prevent Node.js IPv6 connection stalls / UND_ERR_SOCKET resets on Oracle/cloud VPS
@@ -13,8 +19,6 @@ try {
 }
 import {
   DEFAULT_MIN_ARTIST_GAP,
-  MAX_RECOMMEND_DURATION_SEC,
-  MIN_RECOMMEND_DURATION_SEC,
   isHardNonMusicTrack,
   isJunkRecommendationTrack,
   normalizePrimaryArtistKey,
@@ -84,6 +88,7 @@ interface MonolithYtRecommendState {
   anonInnertubePromise: Promise<Innertube> | null;
 }
 
+const RECOMMEND_CACHE_VERSION = 'v2';
 const RECOMMEND_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAX_RECOMMEND_CACHE_ENTRIES = 500;
 const SEED_TIMEOUT_MS = 3500;
@@ -92,8 +97,8 @@ const FOR_YOU_MAX_CONCURRENT_SEEDS = 2;
 const FOR_YOU_EARLY_RETURN_TRACKS = 15;
 const ANON_INNERTUBE_INIT_TIMEOUT_MS = 5000;
 const ANON_INNERTUBE_RETRY_DELAY_MS = 300;
-const MIN_DURATION_SEC = MIN_RECOMMEND_DURATION_SEC; // 60s
-const MAX_DURATION_SEC = MAX_RECOMMEND_DURATION_SEC; // 600s (10 min)
+const MIN_DURATION_SEC = MIN_MUSIC_DURATION_SEC; // 40s
+const MAX_DURATION_SEC = MAX_MUSIC_DURATION_SEC; // 600s (10 min)
 
 const COLD_START_QUERIES = [
   'top music hits',
@@ -259,10 +264,12 @@ function buildRecommendedTrack(params: {
   videoId: string;
   title?: string | null;
   artist?: string | null;
+  rawChannel?: string | null;
   duration: number;
   thumbnailUrl?: string | null;
   album?: string;
   tags?: string[];
+  origin?: MusicTrackOrigin;
 }): RecommendedTrack | null {
   const { videoId, duration } = params;
   if (!isValidYtVideoId(videoId)) return null;
@@ -273,6 +280,20 @@ function buildRecommendedTrack(params: {
   if (!cleanTitle || isHardNonMusicTrack(cleanTitle, duration)) return null;
 
   const artist = cleanArtistName(params.artist);
+  const origin: MusicTrackOrigin = params.origin || 'ytmusic-song';
+  if (
+    !isLikelyMusicTrack(
+      {
+        title: cleanTitle,
+        artist,
+        channel: params.rawChannel || params.artist,
+        duration,
+      },
+      { origin }
+    )
+  ) {
+    return null;
+  }
   const hqThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   const mqThumb = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
   const zeroThumb = `https://img.youtube.com/vi/${videoId}/0.jpg`;
@@ -409,15 +430,20 @@ function extractUpNextFromPanel(panel: unknown, seedVideoId: string): Recommende
       : [];
     const thumbUrl = thumbs[0]?.url || thumbs[thumbs.length - 1]?.url || null;
 
+    if (item.is_live === true || item.is_upcoming === true || node.is_live === true) continue;
+
     const albumObj = item.album as { name?: string } | undefined;
+    const hasAlbum = Boolean(albumObj?.name && albumObj.name.trim().length > 0);
     const built = buildRecommendedTrack({
       videoId,
       title: getTextString(item.title),
       artist,
+      rawChannel: artist,
       duration,
       thumbnailUrl: thumbUrl,
       album: albumObj?.name || 'YouTube Music Mix',
       tags: ['youtube', 'ytmusic', 'mix'],
+      origin: hasAlbum ? 'ytmusic-song' : 'ytmusic-video',
     });
 
     if (built) {
@@ -426,87 +452,15 @@ function extractUpNextFromPanel(panel: unknown, seedVideoId: string): Recommende
     }
   }
 
-  return results;
+  return filterMusicOnlyTracks(results, { origin: 'ytmusic-song' });
 }
 
-function extractFromWatchNextFeed(feed: unknown, seedVideoId: string): RecommendedTrack[] {
-  if (!Array.isArray(feed)) return [];
-
-  const results: RecommendedTrack[] = [];
-  const seen = new Set<string>([seedVideoId]);
-
-  for (const rawNode of feed) {
-    if (!rawNode || typeof rawNode !== 'object') continue;
-    const node = rawNode as Record<string, unknown>;
-    const nodeType = (node.constructor as { type?: string } | undefined)?.type || (node.type as string | undefined);
-
-    let videoId: string | null = null;
-    let title = '';
-    let artist = '';
-    let duration = 0;
-    let thumbnailUrl: string | null = null;
-    let isLive = Boolean(node.is_live);
-
-    if (nodeType === 'LockupView' || 'content_id' in node) {
-      const contentType = String(node.content_type || 'VIDEO');
-      if (contentType !== 'VIDEO' && contentType !== 'UNSPECIFIED') continue;
-      videoId = typeof node.content_id === 'string' ? node.content_id : null;
-      const metadata = node.metadata as Record<string, unknown> | null | undefined;
-      title = getTextString(metadata?.title);
-      const contentMetadata = metadata?.metadata as
-        | { metadata_rows?: { metadata_parts?: { text?: unknown }[] }[] }
-        | null
-        | undefined;
-      artist = getTextString(contentMetadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text);
-      duration = extractNodeDurationSeconds(node);
-      const contentImage = node.content_image as
-        | { image?: { url?: string }[]; primary_thumbnail?: { image?: { url?: string }[] } }
-        | null
-        | undefined;
-      const imgs = contentImage?.image || contentImage?.primary_thumbnail?.image || [];
-      thumbnailUrl = imgs[0]?.url || null;
-    } else {
-      videoId = typeof node.video_id === 'string' ? node.video_id : null;
-      title = getTextString(node.title);
-      const authorObj = node.author as { name?: string } | string | undefined;
-      artist =
-        typeof authorObj === 'string'
-          ? authorObj
-          : authorObj?.name || getTextString(node.short_byline_text);
-      duration = extractNodeDurationSeconds(node);
-      const thumbs = Array.isArray(node.thumbnails)
-        ? (node.thumbnails as { url?: string }[])
-        : [];
-      thumbnailUrl = thumbs[0]?.url || null;
-    }
-
-    if (isLive || !videoId || seen.has(videoId) || !isValidYtVideoId(videoId)) continue;
-
-    const built = buildRecommendedTrack({
-      videoId,
-      title,
-      artist,
-      duration,
-      thumbnailUrl,
-      album: 'YouTube Related',
-      tags: ['youtube', 'related'],
-    });
-
-    if (built) {
-      seen.add(videoId);
-      results.push(built);
-    }
-  }
-
-  return results;
-}
-
-function setCachedRecommendations(videoId: string, tracks: RecommendedTrack[]): void {
+function setCachedRecommendations(cacheKey: string, tracks: RecommendedTrack[]): void {
   if (tracks.length === 0) return;
   const { cache } = getRecommendState();
 
-  if (cache.has(videoId)) {
-    cache.delete(videoId);
+  if (cache.has(cacheKey)) {
+    cache.delete(cacheKey);
   }
   while (cache.size >= MAX_RECOMMEND_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value;
@@ -514,39 +468,40 @@ function setCachedRecommendations(videoId: string, tracks: RecommendedTrack[]): 
     cache.delete(oldestKey);
   }
 
-  cache.set(videoId, {
+  cache.set(cacheKey, {
     tracks,
     expiresAt: Date.now() + RECOMMEND_TTL_MS,
   });
 }
 
 async function queryInnertubeRelated(yt: Innertube, videoId: string): Promise<RecommendedTrack[]> {
-  // Strictly use YouTube Music Automix / Up Next (avoid noisy non-music watch_next_feed)
+  // Strictly use YouTube Music Automix / Up Next (zero watch_next_feed, zero yt-dlp RD mixes)
   const panel = await yt.music.getUpNext(videoId, true);
   return extractUpNextFromPanel(panel, videoId);
 }
 
 /**
- * Fetch sanitized YouTube related tracks for a single 11-char video ID.
- * Strictly uses lightweight anonymous Innertube (retrieve_player: false, generate_session_locally: true)
- * with 6h LRU cache and 1 fast reset+retry on UND_ERR_SOCKET / fetch failed (never downloads player JS).
+ * Fetch sanitized YouTube Music related tracks for a single 11-char video ID.
+ * Strictly uses lightweight anonymous Innertube YouTube Music Up Next (`yt.music.getUpNext`)
+ * with 6h LRU cache and 1 fast reset+retry on UND_ERR_SOCKET / fetch failed.
  */
 export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedTrack[]> {
   const videoId = extractCleanVideoId(rawVideoId);
   if (!videoId) return [];
 
+  const cacheKey = `${RECOMMEND_CACHE_VERSION}:${videoId}`;
   const { cache, inflight } = getRecommendState();
-  const cached = cache.get(videoId);
+  const cached = cache.get(cacheKey);
   if (cached) {
     if (Date.now() < cached.expiresAt) {
-      cache.delete(videoId);
-      cache.set(videoId, cached);
-      return cached.tracks;
+      cache.delete(cacheKey);
+      cache.set(cacheKey, cached);
+      return filterMusicOnlyTracks(cached.tracks, { origin: 'ytmusic-song' });
     }
-    cache.delete(videoId);
+    cache.delete(cacheKey);
   }
 
-  const existing = inflight.get(videoId);
+  const existing = inflight.get(cacheKey);
   if (existing) {
     return existing;
   }
@@ -556,9 +511,10 @@ export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedT
       const tracks = await runWithAnonymousInnertubeRetry((yt) =>
         queryInnertubeRelated(yt, videoId)
       );
-      if (tracks.length > 0) {
-        setCachedRecommendations(videoId, tracks);
-        return tracks;
+      const cleanTracks = filterMusicOnlyTracks(tracks, { origin: 'ytmusic-song' });
+      if (cleanTracks.length > 0) {
+        setCachedRecommendations(cacheKey, cleanTracks);
+        return cleanTracks;
       }
     } catch (err) {
       console.warn(
@@ -570,17 +526,17 @@ export async function getRelatedTracks(rawVideoId: string): Promise<RecommendedT
     return [];
   })();
 
-  inflight.set(videoId, job);
+  inflight.set(cacheKey, job);
   try {
     return await job;
   } finally {
-    inflight.delete(videoId);
+    inflight.delete(cacheKey);
   }
 }
 
 /**
- * Fast, cookie-free YouTube music search via anonymous Innertube + yt-search fallback (ZERO yt-dlp).
- * Used by both cold-start discovery and `/api/music/recommend` fallback tiers.
+ * Fast, cookie-free YouTube Music ONLY search via anonymous Innertube (ZERO yt-search, ZERO yt-dlp).
+ * Used by cold-start discovery, seed fallback, and `/api/music/recommend` fallback tiers.
  */
 export async function searchRecommendedTracksFast(
   query: string,
@@ -620,20 +576,14 @@ export async function searchRecommendedTracksFast(
     rawCandidates.push(track);
   };
 
-  // 1. Primary: anonymous lightweight YTMusic song search (zero cookies, zero yt-dlp, 1 socket retry)
-  try {
-    const remainingForYtMusic = Math.max(600, deadline - Date.now());
-    const musicSearch = await withTimeout(
-      runWithAnonymousInnertubeRetry((yt) => yt.music.search(cleanQuery, { type: 'song' })),
-      remainingForYtMusic,
-      null as Awaited<ReturnType<Innertube['music']['search']>> | null
-    );
-    const items = musicSearch?.songs?.contents || [];
+  const ingestMusicItems = (items: unknown[], origin: MusicTrackOrigin) => {
     for (const rawNode of items) {
       if (!rawNode || typeof rawNode !== 'object') continue;
       const item = rawNode as unknown as {
         id?: string;
         title?: string;
+        is_live?: boolean;
+        is_upcoming?: boolean;
         duration?: { seconds?: number };
         artists?: { name?: string }[];
         authors?: { name?: string }[];
@@ -641,6 +591,7 @@ export async function searchRecommendedTracksFast(
         album?: { name?: string };
         thumbnails?: { url?: string }[];
       };
+      if (item.is_live === true || item.is_upcoming === true) continue;
       const videoId = item.id;
       if (!videoId || seenIds.has(videoId) || !isValidYtVideoId(videoId)) continue;
       const artistName =
@@ -652,85 +603,56 @@ export async function searchRecommendedTracksFast(
         videoId,
         title: item.title,
         artist: artistName,
+        rawChannel: artistName,
         duration: extractNodeDurationSeconds(item as unknown as Record<string, unknown>),
         thumbnailUrl: item.thumbnails?.[0]?.url || null,
         album: item.album?.name || options?.album || 'Recommended Single',
         tags: options?.tags || ['youtube', 'recommendation'],
+        origin,
       });
       pushCandidate(built);
       if (rawCandidates.length >= targetCount * 2) break;
     }
+  };
+
+  // 1. Primary: anonymous lightweight YouTube Music song search (100% music catalog)
+  try {
+    const remainingForYtMusic = Math.max(600, deadline - Date.now());
+    const musicSearch = await withTimeout(
+      runWithAnonymousInnertubeRetry((yt) => yt.music.search(cleanQuery, { type: 'song' })),
+      remainingForYtMusic,
+      null as Awaited<ReturnType<Innertube['music']['search']>> | null
+    );
+    const items = musicSearch?.songs?.contents || [];
+    ingestMusicItems(items, 'ytmusic-song');
   } catch (err) {
     console.warn(
-      '[YT RECOMMEND] Fast YTMusic search fallback:',
+      '[YT RECOMMEND] Fast YTMusic song search failed:',
       err instanceof Error ? err.message : err
     );
   }
 
-  // 2. Fallback / supplement with lightweight yt-search if still under target and within budget
-  const remainingForFallback = deadline - Date.now();
-  if (rawCandidates.length < targetCount && remainingForFallback > 400) {
+  // 2. Secondary: YouTube Music video search ONLY if songs returned < 6 and budget remains
+  // (NEVER falls back to regular YouTube web search `yt-search`)
+  const remainingForYtVideo = deadline - Date.now();
+  if (rawCandidates.length < Math.min(6, targetCount) && remainingForYtVideo > 500) {
     try {
-      const ytQuery = /\bofficial\s+audio\b/i.test(cleanQuery)
-        ? cleanQuery
-        : `${cleanQuery} official audio`;
-      const searchRes = await withTimeout<ytSearch.SearchResult | null>(
-        ytSearch(ytQuery),
-        remainingForFallback,
-        null
+      const videoSearch = await withTimeout(
+        runWithAnonymousInnertubeRetry((yt) => yt.music.search(cleanQuery, { type: 'video' })),
+        remainingForYtVideo,
+        null as Awaited<ReturnType<Innertube['music']['search']>> | null
       );
-      const videos = searchRes?.videos || [];
-      for (const v of videos) {
-        if (!v?.videoId || seenIds.has(v.videoId) || !isValidYtVideoId(v.videoId)) continue;
-        const vExt = v as unknown as {
-          live?: boolean;
-          isLive?: boolean;
-          is_live?: boolean;
-          is_upcoming?: boolean;
-          type?: string;
-          status?: string;
-          watching?: number;
-          seconds?: number;
-          timestamp?: string;
-          duration?: { seconds?: number; timestamp?: string };
-        };
-        if (
-          vExt.live === true ||
-          vExt.isLive === true ||
-          vExt.is_live === true ||
-          vExt.is_upcoming === true ||
-          vExt.type === 'live' ||
-          vExt.status === 'LIVE' ||
-          vExt.status === 'UPCOMING' ||
-          (typeof vExt.watching === 'number' && vExt.watching > 0) ||
-          /^\s*LIVE(?:\s+NOW)?\s*$/i.test(vExt.timestamp || vExt.duration?.timestamp || '')
-        ) {
-          continue;
-        }
-        const duration =
-          (typeof vExt.seconds === 'number' && vExt.seconds > 0 ? Math.round(vExt.seconds) : 0) ||
-          (typeof vExt.duration?.seconds === 'number' && vExt.duration.seconds > 0
-            ? Math.round(vExt.duration.seconds)
-            : 0) ||
-          parseDurationClockText(vExt.timestamp || vExt.duration?.timestamp || '');
-        const built = buildRecommendedTrack({
-          videoId: v.videoId,
-          title: v.title,
-          artist: v.author?.name,
-          duration,
-          thumbnailUrl: v.thumbnail || v.image,
-          album: options?.album || 'Recommended Single',
-          tags: options?.tags || ['youtube', 'recommendation'],
-        });
-        pushCandidate(built);
-        if (rawCandidates.length >= targetCount * 2) break;
-      }
+      const videoItems = videoSearch?.videos?.contents || [];
+      ingestMusicItems(videoItems, 'ytmusic-video');
     } catch (err) {
-      console.warn('[YT RECOMMEND] Fast yt-search error:', err);
+      console.warn(
+        '[YT RECOMMEND] Fast YTMusic video search fallback failed:',
+        err instanceof Error ? err.message : err
+      );
     }
   }
 
-  return rawCandidates.slice(0, targetCount);
+  return filterMusicOnlyTracks(rawCandidates, { origin: 'ytmusic-song' }).slice(0, targetCount);
 }
 
 async function fetchNeutralColdStartTracks(
@@ -1017,7 +939,42 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     });
   }
 
-  // Fallback to neutral cold-start if every upstream seed call returned empty
+  // If yt.music.getUpNext returned too few candidates across seeds, supplement via YouTube Music song search for seed artists
+  if (aggregated.size < 6) {
+    const artistSeed = orderedSeeds.find(
+      (s) =>
+        (s.artist && normalizePrimaryArtistKey(s.artist).length >= 2) ||
+        (s.title && s.title.trim().length >= 2)
+    );
+    const seedFallbackQuery =
+      (artistSeed?.artist && normalizePrimaryArtistKey(artistSeed.artist)
+        ? artistSeed.artist
+        : artistSeed?.title) || '';
+    if (seedFallbackQuery) {
+      const remainingSeedBudget = Math.max(900, deadline - Date.now());
+      const ytMusicFallback = await searchRecommendedTracksFast(
+        seedFallbackQuery,
+        Math.max(limit, 16),
+        {
+          album: 'YouTube Music Mix',
+          tags: ['youtube', 'ytmusic', 'mix'],
+          seedTitles,
+          budgetMs: remainingSeedBudget,
+        }
+      );
+      ytMusicFallback.forEach((rawTrack, pos) => {
+        if (aggregated.has(rawTrack.videoId)) return;
+        aggregated.set(rawTrack.videoId, {
+          track: { ...rawTrack },
+          score: (artistSeed?.weight || 1) / (1 + pos * 0.14),
+          hitCount: 1,
+          primaryReason: `Mix • Based on ${seedFallbackQuery}`,
+        });
+      });
+    }
+  }
+
+  // Fallback to neutral cold-start (strictly YouTube Music songs) if every upstream seed call returned empty
   if (aggregated.size === 0) {
     const remainingBudget = Math.max(1200, deadline - Date.now());
     const fallbackTracks = await fetchNeutralColdStartTracks(
@@ -1030,7 +987,7 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
       remainingBudget
     );
     return {
-      tracks: fallbackTracks,
+      tracks: filterMusicOnlyTracks(fallbackTracks, { origin: 'ytmusic-song' }),
       basedOn: [],
       coldStart: true,
       generatedAt: Date.now(),
@@ -1062,15 +1019,18 @@ export async function buildForYouFeed(params: BuildForYouParams): Promise<BuildF
     });
   }
 
-  const finalTracks = selectDiverseTracks(
-    scoredCandidates,
-    seenSeedIds,
-    excludeSet,
-    excludeKeySet,
-    dislikedSet,
-    dislikedArtistSet,
-    seedTitles,
-    limit
+  const finalTracks = filterMusicOnlyTracks(
+    selectDiverseTracks(
+      scoredCandidates,
+      seenSeedIds,
+      excludeSet,
+      excludeKeySet,
+      dislikedSet,
+      dislikedArtistSet,
+      seedTitles,
+      limit
+    ),
+    { origin: 'ytmusic-song' }
   );
 
   // Fallback label list if contributingLabels didn't populate cleanly

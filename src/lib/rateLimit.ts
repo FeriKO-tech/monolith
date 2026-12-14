@@ -27,6 +27,7 @@ export const RATE_LIMITS = {
   scrobble: 60,
   metadataBatch: 30,
   shareOgOembed: 30,
+  videoClip: 30,
 } as const;
 
 interface RateLimitEntry {

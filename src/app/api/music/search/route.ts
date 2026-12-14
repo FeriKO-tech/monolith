@@ -6,9 +6,14 @@ import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   ArtistSummary,
   PlaylistSummary,
-  isAcceptableYtAudioTrack,
+  fetchDirectYoutubeTrackById,
+  isLiveYtItem,
   searchYoutubeFastJSON,
 } from '@/lib/yt-music-helpers';
+import {
+  extractDirectYoutubeUrlVideoId,
+  filterMusicOnlyTracks,
+} from '@/lib/musicContentFilter';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import { getCachedEntry, getCachedOrCoalesce, setCachedEntry } from '@/lib/serverCache';
 
@@ -39,10 +44,22 @@ interface SearchResponsePayload {
   provider: string;
 }
 
+const SEARCH_CACHE_VERSION = 'v2';
 const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const TRACKS_TIMEOUT_MS = 2800;
+const TRACKS_TIMEOUT_MS = 3200;
 const ENTITY_TIMEOUT_MS = 2200;
 const AUDIUS_TIMEOUT_MS = 2200;
+
+const MUSIC_HINT_WORD_RE =
+  /(?:^|[^\p{L}\p{N}])(?:audio|song|songs|music|remix|official|lyrics|lyric|track|песня|трек|музыка|клип|аудио)(?=$|[^\p{L}\p{N}])/iu;
+
+function buildYoutubeWebFallbackQuery(rawQuery: string): string {
+  const clean = rawQuery.trim();
+  if (!clean) return '';
+  if (MUSIC_HINT_WORD_RE.test(clean)) return clean;
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  return wordCount <= 3 ? `${clean} audio` : clean;
+}
 
 const AUDIUS_HOSTS = [
   'https://discoveryprovider.audius.co',
@@ -150,6 +167,9 @@ async function fetchYoutubeSearchEmergencyFallback(
 ): Promise<any[]> {
   if (!targetQuery || timeoutMs < 350) return [];
 
+  const fallbackQuery = buildYoutubeWebFallbackQuery(targetQuery);
+  if (!fallbackQuery) return [];
+
   let videos: {
     videoId: string;
     title: string;
@@ -159,10 +179,10 @@ async function fetchYoutubeSearchEmergencyFallback(
     image?: string;
   }[] = [];
 
-  // Emergency HTML fallback via yt-search ONLY if searchYoutubeFastJSON returned 0 tracks
+  // Last-resort HTML fallback via yt-search ONLY if YouTube Music failed or returned < 3 tracks
   try {
     const ytResults = await raceWithTimeout<{ videos?: typeof videos } | null>(
-      ytSearch(targetQuery) as Promise<{ videos?: typeof videos }>,
+      ytSearch(fallbackQuery) as Promise<{ videos?: typeof videos }>,
       timeoutMs,
       null
     );
@@ -175,15 +195,8 @@ async function fetchYoutubeSearchEmergencyFallback(
 
   if (videos.length === 0) return [];
 
-  return videos
-    .filter((v) => {
-      const rawSec =
-        v.seconds ||
-        (v as { duration?: { seconds?: number } }).duration?.seconds ||
-        0;
-      const sec = typeof rawSec === 'number' && Number.isFinite(rawSec) ? rawSec : 0;
-      return isAcceptableYtAudioTrack(sec, v.title || '', v);
-    })
+  const normalizedCandidates = videos
+    .filter((v) => Boolean(v?.videoId) && !isLiveYtItem(v))
     .map((v) => {
       const rawSec =
         v.seconds ||
@@ -193,6 +206,7 @@ async function fetchYoutubeSearchEmergencyFallback(
         typeof rawSec === 'number' && Number.isFinite(rawSec) && rawSec > 0
           ? Math.round(rawSec)
           : 0;
+      const rawChannel = v.author?.name || '';
       const mainCover = v.thumbnail || v.image;
       const fallbacks = [
         `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
@@ -203,7 +217,8 @@ async function fetchYoutubeSearchEmergencyFallback(
       return {
         id: `yt-${v.videoId}`,
         title: v.title,
-        artist: v.author?.name || 'YouTube Audio',
+        artist: rawChannel.replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Audio',
+        channel: rawChannel,
         album: '',
         genre: 'Stream Audio',
         bpm: 0,
@@ -220,6 +235,102 @@ async function fetchYoutubeSearchEmergencyFallback(
         sampleRate: '48.0 kHz',
       };
     });
+
+  // Strictly enforce youtube-web music-only rules (40..540s + stop-list + music markers)
+  return filterMusicOnlyTracks(normalizedCandidates, { origin: 'youtube-web' }).map(
+    ({ channel: _channel, ...track }) => track
+  );
+}
+
+async function fetchYoutubeTracksFast(
+  targetQuery: string,
+  options: {
+    filter: string;
+    needYtTracks: boolean;
+    needArtists: boolean;
+    needPlaylists: boolean;
+  }
+): Promise<{
+  tracks: any[];
+  artists: ArtistSummary[];
+  playlists: PlaylistSummary[];
+  debug: { initMs: number; musicMs: number; videoMs: number; fallbackMs: number };
+}> {
+  const { filter, needYtTracks, needArtists, needPlaylists } = options;
+  const directVideoId = extractDirectYoutubeUrlVideoId(targetQuery);
+
+  // Direct pasted YouTube URL bypasses the music-only content filter intentionally
+  if (directVideoId) {
+    const t0 = performance.now();
+    const directTrack = await fetchDirectYoutubeTrackById(directVideoId, TRACKS_TIMEOUT_MS);
+    const musicMs = Math.max(0, Math.round(performance.now() - t0));
+    return {
+      tracks: directTrack ? [directTrack] : [],
+      artists: [],
+      playlists: [],
+      debug: { initMs: 0, musicMs, videoMs: 0, fallbackMs: 0 },
+    };
+  }
+
+  const ytStartedAt = performance.now();
+  const ytFastFallback = {
+    tracks: [] as any[],
+    artists: [] as ArtistSummary[],
+    playlists: [] as PlaylistSummary[],
+    debug: { initMs: 0, musicMs: 0, videoMs: 0 },
+  };
+
+  const ytBudget = needYtTracks ? TRACKS_TIMEOUT_MS : ENTITY_TIMEOUT_MS;
+  const ytFastResult = await raceWithTimeout(
+    searchYoutubeFastJSON(targetQuery, {
+      filter,
+      includeTracks: needYtTracks,
+      includeArtists: needArtists,
+      includePlaylists: needPlaylists,
+      tracksTimeoutMs: TRACKS_TIMEOUT_MS,
+      entityTimeoutMs: ENTITY_TIMEOUT_MS,
+    }),
+    ytBudget + 150,
+    ytFastFallback
+  );
+
+  let ytTracks = needYtTracks ? [...ytFastResult.tracks] : [];
+  let fallbackMs = 0;
+
+  // Last-resort yt-search fallback ONLY when YouTube Music timed out or returned < 3 tracks
+  if (needYtTracks && ytTracks.length < 3 && targetQuery) {
+    const remainingBudget = Math.round(TRACKS_TIMEOUT_MS - (performance.now() - ytStartedAt));
+    if (remainingBudget >= 400) {
+      const fallbackStartedAt = performance.now();
+      const emergencyTracks = await fetchYoutubeSearchEmergencyFallback(
+        targetQuery,
+        remainingBudget
+      );
+      fallbackMs = Math.max(0, Math.round(performance.now() - fallbackStartedAt));
+      if (emergencyTracks.length > 0) {
+        const seenIds = new Set(ytTracks.map((t) => t.id));
+        for (const t of emergencyTracks) {
+          if (!seenIds.has(t.id)) {
+            seenIds.add(t.id);
+            ytTracks.push(t);
+          }
+          if (ytTracks.length >= 24) break;
+        }
+      }
+    }
+  }
+
+  return {
+    tracks: ytTracks,
+    artists: needArtists ? ytFastResult.artists : [],
+    playlists: needPlaylists ? ytFastResult.playlists : [],
+    debug: {
+      initMs: ytFastResult.debug.initMs,
+      musicMs: ytFastResult.debug.musicMs,
+      videoMs: ytFastResult.debug.videoMs,
+      fallbackMs,
+    },
+  };
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -241,7 +352,7 @@ export async function GET(req: NextRequest) {
     .toLowerCase();
 
   const normalizedQuery = query.toLowerCase().trim();
-  const cacheKey = `search:${normalizedQuery}:${source}:${filter}`;
+  const cacheKey = `search:${SEARCH_CACHE_VERSION}:${normalizedQuery}:${source}:${filter}`;
 
   const buildTimedResponse = (
     payload: SearchResponsePayload,
@@ -284,9 +395,15 @@ export async function GET(req: NextRequest) {
   // 2. Zero-network slice from cached full `all` response when filtering tracks/artists/playlists
   if (filter !== 'all') {
     const allHit =
-      getCachedEntry<SearchResponsePayload>('search', `search:${normalizedQuery}:${source}:all`) ||
+      getCachedEntry<SearchResponsePayload>(
+        'search',
+        `search:${SEARCH_CACHE_VERSION}:${normalizedQuery}:${source}:all`
+      ) ||
       (source === 'youtube'
-        ? getCachedEntry<SearchResponsePayload>('search', `search:${normalizedQuery}:all:all`)
+        ? getCachedEntry<SearchResponsePayload>(
+            'search',
+            `search:${SEARCH_CACHE_VERSION}:${normalizedQuery}:all:all`
+          )
         : null);
     if (allHit) {
       const sliced = sliceCachedAllByFilter(allHit, filter);
@@ -301,20 +418,27 @@ export async function GET(req: NextRequest) {
     'search',
     cacheKey,
     async () => {
+      const directVideoId = extractDirectYoutubeUrlVideoId(query);
+      const isDirectYoutubeUrl = Boolean(directVideoId) && source !== 'audius';
       const needTracks = filter === 'all' || filter === 'tracks';
       const needAudius =
-        needTracks && (source === 'all' || source === 'audius' || source === 'trending');
-      const needYtTracks = needTracks && (source === 'all' || source === 'youtube');
+        !isDirectYoutubeUrl &&
+        needTracks &&
+        (source === 'all' || source === 'audius' || source === 'trending');
+      const needYtTracks =
+        isDirectYoutubeUrl || (needTracks && (source === 'all' || source === 'youtube'));
       const needArtists =
+        !isDirectYoutubeUrl &&
         (filter === 'all' || filter === 'artists') &&
         Boolean(query) &&
         (source === 'all' || source === 'youtube');
       const needPlaylists =
+        !isDirectYoutubeUrl &&
         (filter === 'all' || filter === 'playlists') &&
         Boolean(query) &&
         (source === 'all' || source === 'youtube');
 
-      const DEFAULT_YT_QUERY = 'phonk dark synthwave official audio';
+      const DEFAULT_YT_QUERY = 'phonk dark synthwave';
       const targetYtQuery = query || (needYtTracks ? DEFAULT_YT_QUERY : '');
       const needAnyYt = (needYtTracks || needArtists || needPlaylists) && Boolean(targetYtQuery);
 
@@ -330,53 +454,33 @@ export async function GET(req: NextRequest) {
           )
         : Promise.resolve([]);
 
-      const ytStartedAt = performance.now();
-      const ytFastFallback = {
+      const emptyYtResult = {
         tracks: [] as any[],
         artists: [] as ArtistSummary[],
         playlists: [] as PlaylistSummary[],
-        debug: { initMs: 0, musicMs: 0, videoMs: 0 },
+        debug: { initMs: 0, musicMs: 0, videoMs: 0, fallbackMs: 0 },
       };
 
-      const ytBudget = needYtTracks ? TRACKS_TIMEOUT_MS : ENTITY_TIMEOUT_MS;
       const ytFastTask = needAnyYt
-        ? raceWithTimeout(
-            searchYoutubeFastJSON(targetYtQuery, {
-              filter,
-              includeTracks: needYtTracks,
-              includeArtists: needArtists,
-              includePlaylists: needPlaylists,
-              tracksTimeoutMs: TRACKS_TIMEOUT_MS,
-              entityTimeoutMs: ENTITY_TIMEOUT_MS,
-            }),
-            ytBudget + 150,
-            ytFastFallback
-          )
-        : Promise.resolve(ytFastFallback);
+        ? fetchYoutubeTracksFast(targetYtQuery, {
+            filter,
+            needYtTracks,
+            needArtists,
+            needPlaylists,
+          })
+        : Promise.resolve(emptyYtResult);
 
-      // Parallel JSON execution across Audius and Innertube (YTMusic + YT Videos)
+      // Parallel execution across Audius and strict YouTube Music FIRST search
       const [audiusSettled, ytSettled] = await Promise.allSettled([audiusTask, ytFastTask]);
 
       const audiusTracks = audiusSettled.status === 'fulfilled' ? audiusSettled.value : [];
-      const ytFastResult = ytSettled.status === 'fulfilled' ? ytSettled.value : ytFastFallback;
+      const ytFastResult = ytSettled.status === 'fulfilled' ? ytSettled.value : emptyYtResult;
 
-      let ytTracks = needYtTracks ? ytFastResult.tracks : [];
-      let fallbackMs = 0;
-
-      // Emergency yt-search fallback ONLY when fast JSON search returned 0 tracks and budget remains
-      if (needYtTracks && ytTracks.length === 0 && targetYtQuery) {
-        const remainingBudget = Math.round(TRACKS_TIMEOUT_MS - (performance.now() - ytStartedAt));
-        if (remainingBudget >= 400) {
-          const fallbackStartedAt = performance.now();
-          ytTracks = await fetchYoutubeSearchEmergencyFallback(targetYtQuery, remainingBudget);
-          fallbackMs = Math.max(0, Math.round(performance.now() - fallbackStartedAt));
-        }
-      }
-
-      jobDebug = `init=${ytFastResult.debug.initMs},music=${ytFastResult.debug.musicMs},video=${ytFastResult.debug.videoMs},fallback=${fallbackMs}`;
+      const ytTracks = needYtTracks ? ytFastResult.tracks : [];
+      jobDebug = `init=${ytFastResult.debug.initMs},music=${ytFastResult.debug.musicMs},video=${ytFastResult.debug.videoMs},fallback=${ytFastResult.debug.fallbackMs}`;
 
       const tracks =
-        source === 'youtube'
+        source === 'youtube' || isDirectYoutubeUrl
           ? ytTracks.filter((t) => t?.source === 'youtube')
           : [...audiusTracks, ...ytTracks];
       return {

@@ -17,6 +17,7 @@ import {
 import { hashCacheKey } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import { DEFAULT_MIN_ARTIST_GAP, spaceTracksByArtist } from '@/lib/trackFilterUtils';
+import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
 
 interface ForYouLruEntry {
   data: BuildForYouResult;
@@ -189,7 +190,7 @@ export async function POST(req: NextRequest) {
       dislikedIds: [...dislikedIds].sort(),
       dislikedArtists: [...dislikedArtists].map((a) => a.toLowerCase()).sort(),
     });
-    const cacheKey = `fy15:${hashCacheKey({
+    const cacheKey = `fy15:v2:${hashCacheKey({
       mode,
       seeds: sortedSeedsKey,
       dislikedHash,
@@ -254,7 +255,16 @@ export async function POST(req: NextRequest) {
       setForYouCached(cacheKey, result);
     }
 
-    let enrichedTracks = result?.tracks ? enrichTracksFromMetaCache(result.tracks) : [];
+    let enrichedTracks = result?.tracks
+      ? enrichTracksFromMetaCache(result.tracks).filter(
+          (tr) =>
+            tr.source !== 'youtube' ||
+            isLikelyMusicTrack(
+              { title: tr.title, artist: tr.artist, duration: tr.duration },
+              { origin: 'ytmusic-song' }
+            )
+        )
+      : [];
 
     if (mode === 'night' && enrichedTracks.length > 1) {
       const scoreNight = (tr: (typeof enrichedTracks)[number]) => {

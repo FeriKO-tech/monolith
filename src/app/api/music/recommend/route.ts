@@ -17,6 +17,9 @@ import {
   normalizeTrackDedupeKey,
   spaceTracksByArtist,
 } from '@/lib/trackFilterUtils';
+import { filterMusicOnlyTracks, isLikelyMusicTrack } from '@/lib/musicContentFilter';
+
+const RECOMMEND_ROUTE_CACHE_VERSION = 'v2';
 
 function parseIdFilterParam(raw: string | null): Set<string> {
   const out = new Set<string>();
@@ -188,7 +191,7 @@ export async function GET(req: NextRequest) {
         return corsJson({ error: 'Missing track parameters' }, { status: 400 }, req);
       }
 
-      const cacheKey = `rec:related:${hashCacheKey({
+      const cacheKey = `rec:related:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
         provider,
         rawId,
         artist: artist.toLowerCase(),
@@ -225,6 +228,15 @@ export async function GET(req: NextRequest) {
               if (isJunkRecommendationTrack(item.title, item.duration, seedTitles)) {
                 continue;
               }
+              if (
+                (item.source === 'youtube' || String(item.id).startsWith('yt-')) &&
+                !isLikelyMusicTrack(
+                  { title: item.title, artist: item.artist, duration: item.duration },
+                  { origin: 'ytmusic-song' }
+                )
+              ) {
+                continue;
+              }
               const dedupeKey = normalizeTrackDedupeKey(item.artist, item.title);
               if (dedupeKey && seenDedupeKeys.has(dedupeKey)) {
                 continue;
@@ -243,10 +255,10 @@ export async function GET(req: NextRequest) {
 
             if (tracks.length < 6) {
               const fallbackQuery = artist
-                ? `${artist} ${genre ? genre : 'music'} songs`
-                : `${title} ${genre} songs`;
-              if (fallbackQuery.trim()) {
-                const fastSearchTracks = await searchRecommendedTracksFast(fallbackQuery.trim(), 16, {
+                ? `${artist}${genre ? ` ${genre}` : ''}`.trim()
+                : `${title} ${genre}`.trim();
+              if (fallbackQuery) {
+                const fastSearchTracks = await searchRecommendedTracksFast(fallbackQuery, 16, {
                   album: 'YouTube Radio Mix',
                   tags: ['youtube', 'radio'],
                   seedTitles,
@@ -255,12 +267,15 @@ export async function GET(req: NextRequest) {
               }
             }
 
-            tracks = spaceTracksByArtist(tracks, {
-              minGap: DEFAULT_MIN_ARTIST_GAP,
-              maxPerArtist: 2,
-              recentTailArtists: artist ? [artist] : [],
-              limit: 18,
-            }).map((t) => ({
+            tracks = filterMusicOnlyTracks(
+              spaceTracksByArtist(tracks, {
+                minGap: DEFAULT_MIN_ARTIST_GAP,
+                maxPerArtist: 2,
+                recentTailArtists: artist ? [artist] : [],
+                limit: 18,
+              }),
+              { origin: 'ytmusic-song' }
+            ).map((t) => ({
               ...t,
               recommendReason: title
                 ? `Mix based on ${title}`
@@ -345,7 +360,7 @@ export async function GET(req: NextRequest) {
       const seedTitles = selectedSeeds
         .map((s) => s.title)
         .filter((v): v is string => Boolean(v));
-      const cacheKey = `rec:foryou:${hashCacheKey({
+      const cacheKey = `rec:foryou:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
         selectedSeeds,
         excludeIds: [...excludeIds].sort(),
       })}`;
@@ -414,6 +429,15 @@ export async function GET(req: NextRequest) {
                 const track = bucket[i];
                 if (seenIds.has(track.id)) continue;
                 if (isJunkRecommendationTrack(track.title, track.duration, seedTitles)) continue;
+                if (
+                  (track.source === 'youtube' || String(track.id).startsWith('yt-')) &&
+                  !isLikelyMusicTrack(
+                    { title: track.title, artist: track.artist, duration: track.duration },
+                    { origin: 'ytmusic-song' }
+                  )
+                ) {
+                  continue;
+                }
                 const key = normalizeTrackDedupeKey(track.artist, track.title);
                 if (key && seenKeys.has(key)) continue;
                 seenIds.add(track.id);
@@ -492,13 +516,9 @@ export async function GET(req: NextRequest) {
         moodLabel = 'Sub-Zero Darkwave';
       }
 
-      const rawHint = (searchParams.get('qHint') || '').trim();
-      const moodSuffix = /\btrack\b/i.test(rawHint) ? 'track' : 'official audio';
-      const searchKeywords = /\b(?:official\s+audio|track)\b/i.test(moodKeywords)
-        ? moodKeywords
-        : `${moodKeywords} ${moodSuffix}`;
+      const searchKeywords = moodKeywords.trim();
 
-      const cacheKey = `rec:mood:${hashCacheKey({
+      const cacheKey = `rec:mood:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
         x: Number(x.toFixed(1)),
         y: Number(y.toFixed(1)),
         moodKeywords: searchKeywords,
@@ -508,10 +528,13 @@ export async function GET(req: NextRequest) {
         'recommend',
         cacheKey,
         async () => {
-          const ytTracks = await searchRecommendedTracksFast(searchKeywords, 18, {
-            album: `Radar: ${moodLabel}`,
-            tags: ['youtube', 'radar'],
-          });
+          const ytTracks = filterMusicOnlyTracks(
+            await searchRecommendedTracksFast(searchKeywords, 18, {
+              album: `Radar: ${moodLabel}`,
+              tags: ['youtube', 'radar'],
+            }),
+            { origin: 'ytmusic-song' }
+          );
           const spacedTracks = spaceTracksByArtist(ytTracks, {
             minGap: DEFAULT_MIN_ARTIST_GAP,
             maxPerArtist: 2,

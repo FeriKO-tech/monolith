@@ -70,6 +70,7 @@ import {
 import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
+import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
 
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
@@ -87,16 +88,34 @@ interface CachedForYouFeed {
 }
 
 function getForYouStorageKey(uid?: string | null): string {
+  return `monolith_for_you_cache_v2_${uid || 'anon'}`;
+}
+
+function getLegacyForYouStorageKey(uid?: string | null): string {
   return `monolith_for_you_cache_v1_${uid || 'anon'}`;
 }
 
 function loadForYouCache(uid?: string | null): CachedForYouFeed | null {
   if (typeof window === 'undefined') return null;
   try {
+    // Purge legacy v1 cache that could contain pre-filter non-music videos
+    localStorage.removeItem(getLegacyForYouStorageKey(uid));
     const raw = localStorage.getItem(getForYouStorageKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedForYouFeed> | null;
     if (!parsed || !Array.isArray(parsed.tracks) || parsed.tracks.length === 0) {
+      return null;
+    }
+    const cleanTracks = parsed.tracks.filter(
+      (tr) =>
+        tr &&
+        (tr.source !== 'youtube' ||
+          isLikelyMusicTrack(
+            { title: tr.title, artist: tr.artist, duration: tr.duration },
+            { origin: 'ytmusic-song' }
+          ))
+    );
+    if (cleanTracks.length === 0) {
       return null;
     }
     const fetchedAt =
@@ -108,7 +127,7 @@ function loadForYouCache(uid?: string | null): CachedForYouFeed | null {
       : [];
     const coldStart = Boolean(parsed.meta?.coldStart);
     return {
-      tracks: parsed.tracks,
+      tracks: cleanTracks,
       meta: { basedOn, coldStart },
       fetchedAt,
     };

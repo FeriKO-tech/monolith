@@ -444,6 +444,11 @@ export function clearAccountSessionStorage(): void {
     localStorage.removeItem(FRIEND_UIDS_KEY);
     clearThemeFromStorage();
     localStorage.removeItem('monolith_recent_searches');
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('monolith_for_you_cache_v1_') || key.startsWith('monolith_for_you_cache_v2_')) {
+        localStorage.removeItem(key);
+      }
+    }
     localStorage.removeItem(SETTINGS_KEY);
     if (typeof existingVolume === 'number' || existingLocale) {
       saveSettingsToStorage({

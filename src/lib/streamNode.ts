@@ -1231,6 +1231,10 @@ const clientSearchCache = new Map<string, ClientCacheEntry<CachedSearchPayload>>
 const MAX_CLIENT_SUGGEST_CACHE = 60;
 const clientSuggestCache = new Map<string, ClientCacheEntry<string[]>>();
 
+const MAX_CLIENT_VIDEO_CLIP_CACHE = 150;
+const CLIENT_VIDEO_CLIP_TTL_MS = 60 * 60 * 1000; // 1 hour per session
+const clientVideoClipCache = new Map<string, ClientCacheEntry<string | null>>();
+
 function readLruEntry<T>(
   map: Map<string, ClientCacheEntry<T>>,
   key: string,
@@ -1453,6 +1457,110 @@ export async function fetchSearchSuggestionsWithCache(
       writeLruEntry(clientSuggestCache, key, items, MAX_CLIENT_SUGGEST_CACHE);
     }
     return items;
+  } finally {
+    combined.cleanup();
+  }
+}
+
+export interface OfficialVideoClipResponse {
+  videoId: string | null;
+  matched: boolean;
+  cached?: boolean;
+}
+
+/**
+ * Synchronously checks the in-memory session cache for a resolved official music video clip ID.
+ * Returns `undefined` on cache miss, `null` on cached miss, or an 11-char videoId on hit.
+ */
+export function getCachedOfficialVideoClip(trackVideoId: string): string | null | undefined {
+  const key = trackVideoId.trim();
+  if (!key) return undefined;
+  const entry = clientVideoClipCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() - entry.timestamp > CLIENT_VIDEO_CLIP_TTL_MS) {
+    clientVideoClipCache.delete(key);
+    return undefined;
+  }
+  clientVideoClipCache.delete(key);
+  clientVideoClipCache.set(key, entry);
+  return entry.data;
+}
+
+/**
+ * Lazily resolves an official music video clip for a studio YouTube Music Art Track
+ * via `/api/music/video-clip` with in-memory session caching and AbortSignal cancellation.
+ */
+export async function fetchOfficialVideoClip(
+  params: {
+    videoId: string;
+    artist?: string;
+    title?: string;
+    duration?: number;
+  },
+  signal?: AbortSignal,
+  timeoutMs = 4500
+): Promise<OfficialVideoClipResponse> {
+  const cleanId = params.videoId.trim();
+  if (!cleanId) return { videoId: null, matched: false, cached: false };
+
+  const cached = getCachedOfficialVideoClip(cleanId);
+  if (cached !== undefined) {
+    return { videoId: cached, matched: Boolean(cached), cached: true };
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { videoId: null, matched: false, cached: false };
+  }
+
+  if (!isLocalOrigin() && nodeState.status === 'checking') {
+    await awaitStreamNodeResolution(2500);
+  }
+
+  if (signal?.aborted) {
+    return { videoId: null, matched: false, cached: false };
+  }
+
+  const knownBase = getKnownStreamNodeBaseUrl();
+  if (!isLocalOrigin() && !knownBase) {
+    return { videoId: null, matched: false, cached: false };
+  }
+
+  const sp = new URLSearchParams();
+  sp.set('videoId', cleanId);
+  if (params.artist?.trim()) sp.set('artist', params.artist.trim().slice(0, 140));
+  if (params.title?.trim()) sp.set('title', params.title.trim().slice(0, 180));
+  if (typeof params.duration === 'number' && Number.isFinite(params.duration) && params.duration > 0) {
+    sp.set('duration', String(Math.round(params.duration)));
+  }
+
+  const combined = createCombinedTimeoutSignal(signal, timeoutMs);
+  try {
+    const res = await fetch(resolveApiUrl(`/api/music/video-clip?${sp.toString()}`), {
+      method: 'GET',
+      signal: combined.signal,
+    });
+    if (!res.ok) {
+      return { videoId: null, matched: false, cached: false };
+    }
+    const json = await res.json().catch(() => null);
+    const resolvedId =
+      typeof json?.videoId === 'string' && YT_ID_REGEX.test(json.videoId.trim())
+        ? json.videoId.trim()
+        : null;
+    const matched = Boolean(json?.matched && resolvedId);
+    writeLruEntry(
+      clientVideoClipCache,
+      cleanId,
+      matched ? resolvedId : null,
+      MAX_CLIENT_VIDEO_CLIP_CACHE
+    );
+    return {
+      videoId: matched ? resolvedId : null,
+      matched,
+      cached: Boolean(json?.cached),
+    };
+  } catch {
+    return { videoId: null, matched: false, cached: false };
   } finally {
     combined.cleanup();
   }

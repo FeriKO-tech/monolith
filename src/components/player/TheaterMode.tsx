@@ -42,6 +42,10 @@ import audioEngine from '@/lib/audioEngine';
 import { DISMISS_MOBILE_OVERLAY_EVENT, isMobileEdgeSupported } from '@/lib/platform';
 import { triggerHaptic } from '@/lib/haptics';
 import { extractYtVideoId } from '@/lib/tasteEngine';
+import {
+  fetchOfficialVideoClip,
+  getCachedOfficialVideoClip,
+} from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { BrandLogo } from '@/components/ui/BrandLogo';
@@ -160,6 +164,8 @@ export const TheaterMode: React.FC = () => {
   const [stageMode, setStageMode] = useState<'cover' | 'video'>('cover');
   const [isCinemaBackdrop, setIsCinemaBackdrop] = useState(false);
   const [blockedVideoIds, setBlockedVideoIds] = useState<Record<string, boolean>>({});
+  const [resolvedClipByTrack, setResolvedClipByTrack] = useState<Record<string, string | null>>({});
+  const [resolvingClipForId, setResolvingClipForId] = useState<string | null>(null);
   const [videoToast, setVideoToast] = useState<string | null>(null);
   const [isIdleHidden, setIsIdleHidden] = useState(false);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
@@ -214,7 +220,83 @@ export const TheaterMode: React.FC = () => {
 
   const ytVideoId = resolveTheaterYoutubeId(currentTrack);
   const isYouTubeTrack = Boolean(ytVideoId);
-  const isCurrentEmbedBlocked = Boolean(ytVideoId && blockedVideoIds[ytVideoId]);
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const resolvedClipByTrackRef = useRef(resolvedClipByTrack);
+  resolvedClipByTrackRef.current = resolvedClipByTrack;
+
+  // Lazily resolve an official music video clip for studio Art Tracks when Video mode is active
+  useEffect(() => {
+    const track = currentTrackRef.current;
+    if (!isTheaterMode || stageMode !== 'video' || !ytVideoId || !track) {
+      setResolvingClipForId(null);
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(resolvedClipByTrackRef.current, ytVideoId)) {
+      setResolvingClipForId(null);
+      return;
+    }
+
+    const sessionCached = getCachedOfficialVideoClip(ytVideoId);
+    if (sessionCached !== undefined) {
+      setResolvedClipByTrack((prev) => ({ ...prev, [ytVideoId]: sessionCached }));
+      setResolvingClipForId(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setResolvingClipForId(ytVideoId);
+
+    void fetchOfficialVideoClip(
+      {
+        videoId: ytVideoId,
+        artist: track.artist,
+        title: track.title,
+        duration: track.duration,
+      },
+      controller.signal
+    )
+      .then((res) => {
+        if (cancelled || controller.signal.aborted) return;
+        const matchedId = res.matched && res.videoId ? res.videoId : null;
+        setResolvedClipByTrack((prev) => ({ ...prev, [ytVideoId]: matchedId }));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setResolvingClipForId((curr) => (curr === ytVideoId ? null : curr));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [isTheaterMode, stageMode, ytVideoId]);
+
+  const hasClipLookupSettled = Boolean(
+    ytVideoId &&
+      (Object.prototype.hasOwnProperty.call(resolvedClipByTrack, ytVideoId) ||
+        getCachedOfficialVideoClip(ytVideoId) !== undefined)
+  );
+  const matchedClipVideoId = ytVideoId
+    ? resolvedClipByTrack[ytVideoId] ?? getCachedOfficialVideoClip(ytVideoId) ?? null
+    : null;
+  const isResolvingClip = Boolean(
+    isTheaterMode &&
+      stageMode === 'video' &&
+      ytVideoId &&
+      resolvingClipForId === ytVideoId &&
+      !hasClipLookupSettled
+  );
+  const effectiveVideoId =
+    matchedClipVideoId && !blockedVideoIds[matchedClipVideoId] ? matchedClipVideoId : ytVideoId;
+  const isCurrentEmbedBlocked = Boolean(
+    ytVideoId &&
+      blockedVideoIds[ytVideoId] &&
+      (!matchedClipVideoId || blockedVideoIds[matchedClipVideoId])
+  );
   const isVideoActive = Boolean(
     isTheaterMode && stageMode === 'video' && ytVideoId && !isCurrentEmbedBlocked
   );
@@ -230,14 +312,19 @@ export const TheaterMode: React.FC = () => {
   }, []);
 
   const handleEmbedRestricted = useCallback(() => {
-    if (ytVideoId) {
-      setBlockedVideoIds((prev) => ({ ...prev, [ytVideoId]: true }));
+    const failedId = effectiveVideoId || ytVideoId;
+    if (failedId) {
+      setBlockedVideoIds((prev) => ({ ...prev, [failedId]: true }));
+    }
+    // If an upgraded official clip is embed-restricted, fall back seamlessly to the track's own videoId first
+    if (failedId && ytVideoId && failedId !== ytVideoId && !blockedVideoIds[ytVideoId]) {
+      return;
     }
     setStageMode('cover');
     setIsCinemaBackdrop(false);
     setIsIdleHidden(false);
     showToastNotice(t('theater.videoEmbedRestrictedToast'));
-  }, [ytVideoId, showToastNotice, t]);
+  }, [effectiveVideoId, ytVideoId, blockedVideoIds, showToastNotice, t]);
 
   // Fall back to Cover automatically when switching to Audius/Local or restricted video
   useEffect(() => {
@@ -580,11 +667,11 @@ export const TheaterMode: React.FC = () => {
           />
 
           {/* BACKGROUND LAYER: Full-Bleed Cinema YouTube Backdrop OR Deferred Fullscreen Audio Visualizer */}
-          {isCinemaActive && ytVideoId ? (
+          {isCinemaActive && effectiveVideoId && !isResolvingClip ? (
             <div className="absolute inset-0 z-0 overflow-hidden bg-black pointer-events-none">
               <SyncedYouTubeVideo
-                key={`cinema-${ytVideoId}`}
-                videoId={ytVideoId}
+                key={`cinema-${effectiveVideoId}`}
+                videoId={effectiveVideoId}
                 cinema
                 coverSeed={currentTrack.coverSeed}
                 coverUrl={currentTrack.coverUrl}
@@ -781,7 +868,7 @@ export const TheaterMode: React.FC = () => {
                       disabled={!isYouTubeTrack}
                       onClick={() => {
                         if (!isYouTubeTrack || !ytVideoId) return;
-                        if (blockedVideoIds[ytVideoId]) {
+                        if (isCurrentEmbedBlocked) {
                           showToastNotice(t('theater.videoEmbedRestrictedToast'));
                           return;
                         }
@@ -936,16 +1023,32 @@ export const TheaterMode: React.FC = () => {
                 isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
               } px-2 transition-opacity duration-300`}
             >
-              {isVideoActive && ytVideoId && !isCinemaActive ? (
+              {isVideoActive && effectiveVideoId && !isCinemaActive ? (
                 <div className="relative w-full max-w-[min(88vw,600px)] [@media(max-height:740px)]:max-w-[min(88vw,440px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7 [@media(max-height:740px)]:mb-3">
-                  <SyncedYouTubeVideo
-                    key={`card-${ytVideoId}`}
-                    videoId={ytVideoId}
-                    coverSeed={currentTrack.coverSeed}
-                    coverUrl={currentTrack.coverUrl}
-                    coverFallbacks={currentTrack.coverFallbacks}
-                    onEmbedRestricted={handleEmbedRestricted}
-                  />
+                  {isResolvingClip ? (
+                    <div className="relative w-full h-full flex items-center justify-center bg-black">
+                      <CoverArt
+                        seed={currentTrack.coverSeed}
+                        coverUrl={currentTrack.coverUrl}
+                        coverFallbacks={currentTrack.coverFallbacks}
+                        size={480}
+                        quality="xl"
+                        className="w-full h-full opacity-75"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                        <Loader2 className="w-7 h-7 animate-spin text-[var(--accent)]" />
+                      </div>
+                    </div>
+                  ) : (
+                    <SyncedYouTubeVideo
+                      key={`card-${effectiveVideoId}`}
+                      videoId={effectiveVideoId}
+                      coverSeed={currentTrack.coverSeed}
+                      coverUrl={currentTrack.coverUrl}
+                      coverFallbacks={currentTrack.coverFallbacks}
+                      onEmbedRestricted={handleEmbedRestricted}
+                    />
+                  )}
                 </div>
               ) : !isCinemaActive ? (
                 <div className="relative mb-5 sm:mb-8 [@media(max-height:740px)]:mb-3 w-60 h-60 sm:w-[340px] sm:h-[340px] [@media(max-height:740px)]:w-52 [@media(max-height:740px)]:h-52">
