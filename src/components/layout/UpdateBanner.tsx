@@ -1,194 +1,192 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Download, Loader2, Sparkles, X } from 'lucide-react';
 import {
-  APP_VERSION,
-  getNativeAppVersion,
-  installAndroidUpdate,
-  isAndroidApp,
-  isDesktopApp,
-  isNativeApp,
-  isNewerVersion,
-} from '@/lib/platform';
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { installAndroidUpdate, isNativeApp } from '@/lib/platform';
 import {
   DesktopUpdateProgress,
   installDesktopUpdate,
+  listenDesktopCheckUpdates,
 } from '@/lib/tauriBridge';
+import {
+  AppUpdaterSnapshot,
+  checkForAppUpdates,
+  dismissNativeUpdateTag,
+  dismissWebUpdateSignature,
+  getAppUpdaterSnapshot,
+  getDismissedNativeTag,
+  getDismissedWebSignature,
+  initWebBundleBaseline,
+  subscribeAppUpdater,
+  triggerManualUpdateCheck,
+} from '@/lib/appUpdater';
 import { useTranslation } from '@/lib/i18n';
 
-const RELEASES_API_URL =
-  'https://api.github.com/repos/FeriKO-tech/echolith-releases/releases/latest';
-const FALLBACK_RELEASE_URL =
-  'https://github.com/FeriKO-tech/echolith-releases/releases/latest';
-const SESSION_DISMISSED_KEY = 'monolith_update_dismissed_tag';
+const PERIODIC_CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+const FOCUS_RECHECK_MIN_AGE_MS = 10 * 60 * 1000; // 10 minutes
+const FEEDBACK_TOAST_DURATION_MS = 3500;
 
-interface GithubReleaseAsset {
-  name?: string;
-  browser_download_url?: string;
-}
-
-interface GithubLatestRelease {
-  tag_name?: string;
-  html_url?: string;
-  assets?: GithubReleaseAsset[];
-}
-
-interface AvailableUpdateInfo {
-  tag: string;
-  url: string;
-  canDirectInstallExe: boolean;
-  canDirectInstallApk: boolean;
-}
-
-const TRUSTED_RELEASE_DOWNLOAD_PREFIXES = [
-  'https://github.com/FeriKO-tech/echolith-releases/releases/download/',
-  'https://github.com/FeriKO-tech/monolith-releases/releases/download/',
-];
-
-let hasCheckedUpdatesThisSession = false;
-let cachedSessionUpdate: AvailableUpdateInfo | null = null;
-
-function isSafeHttpsUrl(raw?: string): raw is string {
-  if (!raw || typeof raw !== 'string') return false;
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-function resolveReleaseDownloadUrl(release: GithubLatestRelease): string {
-  const assets = Array.isArray(release.assets) ? release.assets : [];
-
-  if (isDesktopApp()) {
-    const desktopAsset = assets.find((a) => {
-      const name = (a?.name || '').toLowerCase();
-      return (
-        (name.endsWith('.exe') || name.endsWith('.msi')) &&
-        isSafeHttpsUrl(a?.browser_download_url)
-      );
-    });
-    if (desktopAsset?.browser_download_url) {
-      return desktopAsset.browser_download_url;
-    }
-  }
-
-  if (isAndroidApp()) {
-    const androidAsset = assets.find((a) => {
-      const name = (a?.name || '').toLowerCase();
-      return name.endsWith('.apk') && isSafeHttpsUrl(a?.browser_download_url);
-    });
-    if (androidAsset?.browser_download_url) {
-      return androidAsset.browser_download_url;
-    }
-  }
-
-  return isSafeHttpsUrl(release.html_url) ? release.html_url : FALLBACK_RELEASE_URL;
+interface ManualToastState {
+  kind: 'up-to-date' | 'error';
+  message: string;
 }
 
 export const UpdateBanner: React.FC = () => {
   const { t } = useTranslation();
-  const [updateInfo, setUpdateInfo] = useState<AvailableUpdateInfo | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [updaterState, setUpdaterState] = useState<AppUpdaterSnapshot>(() =>
+    getAppUpdaterSnapshot()
+  );
+  const [nativeDismissedTag, setNativeDismissedTag] = useState<string | null>(null);
+  const [webDismissedSig, setWebDismissedSig] = useState<string | null>(null);
   const [isInstalling, setIsInstalling] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DesktopUpdateProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [permissionHint, setPermissionHint] = useState<string | null>(null);
+  const [manualToast, setManualToast] = useState<ManualToastState | null>(null);
 
+  const lastHandledNonceRef = useRef<number>(updaterState.manualFeedbackNonce);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startupStartedRef = useRef(false);
+
+  // Sync session-dismissed flags + subscribe to shared appUpdater store
   useEffect(() => {
-    if (!isNativeApp()) return;
+    setNativeDismissedTag(getDismissedNativeTag());
+    setWebDismissedSig(getDismissedWebSignature());
 
-    const getDismissedTag = () => {
-      try {
-        return sessionStorage.getItem(SESSION_DISMISSED_KEY);
-      } catch {
-        return null;
+    const unsubscribe = subscribeAppUpdater((next) => {
+      setUpdaterState(next);
+      setNativeDismissedTag(getDismissedNativeTag());
+      setWebDismissedSig(getDismissedWebSignature());
+    });
+    return unsubscribe;
+  }, []);
+
+  // Startup baseline + initial check, 30-min background polling, 10-min focus/visibility recheck,
+  // and Electron system tray 'echolith-check-updates' listener
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (!startupStartedRef.current) {
+      startupStartedRef.current = true;
+      void (async () => {
+        await initWebBundleBaseline();
+        if (isNativeApp()) {
+          await checkForAppUpdates({ force: false });
+        }
+      })();
+    }
+
+    const runSilentCheckIfReady = (minAgeMs: number) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const current = getAppUpdaterSnapshot();
+      if (current.isChecking) return;
+      if (current.lastCheckedAt > 0 && Date.now() - current.lastCheckedAt < minAgeMs) {
+        return;
       }
+      void checkForAppUpdates({ force: false });
     };
 
-    if (cachedSessionUpdate) {
-      if (getDismissedTag() !== cachedSessionUpdate.tag) {
-        setUpdateInfo(cachedSessionUpdate);
+    const intervalId = setInterval(() => {
+      runSilentCheckIfReady(PERIODIC_CHECK_INTERVAL_MS - 5_000);
+    }, PERIODIC_CHECK_INTERVAL_MS);
+
+    const handleResumeCheck = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      runSilentCheckIfReady(FOCUS_RECHECK_MIN_AGE_MS);
+    };
+
+    window.addEventListener('focus', handleResumeCheck, { passive: true });
+    document.addEventListener('visibilitychange', handleResumeCheck);
+
+    const unlistenTrayCheck = listenDesktopCheckUpdates(() => {
+      void triggerManualUpdateCheck();
+    });
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleResumeCheck);
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+      unlistenTrayCheck();
+    };
+  }, []);
+
+  // Surface short 3.5s toast strictly on manual check when up-to-date or errored
+  useEffect(() => {
+    if (updaterState.manualFeedbackNonce === lastHandledNonceRef.current) {
+      return;
+    }
+    lastHandledNonceRef.current = updaterState.manualFeedbackNonce;
+    const res = updaterState.lastResult;
+    if (!res || !res.manual) return;
+
+    if (res.status === 'update-available' || res.status === 'web-update-available') {
+      // Banner itself is visible immediately; clear any lingering toast
+      setManualToast(null);
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
       }
       return;
     }
 
-    if (hasCheckedUpdatesThisSession) return;
+    const nextToast: ManualToastState =
+      res.status === 'up-to-date'
+        ? {
+            kind: 'up-to-date',
+            message: t('update.upToDateToast', { version: res.installedVersion }),
+          }
+        : {
+            kind: 'error',
+            message: t('update.checkFailedToast'),
+          };
 
-    let cancelled = false;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    setManualToast(nextToast);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setManualToast(null);
+    }, FEEDBACK_TOAST_DURATION_MS);
+  }, [updaterState.manualFeedbackNonce, updaterState.lastResult, t]);
 
-    fetch(RELEASES_API_URL, {
-      method: 'GET',
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then((res) => {
-        if (!res.ok) return null;
-        hasCheckedUpdatesThisSession = true;
-        return res.json();
-      })
-      .then(async (data: GithubLatestRelease | null) => {
-        if (cancelled || !data?.tag_name) return;
-        const cleanTag = data.tag_name.trim();
-
-        const nativeVer = await getNativeAppVersion();
-        const installedVersion = nativeVer || APP_VERSION;
-
-        if (cancelled || !isNewerVersion(cleanTag, installedVersion)) return;
-
-        const resolvedUrl = resolveReleaseDownloadUrl(data);
-        const isTrustedDownloadUrl = TRUSTED_RELEASE_DOWNLOAD_PREFIXES.some((prefix) =>
-          resolvedUrl.startsWith(prefix)
-        );
-        const canDirectInstallExe =
-          isDesktopApp() &&
-          isTrustedDownloadUrl &&
-          resolvedUrl.toLowerCase().endsWith('.exe');
-        const canDirectInstallApk =
-          isAndroidApp() &&
-          isTrustedDownloadUrl &&
-          resolvedUrl.toLowerCase().endsWith('.apk');
-
-        const nextInfo: AvailableUpdateInfo = {
-          tag: cleanTag,
-          url: resolvedUrl,
-          canDirectInstallExe,
-          canDirectInstallApk,
-        };
-        cachedSessionUpdate = nextInfo;
-
-        if (getDismissedTag() !== cleanTag) {
-          setUpdateInfo(nextInfo);
-        }
-      })
-      .catch(() => {
-        // Silent failure offline or under GitHub rate limit
-      })
-      .finally(() => {
-        clearTimeout(timer);
-      });
-
+  useEffect(() => {
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      controller.abort();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
-  const handleDismiss = () => {
-    if (isInstalling) return;
-    if (updateInfo?.tag) {
-      try {
-        sessionStorage.setItem(SESSION_DISMISSED_KEY, updateInfo.tag);
-      } catch {}
-    }
-    setDismissed(true);
+  const updateInfo = updaterState.nativeUpdate;
+  const showNativeBanner = Boolean(
+    updateInfo && nativeDismissedTag !== updateInfo.tag
+  );
+  const webSig = updaterState.webSignature || 'web-update';
+  const showWebBanner = Boolean(
+    !showNativeBanner && updaterState.webUpdateAvailable && webDismissedSig !== webSig
+  );
+
+  const handleDismissNative = () => {
+    if (isInstalling || !updateInfo?.tag) return;
+    dismissNativeUpdateTag(updateInfo.tag);
+    setNativeDismissedTag(updateInfo.tag);
+  };
+
+  const handleDismissWeb = () => {
+    dismissWebUpdateSignature(webSig);
+    setWebDismissedSig(webSig);
+  };
+
+  const handleReloadWebUi = () => {
+    if (typeof window === 'undefined') return;
+    window.location.reload();
   };
 
   const handleDirectInstall = async () => {
@@ -248,113 +246,184 @@ export const UpdateBanner: React.FC = () => {
     }
   };
 
-  if (!updateInfo || dismissed) {
-    return null;
-  }
-
   const pct = Math.max(0, Math.min(100, downloadProgress?.percent ?? 0));
-  const canDirectInstall = updateInfo.canDirectInstallExe || updateInfo.canDirectInstallApk;
+  const canDirectInstall = Boolean(
+    updateInfo && (updateInfo.canDirectInstallExe || updateInfo.canDirectInstallApk)
+  );
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, y: -8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: 0.2 }}
-        className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
-      >
-        <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg space-y-1.5">
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[9px] font-bold uppercase shrink-0">
-                <Sparkles className="w-2.5 h-2.5 shrink-0" />
-                <span>{t('update.availableBadge')}</span>
-              </span>
-              <span className="text-xs font-medium text-white/90 truncate">
-                {isInstalling
-                  ? pct >= 100
-                    ? t('update.installingStatus')
-                    : t('update.downloadingPct', { percent: pct })
-                  : t('update.availableText', { version: updateInfo.tag })}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {canDirectInstall ? (
-                <button
-                  type="button"
-                  onClick={() => void handleDirectInstall()}
-                  disabled={isInstalling}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap disabled:opacity-65"
-                >
-                  {isInstalling ? (
-                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                  ) : (
-                    <Download className="w-3 h-3 shrink-0" />
-                  )}
-                  <span>
-                    {isInstalling
-                      ? `${pct}%`
-                      : t('update.updateNowBtn')}
+    <>
+      <AnimatePresence>
+        {showNativeBanner && updateInfo && (
+          <motion.div
+            key={`native-update-${updateInfo.tag}`}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
+          >
+            <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg space-y-1.5">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[9px] font-bold uppercase shrink-0">
+                    <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                    <span>{t('update.availableBadge')}</span>
                   </span>
-                </button>
-              ) : (
-                <a
-                  href={updateInfo.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap"
-                >
-                  <Download className="w-3 h-3 shrink-0" />
-                  <span>{t('update.updateBtn')}</span>
-                </a>
+                  <span className="text-xs font-medium text-white/90 truncate">
+                    {isInstalling
+                      ? pct >= 100
+                        ? t('update.installingStatus')
+                        : t('update.downloadingPct', { percent: pct })
+                      : t('update.availableText', { version: updateInfo.tag })}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canDirectInstall ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDirectInstall()}
+                      disabled={isInstalling}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap disabled:opacity-65"
+                    >
+                      {isInstalling ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : (
+                        <Download className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{isInstalling ? `${pct}%` : t('update.updateNowBtn')}</span>
+                    </button>
+                  ) : (
+                    <a
+                      href={updateInfo.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap"
+                    >
+                      <Download className="w-3 h-3 shrink-0" />
+                      <span>{t('update.updateBtn')}</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleDismissNative}
+                    disabled={isInstalling}
+                    aria-label={t('common.close')}
+                    title={t('common.close')}
+                    className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors disabled:opacity-30"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {isInstalling && (
+                <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-[width] duration-150"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
               )}
-              <button
-                type="button"
-                onClick={handleDismiss}
-                disabled={isInstalling}
-                aria-label={t('common.close')}
-                title={t('common.close')}
-                className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors disabled:opacity-30"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
 
-          {isInstalling && (
-            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full bg-[var(--accent)] transition-[width] duration-150"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          )}
+              {permissionHint && (
+                <div className="text-[11px] text-amber-200 leading-snug">
+                  {permissionHint}
+                </div>
+              )}
 
-          {permissionHint && (
-            <div className="text-[11px] text-amber-200 leading-snug">
-              {permissionHint}
+              {installError && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-rose-300 leading-snug">
+                  <span className="break-words min-w-0 flex-1">{installError}</span>
+                  <a
+                    href={updateInfo.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 hover:text-white transition-colors shrink-0 whitespace-nowrap"
+                  >
+                    <Download className="w-3 h-3 shrink-0" />
+                    <span>{t('update.updateBtn')}</span>
+                  </a>
+                </div>
+              )}
             </div>
-          )}
+          </motion.div>
+        )}
 
-          {installError && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-rose-300 leading-snug">
-              <span className="break-words min-w-0 flex-1">{installError}</span>
-              <a
-                href={updateInfo.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 hover:text-white transition-colors shrink-0 whitespace-nowrap"
-              >
-                <Download className="w-3 h-3 shrink-0" />
-                <span>{t('update.updateBtn')}</span>
-              </a>
+        {showWebBanner && (
+          <motion.div
+            key={`web-update-${webSig}`}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
+          >
+            <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[9px] font-bold uppercase shrink-0">
+                    <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                    <span>{t('update.webAvailableBadge')}</span>
+                  </span>
+                  <span className="text-xs font-medium text-white/90 truncate">
+                    {t('update.webAvailableText')}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleReloadWebUi}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-[11px] hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)] whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3 h-3 shrink-0" />
+                    <span>{t('update.reloadBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissWeb}
+                    aria-label={t('common.close')}
+                    title={t('common.close')}
+                    className="p-1 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
-      </motion.div>
-    </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Manual Update Check Feedback Toast (3.5s, never shown on silent background polls) */}
+      <AnimatePresence>
+        {manualToast && (
+          <motion.div
+            key="manual-update-toast"
+            initial={{ opacity: 0, y: -10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            role="status"
+            aria-live="polite"
+            className={`fixed top-[calc(var(--titlebar-h,0px)+16px)] right-4 z-[115] max-w-[min(360px,calc(100vw-2rem))] flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#0b0c12]/[0.96] border shadow-[0_14px_38px_rgba(0,0,0,0.75)] text-xs font-medium ${
+              manualToast.kind === 'error'
+                ? 'border-rose-400/35 text-rose-200'
+                : 'border-[var(--border-active)] text-white/90'
+            }`}
+          >
+            {manualToast.kind === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            )}
+            <span className="truncate">{manualToast.message}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 };
 

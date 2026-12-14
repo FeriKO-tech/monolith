@@ -638,6 +638,41 @@ export function listenDesktopWindowMaximized(
   };
 }
 
+export function listenDesktopCheckUpdates(onCheck: () => void): () => void {
+  if (typeof window === 'undefined' || !isDesktopApp()) return () => {};
+
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+
+  void listenDesktop<unknown>('echolith-check-updates', () => {
+    if (!disposed) {
+      onCheck();
+    }
+  })
+    .then((unsub) => {
+      if (disposed) {
+        try {
+          unsub();
+        } catch {}
+      } else {
+        unlisten = unsub;
+      }
+    })
+    .catch(() => {
+      // Ignore on shells without echolith-check-updates event
+    });
+
+  return () => {
+    disposed = true;
+    if (unlisten) {
+      try {
+        unlisten();
+      } catch {}
+      unlisten = null;
+    }
+  };
+}
+
 export async function openExternalUrl(rawUrl: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const trimmed = (rawUrl || '').trim();

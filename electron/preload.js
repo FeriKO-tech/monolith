@@ -28,6 +28,7 @@ const ALLOWED_LISTEN_EVENTS = new Set([
   'monolith-update-progress',
   'monolith-deep-link',
   'echolith-window-maximized',
+  'echolith-check-updates',
 ]);
 
 contextBridge.exposeInMainWorld('__ECHOLITH_DESKTOP__', Object.freeze({

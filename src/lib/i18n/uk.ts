@@ -749,6 +749,13 @@ export const uk: Dictionary = {
     installError: 'Не вдалося завантажити оновлення. Спробуйте ще раз.',
     androidInstallPermissionHint:
       'Дозвольте встановлення оновлень для ECHOLITH у налаштуваннях Android, а потім натисніть «Оновити зараз» ще раз.',
+    checkUpdatesBtn: 'Перевірити оновлення',
+    checkingStatus: 'Перевірка...',
+    upToDateToast: 'Встановлено останню версію (v{{version}})',
+    checkFailedToast: 'Не вдалося перевірити оновлення',
+    webAvailableBadge: 'ІНТЕРФЕЙС',
+    webAvailableText: 'Доступне оновлення інтерфейсу',
+    reloadBtn: 'Перезавантажити',
   },
   install: {
     appsBtn: 'Застосунки',

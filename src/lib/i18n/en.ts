@@ -750,6 +750,13 @@ export const en: Dictionary = {
     installError: 'Failed to download update. Try again.',
     androidInstallPermissionHint:
       'Allow installing updates from ECHOLITH in Android Settings, then tap "Update Now" again.',
+    checkUpdatesBtn: 'Check for updates',
+    checkingStatus: 'Checking...',
+    upToDateToast: "You're up to date (v{{version}})",
+    checkFailedToast: 'Failed to check for updates',
+    webAvailableBadge: 'UI UPDATE',
+    webAvailableText: 'A new interface update is available',
+    reloadBtn: 'Reload',
   },
   install: {
     appsBtn: 'Apps',

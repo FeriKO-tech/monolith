@@ -735,6 +735,13 @@ export interface Dictionary {
     installingStatus: string;
     installError: string;
     androidInstallPermissionHint: string;
+    checkUpdatesBtn: string;
+    checkingStatus: string;
+    upToDateToast: string;
+    checkFailedToast: string;
+    webAvailableBadge: string;
+    webAvailableText: string;
+    reloadBtn: string;
   };
   install: {
     appsBtn: string;

@@ -427,6 +427,7 @@ function getTrayLabels(locale) {
       togglePlay: 'Пауза / Воспроизведение',
       next: 'Следующий трек',
       prev: 'Предыдущий трек',
+      checkUpdates: 'Проверить обновления',
       quit: 'Выход',
     };
   }
@@ -437,6 +438,7 @@ function getTrayLabels(locale) {
       togglePlay: 'Пауза / Відтворення',
       next: 'Наступний трек',
       prev: 'Попередній трек',
+      checkUpdates: 'Перевірити оновлення',
       quit: 'Вихід',
     };
   }
@@ -446,8 +448,22 @@ function getTrayLabels(locale) {
     togglePlay: 'Play / Pause',
     next: 'Next Track',
     prev: 'Previous Track',
+    checkUpdates: 'Check for Updates',
     quit: 'Quit',
   };
+}
+
+function triggerTrayUpdateCheck() {
+  const hadWindow = Boolean(mainWindow && !mainWindow.isDestroyed());
+  showMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (hadWindow && !mainWindow.webContents.isLoadingMainFrame()) {
+    sendToWindow(mainWindow, 'echolith-check-updates', true);
+  } else {
+    mainWindow.webContents.once('did-finish-load', () => {
+      sendToWindow(mainWindow, 'echolith-check-updates', true);
+    });
+  }
 }
 
 function buildTrayMenu(locale) {
@@ -473,6 +489,11 @@ function buildTrayMenu(locale) {
     {
       label: labels.prev,
       click: () => dispatchTrayAction('prev'),
+    },
+    { type: 'separator' },
+    {
+      label: labels.checkUpdates,
+      click: () => triggerTrayUpdateCheck(),
     },
     { type: 'separator' },
     {

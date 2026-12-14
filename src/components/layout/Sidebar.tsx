@@ -38,6 +38,12 @@ import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { isNativeApp } from '@/lib/platform';
+import {
+  formatVersionBadge,
+  resolveInstalledAppVersion,
+  subscribeAppUpdater,
+  triggerManualUpdateCheck,
+} from '@/lib/appUpdater';
 import audioEngine from '@/lib/audioEngine';
 import { signOutUser } from '@/lib/firebase';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
@@ -123,9 +129,25 @@ export const Sidebar: React.FC = () => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
+  const [appVersionLabel, setAppVersionLabel] = useState<string>(() => formatVersionBadge(null));
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
 
   useEffect(() => {
     setIsNative(isNativeApp());
+    let alive = true;
+    void resolveInstalledAppVersion().then((ver) => {
+      if (alive) setAppVersionLabel(formatVersionBadge(ver));
+    });
+    const unsub = subscribeAppUpdater((st) => {
+      setIsCheckingUpdates(st.isChecking);
+      if (st.installedVersion) {
+        setAppVersionLabel(formatVersionBadge(st.installedVersion));
+      }
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
   }, []);
   const profileContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -688,7 +710,39 @@ export const Sidebar: React.FC = () => {
                   <Server className="w-3.5 h-3.5 text-white/40 shrink-0" />
                 </button>
 
-                {/* 7. Sign Out (when authenticated) or Sign In (collapsed guest quick access) */}
+                {/* 7. Check for Updates (Desktop / Mobile Native + Web UI) */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isCheckingUpdates}
+                  onClick={() => {
+                    void triggerManualUpdateCheck().then((res) => {
+                      if (
+                        res.status === 'update-available' ||
+                        res.status === 'web-update-available'
+                      ) {
+                        setProfileMenuOpen(false);
+                      }
+                    });
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 disabled:opacity-65"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[var(--accent)] shrink-0 ${
+                        isCheckingUpdates ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span className="font-medium truncate">
+                      {isCheckingUpdates ? t('update.checkingStatus') : t('update.checkUpdatesBtn')}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10px] text-white/40 shrink-0">
+                    {appVersionLabel}
+                  </span>
+                </button>
+
+                {/* 8. Sign Out (when authenticated) or Sign In (collapsed guest quick access) */}
                 {authUser ? (
                   <>
                     <div className="my-1 border-t border-[var(--border-subtle)]" />

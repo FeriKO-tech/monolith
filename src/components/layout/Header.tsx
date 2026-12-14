@@ -30,6 +30,7 @@ import {
   Car,
   ScanLine,
   Settings,
+  RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
@@ -47,6 +48,12 @@ import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
+import {
+  formatVersionBadge,
+  resolveInstalledAppVersion,
+  subscribeAppUpdater,
+  triggerManualUpdateCheck,
+} from '@/lib/appUpdater';
 
 export const Header: React.FC = () => {
   const {
@@ -154,6 +161,25 @@ export const Header: React.FC = () => {
   const [isNative, setIsNative] = useState(false);
   const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
   const [isMac, setIsMac] = useState(false);
+  const [appVersionLabel, setAppVersionLabel] = useState<string>(() => formatVersionBadge(null));
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void resolveInstalledAppVersion().then((ver) => {
+      if (alive) setAppVersionLabel(formatVersionBadge(ver));
+    });
+    const unsub = subscribeAppUpdater((st) => {
+      setIsCheckingUpdates(st.isChecking);
+      if (st.installedVersion) {
+        setAppVersionLabel(formatVersionBadge(st.installedVersion));
+      }
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, []);
   const sheetDragControls = useDragControls();
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1103,7 +1129,40 @@ export const Header: React.FC = () => {
                       <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
                     </button>
 
-                    {/* 5. Echolitik Guide */}
+                    {/* 5. Check for Updates (Android APK / Mobile Web UI) */}
+                    <button
+                      type="button"
+                      disabled={isCheckingUpdates}
+                      onClick={() => {
+                        void triggerManualUpdateCheck().then((res) => {
+                          if (
+                            res.status === 'update-available' ||
+                            res.status === 'web-update-available'
+                          ) {
+                            closeMobileMenu();
+                          }
+                        });
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors disabled:opacity-65"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RefreshCw
+                          className={`w-4 h-4 text-[var(--accent)] shrink-0 ${
+                            isCheckingUpdates ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span className="truncate">
+                          {isCheckingUpdates
+                            ? t('update.checkingStatus')
+                            : t('update.checkUpdatesBtn')}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] text-white/45 shrink-0">
+                        {appVersionLabel}
+                      </span>
+                    </button>
+
+                    {/* 6. Echolitik Guide */}
                     <button
                       type="button"
                       onClick={() => {
