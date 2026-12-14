@@ -15,6 +15,8 @@ import {
   Copy,
   Check,
   Sparkles,
+  BookOpen,
+  ArrowRight,
 } from 'lucide-react';
 import { isIOSBrowser } from '@/lib/platform';
 import {
@@ -323,6 +325,18 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                       {!hasDirectIos && <ExternalLink className="w-3 h-3 text-[var(--accent)] shrink-0" />}
                     </a>
                   </div>
+
+                  <Link
+                    href="/install#ios-ipa-guide"
+                    onClick={onClose}
+                    className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[#8B5CF6]/15 hover:bg-[#8B5CF6]/25 border border-[#8B5CF6]/40 text-xs font-medium text-white transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <BookOpen className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0" />
+                      <span className="truncate">{t('install.modalIpaGuideLinkBtn')}</span>
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0" />
+                  </Link>
                 </div>
               </div>
 

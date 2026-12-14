@@ -843,6 +843,100 @@ export const uk: Dictionary = {
     webFeatSync: 'Хмарна синхронізація вподобань, плейлистів, тем і Jam-кімнат',
     versionLatestFallback: 'Останній реліз',
     allReleasesLink: 'Усі релізи на GitHub',
+    modalIpaGuideLinkBtn: 'Покроковий гайд встановлення .ipa (SideStore / Sideloadly)',
+    ipaGuideToggleTitle: 'Хочу саме нативний застосунок (.ipa)',
+    ipaGuideToggleSubtitle: 'Зрозумілий покроковий гайд зі схемами налаштувань iOS та прямими кнопками',
+    ipaGuideMethodsPill: 'SideStore / Sideloadly / TrollStore',
+    ipaGuideShowBtn: 'Відкрити гайд',
+    ipaGuideHideBtn: 'Згорнути гайд',
+    ipaGuideRequirementsLabel: 'Що знадобиться',
+    ipaGuideReqIos: 'iPhone (iOS 15+)',
+    ipaGuideReqPcOnce: 'Windows / Mac (1 раз)',
+    ipaGuideReqPc: 'Windows / Mac',
+    ipaGuideReqCable: 'USB-кабель',
+    ipaGuideReqAppleId: 'Apple ID',
+    ipaGuideReqAnyAppleId: 'Будь-який Apple ID',
+    ipaGuideTabSideStoreBadge: 'Рекомендуємо',
+    ipaGuideTabSideStoreTime: '~5 хв · Wi-Fi',
+    ipaGuideTabSideStoreSummary:
+      'ПК потрібен лише 1 раз (~5 хв). Далі оновлення та підпис працюють прямо на iPhone по Wi-Fi.',
+    ipaGuideTabSideloadlyBadge: 'Швидко з ПК',
+    ipaGuideTabSideloadlyTime: '~2 хв · USB',
+    ipaGuideTabSideloadlySummary:
+      'Найшвидший спосіб закинути .ipa по кабелю за 2 хвилини. Підходить для Windows і Mac.',
+    ipaGuideTabTrollStoreBadge: 'Назавжди · iOS 14-17.0',
+    ipaGuideTabTrollStoreTime: '~1 хв · Без ПК',
+    ipaGuideTabTrollStoreSummary:
+      'Без ПК, без Apple ID і без ліміту 7 днів. Працює лише на iOS 14.0 - 16.6.1, 16.7 RC та 17.0.',
+    ipaGuideSettingsTitle: 'Шлях у Налаштуваннях iOS',
+    ipaGuideSettingsApp: 'Параметри',
+    ipaGuideSettingsGeneral: 'Загальні',
+    ipaGuideSettingsVpn: 'VPN і керування пристроєм',
+    ipaGuideSettingsYourAppleId: 'Твій Apple ID',
+    ipaGuideSettingsTrust: 'Довіряти',
+    ipaGuideSettingsPrivacy: 'Приватність і безпека',
+    ipaGuideSettingsDevMode: 'Режим розробника',
+    ipaGuideSettingsOn: 'УВІМК',
+    ipaGuideSettingsRebootNote: 'перезавантаження iPhone',
+    ipaGuideSettingsAbout: 'Про пристрій',
+    ipaGuideSettingsIosVersion: 'Версія iOS',
+    ipaGuideSsStep1Title: 'Встанови SideStore на iPhone (через ПК, 1 раз)',
+    ipaGuideSsStep1Desc:
+      'Пройди коротке первинне налаштування SideStore за офіційною інструкцією з ПК та кабелем - це робиться один раз.',
+    ipaGuideSsOpenSiteBtn: 'Відкрити гайд SideStore',
+    ipaGuideSsWinNote:
+      'На Windows знадобляться iTunes та iCloud із сайту Apple (не з Microsoft Store).',
+    ipaGuideSsStep2Title: 'Увімкни довіру та Режим розробника на iPhone',
+    ipaGuideSsStep2Desc:
+      'Перед першим запуском SideStore підтвердь сертифікат і ввімкни Режим розробника в параметрах iPhone:',
+    ipaGuideSsStep3Title: 'Додай офіційний репозиторій ECHOLITH в 1 тап',
+    ipaGuideSsStep3Desc:
+      'Натисни кнопку нижче прямо з iPhone, щоб додати наше автооновлюване джерело у SideStore:',
+    ipaGuideSsStep3ManualHint:
+      'Якщо посилання не відкрилося саме, відкрий SideStore -> Sources -> + і встав скопійований URL.',
+    ipaGuideSsStep4Title: 'Встанови ECHOLITH із вкладки Browse',
+    ipaGuideSsStep4Desc:
+      'Відкрий вкладку Browse у SideStore, знайди картку ECHOLITH і натисни синю кнопку FREE / GET. Готово - іконка з\'явиться на робочому столі.',
+    ipaGuideSsBrowsePreviewTag: 'SideStore -> Browse',
+    ipaGuideSsStep5Title: 'Як не втратити застосунок через 7 днів',
+    ipaGuideSsStep5Desc:
+      'Натискай "Refresh All" у SideStore раз на тиждень по Wi-Fi (ПК більше не потрібен) - або налаштуй 1 автоматизацію у "Командах" iOS для автооновлення вночі.',
+    ipaGuideSlStep1Title: 'Завантаж ECHOLITH (.ipa) і Sideloadly на ПК',
+    ipaGuideSlStep1Desc:
+      'Збережи актуальний файл .ipa та встанови програму Sideloadly для Windows або Mac:',
+    ipaGuideSlDownloadIpaBtn: 'Завантажити ECHOLITH .ipa',
+    ipaGuideSlDownloadToolBtn: 'Завантажити Sideloadly',
+    ipaGuideSlStep2Title: 'Підключи iPhone до ПК по кабелю',
+    ipaGuideSlStep2Desc:
+      'Розблокуй телефон, натисни "Довіряти цьому комп\'ютеру" та введи код-пароль iPhone.',
+    ipaGuideSlStep3Title: 'Перетягни .ipa у Sideloadly і натисни Start',
+    ipaGuideSlStep3Desc:
+      'Обери свій iPhone, введи Apple ID (лише для підпису Apple), натисни "Start" і дочекайся статусу "Done".',
+    ipaGuideSlStep4Title: 'Довір сертифікату на iPhone',
+    ipaGuideSlStep4Desc:
+      'Відкрий Параметри iPhone та увімкни два пункти нижче перед запуском ECHOLITH:',
+    ipaGuideSlWifiNote:
+      'З безкоштовним Apple ID Sideloadly автоматично перепідписує застосунок по Wi-Fi, коли ПК та iPhone в одній мережі.',
+    ipaGuideTsStep1Title: 'Перевір версію iOS',
+    ipaGuideTsStep1Desc:
+      'Якщо в тебе 17.0.1 або новіше (включно з iOS 18+), TrollStore не підтримується - скористайся вкладкою SideStore або Safari PWA.',
+    ipaGuideTsSwitchSideStoreBtn: 'Перейти до SideStore',
+    ipaGuideTsStep2Title: 'Завантаж .ipa прямо на iPhone',
+    ipaGuideTsStep2Desc: 'Натисни кнопку нижче, щоб зберегти свіжий файл ECHOLITH .ipa на телефон:',
+    ipaGuideTsStep3Title: 'Відкрий у TrollStore',
+    ipaGuideTsStep3Desc:
+      'Натисни на завантажений файл -> Поділитися -> TrollStore -> Install. Застосунок працює постійно без ліміту 7 днів.',
+    ipaGuideFaqHeading: 'Часті запитання',
+    ipaGuideFaq1Q: 'Чи безпечно вводити Apple ID у SideStore / Sideloadly?',
+    ipaGuideFaq1A:
+      'Так. Дані йдуть напряму на сервери Apple для видачі безкоштовного 7-денного підпису, ECHOLITH їх не бачить і не отримує. За бажанням можна за 1 хвилину створити окремий запасний Apple ID.',
+    ipaGuideFaq2Q: 'У чому різниця між .ipa та Safari PWA?',
+    ipaGuideFaq2A:
+      'Safari PWA ставиться за 5 секунд, ніколи не злітає й оновлюється само. Файл .ipa дає нативну оболонку iOS, але потребує SideStore або ПК через обмеження Apple.',
+    ipaGuideFaq3Q: 'У мене немає ПК поруч - що робити?',
+    ipaGuideFaq3A:
+      'Встанови ECHOLITH прямо зараз за 5 секунд через Safari PWA: без ПК, без кабелю та без перепідпису кожні 7 днів.',
+    ipaGuideFaq3ScrollBtn: 'Перейти до встановлення через Safari PWA',
   },
   radar: {
     title: 'ЗВУКОВИЙ РАДАР ТА МАТРИЦЯ НАСТРОЮ',

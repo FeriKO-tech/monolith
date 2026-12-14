@@ -844,6 +844,100 @@ export const en: Dictionary = {
     webFeatSync: 'Cloud sync for likes, playlists, themes, and Jam rooms',
     versionLatestFallback: 'Latest release',
     allReleasesLink: 'All GitHub Releases',
+    modalIpaGuideLinkBtn: 'Step-by-step .ipa install guide (SideStore / Sideloadly)',
+    ipaGuideToggleTitle: 'I want the native iOS app (.ipa)',
+    ipaGuideToggleSubtitle: 'Interactive step-by-step guide with direct links and iOS Settings paths',
+    ipaGuideMethodsPill: 'SideStore / Sideloadly / TrollStore',
+    ipaGuideShowBtn: 'Open guide',
+    ipaGuideHideBtn: 'Hide guide',
+    ipaGuideRequirementsLabel: 'What you need',
+    ipaGuideReqIos: 'iPhone (iOS 15+)',
+    ipaGuideReqPcOnce: 'Windows / Mac (1 time)',
+    ipaGuideReqPc: 'Windows / Mac',
+    ipaGuideReqCable: 'USB cable',
+    ipaGuideReqAppleId: 'Apple ID',
+    ipaGuideReqAnyAppleId: 'Any Apple ID',
+    ipaGuideTabSideStoreBadge: 'Best choice',
+    ipaGuideTabSideStoreTime: '~5 min · Wi-Fi',
+    ipaGuideTabSideStoreSummary:
+      'A PC is needed only once (~5 min). After that, updates and signing work directly on iPhone over Wi-Fi.',
+    ipaGuideTabSideloadlyBadge: 'Quick via PC',
+    ipaGuideTabSideloadlyTime: '~2 min · USB',
+    ipaGuideTabSideloadlySummary:
+      'The fastest way to sideload the .ipa over USB in 2 minutes. Works on Windows and Mac.',
+    ipaGuideTabTrollStoreBadge: 'Permanent · iOS 14-17.0',
+    ipaGuideTabTrollStoreTime: '~1 min · No PC',
+    ipaGuideTabTrollStoreSummary:
+      'No PC, no Apple ID, and no 7-day limit. Works only on iOS 14.0 - 16.6.1, 16.7 RC, and 17.0.',
+    ipaGuideSettingsTitle: 'iOS Settings path',
+    ipaGuideSettingsApp: 'Settings',
+    ipaGuideSettingsGeneral: 'General',
+    ipaGuideSettingsVpn: 'VPN & Device Management',
+    ipaGuideSettingsYourAppleId: 'Your Apple ID',
+    ipaGuideSettingsTrust: 'Trust',
+    ipaGuideSettingsPrivacy: 'Privacy & Security',
+    ipaGuideSettingsDevMode: 'Developer Mode',
+    ipaGuideSettingsOn: 'ON',
+    ipaGuideSettingsRebootNote: 'iPhone will restart',
+    ipaGuideSettingsAbout: 'About',
+    ipaGuideSettingsIosVersion: 'iOS Version',
+    ipaGuideSsStep1Title: 'Install SideStore on iPhone (via PC, 1 time)',
+    ipaGuideSsStep1Desc:
+      'Follow the official SideStore quick setup once using your computer and USB cable to put SideStore on your iPhone.',
+    ipaGuideSsOpenSiteBtn: 'Open SideStore guide',
+    ipaGuideSsWinNote:
+      'On Windows, install iTunes and iCloud directly from Apple website (not from Microsoft Store).',
+    ipaGuideSsStep2Title: 'Enable Trust and Developer Mode on iPhone',
+    ipaGuideSsStep2Desc:
+      'Before opening SideStore, trust your Apple ID certificate and turn on Developer Mode in iOS Settings:',
+    ipaGuideSsStep3Title: 'Add the official ECHOLITH source in 1 tap',
+    ipaGuideSsStep3Desc:
+      'Tap the button below on your iPhone to add our auto-updating repository straight into SideStore:',
+    ipaGuideSsStep3ManualHint:
+      'If the link does not open automatically, open SideStore -> Sources -> + and paste the copied URL.',
+    ipaGuideSsStep4Title: 'Install ECHOLITH from the Browse tab',
+    ipaGuideSsStep4Desc:
+      'Open the Browse tab in SideStore, find the ECHOLITH card, and tap the blue FREE / GET button. The app icon appears on your Home Screen.',
+    ipaGuideSsBrowsePreviewTag: 'SideStore -> Browse',
+    ipaGuideSsStep5Title: 'Keep the app active past 7 days',
+    ipaGuideSsStep5Desc:
+      'Tap "Refresh All" inside SideStore once a week over Wi-Fi (no PC needed) - or create 1 Apple Shortcuts automation so it refreshes automatically at night.',
+    ipaGuideSlStep1Title: 'Download ECHOLITH (.ipa) and Sideloadly on your PC',
+    ipaGuideSlStep1Desc:
+      'Save the latest unsigned ECHOLITH .ipa package and install Sideloadly on Windows or Mac:',
+    ipaGuideSlDownloadIpaBtn: 'Download ECHOLITH .ipa',
+    ipaGuideSlDownloadToolBtn: 'Download Sideloadly',
+    ipaGuideSlStep2Title: 'Connect iPhone to PC with a USB cable',
+    ipaGuideSlStep2Desc:
+      'Unlock your iPhone, tap "Trust This Computer" on the popup, and enter your device passcode.',
+    ipaGuideSlStep3Title: 'Drag the .ipa into Sideloadly and click Start',
+    ipaGuideSlStep3Desc:
+      'Select your iPhone in the device dropdown, enter your Apple ID (used only by Apple to sign the app), click "Start", and wait for "Done".',
+    ipaGuideSlStep4Title: 'Trust the certificate on iPhone',
+    ipaGuideSlStep4Desc:
+      'Open iOS Settings and complete the two quick toggles below before launching ECHOLITH:',
+    ipaGuideSlWifiNote:
+      'With a free Apple ID, Sideloadly automatically re-signs the app over Wi-Fi whenever your PC and iPhone are on the same network.',
+    ipaGuideTsStep1Title: 'Check your iOS version',
+    ipaGuideTsStep1Desc:
+      'If your iPhone is on iOS 17.0.1 or newer (including iOS 18+), TrollStore is not supported - use the SideStore tab or Safari PWA instead.',
+    ipaGuideTsSwitchSideStoreBtn: 'Switch to SideStore',
+    ipaGuideTsStep2Title: 'Download .ipa directly on iPhone',
+    ipaGuideTsStep2Desc: 'Tap the button below to save the latest ECHOLITH .ipa file right on your iPhone:',
+    ipaGuideTsStep3Title: 'Open the file in TrollStore',
+    ipaGuideTsStep3Desc:
+      'Tap the downloaded .ipa file -> Share -> TrollStore -> Install. The app stays installed permanently with no 7-day refresh.',
+    ipaGuideFaqHeading: 'Quick FAQ',
+    ipaGuideFaq1Q: 'Is it safe to enter my Apple ID in SideStore / Sideloadly?',
+    ipaGuideFaq1A:
+      'Yes. Your credentials go directly to Apple servers solely to generate a free 7-day signing certificate - ECHOLITH never sees or receives them. If you prefer, you can create a separate spare Apple ID in 1 minute.',
+    ipaGuideFaq2Q: 'What is the difference between .ipa and Safari PWA?',
+    ipaGuideFaq2A:
+      'Safari PWA installs in 5 seconds, never expires after 7 days, and updates automatically. The .ipa gives you a native iOS app shell, but requires SideStore or a PC due to Apple signing limits.',
+    ipaGuideFaq3Q: 'I do not have a PC nearby - what should I do?',
+    ipaGuideFaq3A:
+      'You can install ECHOLITH right now in 5 seconds directly from Safari with no PC, no cable, and no 7-day expiration.',
+    ipaGuideFaq3ScrollBtn: 'Jump to 5-second Safari install',
   },
   radar: {
     title: 'SONIC RADAR & MOOD MATRIX',

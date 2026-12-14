@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Compass,
   Copy,
   Download,
@@ -22,11 +21,8 @@ import {
   isIosDevice,
 } from '@/lib/platform';
 import {
-  ALTSTORE_ADD_URL,
-  ALTSTORE_SOURCE_URL,
   FALLBACK_DOWNLOAD_LINKS,
   RELEASES_LATEST_URL,
-  SIDESTORE_ADD_URL,
   ReleaseDownloadLinks,
   copyTextToClipboard,
   fetchLatestReleaseLinks,
@@ -43,6 +39,7 @@ import {
 } from '@/lib/i18n';
 import { useMonolithStore } from '@/lib/store';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { IosIpaGuide } from './IosIpaGuide';
 
 type PlatformTab = 'ios' | 'android' | 'windows' | 'web';
 
@@ -120,9 +117,8 @@ export const InstallPageClient: React.FC = () => {
   const [detectedPlatform, setDetectedPlatform] = useState<PlatformTab | null>(null);
   const [iosDeviceDetected, setIosDeviceDetected] = useState(false);
   const [iosBrowser, setIosBrowser] = useState<IosBrowserKind>('safari');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [ipaGuideOpen, setIpaGuideOpen] = useState(false);
   const [installUrlCopied, setInstallUrlCopied] = useState(false);
-  const [sourceUrlCopied, setSourceUrlCopied] = useState(false);
   const [releaseLinks, setReleaseLinks] = useState<ReleaseDownloadLinks>(
     () => getCachedReleaseLinks() || FALLBACK_DOWNLOAD_LINKS
   );
@@ -139,13 +135,38 @@ export const InstallPageClient: React.FC = () => {
 
     const platform = detectVisitorPlatform();
     setDetectedPlatform(platform);
-    setActiveTab(platform);
 
     const onIos = isIosDevice();
     setIosDeviceDetected(onIos);
     if (onIos) {
       setIosBrowser(detectIosBrowser());
     }
+
+    let scrollTimer: number | null = null;
+    const openIpaGuideFromHash = (fallbackPlatform?: PlatformTab) => {
+      if (window.location.hash === '#ios-ipa-guide') {
+        setActiveTab('ios');
+        setIpaGuideOpen(true);
+        if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+        scrollTimer = window.setTimeout(() => {
+          document.getElementById('ios-ipa-guide')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 180);
+      } else if (fallbackPlatform) {
+        setActiveTab(fallbackPlatform);
+      }
+    };
+
+    openIpaGuideFromHash(platform);
+
+    const handleHashChange = () => openIpaGuideFromHash();
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -168,19 +189,17 @@ export const InstallPageClient: React.FC = () => {
     }
   };
 
-  const handleCopySourceUrl = async () => {
-    const ok = await copyTextToClipboard(ALTSTORE_SOURCE_URL);
-    if (ok) {
-      setSourceUrlCopied(true);
-      window.setTimeout(() => setSourceUrlCopied(false), 2000);
-    }
+  const handleScrollToPwa = () => {
+    document.getElementById('ios-safari-pwa')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   };
 
   const showInAppSafariWarning = iosDeviceDetected && iosBrowser !== 'safari';
   const versionLabel = releaseLinks.tag || t('install.versionLatestFallback');
   const hasDirectWindows = releaseLinks.windowsUrl !== RELEASES_LATEST_URL;
   const hasDirectAndroid = releaseLinks.androidUrl !== RELEASES_LATEST_URL;
-  const hasDirectIos = releaseLinks.iosUrl !== RELEASES_LATEST_URL;
 
   const tabs: {
     id: PlatformTab;
@@ -321,7 +340,10 @@ export const InstallPageClient: React.FC = () => {
           {activeTab === 'ios' && (
             <div className="space-y-4">
               {/* Primary Recommended Safari PWA Card */}
-              <section className="rounded-3xl bg-[#0e0f17]/95 border border-white/[0.13] shadow-[0_18px_50px_rgba(0,0,0,0.65)] p-5 sm:p-7 space-y-5">
+              <section
+                id="ios-safari-pwa"
+                className="scroll-mt-6 rounded-3xl bg-[#0e0f17]/95 border border-white/[0.13] shadow-[0_18px_50px_rgba(0,0,0,0.65)] p-5 sm:p-7 space-y-5"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/45 text-[10px] font-mono uppercase tracking-[0.14em] font-semibold text-[#c4b5fd]">
@@ -459,97 +481,14 @@ export const InstallPageClient: React.FC = () => {
                 </div>
               </section>
 
-              {/* Collapsible Advanced SideStore / AltStore / TrollStore Section */}
-              <section className="rounded-3xl bg-white/[0.03] border border-white/[0.1] overflow-hidden">
-                <button
-                  type="button"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen((prev) => !prev)}
-                  className="w-full flex items-center justify-between gap-3 px-5 sm:px-7 py-4 sm:py-5 text-left hover:bg-white/[0.03] transition-colors"
-                >
-                  <div className="space-y-0.5 min-w-0">
-                    <h3 className="font-display font-bold text-sm sm:text-base text-white">
-                      {t('install.iosAdvancedToggleTitle')}
-                    </h3>
-                    <p className="text-xs font-mono text-white/50">
-                      {t('install.iosAdvancedToggleSubtitle')}
-                    </p>
-                  </div>
-                  <ChevronDown
-                    className={`w-5 h-5 text-white/60 shrink-0 transition-transform duration-200 ${
-                      advancedOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {advancedOpen && (
-                  <div className="px-5 sm:px-7 pb-6 pt-2 border-t border-white/[0.08] space-y-4">
-                    <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      {t('install.iosAdvancedDesc')}
-                    </p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <a
-                        href={SIDESTORE_ADD_URL}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-[#8B5CF6] hover:bg-[#7c3aed] text-white font-semibold text-xs sm:text-sm transition-colors shadow-[0_0_24px_rgba(139,92,246,0.3)]"
-                      >
-                        <Sparkles className="w-4 h-4 shrink-0" />
-                        <span>{t('install.iosAddSideStoreBtn')}</span>
-                      </a>
-
-                      <a
-                        href={ALTSTORE_ADD_URL}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.15] text-white font-semibold text-xs sm:text-sm transition-colors"
-                      >
-                        <ExternalLink className="w-4 h-4 shrink-0" />
-                        <span>{t('install.iosAddAltStoreBtn')}</span>
-                      </a>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopySourceUrl()}
-                        className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-black/50 hover:bg-white/[0.07] border border-white/[0.12] text-xs font-mono text-white/85 transition-colors"
-                      >
-                        {sourceUrlCopied ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>{t('install.iosSourceUrlCopied')}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 text-white/60 shrink-0" />
-                            <span>{t('install.iosCopySourceUrlBtn')}</span>
-                          </>
-                        )}
-                      </button>
-
-                      <a
-                        href={releaseLinks.iosUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-xs font-mono text-white transition-colors shrink-0"
-                      >
-                        {hasDirectIos ? (
-                          <Download className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0" />
-                        ) : (
-                          <ExternalLink className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0" />
-                        )}
-                        <span>{t('install.iosDownloadIpaBtn')}</span>
-                        <span className="text-white/50">({versionLabel})</span>
-                      </a>
-                    </div>
-
-                    <div
-                      data-allow-select="true"
-                      className="px-3 py-2 rounded-xl bg-black/60 border border-white/[0.08] font-mono text-[11px] text-white/55 break-all"
-                    >
-                      {ALTSTORE_SOURCE_URL}
-                    </div>
-                  </div>
-                )}
-              </section>
+              {/* Interactive Visual Step-by-Step Native .ipa Guide (SideStore / Sideloadly / TrollStore) */}
+              <IosIpaGuide
+                isOpen={ipaGuideOpen}
+                onToggle={() => setIpaGuideOpen((prev) => !prev)}
+                releaseLinks={releaseLinks}
+                versionLabel={versionLabel}
+                onScrollToPwa={handleScrollToPwa}
+              />
             </div>
           )}
 
