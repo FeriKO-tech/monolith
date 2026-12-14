@@ -321,7 +321,7 @@ export const Sidebar: React.FC = () => {
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
       className={`hidden md:flex relative ${
         profileMenuOpen ? 'z-[60]' : 'z-30'
-      } flex-col h-screen glass-panel border-0 border-r border-[var(--border-subtle)] hover:border-[var(--border-subtle)] select-none shrink-0 transition-colors duration-200`}
+      } flex-col h-full glass-panel border-0 border-r border-[var(--border-subtle)] hover:border-[var(--border-subtle)] select-none shrink-0 transition-colors duration-200`}
     >
       {/* Brand Header */}
       <div className="flex items-center justify-between h-18 px-3.5 border-b border-[var(--border-subtle)]">

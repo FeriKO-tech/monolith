@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::Write;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
@@ -10,14 +11,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 
 const PLACEHOLDER_DISCORD_CLIENT_ID: &str = "1312000000000000000";
 
@@ -121,6 +124,209 @@ struct DiscordRpcState {
 struct MiniPlayerState {
     last_mini_state: Mutex<Option<serde_json::Value>>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SavedWindowState {
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    maximized: bool,
+}
+
+struct MainWindowStateStore {
+    snapshot: Mutex<Option<SavedWindowState>>,
+    last_flushed: Mutex<Instant>,
+}
+
+const WINDOW_STATE_FILE_NAME: &str = "window-state.json";
+const WINDOW_STATE_FLUSH_DEBOUNCE: Duration = Duration::from_millis(650);
+
+fn window_state_file_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join(WINDOW_STATE_FILE_NAME))
+}
+
+fn is_rect_visible_on_monitors(window: &WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> bool {
+    let monitors = match window.available_monitors() {
+        Ok(list) if !list.is_empty() => list,
+        _ => return false,
+    };
+
+    let win_left = i64::from(x);
+    let win_top = i64::from(y);
+    let win_right = win_left + i64::from(width);
+    let win_titlebar_bottom = win_top + i64::from(height.min(48));
+
+    for monitor in monitors {
+        let pos = monitor.position();
+        let size = monitor.size();
+        let mon_left = i64::from(pos.x);
+        let mon_top = i64::from(pos.y);
+        let mon_right = mon_left + i64::from(size.width);
+        let mon_bottom = mon_top + i64::from(size.height);
+
+        let overlap_x = win_right.min(mon_right) - win_left.max(mon_left);
+        let overlap_y = win_titlebar_bottom.min(mon_bottom) - win_top.max(mon_top);
+        if overlap_x >= 120 && overlap_y >= 24 {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn write_window_state_to_disk(app: &AppHandle, state: &SavedWindowState) {
+    let Some(path) = window_state_file_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(state) {
+        let _ = fs::write(&path, json);
+    }
+}
+
+fn restore_main_window_state(app: &AppHandle, window: &WebviewWindow) {
+    let Some(path) = window_state_file_path(app) else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(saved) = serde_json::from_str::<SavedWindowState>(&raw) else {
+        return;
+    };
+
+    if let Some(store) = app.try_state::<MainWindowStateStore>() {
+        if let Ok(mut guard) = store.snapshot.lock() {
+            *guard = Some(saved.clone());
+        }
+    }
+
+    let valid_size =
+        saved.width >= 960 && saved.width <= 7680 && saved.height >= 640 && saved.height <= 4320;
+    if valid_size {
+        let _ = window.set_size(Size::Physical(PhysicalSize::new(saved.width, saved.height)));
+    }
+
+    if valid_size && is_rect_visible_on_monitors(window, saved.x, saved.y, saved.width, saved.height)
+    {
+        let _ = window.set_position(Position::Physical(PhysicalPosition::new(saved.x, saved.y)));
+    } else {
+        let _ = window.center();
+    }
+
+    if saved.maximized {
+        let _ = window.maximize();
+    }
+}
+
+fn record_main_window_state(app: &AppHandle, window: &WebviewWindow, force_flush: bool) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+
+    let is_maximized = window.is_maximized().unwrap_or(false);
+    let Some(store) = app.try_state::<MainWindowStateStore>() else {
+        return;
+    };
+
+    let updated = {
+        let Ok(mut guard) = store.snapshot.lock() else {
+            return;
+        };
+
+        if is_maximized {
+            let mut next = guard.clone().unwrap_or(SavedWindowState {
+                width: 1280,
+                height: 820,
+                x: 100,
+                y: 100,
+                maximized: true,
+            });
+            next.maximized = true;
+            *guard = Some(next.clone());
+            Some(next)
+        } else {
+            let size = window.inner_size().ok();
+            let pos = window.outer_position().ok();
+            match (size, pos) {
+                (Some(s), Some(p)) if s.width >= 960 && s.height >= 640 => {
+                    let next = SavedWindowState {
+                        width: s.width,
+                        height: s.height,
+                        x: p.x,
+                        y: p.y,
+                        maximized: false,
+                    };
+                    *guard = Some(next.clone());
+                    Some(next)
+                }
+                _ => guard.clone(),
+            }
+        }
+    };
+
+    let Some(snapshot) = updated else {
+        return;
+    };
+
+    let should_write = if force_flush {
+        true
+    } else if let Ok(mut last) = store.last_flushed.lock() {
+        if last.elapsed() >= WINDOW_STATE_FLUSH_DEBOUNCE {
+            *last = Instant::now();
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    if should_write {
+        if force_flush {
+            if let Ok(mut last) = store.last_flushed.lock() {
+                *last = Instant::now();
+            }
+        }
+        write_window_state_to_disk(app, &snapshot);
+    }
+}
+
+#[cfg(windows)]
+fn configure_native_webview2(window: &WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Settings3, ICoreWebView2Settings6,
+    };
+    use windows_core::Interface;
+
+    let _ = window.with_webview(|webview| unsafe {
+        let controller = webview.controller();
+        if let Ok(core_webview) = controller.CoreWebView2() {
+            if let Ok(settings) = core_webview.Settings() {
+                let _ = settings.SetIsStatusBarEnabled(false);
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetIsZoomControlEnabled(false);
+                let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
+
+                if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                }
+                if let Ok(settings6) = settings.cast::<ICoreWebView2Settings6>() {
+                    let _ = settings6.SetIsSwipeNavigationEnabled(false);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn configure_native_webview2(_window: &WebviewWindow) {}
 
 #[derive(Clone, Serialize)]
 struct UpdateProgressPayload {
@@ -648,6 +854,50 @@ async fn set_tray_locale(app: AppHandle, locale: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn set_desktop_now_playing_title(
+    app: AppHandle,
+    window_title: String,
+    tray_tooltip: String,
+) -> Result<(), String> {
+    let clean_title: String = {
+        let trimmed = window_title.trim();
+        if trimmed.is_empty() {
+            "ECHOLITH".to_string()
+        } else {
+            trimmed.chars().take(120).collect()
+        }
+    };
+    let clean_tooltip: String = {
+        let trimmed = tray_tooltip.trim();
+        if trimmed.is_empty() {
+            "ECHOLITH".to_string()
+        } else {
+            trimmed.chars().take(120).collect()
+        }
+    };
+
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&clean_title);
+    }
+    if let Some(tray) = app.tray_by_id("monolith-tray") {
+        let _ = tray.set_tooltip(Some(&clean_tooltip));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("Blocked non-HTTP(S) external URL".to_string());
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| format!("Failed to open external URL: {}", e))
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -719,6 +969,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<(), String> {
         .focused(true)
         .build()
         .map_err(|e| format!("Failed to create mini-player window: {}", e))?;
+
+    configure_native_webview2(&mini);
 
     let mini_handle = mini.clone();
     let app_handle = app.clone();
@@ -799,6 +1051,10 @@ pub fn run() {
         .manage(spawn_discord_rpc_worker())
         .manage(MiniPlayerState {
             last_mini_state: Mutex::new(None),
+        })
+        .manage(MainWindowStateStore {
+            snapshot: Mutex::new(None),
+            last_flushed: Mutex::new(Instant::now()),
         });
 
     #[cfg(desktop)]
@@ -842,9 +1098,15 @@ pub fn run() {
             broadcast_mini_state,
             get_mini_state,
             mini_player_action,
-            set_tray_locale
+            set_tray_locale,
+            set_desktop_now_playing_title,
+            open_external_url
         ])
         .setup(|app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                configure_native_webview2(&main_win);
+                restore_main_window_state(app.handle(), &main_win);
+            }
             #[cfg(desktop)]
             {
                 let _ = app
@@ -879,6 +1141,9 @@ pub fn run() {
                     "toggle-play" => dispatch_tray_action(app, "toggle-play"),
                     "next" => dispatch_tray_action(app, "next"),
                     "quit" => {
+                        if let Some(main_win) = app.get_webview_window("main") {
+                            record_main_window_state(app, &main_win, true);
+                        }
                         if let Some(rpc) = app.try_state::<DiscordRpcState>() {
                             if let Ok(sender) = rpc.tx.lock() {
                                 let _ = sender.send(DiscordRpcCommand::Clear);
@@ -907,11 +1172,23 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                        record_main_window_state(window.app_handle(), &main_win, false);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                        record_main_window_state(window.app_handle(), &main_win, true);
+                    }
                     api.prevent_close();
                     let _ = window.hide();
                 }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

@@ -1116,56 +1116,51 @@ export const TheaterMode: React.FC = () => {
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   onPointerDown={resetIdleActivity}
                   onWheel={resetIdleActivity}
-                  className={`flex w-[400px] xl:w-[430px] h-[min(560px,calc(100vh-250px))] min-h-[340px] max-h-[calc(100vh-230px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-black/85 border border-[var(--border-active)] shadow-2xl overflow-hidden ${
+                  className={`relative flex w-[400px] xl:w-[430px] h-[min(560px,calc(100vh-250px))] min-h-[340px] max-h-[calc(100vh-230px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-black/75 border border-white/[0.08] shadow-2xl overflow-hidden ${
                     isCinemaActive ? 'lg:ml-auto' : ''
                   }`}
                   style={{ contain: 'layout style paint' }}
                 >
-                  {/* Compact In-Card Tab Header */}
-                  <div className="shrink-0 flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--border-subtle)] bg-white/[0.03]">
-                    <div className="flex items-center gap-1 min-w-0">
-                      {(
-                        [
-                          { id: 'lyrics', label: t('theater.lyricsBtn'), Icon: AlignLeft },
-                          { id: 'queue', label: t('theater.queueBtn'), Icon: ListMusic },
-                          { id: 'dsp', label: t('theater.dspFxBtn'), Icon: Sliders },
-                        ] as const
-                      ).map(({ id, label, Icon }) => {
-                        const active = theaterPanel === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => setTheaterPanel(id)}
-                            aria-pressed={active}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors ${
-                              active
-                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
-                                : 'text-white/65 hover:text-white hover:bg-white/[0.07]'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
+                  {/* Minimal Header: no duplicate Lyrics/Queue/DSP tabs (switching lives cleanly at the bottom) */}
+                  {theaterPanel === 'lyrics' ? (
                     <button
                       type="button"
                       onClick={() => setTheaterPanel(null)}
-                      className="p-1.5 rounded-[var(--radius-sm)] text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                      className="absolute top-2 right-2.5 z-20 p-1.5 rounded-full text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
                       title={t('common.close')}
                       aria-label={t('common.close')}
                     >
                       <X className="w-4 h-4" />
                     </button>
-                  </div>
+                  ) : (
+                    <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.02]">
+                      <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-white/80 min-w-0">
+                        {theaterPanel === 'queue' ? (
+                          <ListMusic className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                        ) : (
+                          <Sliders className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {theaterPanel === 'queue' ? t('theater.queueBtn') : t('theater.dspFxBtn')}
+                        </span>
+                      </div>
 
-                  {/* Active Panel Body (single mounted instance, instant tab switch) */}
+                      <button
+                        type="button"
+                        onClick={() => setTheaterPanel(null)}
+                        className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                        title={t('common.close')}
+                        aria-label={t('common.close')}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Active Panel Body (single mounted instance, instant tab switch via bottom controls) */}
                   <div className="flex-1 min-h-0 overflow-hidden">
                     {theaterPanel === 'lyrics' ? (
-                      <LiveLyrics compact isActiveOverride />
+                      <LiveLyrics compact isActiveOverride hideTrackMeta />
                     ) : theaterPanel === 'queue' ? (
                       <QueuePanel compact />
                     ) : (

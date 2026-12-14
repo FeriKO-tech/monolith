@@ -15,6 +15,8 @@ import {
   ImageDown,
   RotateCcw,
   Languages,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -41,6 +43,8 @@ interface LiveLyricsProps {
   isActiveOverride?: boolean;
   /** Frameless, airy layout used inline inside mobile TheaterMode (replaces cover art without heavy chrome). */
   variant?: 'default' | 'theater-mobile';
+  /** Hides the duplicate track title & artist lines when already shown prominently beside the card in Zen Theater. */
+  hideTrackMeta?: boolean;
 }
 
 const LYRICS_OFFSET_PREFIX = 'monolith_lyrics_offset_';
@@ -146,6 +150,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   compact = false,
   isActiveOverride,
   variant = 'default',
+  hideTrackMeta = false,
 }) => {
   const isTheaterMobile = variant === 'theater-mobile';
   const { currentTrack, isPlaying, isPanelActive, setCurrentTime, setShareCardModalOpen } =
@@ -198,8 +203,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNoticeToast = (msg: string, durationMs = 2800) => {
     setStatusNotice(msg);
@@ -263,6 +270,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
       }
       if (statusNoticeTimerRef.current) {
         clearTimeout(statusNoticeTimerRef.current);
+      }
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
       }
       if (translateAbortRef.current) {
         translateAbortRef.current.abort();
@@ -813,6 +823,23 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
       : t('lyrics.staticToggle').toUpperCase()
     : t('lyrics.engineBadge');
 
+  const handleCopyAllLyrics = async () => {
+    const rawText = hasSynced
+      ? syncedLines!.map((l) => l.text.trim()).filter(Boolean).join('\n')
+      : plainLyrics?.trim() || '';
+    if (!rawText) return;
+    try {
+      await navigator.clipboard.writeText(rawText);
+      setCopiedLyrics(true);
+      showNoticeToast(t('lyrics.copiedToast'), 1600);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedLyrics(false);
+        copyTimerRef.current = null;
+      }, 1500);
+    } catch {}
+  };
+
   const handleOpenShareCard = () => {
     const singablePlain = plainLines
       .map((s) => s.trim())
@@ -897,6 +924,22 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 </button>
               )}
 
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAllLyrics()}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.08] text-white/75 hover:text-white transition-colors shrink-0"
+                  title={t('lyrics.copyAllTooltip')}
+                  aria-label={t('lyrics.copyAllTooltip')}
+                >
+                  {copiedLyrics ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleOpenShareCard}
@@ -945,6 +988,21 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 </div>
               )}
 
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAllLyrics()}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface-2)] text-white/65 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] shrink-0 transition-colors"
+                  title={t('lyrics.copyAllTooltip')}
+                  aria-label={t('lyrics.copyAllTooltip')}
+                >
+                  {copiedLyrics ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleToggleSearchPanel}
@@ -1068,11 +1126,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         <div
           className={`@container ${
             compact ? 'px-3 py-2.5' : 'px-4 py-3'
-          } border-b border-[var(--border-subtle)] flex flex-col gap-2.5 shrink-0`}
+          } border-b border-white/[0.06] flex flex-col gap-2 shrink-0`}
         >
-          {/* Row 1: Source / AUTO-FLOW badge + track title & artist */}
+          {/* Row 1: Source / AUTO-FLOW badge (+ optional track title & artist outside Zen Theater) */}
           <div className="flex flex-col min-w-0 w-full">
-            <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className={`flex items-center justify-between gap-2 min-w-0 ${hideTrackMeta ? 'pr-8' : ''}`}>
               <div
                 className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
                 title={isAutoFlowActive ? t('lyrics.autoFlowHint') : undefined}
@@ -1115,12 +1173,16 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               </div>
             )}
 
-            <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
-              {resolvedMeta?.title || currentTrack.title}
-            </div>
-            <div className="text-[11px] text-white/45 truncate min-w-0 w-full">
-              {resolvedMeta?.artist || currentTrack.artist}
-            </div>
+            {!hideTrackMeta && (
+              <>
+                <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
+                  {resolvedMeta?.title || currentTrack.title}
+                </div>
+                <div className="text-[11px] text-white/45 truncate min-w-0 w-full">
+                  {resolvedMeta?.artist || currentTrack.artist}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Row 2: Actions toolbar */}
@@ -1146,6 +1208,22 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   <span>{t('lyrics.translateBtn')}</span>
                 </button>
               )}
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAllLyrics()}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.08] text-white/75 hover:text-white transition-colors shrink-0"
+                  title={t('lyrics.copyAllTooltip')}
+                  aria-label={t('lyrics.copyAllTooltip')}
+                >
+                  {copiedLyrics ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleOpenShareCard}
@@ -1197,6 +1275,21 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     +0.5s
                   </button>
                 </div>
+              )}
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAllLyrics()}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface-2)] text-white/65 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] shrink-0 transition-colors"
+                  title={t('lyrics.copyAllTooltip')}
+                  aria-label={t('lyrics.copyAllTooltip')}
+                >
+                  {copiedLyrics ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
               )}
               <button
                 type="button"
@@ -1321,11 +1414,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Lyrics Stage */}
+      {/* Main Scrollable Lyrics Stage (no text-selection highlight on click/micro-drag; use Copy button) */}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={scrollContainerRef}
-          data-selectable-text="true"
           onWheel={pauseAutoScrollTemporarily}
           onTouchStart={pauseAutoScrollTemporarily}
           style={{
@@ -1336,7 +1428,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               ? 'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)'
               : 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
           }}
-          className={`flex-1 overflow-y-auto overscroll-contain select-text scroll-smooth ${
+          className={`flex-1 overflow-y-auto overscroll-contain select-none scroll-smooth ${
             isTheaterMobile ? 'scrollbar-none px-2.5 sm:px-5 py-10' : 'px-4 py-8'
           }`}
         >
@@ -1542,6 +1634,21 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   {t('lyrics.unavailableDesc')}
                 </p>
               </div>
+              {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAllLyrics()}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface-2)] text-white/65 border border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)] shrink-0 transition-colors"
+                  title={t('lyrics.copyAllTooltip')}
+                  aria-label={t('lyrics.copyAllTooltip')}
+                >
+                  {copiedLyrics ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleToggleSearchPanel}

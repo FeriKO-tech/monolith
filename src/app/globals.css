@@ -30,6 +30,7 @@
   --text-primary: #ffffff;
   --text-secondary: #8a8a8a;
   --text-muted: #444444;
+  --titlebar-h: 0px;
 }
 
 @theme {
@@ -67,22 +68,27 @@ body {
   transition: background-color 0.45s ease, color 0.35s ease;
 }
 
-/* Always allow text selection & copy inside form fields and lyrics */
+/* Allow text selection & copy ONLY inside inputs, editable controls, and explicit opt-in regions */
 input,
 textarea,
 [contenteditable="true"],
-.select-text,
-[data-selectable-text="true"],
-[data-selectable-text="true"] * {
+[data-allow-select="true"],
+[data-allow-select="true"] * {
   user-select: text;
   -webkit-user-select: text;
   -webkit-touch-callout: default;
 }
 
-[data-selectable-text="true"] .select-none {
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
+img,
+a,
+svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: #ffffff;
 }
 
 /* Native touch ergonomics for mobile browsers & Android/iOS WebView */
@@ -280,23 +286,32 @@ input[type="range"]::-moz-range-track {
   border-radius: 2px;
 }
 
-/* Custom Minimalist Scrollbars */
+/* Custom Minimalist Scrollbars (desktop native feel, transparent track) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-base);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--border-active);
+  background: rgba(255, 255, 255, 0.28);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* Neon-noir subtle glow utilities */

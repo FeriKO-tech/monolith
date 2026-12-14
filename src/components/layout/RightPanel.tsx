@@ -132,7 +132,7 @@ export const RightPanel: React.FC = () => {
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="flex fixed right-0 top-0 bottom-0 z-40 w-[340px] h-screen glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden will-change-transform shadow-[-16px_0_40px_rgba(0,0,0,0.45)]"
+            className="flex fixed right-0 top-[var(--titlebar-h,0px)] bottom-0 z-40 w-[340px] h-[calc(100vh-var(--titlebar-h,0px))] glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] flex-col select-none shrink-0 overflow-hidden will-change-transform shadow-[-16px_0_40px_rgba(0,0,0,0.45)]"
           >
             <div className="flex items-center justify-between h-18 px-4 border-b border-[var(--border-subtle)] shrink-0">
               <div className="flex items-center gap-1">

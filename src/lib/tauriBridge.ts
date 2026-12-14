@@ -53,6 +53,15 @@ type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) 
 
 interface TauriWindowHandle {
   startDragging?: () => Promise<void>;
+  minimize?: () => Promise<void>;
+  maximize?: () => Promise<void>;
+  unmaximize?: () => Promise<void>;
+  toggleMaximize?: () => Promise<void>;
+  isMaximized?: () => Promise<boolean>;
+  isFullscreen?: () => Promise<boolean>;
+  setFullscreen?: (fullscreen: boolean) => Promise<void>;
+  setTitle?: (title: string) => Promise<void>;
+  close?: () => Promise<void>;
   hide?: () => Promise<void>;
   show?: () => Promise<void>;
 }
@@ -69,6 +78,9 @@ interface TauriGlobalApi {
   };
   window?: {
     getCurrentWindow?: () => TauriWindowHandle | null;
+  };
+  opener?: {
+    openUrl?: (url: string, openWith?: string) => Promise<void>;
   };
 }
 
@@ -342,12 +354,17 @@ export async function sendMiniPlayerAction(action: MiniPlayerAction): Promise<vo
   }
 }
 
+function getTauriCurrentWindow(): TauriWindowHandle | null {
+  if (typeof window === 'undefined' || !isTauri()) return null;
+  const win = window as unknown as { __TAURI__?: TauriGlobalApi };
+  return win.__TAURI__?.window?.getCurrentWindow?.() ?? null;
+}
+
 export async function startMiniWindowDrag(): Promise<void> {
   // Electron drags the frameless mini-player natively via CSS -webkit-app-region: drag
   if (typeof window === 'undefined' || isElectron() || !isTauri()) return;
   try {
-    const win = window as unknown as { __TAURI__?: TauriGlobalApi };
-    const currentWin = win.__TAURI__?.window?.getCurrentWindow?.();
+    const currentWin = getTauriCurrentWindow();
     if (currentWin && typeof currentWin.startDragging === 'function') {
       await currentWin.startDragging();
       return;
@@ -358,6 +375,189 @@ export async function startMiniWindowDrag(): Promise<void> {
     }
   } catch {
     // Silent no-op
+  }
+}
+
+export async function startMainWindowDrag(): Promise<void> {
+  return startMiniWindowDrag();
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return;
+  try {
+    if (isTauri()) {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.minimize === 'function') {
+        await currentWin.minimize();
+        return;
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        await invoke('plugin:window|minimize');
+      }
+      return;
+    }
+    await invokeDesktop('window_minimize');
+  } catch {
+    // Silent no-op
+  }
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return false;
+  try {
+    if (isTauri()) {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.toggleMaximize === 'function') {
+        await currentWin.toggleMaximize();
+        return await isDesktopWindowMaximized();
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        await invoke('plugin:window|toggle_maximize');
+        return await isDesktopWindowMaximized();
+      }
+      return false;
+    }
+    await invokeDesktop('window_toggle_maximize');
+    return await isDesktopWindowMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function isDesktopWindowMaximized(): Promise<boolean> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return false;
+  try {
+    if (isTauri()) {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.isMaximized === 'function') {
+        return Boolean(await currentWin.isMaximized());
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        return Boolean(await invoke<boolean>('plugin:window|is_maximized'));
+      }
+      return false;
+    }
+    return Boolean(await invokeDesktop<boolean>('window_is_maximized'));
+  } catch {
+    return false;
+  }
+}
+
+export async function isDesktopWindowFullscreen(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (Boolean(document.fullscreenElement)) return true;
+  if (!isTauri()) return false;
+  try {
+    const currentWin = getTauriCurrentWindow();
+    if (currentWin && typeof currentWin.isFullscreen === 'function') {
+      return Boolean(await currentWin.isFullscreen());
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      return Boolean(await invoke<boolean>('plugin:window|is_fullscreen'));
+    }
+  } catch {}
+  return false;
+}
+
+export async function closeDesktopWindow(): Promise<void> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return;
+  try {
+    if (isTauri()) {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.close === 'function') {
+        await currentWin.close();
+        return;
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        await invoke('plugin:window|close');
+      }
+      return;
+    }
+    await invokeDesktop('window_close');
+  } catch {
+    // Silent no-op
+  }
+}
+
+export async function setDesktopWindowTitle(
+  windowTitle: string,
+  trayTooltip?: string
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const cleanTitle = windowTitle.trim() || 'ECHOLITH';
+  const cleanTooltip = (trayTooltip ?? windowTitle).trim() || 'ECHOLITH';
+
+  try {
+    document.title = cleanTitle;
+  } catch {}
+
+  if (!isDesktopApp()) return;
+
+  if (isTauri()) {
+    try {
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        await invoke('set_desktop_now_playing_title', {
+          windowTitle: cleanTitle,
+          trayTooltip: cleanTooltip,
+        });
+        return;
+      }
+    } catch {
+      // Fallback for older Tauri binaries without set_desktop_now_playing_title
+    }
+    try {
+      const currentWin = getTauriCurrentWindow();
+      if (currentWin && typeof currentWin.setTitle === 'function') {
+        await currentWin.setTitle(cleanTitle);
+        return;
+      }
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        await invoke('plugin:window|set_title', { value: cleanTitle });
+      }
+    } catch {}
+  }
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const trimmed = (rawUrl || '').trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+
+  if (isTauri()) {
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      try {
+        await invoke('open_external_url', { url: trimmed });
+        return true;
+      } catch {}
+    }
+    try {
+      const win = window as unknown as { __TAURI__?: TauriGlobalApi };
+      if (typeof win.__TAURI__?.opener?.openUrl === 'function') {
+        await win.__TAURI__.opener.openUrl(trimmed);
+        return true;
+      }
+    } catch {}
+    if (invoke) {
+      try {
+        await invoke('plugin:opener|open_url', { path: trimmed });
+        return true;
+      } catch {}
+    }
+  }
+
+  try {
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -111,6 +111,12 @@ export interface Dictionary {
     telegramShort: string;
     discordShort: string;
     supportShort: string;
+    navBack: string;
+    navForward: string;
+    winMinimize: string;
+    winMaximize: string;
+    winRestore: string;
+    winClose: string;
   };
   discover: {
     heroTag: string;
@@ -118,6 +124,11 @@ export interface Dictionary {
     quickLaunch: string;
     mobileWaveTitle: string;
     mobileWaveSub: string;
+    greetingMorning: string;
+    greetingAfternoon: string;
+    greetingEvening: string;
+    greetingNight: string;
+    desktopOfflineVault: string;
     connectingStream: string;
     searchPlaceholder: string;
     clearSearch: string;
@@ -216,6 +227,8 @@ export interface Dictionary {
     likeTooltip: string;
     unlikeTooltip: string;
     trackActionsTooltip: string;
+    ctxGoToArtist: string;
+    ctxRemoveOffline: string;
     duplicateTitle: string;
     duplicateDesc: string;
     duplicateSkip: string;
@@ -561,6 +574,8 @@ export interface Dictionary {
     staticToggle: string;
     tapToSyncTooltip: string;
     tapToSyncNotice: string;
+    copyAllTooltip: string;
+    copiedToast: string;
   };
   dsp: {
     studioTitle: string;

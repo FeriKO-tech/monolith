@@ -18,6 +18,7 @@ import { t as translateKey } from '@/lib/i18n/core';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
+import { DesktopTitlebar, DESKTOP_NAV_BACK_EVENT, DESKTOP_NAV_FORWARD_EVENT } from '@/components/layout/DesktopTitlebar';
 import { Header } from '@/components/layout/Header';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { OfflineBanner } from '@/components/layout/OfflineBanner';
@@ -159,6 +160,7 @@ import {
   hideNativeSplashScreen,
   isCapacitor,
   isDesktopApp,
+  isTauri,
   minimizeNativeApp,
   registerAndroidBackHandler,
 } from '@/lib/platform';
@@ -168,7 +170,9 @@ import {
   broadcastMiniPlayerState,
   listenMiniPlayerVisibility,
   listenTrayAction,
+  openExternalUrl,
   setDesktopTrayLocale,
+  setDesktopWindowTitle,
 } from '@/lib/tauriBridge';
 import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
@@ -1077,6 +1081,231 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     void setDesktopTrayLocale(locale);
   }, [locale]);
 
+  // Live native window title & system tray tooltip synced to current playback
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    if (!currentTrack) {
+      void setDesktopWindowTitle('ECHOLITH', 'ECHOLITH');
+      return;
+    }
+    const displayTitle =
+      formatDisplayTrackTitle(currentTrack.title, currentTrack.artist) || currentTrack.title;
+    const label = isPlaying
+      ? `▶ ${currentTrack.artist} - ${displayTitle} · ECHOLITH`
+      : `${currentTrack.artist} - ${displayTitle} · ECHOLITH`;
+    void setDesktopWindowTitle(label, label);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, isPlaying]);
+
+  // Desktop native shell ergonomics: block browser shortcuts/zoom/contextmenu, route external links & Back/Forward
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isDesktopApp()) return;
+
+    const handleDesktopBack = () => {
+      const s = useMonolithStore.getState();
+
+      const overlayEvent = new CustomEvent(DISMISS_MOBILE_OVERLAY_EVENT, { cancelable: true });
+      window.dispatchEvent(overlayEvent);
+      if (overlayEvent.defaultPrevented) return;
+
+      if (s.isShareCardModalOpen) {
+        s.setShareCardModalOpen(false);
+        return;
+      }
+      if (s.commandPaletteOpen) {
+        s.setCommandPaletteOpen(false);
+        return;
+      }
+      if (s.isSupportModalOpen) {
+        s.setSupportModalOpen(false);
+        return;
+      }
+      if (s.isFeedbackModalOpen) {
+        s.setFeedbackModalOpen(false);
+        return;
+      }
+      if (s.isThemeStudioOpen) {
+        s.setThemeStudioOpen(false);
+        return;
+      }
+      if (s.isFriendsModalOpen) {
+        s.setFriendsModalOpen(false);
+        return;
+      }
+      if (s.isJamModalOpen) {
+        s.setJamModalOpen(false);
+        return;
+      }
+      if (s.isPulseModalOpen) {
+        s.setPulseModalOpen(false);
+        return;
+      }
+      if (s.isNodeModalOpen) {
+        s.setNodeModalOpen(false);
+        return;
+      }
+      if (s.isScrobbleModalOpen) {
+        s.setScrobbleModalOpen(false);
+        return;
+      }
+      if (s.isAuthModalOpen) {
+        s.setAuthModalOpen(false);
+        return;
+      }
+      if (s.isGuideModalOpen) {
+        s.setGuideModalOpen(false);
+        return;
+      }
+      if (s.isShortcutsModalOpen) {
+        s.setShortcutsModalOpen(false);
+        return;
+      }
+      if (s.isAdminModalOpen) {
+        s.setAdminModalOpen(false);
+        return;
+      }
+
+      const localModalEvent = new CustomEvent(DISMISS_MOBILE_MODAL_EVENT, { cancelable: true });
+      window.dispatchEvent(localModalEvent);
+      if (localModalEvent.defaultPrevented) return;
+
+      if (s.edgeModeOpen) {
+        s.setEdgeModeOpen(false);
+        return;
+      }
+      if (s.isCarModeOpen) {
+        s.setCarModeOpen(false);
+        return;
+      }
+      if (s.isTheaterMode) {
+        s.setTheaterMode(false);
+        return;
+      }
+      if (s.rightPanel !== null) {
+        s.setRightPanel(null);
+        return;
+      }
+
+      const navEvent = new CustomEvent(DESKTOP_NAV_BACK_EVENT, { cancelable: true });
+      window.dispatchEvent(navEvent);
+      if (navEvent.defaultPrevented) return;
+
+      if (s.activePage === 'artist' || s.activePage === 'album') {
+        s.goBackFromEntityPage();
+        return;
+      }
+      if (s.activePage !== 'discover') {
+        s.setActivePage('discover');
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Block browser reload / caret browsing keys
+      if (e.key === 'F5' || e.key === 'F7') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleDesktopBack();
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          e.stopPropagation();
+          window.dispatchEvent(new CustomEvent(DESKTOP_NAV_FORWARD_EVENT, { cancelable: true }));
+          return;
+        }
+      }
+
+      if (e.ctrlKey || e.metaKey) {
+        const code = e.code;
+        if (
+          code === 'KeyR' ||
+          code === 'KeyP' ||
+          code === 'KeyS' ||
+          code === 'KeyU' ||
+          code === 'Equal' ||
+          code === 'Minus' ||
+          code === 'Digit0' ||
+          code === 'NumpadAdd' ||
+          code === 'NumpadSubtract' ||
+          code === 'Numpad0'
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+
+        if (code === 'KeyF' && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          useMonolithStore.getState().setCommandPaletteOpen(true);
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        handleDesktopBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent(DESKTOP_NAV_FORWARD_EVENT, { cancelable: true }));
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"], [data-allow-context-menu="true"]')) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const onExternalAnchorClick = (e: MouseEvent) => {
+      if (!isTauri()) return;
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const rawHref = anchor.getAttribute('href') || '';
+      if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('/')) return;
+      try {
+        const parsed = new URL(anchor.href);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+        if (parsed.origin === window.location.origin) return;
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'accounts.google.com' || host.endsWith('.firebaseapp.com')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void openExternalUrl(parsed.toString());
+      } catch {}
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('mouseup', onMouseUp, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
+    document.addEventListener('click', onExternalAnchorClick, true);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('mouseup', onMouseUp, true);
+      document.removeEventListener('contextmenu', onContextMenu, true);
+      document.removeEventListener('click', onExternalAnchorClick, true);
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       if (isDesktopApp()) {
@@ -1550,11 +1779,14 @@ function MonolithMainApp() {
   }, [addToLibrary, addToQueue]);
 
   return (
-    <div className="relative flex h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
+    <div className="relative flex flex-col h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
       {/* Isolated headless background hooks (0 root re-renders on currentTime / RPC / cloud updates) */}
       <SystemIntegrations />
       <CloudSocialBridges />
       <DesktopPresenceBridges />
+
+      {/* Custom Frameless Windows 11 Titlebar (Desktop .exe only; auto-hides in Theater/Fullscreen) */}
+      <DesktopTitlebar />
 
       {/* 0. Theme Ambient Gradient Backdrop */}
       <div
@@ -1566,11 +1798,13 @@ function MonolithMainApp() {
       {/* 1. Subtle Animated Grain Layer */}
       <FilmGrain />
 
-      {/* 2. Collapsible Left Sidebar */}
-      <Sidebar />
+      {/* App Shell Row (flex-1 min-h-0 guarantees DockPlayer & Sidebar never clip beneath 32px Titlebar) */}
+      <div className="relative flex flex-1 min-h-0 w-full overflow-hidden">
+        {/* 2. Collapsible Left Sidebar */}
+        <Sidebar />
 
-      {/* 3. Main Stage Container (Centers DockPlayer and flexes around RightPanel) */}
-      <div className="relative flex-1 flex flex-col h-screen overflow-hidden min-w-0">
+        {/* 3. Main Stage Container (Centers DockPlayer and flexes around RightPanel) */}
+        <div className="relative flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0">
         {/* Sticky Glass Header */}
         <Header />
 
@@ -1658,6 +1892,7 @@ function MonolithMainApp() {
 
         {/* Mobile Bottom Tab Navigation (< md) */}
         <MobileNav />
+      </div>
       </div>
 
       {/* 4. Sliding Context Right Drawer (Queue / Lyrics / DSP Studio) */}

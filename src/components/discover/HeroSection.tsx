@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Play, Activity, Radio, Loader2, WifiOff } from 'lucide-react';
+import { Play, Activity, Radio, Loader2, WifiOff, HardDriveDownload, Download } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { triggerHaptic } from '@/lib/haptics';
+import { isDesktopApp } from '@/lib/platform';
 import { useTranslation } from '@/lib/i18n';
 
 export const HeroSection: React.FC = () => {
@@ -36,6 +37,19 @@ export const HeroSection: React.FC = () => {
   );
   const { t } = useTranslation();
   const [isLaunching, setIsLaunching] = useState(false);
+  const [isDesktopShell, setIsDesktopShell] = useState(false);
+  const [greetingKey, setGreetingKey] = useState<
+    'discover.greetingMorning' | 'discover.greetingAfternoon' | 'discover.greetingEvening' | 'discover.greetingNight'
+  >('discover.greetingEvening');
+
+  useEffect(() => {
+    setIsDesktopShell(isDesktopApp());
+    const hour = new Date().getHours();
+    if (hour >= 5 && hour < 12) setGreetingKey('discover.greetingMorning');
+    else if (hour >= 12 && hour < 18) setGreetingKey('discover.greetingAfternoon');
+    else if (hour >= 18 && hour < 23) setGreetingKey('discover.greetingEvening');
+    else setGreetingKey('discover.greetingNight');
+  }, []);
 
   const handleStartRadio = async () => {
     if (isLaunching) return;
@@ -159,7 +173,79 @@ export const HeroSection: React.FC = () => {
         </div>
       </div>
 
-      {/* DESKTOP HERO (>= md, untouched) */}
+      {/* DESKTOP NATIVE DASHBOARD BAR (>= md inside .exe) OR WEB HERO (>= md in browser) */}
+      {isDesktopShell ? (
+        <div
+          data-desktop-dashboard-hero="true"
+          className="hidden md:flex relative w-full min-h-[86px] rounded-[var(--radius-lg)] border border-white/[0.08] px-6 py-4 items-center justify-between gap-4 select-none overflow-hidden"
+          style={{
+            background:
+              'linear-gradient(120deg, rgba(var(--accent-rgb), 0.12) 0%, var(--surface-2) 48%, var(--bg-base) 100%)',
+          }}
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-[var(--accent)]/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)] shrink-0">
+              <Radio className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display font-black text-xl lg:text-2xl tracking-tight text-white leading-tight truncate">
+                {t(greetingKey)}
+              </h1>
+              <p className="text-[11px] font-mono text-white/45 tracking-wider uppercase truncate mt-0.5">
+                {isOnline ? t('discover.heroTag') : t('header.offlineMode')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => void handleStartRadio()}
+              disabled={isLaunching}
+              className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-all active:scale-[0.98] shadow-[var(--glow-shadow)] disabled:opacity-70 whitespace-nowrap"
+            >
+              {isLaunching ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current" />
+              )}
+              <span>
+                {isLaunching ? t('discover.connectingStream') : t('discover.mobileWaveTitle')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePage('sonic-radar')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.18] text-white/85 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>{t('nav.sonicRadar')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePage('local-drop')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.18] text-white/85 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <HardDriveDownload className="w-3.5 h-3.5 text-white/70" />
+              <span>{t('nav.localDrop')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLibraryFilterTab('offline');
+                setActivePage('library');
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.18] text-white/85 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-white/70" />
+              <span>{t('discover.desktopOfflineVault')}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div
         className="hidden md:flex relative w-full min-h-[240px] sm:h-80 rounded-[var(--radius-lg)] overflow-hidden border border-[var(--border-subtle)] shadow-2xl flex-col justify-between p-5 sm:p-10 select-none gap-4 transition-colors duration-500"
         style={{
@@ -225,6 +311,7 @@ export const HeroSection: React.FC = () => {
         </button>
       </div>
       </div>
+      )}
     </>
   );
 };

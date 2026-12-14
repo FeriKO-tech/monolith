@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Play,
+  Pause,
   Heart,
   Sparkles,
   ListPlus,
@@ -25,6 +27,8 @@ import {
   ArrowDown,
   X,
   Trash2,
+  User,
+  ChevronRight,
 } from 'lucide-react';
 import {
   useMonolithStore,
@@ -40,6 +44,7 @@ import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
 import { triggerHaptic } from '@/lib/haptics';
 import { DISMISS_MOBILE_OVERLAY_EVENT } from '@/lib/platform';
+import { splitCollabArtists } from '@/lib/artistUtils';
 import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
 import {
   getCachedBpm,
@@ -235,6 +240,7 @@ interface TrackRowProps {
   onRemovePlaylistRow: (track: TrackItem, index: number) => void;
   onCustomRemoveRow: (track: TrackItem, index: number) => void;
   onOpenActionSheet: (track: TrackItem, index: number) => void;
+  onOpenContextMenu: (track: TrackItem, index: number, x: number, y: number) => void;
   onDragStartRow: (index: number, e: React.DragEvent) => void;
   onDragOverRow: (index: number, e: React.DragEvent) => void;
   onDropRow: (index: number, e: React.DragEvent) => void;
@@ -281,6 +287,7 @@ const TrackRow = React.memo<TrackRowProps>(
     onRemovePlaylistRow,
     onCustomRemoveRow,
     onOpenActionSheet,
+    onOpenContextMenu,
     onDragStartRow,
     onDragOverRow,
     onDropRow,
@@ -395,6 +402,12 @@ const TrackRow = React.memo<TrackRowProps>(
             return;
           }
           onPlay(track, index);
+        }}
+        onContextMenu={(e) => {
+          if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenContextMenu(track, index, e.clientX, e.clientY);
         }}
         style={
           isMenuOpen
@@ -1032,6 +1045,63 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
     index: number;
   } | null>(null);
 
+  // Desktop right-click context menu target (>= md)
+  const [contextMenu, setContextMenu] = useState<{
+    track: TrackItem;
+    index: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [ctxPlaylistOpen, setCtxPlaylistOpen] = useState(false);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) {
+      setCtxPlaylistOpen(false);
+      return;
+    }
+    const closeMenu = () => setContextMenu(null);
+    const onMouseDown = (e: MouseEvent) => {
+      if (ctxMenuRef.current && ctxMenuRef.current.contains(e.target as Node)) return;
+      closeMenu();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    const onDismissOverlay = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      closeMenu();
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    };
+  }, [contextMenu]);
+
+  const handleOpenContextMenu = useCallback(
+    (track: TrackItem, index: number, clientX: number, clientY: number) => {
+      setPlaylistMenuTrackId(null);
+      setCtxPlaylistOpen(false);
+      const menuW = 244;
+      const menuH = 340;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const x = Math.max(8, Math.min(clientX, vw - menuW - 10));
+      const y = Math.max(38, Math.min(clientY, vh - menuH - 12));
+      setContextMenu({ track, index, x, y });
+    },
+    []
+  );
+
   useEffect(() => {
     if (!actionSheetState) return;
     const onDismissOverlay = (e: Event) => {
@@ -1460,6 +1530,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                   onRemovePlaylistRow={handleRemovePlaylistRow}
                   onCustomRemoveRow={handleCustomRemoveRow}
                   onOpenActionSheet={handleOpenActionSheet}
+                  onOpenContextMenu={handleOpenContextMenu}
                   onDragStartRow={handleDragStartRow}
                   onDragOverRow={handleDragOverRow}
                   onDropRow={handleDropRow}
@@ -1519,6 +1590,220 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
         onRequestAddToPlaylist={handleRequestAddToPlaylist}
         onClose={() => setActionSheetState(null)}
       />
+
+      {/* Desktop Native Right-Click Track Context Menu (>= md) */}
+      {contextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          (() => {
+            const ctxTrack = contextMenu.track;
+            const ctxIsCurrent = currentTrackId === ctxTrack.id;
+            const ctxIsPlaying = ctxIsCurrent && isPlaying;
+            const ctxIsLiked = Boolean(likedIds[ctxTrack.id]);
+            const ctxIsOffline = offlineSet.has(ctxTrack.id);
+            const ctxCanDownload = Boolean(ctxTrack.streamUrl);
+            const primaryArtist = splitCollabArtists(ctxTrack.artist)[0] || ctxTrack.artist;
+            const ctxDisplayTitle =
+              formatDisplayTrackTitle(ctxTrack.title, ctxTrack.artist) || ctxTrack.title;
+
+            return (
+              <div
+                ref={ctxMenuRef}
+                role="menu"
+                data-track-context-menu="true"
+                onContextMenu={(e) => e.preventDefault()}
+                style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+                className="hidden md:block fixed z-[120] w-[240px] rounded-xl bg-[#0c0c12]/[0.98] border border-white/[0.12] shadow-[0_18px_50px_rgba(0,0,0,0.82)] py-1.5 text-xs text-white select-none animate-in fade-in zoom-in-95 duration-100"
+              >
+                {/* Compact Track Header */}
+                <div className="px-3 py-1.5 mb-1 border-b border-white/[0.07]">
+                  <div className="font-semibold text-[11px] text-white truncate">
+                    {ctxDisplayTitle}
+                  </div>
+                  <div className="text-[10px] font-mono text-white/45 truncate">
+                    {ctxTrack.artist}
+                  </div>
+                </div>
+
+                {/* Play / Pause */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void handlePlayTrack(ctxTrack, contextMenu.index);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/90 hover:bg-white/[0.08] hover:text-white transition-colors"
+                >
+                  {ctxIsPlaying ? (
+                    <Pause className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  )}
+                  <span className="truncate font-medium">
+                    {ctxIsPlaying ? t('player.pause') : t('player.play')}
+                  </span>
+                </button>
+
+                {/* Play Next */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handlePlayNextRow(ctxTrack);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                >
+                  <CornerDownRight className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                  <span className="truncate">{t('entity.playNext')}</span>
+                </button>
+
+                {/* Add to Queue */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleAddToQueueRow(ctxTrack);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                >
+                  <ListPlus className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                  <span className="truncate">{t('entity.addToQueue')}</span>
+                </button>
+
+                <div className="my-1 border-t border-white/[0.07]" />
+
+                {/* Like / Unlike */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    toggleLike(ctxTrack.id, ctxTrack);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      ctxIsLiked ? 'text-[var(--accent)] fill-current' : 'text-white/60'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {ctxIsLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
+                  </span>
+                </button>
+
+                {/* Add to Playlist (expandable inline submenu) */}
+                <div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setCtxPlaylistOpen((prev) => !prev)}
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <FolderPlus className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                      <span className="truncate">{t('entity.addToPlaylist')}</span>
+                    </span>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 text-white/45 shrink-0 transition-transform ${
+                        ctxPlaylistOpen ? 'rotate-90' : ''
+                      }`}
+                    />
+                  </button>
+                  {ctxPlaylistOpen && (
+                    <div className="mx-2 mb-1 rounded-lg bg-white/[0.04] border border-white/[0.07] max-h-36 overflow-y-auto py-1">
+                      {playlists.length === 0 ? (
+                        <div className="px-2.5 py-1.5 text-[11px] font-mono text-white/40">
+                          {t('table.noPlaylistsYet')}
+                        </div>
+                      ) : (
+                        playlists.map((pl) => {
+                          const alreadyIn = pl.tracks.some((tr) => tr.id === ctxTrack.id);
+                          return (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              onClick={() => {
+                                handleRequestAddToPlaylist(pl.id, ctxTrack);
+                                setContextMenu(null);
+                              }}
+                              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] text-white/80 hover:bg-white/[0.08] hover:text-white transition-colors"
+                            >
+                              <span className="truncate">{pl.name}</span>
+                              {alreadyIn && (
+                                <Check className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="my-1 border-t border-white/[0.07]" />
+
+                {/* Go to Artist */}
+                {primaryArtist && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleOpenArtist(primaryArtist);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                  >
+                    <User className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                    <span className="truncate">{t('table.ctxGoToArtist')}</span>
+                  </button>
+                )}
+
+                {/* Share / Copy Link */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleShareTrackRow(ctxTrack);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                  <span className="truncate">{t('entity.shareTrackLink')}</span>
+                </button>
+
+                {/* Save / Remove Offline */}
+                {ctxCanDownload && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleToggleOffline(ctxTrack, ctxIsOffline);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
+                  >
+                    {ctxIsOffline ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {ctxIsOffline
+                        ? t('table.ctxRemoveOffline')
+                        : t('table.downloadOfflineTooltip')}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })(),
+          document.body
+        )}
     </div>
   );
 });
