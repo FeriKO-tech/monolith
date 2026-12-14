@@ -386,6 +386,10 @@ export async function startMainWindowDrag(): Promise<void> {
 export async function minimizeDesktopWindow(): Promise<void> {
   if (typeof window === 'undefined' || !isDesktopApp()) return;
   try {
+    if (isElectron()) {
+      await invokeDesktop('window_minimize');
+      return;
+    }
     if (isTauri()) {
       const currentWin = getTauriCurrentWindow();
       if (currentWin && typeof currentWin.minimize === 'function') {
@@ -396,9 +400,7 @@ export async function minimizeDesktopWindow(): Promise<void> {
       if (invoke) {
         await invoke('plugin:window|minimize');
       }
-      return;
     }
-    await invokeDesktop('window_minimize');
   } catch {
     // Silent no-op
   }
@@ -407,6 +409,11 @@ export async function minimizeDesktopWindow(): Promise<void> {
 export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
   if (typeof window === 'undefined' || !isDesktopApp()) return false;
   try {
+    if (isElectron()) {
+      const nextState = await invokeDesktop<boolean>('window_toggle_maximize');
+      if (typeof nextState === 'boolean') return nextState;
+      return await isDesktopWindowMaximized();
+    }
     if (isTauri()) {
       const currentWin = getTauriCurrentWindow();
       if (currentWin && typeof currentWin.toggleMaximize === 'function') {
@@ -418,10 +425,8 @@ export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
         await invoke('plugin:window|toggle_maximize');
         return await isDesktopWindowMaximized();
       }
-      return false;
     }
-    await invokeDesktop('window_toggle_maximize');
-    return await isDesktopWindowMaximized();
+    return false;
   } catch {
     return false;
   }
@@ -430,6 +435,9 @@ export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
 export async function isDesktopWindowMaximized(): Promise<boolean> {
   if (typeof window === 'undefined' || !isDesktopApp()) return false;
   try {
+    if (isElectron()) {
+      return Boolean(await invokeDesktop<boolean>('window_is_maximized'));
+    }
     if (isTauri()) {
       const currentWin = getTauriCurrentWindow();
       if (currentWin && typeof currentWin.isMaximized === 'function') {
@@ -439,9 +447,8 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
       if (invoke) {
         return Boolean(await invoke<boolean>('plugin:window|is_maximized'));
       }
-      return false;
     }
-    return Boolean(await invokeDesktop<boolean>('window_is_maximized'));
+    return false;
   } catch {
     return false;
   }
@@ -450,6 +457,10 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
 export async function isDesktopWindowDecorated(): Promise<boolean | null> {
   if (typeof window === 'undefined' || !isDesktopApp()) return null;
   try {
+    if (isElectron()) {
+      const bridge = getElectronBridge();
+      return bridge?.isFrameless === true ? false : true;
+    }
     if (isTauri()) {
       const currentWin = getTauriCurrentWindow();
       if (currentWin && typeof currentWin.isDecorated === 'function') {
@@ -459,13 +470,42 @@ export async function isDesktopWindowDecorated(): Promise<boolean | null> {
       if (invoke) {
         return Boolean(await invoke<boolean>('plugin:window|is_decorated'));
       }
-      return null;
     }
-    const decorated = await invokeDesktop<boolean>('window_is_decorated');
-    return typeof decorated === 'boolean' ? decorated : null;
+    return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Synchronous frameless check:
+ * - Electron: checks explicit `window.__ECHOLITH_DESKTOP__.isFrameless === true` (instant, zero flicker on old <= 3.4.0 .exe).
+ * - Tauri: returns `null` (must be confirmed asynchronously via `isFramelessDesktopWindow()`).
+ * - Web/Mobile: returns `false`.
+ */
+export function isFramelessDesktopWindowSync(): boolean | null {
+  if (typeof window === 'undefined' || !isDesktopApp()) return false;
+  if (isElectron()) {
+    return getElectronBridge()?.isFrameless === true;
+  }
+  return null;
+}
+
+/**
+ * Authoritative check confirming the host desktop window has NO native OS frame:
+ * - Electron: true ONLY when `window.__ECHOLITH_DESKTOP__?.isFrameless === true`.
+ * - Tauri: true ONLY when `isDecorated()` explicitly resolves to `false`.
+ */
+export async function isFramelessDesktopWindow(): Promise<boolean> {
+  if (typeof window === 'undefined' || !isDesktopApp()) return false;
+  if (isElectron()) {
+    return getElectronBridge()?.isFrameless === true;
+  }
+  if (isTauri()) {
+    const decorated = await isDesktopWindowDecorated();
+    return decorated === false;
+  }
+  return false;
 }
 
 export async function isDesktopWindowFullscreen(): Promise<boolean> {
@@ -488,6 +528,10 @@ export async function isDesktopWindowFullscreen(): Promise<boolean> {
 export async function closeDesktopWindow(): Promise<void> {
   if (typeof window === 'undefined' || !isDesktopApp()) return;
   try {
+    if (isElectron()) {
+      await invokeDesktop('window_close');
+      return;
+    }
     if (isTauri()) {
       const currentWin = getTauriCurrentWindow();
       if (currentWin && typeof currentWin.close === 'function') {
@@ -498,9 +542,7 @@ export async function closeDesktopWindow(): Promise<void> {
       if (invoke) {
         await invoke('plugin:window|close');
       }
-      return;
     }
-    await invokeDesktop('window_close');
   } catch {
     // Silent no-op
   }
@@ -519,6 +561,18 @@ export async function setDesktopWindowTitle(
   } catch {}
 
   if (!isDesktopApp()) return;
+
+  if (isElectron()) {
+    try {
+      await invokeDesktop('window_set_title', {
+        title: cleanTitle,
+        trayTooltip: cleanTooltip,
+      });
+    } catch {
+      // Silent no-op on older Electron builds without window_set_title
+    }
+    return;
+  }
 
   if (isTauri()) {
     try {
@@ -547,10 +601,56 @@ export async function setDesktopWindowTitle(
   }
 }
 
+export function listenDesktopWindowMaximized(
+  onChange: (maximized: boolean) => void
+): () => void {
+  if (typeof window === 'undefined' || !isDesktopApp()) return () => {};
+
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+
+  void listenDesktop<boolean>('echolith-window-maximized', (payload) => {
+    if (!disposed && typeof payload === 'boolean') {
+      onChange(payload);
+    }
+  })
+    .then((unsub) => {
+      if (disposed) {
+        try {
+          unsub();
+        } catch {}
+      } else {
+        unlisten = unsub;
+      }
+    })
+    .catch(() => {
+      // Ignore on shells without echolith-window-maximized event
+    });
+
+  return () => {
+    disposed = true;
+    if (unlisten) {
+      try {
+        unlisten();
+      } catch {}
+      unlisten = null;
+    }
+  };
+}
+
 export async function openExternalUrl(rawUrl: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const trimmed = (rawUrl || '').trim();
   if (!/^https?:\/\//i.test(trimmed)) return false;
+
+  if (isElectron()) {
+    try {
+      await invokeDesktop('open_external_url', { url: trimmed });
+      return true;
+    } catch {
+      // Fall back to window.open which Electron main redirects via shell.openExternal
+    }
+  }
 
   if (isTauri()) {
     const invoke = getTauriInvoke();

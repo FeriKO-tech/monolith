@@ -5,6 +5,7 @@ export const APP_VERSION = '2.3.4';
 
 export interface EcholithDesktopBridge {
   platform: 'electron';
+  isFrameless?: boolean;
   getVersion: () => Promise<string>;
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
   listen: <T = unknown>(event: string, cb: (payload: T) => void) => () => void;

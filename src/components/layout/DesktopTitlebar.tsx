@@ -7,10 +7,11 @@ import { useMonolithStore, Page } from '@/lib/store';
 import { isDesktopApp, isElectron } from '@/lib/platform';
 import {
   closeDesktopWindow,
-  getDesktopAppVersion,
-  isDesktopWindowDecorated,
   isDesktopWindowFullscreen,
   isDesktopWindowMaximized,
+  isFramelessDesktopWindow,
+  isFramelessDesktopWindowSync,
+  listenDesktopWindowMaximized,
   minimizeDesktopWindow,
   startMainWindowDrag,
   toggleMaximizeDesktopWindow,
@@ -27,29 +28,9 @@ interface NavHistoryEntry {
 
 export const DESKTOP_NAV_BACK_EVENT = 'echolith-desktop-nav-back';
 export const DESKTOP_NAV_FORWARD_EVENT = 'echolith-desktop-nav-forward';
-const MIN_FRAMELESS_DESKTOP_VERSION = '3.4.0';
 
-function parseSemverTuple(raw?: string | null): [number, number, number] | null {
-  if (!raw) return null;
-  const match = raw.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return null;
-  return [
-    Number.parseInt(match[1], 10),
-    Number.parseInt(match[2], 10),
-    Number.parseInt(match[3], 10),
-  ];
-}
-
-function isVersionAtLeast(raw: string | null, minVersion: string): boolean {
-  const cur = parseSemverTuple(raw);
-  const min = parseSemverTuple(minVersion);
-  if (!cur || !min) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (cur[i] > min[i]) return true;
-    if (cur[i] < min[i]) return false;
-  }
-  return true;
-}
+const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as React.CSSProperties;
+const NO_DRAG_REGION_STYLE = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
 function entryKey(entry: NavHistoryEntry): string {
   return `${entry.page}::${entry.artistTarget?.id || ''}::${entry.artistTarget?.name || ''}::${entry.albumTargetId || ''}`;
@@ -201,8 +182,8 @@ export const DesktopTitlebar: React.FC = () => {
     };
   }, [isDesktop, handleNavBack, handleNavForward]);
 
-  // Detect desktop shell, guard against double window frames on older/decorated .exe builds,
-  // and sync maximized/fullscreen states on resize
+  // Detect desktop shell, strictly verify frameless host window (Electron isFrameless === true
+  // or Tauri isDecorated === false), and keep maximize/fullscreen icons synced (including Aero Snap)
   useEffect(() => {
     const desktop = isDesktopApp();
     setIsDesktop(desktop);
@@ -213,35 +194,19 @@ export const DesktopTitlebar: React.FC = () => {
 
     let alive = true;
 
-    const verifyFramelessWindow = async () => {
-      const [decorated, appVersion] = await Promise.all([
-        isDesktopWindowDecorated(),
-        getDesktopAppVersion(),
-      ]);
-      if (!alive) return;
-
-      // Never render custom titlebar when the OS window still has native decorations
-      if (decorated === true) {
-        setFramelessSupport(false);
+    const syncCheck = isFramelessDesktopWindowSync();
+    if (syncCheck !== null) {
+      setFramelessSupport(syncCheck);
+      if (!syncCheck) {
         return;
       }
-
-      // Never render custom titlebar on .exe builds older than 3.4.0 (native Windows frame enabled)
-      const versionMeetsMin = isVersionAtLeast(appVersion, MIN_FRAMELESS_DESKTOP_VERSION);
-      if (appVersion !== null && !versionMeetsMin) {
-        setFramelessSupport(false);
-        return;
-      }
-
-      // Electron builds must explicitly confirm decorated === false so native-frame Electron windows never double-bar
-      if (isElectron()) {
-        setFramelessSupport(decorated === false && versionMeetsMin);
-        return;
-      }
-
-      // Tauri: enable once frameless decorations === false OR version >= 3.4.0 is confirmed
-      setFramelessSupport(decorated === false || versionMeetsMin);
-    };
+    } else {
+      void isFramelessDesktopWindow().then((supported) => {
+        if (alive) {
+          setFramelessSupport(supported);
+        }
+      });
+    }
 
     const syncWindowState = async () => {
       const [maxed, full] = await Promise.all([
@@ -253,8 +218,13 @@ export const DesktopTitlebar: React.FC = () => {
       setIsFullscreen(full);
     };
 
-    void verifyFramelessWindow();
     void syncWindowState();
+
+    const unlistenMaximized = listenDesktopWindowMaximized((maxed) => {
+      if (alive) {
+        setIsMaximized(maxed);
+      }
+    });
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const handleResize = () => {
@@ -272,6 +242,7 @@ export const DesktopTitlebar: React.FC = () => {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => {
       alive = false;
+      unlistenMaximized();
       if (resizeTimer) clearTimeout(resizeTimer);
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -305,11 +276,19 @@ export const DesktopTitlebar: React.FC = () => {
     : '';
 
   const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Electron handles drag, Aero Snap, and double-click maximize natively via -webkit-app-region: drag
+    if (isElectron()) return;
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, input, [data-no-drag="true"]')) return;
     if (e.detail === 2) return;
     void startMainWindowDrag();
+  };
+
+  const handleDragDoubleClick = () => {
+    // Avoid double-toggling in Electron where -webkit-app-region: drag already maximizes on double-click
+    if (isElectron()) return;
+    void handleToggleMaximize();
   };
 
   const handleToggleMaximize = async () => {
@@ -320,14 +299,23 @@ export const DesktopTitlebar: React.FC = () => {
   return (
     <div
       data-desktop-titlebar="true"
+      data-tauri-drag-region=""
+      onMouseDown={handleDragMouseDown}
+      onDoubleClick={handleDragDoubleClick}
+      style={DRAG_REGION_STYLE}
       className="relative z-[60] flex items-center justify-between h-8 w-full shrink-0 bg-[#07070b] border-b border-white/[0.06] select-none"
     >
       {/* Left: Internal Back / Forward Navigation (mini brand mark shown ONLY when Sidebar is collapsed) */}
-      <div className="flex items-center gap-1.5 pl-2.5 pr-2 shrink-0" data-no-drag="true">
+      <div
+        className="flex items-center gap-1.5 pl-2.5 pr-2 shrink-0"
+        data-no-drag="true"
+        style={NO_DRAG_REGION_STYLE}
+      >
         {sidebarCollapsed ? (
           <button
             type="button"
             onClick={() => setActivePage('discover')}
+            style={NO_DRAG_REGION_STYLE}
             className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors pr-1.5"
             title="ECHOLITH"
             aria-label="ECHOLITH"
@@ -347,6 +335,7 @@ export const DesktopTitlebar: React.FC = () => {
         )}
 
         <div
+          style={NO_DRAG_REGION_STYLE}
           className={`flex items-center gap-0.5 ${
             sidebarCollapsed ? 'pl-1 border-l border-white/[0.07]' : ''
           }`}
@@ -355,6 +344,7 @@ export const DesktopTitlebar: React.FC = () => {
             type="button"
             onClick={() => void handleNavBack()}
             disabled={!canGoBack && activePage === 'discover'}
+            style={NO_DRAG_REGION_STYLE}
             className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors"
             title={t('header.navBack')}
             aria-label={t('header.navBack')}
@@ -365,6 +355,7 @@ export const DesktopTitlebar: React.FC = () => {
             type="button"
             onClick={() => void handleNavForward()}
             disabled={!canGoForward}
+            style={NO_DRAG_REGION_STYLE}
             className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors"
             title={t('header.navForward')}
             aria-label={t('header.navForward')}
@@ -377,10 +368,8 @@ export const DesktopTitlebar: React.FC = () => {
       {/* Center: Full Draggable Window Strip + Subtle Now Playing Indicator */}
       <div
         data-tauri-drag-region=""
-        onMouseDown={handleDragMouseDown}
-        onDoubleClick={() => void handleToggleMaximize()}
+        style={DRAG_REGION_STYLE}
         className="flex-1 h-full min-w-0 flex items-center justify-center px-3 cursor-default"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         {nowPlayingSummary && (
           <div className="pointer-events-none flex items-center gap-1.5 max-w-[460px] min-w-0 text-[11px] font-mono text-white/45 truncate">
@@ -401,11 +390,12 @@ export const DesktopTitlebar: React.FC = () => {
       <div
         className="flex items-center h-full shrink-0"
         data-no-drag="true"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        style={NO_DRAG_REGION_STYLE}
       >
         <button
           type="button"
           onClick={() => void minimizeDesktopWindow()}
+          style={NO_DRAG_REGION_STYLE}
           className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
           title={t('header.winMinimize')}
           aria-label={t('header.winMinimize')}
@@ -418,6 +408,7 @@ export const DesktopTitlebar: React.FC = () => {
         <button
           type="button"
           onClick={() => void handleToggleMaximize()}
+          style={NO_DRAG_REGION_STYLE}
           className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
           title={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
           aria-label={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
@@ -440,6 +431,7 @@ export const DesktopTitlebar: React.FC = () => {
         <button
           type="button"
           onClick={() => void closeDesktopWindow()}
+          style={NO_DRAG_REGION_STYLE}
           className="w-11 h-8 flex items-center justify-center text-white/70 hover:bg-[#c42b1c] hover:text-white transition-colors"
           title={t('header.winClose')}
           aria-label={t('header.winClose')}

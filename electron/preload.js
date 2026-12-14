@@ -13,6 +13,12 @@ const ALLOWED_INVOKE_COMMANDS = new Set([
   'mini_player_action',
   'download_and_install_update',
   'focus_main_window',
+  'window_minimize',
+  'window_toggle_maximize',
+  'window_is_maximized',
+  'window_close',
+  'window_set_title',
+  'open_external_url',
 ]);
 
 const ALLOWED_LISTEN_EVENTS = new Set([
@@ -21,10 +27,12 @@ const ALLOWED_LISTEN_EVENTS = new Set([
   'monolith-mini-visibility',
   'monolith-update-progress',
   'monolith-deep-link',
+  'echolith-window-maximized',
 ]);
 
 contextBridge.exposeInMainWorld('__ECHOLITH_DESKTOP__', Object.freeze({
   platform: 'electron',
+  isFrameless: true,
   getVersion: () => ipcRenderer.invoke('get_app_version'),
   invoke: (cmd, args) => {
     if (typeof cmd !== 'string' || !ALLOWED_INVOKE_COMMANDS.has(cmd)) {

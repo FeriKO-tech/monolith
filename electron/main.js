@@ -11,6 +11,7 @@ const {
   ipcMain,
   Menu,
   nativeImage,
+  screen,
   shell,
   Tray,
 } = require('electron');
@@ -55,6 +56,243 @@ let trayLocale = 'ru';
 let lastMiniState = null;
 let isQuitting = false;
 let isUpdateInProgress = false;
+let lastNormalWindowBounds = null;
+let windowStateSaveTimer = null;
+
+const DEFAULT_MAIN_WIDTH = 1280;
+const DEFAULT_MAIN_HEIGHT = 820;
+const MIN_MAIN_WIDTH = 960;
+const MIN_MAIN_HEIGHT = 640;
+const WINDOW_STATE_DEBOUNCE_MS = 500;
+
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function isRectVisibleOnDisplays(bounds) {
+  if (!bounds || typeof bounds !== 'object') return false;
+  const { x, y, width, height } = bounds;
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    return false;
+  }
+
+  let displays = [];
+  try {
+    displays = screen.getAllDisplays();
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(displays) || displays.length === 0) return false;
+
+  const winLeft = x;
+  const winTop = y;
+  const winRight = x + width;
+  const titlebarBottom = y + Math.min(height, 48);
+
+  for (const display of displays) {
+    const area = display?.workArea || display?.bounds;
+    if (!area) continue;
+    const areaLeft = area.x;
+    const areaTop = area.y;
+    const areaRight = area.x + area.width;
+    const areaBottom = area.y + area.height;
+    const overlapX = Math.min(winRight, areaRight) - Math.max(winLeft, areaLeft);
+    const overlapY = Math.min(titlebarBottom, areaBottom) - Math.max(winTop, areaTop);
+    if (overlapX >= 120 && overlapY >= 24) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function loadSavedWindowState() {
+  const fallback = {
+    width: DEFAULT_MAIN_WIDTH,
+    height: DEFAULT_MAIN_HEIGHT,
+    x: undefined,
+    y: undefined,
+    maximized: false,
+    hasValidPosition: false,
+  };
+
+  try {
+    const raw = fs.readFileSync(getWindowStatePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return fallback;
+
+    const width = Number(parsed.width);
+    const height = Number(parsed.height);
+    const x = Number(parsed.x);
+    const y = Number(parsed.y);
+    const maximized = Boolean(parsed.maximized);
+
+    const validSize =
+      Number.isFinite(width) &&
+      Number.isFinite(height) &&
+      width >= MIN_MAIN_WIDTH &&
+      width <= 7680 &&
+      height >= MIN_MAIN_HEIGHT &&
+      height <= 4320;
+
+    const safeWidth = validSize ? Math.round(width) : DEFAULT_MAIN_WIDTH;
+    const safeHeight = validSize ? Math.round(height) : DEFAULT_MAIN_HEIGHT;
+
+    const hasValidPosition =
+      Number.isFinite(x) &&
+      Number.isFinite(y) &&
+      isRectVisibleOnDisplays({ x: Math.round(x), y: Math.round(y), width: safeWidth, height: safeHeight });
+
+    if (hasValidPosition) {
+      lastNormalWindowBounds = {
+        width: safeWidth,
+        height: safeHeight,
+        x: Math.round(x),
+        y: Math.round(y),
+      };
+    }
+
+    return {
+      width: safeWidth,
+      height: safeHeight,
+      x: hasValidPosition ? Math.round(x) : undefined,
+      y: hasValidPosition ? Math.round(y) : undefined,
+      maximized,
+      hasValidPosition,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveWindowStateNow(win) {
+  if (windowStateSaveTimer) {
+    clearTimeout(windowStateSaveTimer);
+    windowStateSaveTimer = null;
+  }
+  if (!win || win.isDestroyed() || win.isMinimized()) return;
+
+  try {
+    const isMaximized = win.isMaximized();
+    const isFullScreen = win.isFullScreen();
+    if (!isMaximized && !isFullScreen) {
+      const bounds = win.getBounds();
+      if (bounds.width >= MIN_MAIN_WIDTH && bounds.height >= MIN_MAIN_HEIGHT) {
+        lastNormalWindowBounds = {
+          width: bounds.width,
+          height: bounds.height,
+          x: bounds.x,
+          y: bounds.y,
+        };
+      }
+    }
+
+    const base = lastNormalWindowBounds || win.getNormalBounds?.() || win.getBounds();
+    if (!base || base.width < MIN_MAIN_WIDTH || base.height < MIN_MAIN_HEIGHT) return;
+
+    const snapshot = {
+      width: Math.round(base.width),
+      height: Math.round(base.height),
+      x: Math.round(base.x),
+      y: Math.round(base.y),
+      maximized: isMaximized,
+    };
+    const filePath = getWindowStatePath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(snapshot, null, 2), 'utf8');
+  } catch {
+    // Non-fatal: window geometry persistence must never block app lifecycle
+  }
+}
+
+function scheduleWindowStateSave(win) {
+  if (!win || win.isDestroyed()) return;
+  if (windowStateSaveTimer) {
+    clearTimeout(windowStateSaveTimer);
+  }
+  windowStateSaveTimer = setTimeout(() => {
+    windowStateSaveTimer = null;
+    saveWindowStateNow(win);
+  }, WINDOW_STATE_DEBOUNCE_MS);
+}
+
+function attachNativeWebContentsLock(win) {
+  if (!win || win.isDestroyed()) return;
+  const wc = win.webContents;
+
+  const lockZoom = () => {
+    if (win.isDestroyed()) return;
+    try {
+      void wc.setVisualZoomLevelLimits(1, 1).catch(() => {});
+      wc.setZoomFactor(1);
+      wc.setZoomLevel(0);
+    } catch {}
+  };
+
+  lockZoom();
+  wc.on('did-finish-load', lockZoom);
+  wc.on('did-navigate-in-page', lockZoom);
+
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+
+    const key = String(input.key || '').toLowerCase();
+    const code = String(input.code || '');
+    const ctrlOrMeta = Boolean(input.control || input.meta);
+
+    if (key === 'f5' || key === 'f7') {
+      event.preventDefault();
+      return;
+    }
+
+    if (app.isPackaged && (key === 'f12' || (ctrlOrMeta && input.shift && key === 'i'))) {
+      event.preventDefault();
+      return;
+    }
+
+    if (ctrlOrMeta) {
+      if (
+        key === 'r' ||
+        key === 'p' ||
+        key === 's' ||
+        key === 'u' ||
+        key === '+' ||
+        key === '-' ||
+        key === '=' ||
+        key === '_' ||
+        key === '0' ||
+        code === 'Equal' ||
+        code === 'Minus' ||
+        code === 'NumpadAdd' ||
+        code === 'NumpadSubtract' ||
+        code === 'Digit0' ||
+        code === 'Numpad0'
+      ) {
+        event.preventDefault();
+      }
+    }
+  });
+
+  wc.on('context-menu', (_event, params) => {
+    if (!params || !params.isEditable) {
+      return;
+    }
+    const flags = params.editFlags || {};
+    const editMenu = Menu.buildFromTemplate([
+      { role: 'cut', enabled: Boolean(flags.canCut) },
+      { role: 'copy', enabled: Boolean(flags.canCopy) },
+      { role: 'paste', enabled: Boolean(flags.canPaste) },
+      { type: 'separator' },
+      { role: 'selectAll', enabled: Boolean(flags.canSelectAll) },
+    ]);
+    editMenu.popup({ window: win });
+  });
+}
 
 const discordRpc = new DiscordRpcClient();
 
@@ -82,6 +320,8 @@ function isAllowedOAuthPopupUrl(raw) {
     host === 'echolith.web.app' ||
     host === 'monolith-audio.web.app' ||
     host === 'accounts.google.com' ||
+    host === 'google.com' ||
+    host.endsWith('.google.com') ||
     host.endsWith('.firebaseapp.com')
   );
 }
@@ -266,12 +506,14 @@ function createTray() {
 }
 
 function createMainWindow(initialDeepLink) {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 960,
-    minHeight: 640,
-    center: true,
+  const savedState = loadSavedWindowState();
+  const winOptions = {
+    width: savedState.width,
+    height: savedState.height,
+    minWidth: MIN_MAIN_WIDTH,
+    minHeight: MIN_MAIN_HEIGHT,
+    frame: false,
+    resizable: true,
     title: 'ECHOLITH',
     icon: ICON_PATH,
     backgroundColor: '#09090d',
@@ -284,14 +526,53 @@ function createMainWindow(initialDeepLink) {
       sandbox: true,
       backgroundThrottling: false,
     },
-  });
+  };
+
+  if (savedState.hasValidPosition) {
+    winOptions.x = savedState.x;
+    winOptions.y = savedState.y;
+  } else {
+    winOptions.center = true;
+  }
+
+  const win = new BrowserWindow(winOptions);
 
   mainWindow = win;
+  win.setMenu(null);
   win.setMenuBarVisibility(false);
+  attachNativeWebContentsLock(win);
 
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
+      if (savedState.maximized) {
+        win.maximize();
+      }
       win.show();
+      sendToWindow(win, 'echolith-window-maximized', win.isMaximized());
+    }
+  });
+
+  win.on('resize', () => {
+    scheduleWindowStateSave(win);
+  });
+
+  win.on('move', () => {
+    scheduleWindowStateSave(win);
+  });
+
+  win.on('maximize', () => {
+    sendToWindow(win, 'echolith-window-maximized', true);
+    scheduleWindowStateSave(win);
+  });
+
+  win.on('unmaximize', () => {
+    sendToWindow(win, 'echolith-window-maximized', false);
+    scheduleWindowStateSave(win);
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    if (!win.isDestroyed()) {
+      sendToWindow(win, 'echolith-window-maximized', win.isMaximized());
     }
   });
 
@@ -341,6 +622,7 @@ function createMainWindow(initialDeepLink) {
   });
 
   win.on('close', (event) => {
+    saveWindowStateNow(win);
     if (!isQuitting) {
       event.preventDefault();
       win.hide();
@@ -423,7 +705,9 @@ function toggleMiniPlayerWindow() {
   });
 
   miniWindow = win;
+  win.setMenu(null);
   win.setMenuBarVisibility(false);
+  attachNativeWebContentsLock(win);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternalSafely(url);
@@ -743,6 +1027,9 @@ async function downloadAndInstallUpdate(rawUrl) {
 
 function quitApp() {
   isQuitting = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    saveWindowStateNow(mainWindow);
+  }
   discordRpc.destroy();
   if (miniWindow && !miniWindow.isDestroyed()) {
     miniWindow.destroy();
@@ -824,6 +1111,52 @@ function registerIpcHandlers() {
   handleTrusted('focus_main_window', () => {
     showMainWindow();
   });
+
+  handleTrusted('window_minimize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.minimize();
+    }
+  });
+
+  handleTrusted('window_toggle_maximize', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return false;
+    }
+    mainWindow.maximize();
+    return true;
+  });
+
+  handleTrusted('window_is_maximized', () => {
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized());
+  });
+
+  handleTrusted('window_close', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      saveWindowStateNow(mainWindow);
+      mainWindow.hide();
+    }
+  });
+
+  handleTrusted('window_set_title', (args) => {
+    const rawTitle = typeof args.title === 'string' ? args.title.trim() : '';
+    const cleanTitle = rawTitle ? rawTitle.slice(0, 120) : 'ECHOLITH';
+    const rawTooltip = typeof args.trayTooltip === 'string' ? args.trayTooltip.trim() : '';
+    const cleanTooltip = rawTooltip ? rawTooltip.slice(0, 120) : cleanTitle;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(cleanTitle);
+    }
+    if (tray && !tray.isDestroyed()) {
+      tray.setToolTip(cleanTooltip);
+    }
+  });
+
+  handleTrusted('open_external_url', (args) => {
+    if (typeof args.url === 'string') {
+      openExternalSafely(args.url);
+    }
+  });
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -851,6 +1184,9 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      saveWindowStateNow(mainWindow);
+    }
   });
 
   app.on('will-quit', () => {
