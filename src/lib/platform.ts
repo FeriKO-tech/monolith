@@ -163,6 +163,65 @@ export function isMobileEdgeSupported(): boolean {
   );
 }
 
+export const DISMISS_MOBILE_OVERLAY_EVENT = 'echolith-dismiss-top-overlay';
+export const DISMISS_MOBILE_MODAL_EVENT = 'echolith-dismiss-local-modal';
+
+/**
+ * Subscribes to Android hardware / gesture Back button events via @capacitor/app.
+ * Strictly guarded by isCapacitor(); returns a safe cleanup function.
+ */
+export async function registerAndroidBackHandler(
+  onBack: () => void | Promise<void>
+): Promise<() => void> {
+  if (typeof window === 'undefined' || !isCapacitor()) {
+    return () => {};
+  }
+
+  try {
+    const { App } = await import('@capacitor/app');
+    const handle = await App.addListener('backButton', () => {
+      void onBack();
+    });
+    return () => {
+      try {
+        void handle.remove();
+      } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * Minimizes the native Capacitor app to background without killing background audio playback.
+ */
+export async function minimizeNativeApp(): Promise<void> {
+  if (typeof window === 'undefined' || !isCapacitor()) return;
+  try {
+    const { App } = await import('@capacitor/app');
+    if (typeof App.minimizeApp === 'function') {
+      await App.minimizeApp();
+    }
+  } catch {
+    // Silent no-op outside native shell
+  }
+}
+
+/**
+ * Smoothly fades out the Capacitor native SplashScreen once the app UI is mounted.
+ */
+export async function hideNativeSplashScreen(fadeOutDuration = 220): Promise<void> {
+  if (typeof window === 'undefined' || !isCapacitor()) return;
+  try {
+    const { SplashScreen } = await import('@capacitor/splash-screen');
+    if (typeof SplashScreen?.hide === 'function') {
+      await SplashScreen.hide({ fadeOutDuration });
+    }
+  } catch {
+    // Silent no-op outside native shell or on older APK builds
+  }
+}
+
 /**
  * Toggles Android immersive sticky fullscreen, proximity screen-off guard,
  * and optional lockscreen display for OLED Edge Mode. Strict no-op outside Android Capacitor.

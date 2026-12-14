@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Smartphone,
   Users,
@@ -28,11 +29,16 @@ import {
   MessageSquarePlus,
   Car,
   ScanLine,
-  ExternalLink,
+  Settings,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import { signOutUser } from '@/lib/firebase';
-import { isMobileEdgeSupported, isNativeApp } from '@/lib/platform';
+import {
+  DISMISS_MOBILE_MODAL_EVENT,
+  DISMISS_MOBILE_OVERLAY_EVENT,
+  isMobileEdgeSupported,
+  isNativeApp,
+} from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
@@ -143,10 +149,19 @@ export const Header: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [authUser, tasteOnboardingDone, isAuthModalOpen, isTheaterMode]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileMenuView, setMobileMenuView] = useState<'main' | 'settings'>('main');
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
   const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
   const [isMac, setIsMac] = useState(false);
+  const sheetDragControls = useDragControls();
+  const sheetScrollRef = useRef<HTMLDivElement | null>(null);
+  const sheetSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const closeMobileMenu = useCallback(() => {
+    setMobileMenuOpen(false);
+    setMobileMenuView('main');
+  }, []);
 
   useEffect(() => {
     setIsNative(isNativeApp());
@@ -169,13 +184,38 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!mobileMenuOpen) {
+      setMobileMenuView('main');
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') closeMobileMenu();
+    };
+    const onDismissOverlay = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      closeMobileMenu();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen]);
+    window.addEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    };
+  }, [mobileMenuOpen, closeMobileMenu]);
+
+  useEffect(() => {
+    if (!isInstallModalOpen) return;
+    const onDismissModal = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      setIsInstallModalOpen(false);
+    };
+    window.addEventListener(DISMISS_MOBILE_MODAL_EVENT, onDismissModal);
+    return () => {
+      window.removeEventListener(DISMISS_MOBILE_MODAL_EVENT, onDismissModal);
+    };
+  }, [isInstallModalOpen]);
 
   const getPageTitle = () => {
     switch (activePage) {
@@ -220,6 +260,15 @@ export const Header: React.FC = () => {
 
   const userInitial =
     (authUser?.displayName || authUser?.email || 'E').charAt(0).toUpperCase();
+
+  const nodeDotClass =
+    streamNodeStatus === 'local' || streamNodeStatus === 'online'
+      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+      : streamNodeStatus === 'checking'
+      ? 'bg-amber-300 animate-ping'
+      : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]';
+
+  const jamParticipantCount = jamRoom ? Object.keys(jamRoom.participants || {}).length : 0;
 
   return (
     <>
@@ -495,447 +544,617 @@ export const Header: React.FC = () => {
         </div>
       </header>
 
-      {/* Mobile Compact Menu Popover (rendered outside overflow-hidden header) */}
+      {/* Mobile Native Bento Bottom Sheet (< md, rendered outside overflow-hidden header) */}
       <AnimatePresence>
         {mobileMenuOpen && (
           <div className="md:hidden">
-            <div
-              className="fixed inset-0 z-[85] bg-black/70"
-              onClick={() => setMobileMenuOpen(false)}
-            />
             <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.96 }}
-              transition={{ duration: 0.16 }}
-              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-[90] w-68 max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)] overflow-y-auto rounded-[var(--radius-lg)] bg-[#0a0a0e]/[0.98] border border-[var(--border-active)] shadow-2xl p-2.5 space-y-1 text-xs"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-[85] bg-black/70"
+              onClick={closeMobileMenu}
+            />
+
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                mobileMenuView === 'settings' ? t('header.settingsLabel') : t('header.menuLabel')
+              }
+              data-mobile-bento-sheet={mobileMenuView}
+              data-mobile-sheet="true"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              drag="y"
+              dragControls={sheetDragControls}
+              dragListener={false}
+              dragConstraints={{ top: 0 }}
+              dragElastic={{ top: 0.04, bottom: 0.55 }}
+              dragSnapToOrigin
+              onDragEnd={(_, info) => {
+                if (info.offset.y > 80 || info.velocity.y > 400) {
+                  closeMobileMenu();
+                }
+              }}
+              className="fixed inset-x-0 bottom-0 z-[90] flex flex-col max-h-[82dvh] rounded-t-[24px] bg-[#0a0a0e]/[0.98] border-t border-white/[0.12] shadow-[0_-18px_48px_rgba(0,0,0,0.85)] overflow-hidden"
             >
-              <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08]">
-                <span className="font-mono text-[10px] uppercase tracking-widest text-white/45">
-                  {t('header.menuLabel')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="p-1 rounded text-white/50 hover:text-white"
-                  aria-label={t('common.close')}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              {/* Drag Handle Hit Zone (touch-none so dragging never conflicts with inner scroll) */}
+              <div
+                onPointerDown={(e) => sheetDragControls.start(e)}
+                className="shrink-0 pt-2.5 pb-2 px-4 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+              >
+                <span className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
               </div>
 
-              {!isOnline && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLibraryFilterTab('offline');
-                    setActivePage('library');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] bg-amber-500/15 border border-amber-400/35 text-amber-200 font-mono text-[11px]"
-                >
-                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    {t('header.offlineMode')} {t('header.offlineVaultShort')}
-                  </span>
-                </button>
-              )}
-
-              {!jamRoom && rejoinableJamRoom && authUser && (
-                <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void rejoinLastJamRoom();
-                      setMobileMenuOpen(false);
-                    }}
-                    className="flex-1 flex items-center gap-2 min-w-0 text-left text-[11px] font-mono font-bold text-[var(--accent)]"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                    <span className="truncate">
-                      {t('jam.returnToJamBtn')} ({rejoinableJamRoom.roomId})
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={dismissRejoinJam}
-                    className="p-1 text-white/50 hover:text-white shrink-0"
-                    aria-label={t('common.close')}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {jamAutoplayBlocked && jamRoom && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    tapToSyncJamAudio();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono font-bold text-[11px]"
-                >
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{t('header.tapToSyncAudio')}</span>
-                </button>
-              )}
-
-              {/* Segmented Language Switcher EN | UA | RU */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.06]">
-                <span className="flex items-center gap-2 text-white/65">
-                  <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  <span className="font-mono text-[10px] uppercase tracking-wider">
-                    {t('sidebar.language')}
-                  </span>
-                </span>
-                <div className="flex items-center p-0.5 rounded-[var(--radius-sm)] bg-black/50 border border-white/[0.08] gap-0.5">
-                  {SUPPORTED_LOCALES.map((loc) => {
-                    const active = locale === loc;
-                    return (
-                      <button
-                        key={loc}
-                        type="button"
-                        onClick={() => setLocale(loc)}
-                        className={`px-2 py-0.5 rounded-[4px] font-mono text-[10px] font-bold transition-all ${
-                          active
-                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                            : 'text-white/55 hover:text-white'
-                        }`}
-                      >
-                        {LOCALE_BUTTON_LABELS[loc]}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Mobile Visualizer Mode Switcher (4-mode pill) */}
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.06]">
-                <span className="flex items-center gap-2 text-white/65 min-w-0">
-                  <Waves className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  <span className="font-mono text-[10px] uppercase tracking-wider truncate">
-                    {t('guide.visualizerLabel')}
-                  </span>
-                </span>
-                <div className="flex items-center p-0.5 rounded-full bg-black/55 border border-[var(--border-subtle)] gap-0.5 shrink-0">
-                  {visualizerModes.map((mode) => {
-                    const Icon = mode.icon;
-                    const isSelected =
-                      visualizerMode === mode.id ||
-                      (mode.id === 'particles' && visualizerMode === 'mesh');
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => setVisualizerMode(mode.id)}
-                        title={mode.label}
-                        aria-label={mode.label}
-                        className={`w-7 h-7 flex items-center justify-center rounded-full transition-all ${
-                          isSelected
-                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                            : 'text-white/50 hover:text-white'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Mobile Monolitik Interactive Guide Trigger */}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setGuideModalOpen(true);
+              {/* Scrollable Sheet Body with generous Android/iOS safe-area bottom clearance */}
+              <div
+                ref={sheetScrollRef}
+                onTouchStart={(e) => {
+                  if (e.touches.length !== 1) return;
+                  if ((sheetScrollRef.current?.scrollTop ?? 0) > 2) {
+                    sheetSwipeStartRef.current = null;
+                    return;
+                  }
+                  sheetSwipeStartRef.current = {
+                    x: e.touches[0].clientX,
+                    y: e.touches[0].clientY,
+                  };
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/18 border border-[var(--border-active)] text-white font-mono text-[11px] transition-colors"
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" fill="none" aria-hidden="true">
-                    <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.8" />
-                    <path d="M9.5 10.5v2.5M14.5 10.5v2.5M9.5 15.5h5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                  <span className="truncate font-semibold">{t('guide.navLabel')}</span>
-                </span>
-                <ChevronRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setFriendsModalOpen(true);
-                  setMobileMenuOpen(false);
+                onTouchEnd={(e) => {
+                  const start = sheetSwipeStartRef.current;
+                  sheetSwipeStartRef.current = null;
+                  if (!start || e.changedTouches.length === 0) return;
+                  if ((sheetScrollRef.current?.scrollTop ?? 0) > 2) return;
+                  const dx = e.changedTouches[0].clientX - start.x;
+                  const dy = e.changedTouches[0].clientY - start.y;
+                  if (dy > 80 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+                    closeMobileMenu();
+                  }
                 }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.08] text-white/85 font-mono text-[11px]"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  <span className="truncate">{t('friends.navLabel')}</span>
-                </span>
-                {incomingFriendRequestCount > 0 && (
-                  <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black shrink-0">
-                    {incomingFriendRequestCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setThemeStudioOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>{t('header.themeStudio')}</span>
-                </span>
-                <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/30"
-                  style={{ backgroundColor: 'var(--accent)', boxShadow: '0 0 6px var(--accent)' }}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setRightPanel(rightPanel === 'dsp' ? null : 'dsp');
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] transition-colors ${
-                  rightPanel === 'dsp'
-                    ? 'bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)]'
-                    : 'hover:bg-white/[0.07] text-white/90'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>{t('header.dspFx')}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setPulseModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('header.pulseLabel')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setJamModalOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Radio
-                    className={`w-3.5 h-3.5 text-[var(--accent)] ${
-                      jamRoom ? 'animate-pulse' : ''
-                    }`}
-                  />
-                  <span>{t('header.jamLabel')}</span>
-                </span>
-                {jamRoom && (
-                  <span className="text-[10px] font-mono text-[var(--accent)] font-bold">
-                    {Object.keys(jamRoom.participants || {}).length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setCarModeOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('carMode.navLabel')}</span>
-              </button>
-
-              {canUseEdgeMode && (
-                <button
-                  type="button"
-                  data-mobile-menu-edge-btn="true"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setEdgeModeOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-                >
-                  <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>{t('edgeMode.navLabel')}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setScrobbleModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <Radio className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('scrobble.navLabel')}</span>
-              </button>
-
-              <div className="my-1 border-t border-white/[0.08]" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setSupportModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <Heart className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('support.navLabel')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setFeedbackModalOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90"
-              >
-                <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t('feedback.navLabel')}</span>
-              </button>
-
-              <a
-                href={ECHOLITH_DISCORD_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-discord-link="mobile-menu"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90 transition-colors"
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <DiscordIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  <span className="truncate">{t('support.discordNavLabel')}</span>
-                </span>
-                <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
-              </a>
-
-              {telegramChatUrl && (
-                <a
-                  href={telegramChatUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-telegram-link="mobile-menu"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90 transition-colors"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <TelegramIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="truncate">{t('support.telegramNavLabel')}</span>
-                  </span>
-                  <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
-                </a>
-              )}
-
-              {!isNative && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setIsInstallModalOpen(true);
-                  }}
-                  title={t('install.appsTooltip')}
-                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/85"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Smartphone className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span>{t('install.appsBtn')}</span>
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-white/40 shrink-0" />
-                </button>
-              )}
-
-              {/* Node Status Badge with quick modal navigation */}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setNodeModalOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] text-white/85 transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      streamNodeStatus === 'local' || streamNodeStatus === 'online'
-                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                        : streamNodeStatus === 'checking'
-                        ? 'bg-amber-300 animate-ping'
-                        : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]'
-                    }`}
-                  />
-                  <span className="font-mono text-[11px] uppercase">
-                    {t('header.nodePrefix')}: {nodeStatusText}
-                  </span>
-                </span>
-                <ChevronRight className="w-3.5 h-3.5 text-white/40 shrink-0" />
-              </button>
-
-              <div className="pt-1.5 mt-1 border-t border-white/[0.08]">
-                {authUser ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5 px-2.5 py-1.5">
-                      <span className="w-6 h-6 rounded-full bg-white text-black font-bold text-[11px] flex items-center justify-center shrink-0">
-                        {userInitial}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-white truncate">
-                          {authUser.displayName || authUser.email}
+                {mobileMenuView === 'main' ? (
+                  <div className="space-y-3">
+                    {/* BLOCK 1: Profile & Stream Node Status (single compact row) */}
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
+                      {authUser ? (
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {authUser.photoURL ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={authUser.photoURL}
+                              alt="Profile"
+                              className="w-9 h-9 rounded-full object-cover grayscale contrast-125 border border-white/20 shrink-0"
+                            />
+                          ) : (
+                            <span className="w-9 h-9 rounded-full bg-white text-black font-bold text-xs flex items-center justify-center shrink-0">
+                              {userInitial}
+                            </span>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-white truncate">
+                              {authUser.displayName || authUser.email}
+                            </div>
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] truncate">
+                              {cloudSyncStatus === 'syncing'
+                                ? t('sidebar.cloudSyncing')
+                                : t('sidebar.cloudSynced')}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[10px] font-mono text-[var(--accent)]">
-                          {cloudSyncStatus === 'syncing'
-                            ? t('sidebar.cloudSyncing')
-                            : t('sidebar.cloudSynced')}
-                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeMobileMenu();
+                            setAuthModalOpen(true);
+                          }}
+                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs flex items-center justify-center gap-2 shadow-[var(--glow-shadow)] active:scale-[0.98] transition-transform"
+                        >
+                          <Cloud className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{t('sidebar.signInSync')}</span>
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeMobileMenu();
+                            setNodeModalOpen(true);
+                          }}
+                          title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
+                          aria-label={`${t('header.nodePrefix')}: ${nodeStatusText}`}
+                          className="h-9 px-2.5 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-white/[0.09] flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-white/80 transition-colors"
+                        >
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${nodeDotClass}`} />
+                          <span>{t('header.nodePrefix')}</span>
+                        </button>
+
+                        {authUser && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeMobileMenu();
+                              signOutUser();
+                            }}
+                            title={t('sidebar.signOut')}
+                            aria-label={t('sidebar.signOut')}
+                            className="h-9 w-9 rounded-xl bg-white/[0.04] hover:bg-rose-500/15 active:bg-rose-500/20 border border-white/[0.08] active:border-rose-400/35 text-white/65 hover:text-rose-300 active:text-rose-300 flex items-center justify-center transition-colors"
+                          >
+                            <LogOut className="w-4 h-4 shrink-0" />
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    {/* Contextual Compact Status Strips (Offline / Rejoin Jam / Audio Unlock) */}
+                    {!isOnline && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLibraryFilterTab('offline');
+                          setActivePage('library');
+                          closeMobileMenu();
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-mono text-[11px] active:scale-[0.99] transition-transform"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {t('header.offlineMode')} {t('header.offlineVaultShort')}
+                          </span>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                      </button>
+                    )}
+
+                    {!jamRoom && rejoinableJamRoom && authUser && (
+                      <div className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[var(--accent)]/15 border border-[var(--border-active)]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void rejoinLastJamRoom();
+                            closeMobileMenu();
+                          }}
+                          className="flex-1 flex items-center gap-2 min-w-0 text-left text-[11px] font-mono font-bold text-[var(--accent)]"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                          <span className="truncate">
+                            {t('jam.returnToJamBtn')} ({rejoinableJamRoom.roomId})
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={dismissRejoinJam}
+                          className="p-1 text-white/55 hover:text-white shrink-0"
+                          aria-label={t('common.close')}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {jamAutoplayBlocked && jamRoom && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tapToSyncJamAudio();
+                          closeMobileMenu();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-mono font-bold text-[11px]"
+                      >
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{t('header.tapToSyncAudio')}</span>
+                      </button>
+                    )}
+
+                    {/* BLOCK 2: Quick Modes Bento Grid 3x2 */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {/* 1. DSP / FX */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setRightPanel(rightPanel === 'dsp' ? null : 'dsp');
+                        }}
+                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all ${
+                          rightPanel === 'dsp'
+                            ? 'bg-[var(--accent)]/18 border-[var(--accent)] text-[var(--accent)] shadow-[var(--glow-shadow)]'
+                            : 'bg-white/[0.04] border-white/[0.08] text-white/90 active:bg-white/[0.08]'
+                        }`}
+                      >
+                        <Sliders
+                          className={`w-[18px] h-[18px] shrink-0 ${
+                            rightPanel === 'dsp' ? 'text-[var(--accent)]' : 'text-[var(--accent)]'
+                          }`}
+                        />
+                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          {t('header.tileDsp')}
+                        </span>
+                      </button>
+
+                      {/* 2. OLED Edge (mobile-only) */}
+                      {canUseEdgeMode && (
+                        <button
+                          type="button"
+                          data-mobile-menu-edge-btn="true"
+                          onClick={() => {
+                            closeMobileMenu();
+                            setEdgeModeOpen(true);
+                          }}
+                          className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                        >
+                          <ScanLine className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
+                          <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                            {t('header.tileEdge')}
+                          </span>
+                        </button>
+                      )}
+
+                      {/* 3. Car Mode */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setCarModeOpen(true);
+                        }}
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                      >
+                        <Car className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
+                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          {t('header.tileCar')}
+                        </span>
+                      </button>
+
+                      {/* 4. Jam */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setJamModalOpen(true);
+                        }}
+                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all ${
+                          jamRoom
+                            ? 'bg-[var(--accent)]/14 border-[var(--border-active)] text-white'
+                            : 'bg-white/[0.04] border-white/[0.08] text-white/90 active:bg-white/[0.08]'
+                        }`}
+                      >
+                        {jamRoom && (
+                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black leading-none">
+                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                            <span>{jamParticipantCount}</span>
+                          </span>
+                        )}
+                        <Radio
+                          className={`w-[18px] h-[18px] text-[var(--accent)] shrink-0 ${
+                            jamRoom ? 'animate-pulse' : ''
+                          }`}
+                        />
+                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          {t('header.jamLabel')}
+                        </span>
+                      </button>
+
+                      {/* 5. Friends */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setFriendsModalOpen(true);
+                        }}
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                      >
+                        {incomingFriendRequestCount > 0 && (
+                          <span className="absolute top-1.5 right-1.5 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black leading-none">
+                            {incomingFriendRequestCount}
+                          </span>
+                        )}
+                        <Users className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
+                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          {t('header.tileFriends')}
+                        </span>
+                      </button>
+
+                      {/* 6. Pulse */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setPulseModalOpen(true);
+                        }}
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                      >
+                        <Activity className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
+                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          {t('header.pulseLabel')}
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* BLOCK 3: Customization & Settings (2 columns) */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setThemeStudioOpen(true);
+                        }}
+                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Palette className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('header.themeStudio')}</span>
+                        </span>
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
+                          style={{
+                            backgroundColor: 'var(--accent)',
+                            boxShadow: '0 0 6px var(--accent)',
+                          }}
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-mobile-menu-settings-btn="true"
+                        onClick={() => setMobileMenuView('settings')}
+                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Settings className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('header.settingsLabel')}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                      </button>
+                    </div>
+
+                    {/* BLOCK 4: Community & Support (single compact horizontal strip) */}
+                    <div
+                      className={`grid gap-1.5 pt-0.5 ${
+                        telegramChatUrl ? 'grid-cols-4' : 'grid-cols-3'
+                      }`}
+                    >
+                      {telegramChatUrl && (
+                        <a
+                          href={telegramChatUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-telegram-link="mobile-menu"
+                          onClick={closeMobileMenu}
+                          className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                        >
+                          <TelegramIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                            {t('header.telegramShort')}
+                          </span>
+                        </a>
+                      )}
+
+                      <a
+                        href={ECHOLITH_DISCORD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-discord-link="mobile-menu"
+                        onClick={closeMobileMenu}
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                      >
+                        <DiscordIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                          {t('header.discordShort')}
+                        </span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setFeedbackModalOpen(true);
+                        }}
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                      >
+                        <MessageSquarePlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                          {t('feedback.navLabel')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setSupportModalOpen(true);
+                        }}
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                      >
+                        <Heart className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                          {t('header.supportShort')}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* SETTINGS SUB-VIEW INSIDE SHEET */
+                  <div className="space-y-2.5">
+                    {/* Sub-view Header */}
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => setMobileMenuView('main')}
+                        className="inline-flex items-center gap-1 px-2 py-1 -ml-2 rounded-lg text-xs font-mono text-white/75 hover:text-white active:bg-white/[0.08] transition-colors"
+                      >
+                        <ChevronLeft className="w-4 h-4 shrink-0" />
+                        <span>{t('common.back')}</span>
+                      </button>
+
+                      <span className="font-display font-bold text-xs tracking-wide uppercase text-white">
+                        {t('header.settingsLabel')}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={closeMobileMenu}
+                        className="p-1.5 -mr-1 rounded-lg text-white/50 hover:text-white active:bg-white/[0.08] transition-colors"
+                        aria-label={t('common.close')}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* 1. Language Switcher */}
+                    <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+                      <span className="flex items-center gap-2.5 text-white/80">
+                        <Globe className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="font-mono text-[11px] uppercase tracking-wider">
+                          {t('sidebar.language')}
+                        </span>
+                      </span>
+                      <div className="flex items-center p-0.5 rounded-lg bg-black/55 border border-white/[0.09] gap-0.5">
+                        {SUPPORTED_LOCALES.map((loc) => {
+                          const active = locale === loc;
+                          return (
+                            <button
+                              key={loc}
+                              type="button"
+                              onClick={() => setLocale(loc)}
+                              className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition-all ${
+                                active
+                                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                                  : 'text-white/55 hover:text-white'
+                              }`}
+                            >
+                              {LOCALE_BUTTON_LABELS[loc]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Visualizer Mode Switcher */}
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+                      <span className="flex items-center gap-2.5 text-white/80 min-w-0">
+                        <Waves className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="font-mono text-[11px] uppercase tracking-wider truncate">
+                          {t('guide.visualizerLabel')}
+                        </span>
+                      </span>
+                      <div className="flex items-center p-0.5 rounded-full bg-black/55 border border-[var(--border-subtle)] gap-0.5 shrink-0">
+                        {visualizerModes.map((mode) => {
+                          const Icon = mode.icon;
+                          const isSelected =
+                            visualizerMode === mode.id ||
+                            (mode.id === 'particles' && visualizerMode === 'mesh');
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setVisualizerMode(mode.id)}
+                              title={mode.label}
+                              aria-label={mode.label}
+                              className={`w-8 h-8 flex items-center justify-center rounded-full transition-all ${
+                                isSelected
+                                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
+                                  : 'text-white/50 hover:text-white'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 3. Scrobbling */}
                     <button
                       type="button"
                       onClick={() => {
-                        setMobileMenuOpen(false);
-                        signOutUser();
+                        closeMobileMenu();
+                        setScrobbleModalOpen(true);
                       }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-rose-500/15 text-rose-300 font-mono text-[11px]"
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors"
                     >
-                      <LogOut className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t('sidebar.signOut')}</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Radio className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="truncate">{t('scrobble.navLabel')}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
                     </button>
+
+                    {/* 4. Stream Node */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMobileMenu();
+                        setNodeModalOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-white/90 transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${nodeDotClass}`} />
+                        <span className="font-mono text-[11px] uppercase tracking-wider truncate">
+                          {t('header.nodePrefix')}: {nodeStatusText}
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                    </button>
+
+                    {/* 5. Echolitik Guide */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMobileMenu();
+                        setGuideModalOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--accent)]/10 border border-[var(--border-active)] active:bg-[var(--accent)]/18 text-xs font-medium text-white transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="w-4 h-4 text-[var(--accent)] shrink-0"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                          />
+                          <path
+                            d="M9.5 10.5v2.5M14.5 10.5v2.5M9.5 15.5h5"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span className="truncate font-semibold">{t('guide.navLabel')}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    </button>
+
+                    {/* 6. Install App (Web only) */}
+                    {!isNative && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setIsInstallModalOpen(true);
+                        }}
+                        title={t('install.appsTooltip')}
+                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Smartphone className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('install.appsBtn')}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setAuthModalOpen(true);
-                    }}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs shadow-[var(--glow-shadow)]"
-                  >
-                    <Cloud className="w-3.5 h-3.5" />
-                    <span>{t('sidebar.signInSync')}</span>
-                  </button>
                 )}
               </div>
             </motion.div>

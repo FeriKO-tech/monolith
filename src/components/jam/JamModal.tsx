@@ -391,16 +391,22 @@ export const JamModal: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setJamModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/80"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            data-mobile-sheet="true"
+            initial={{ opacity: 0, scale: 0.96, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            exit={{ opacity: 0, scale: 0.96, y: 20 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-4 sm:p-6 space-y-4 sm:space-y-5"
+            className="w-full sm:max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[24px] sm:rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border-t sm:border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-4 sm:space-y-5"
           >
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden flex justify-center -mt-1.5 pb-0.5" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+
             {/* Header */}
             <div className="flex items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">

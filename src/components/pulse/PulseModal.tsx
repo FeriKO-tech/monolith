@@ -147,17 +147,23 @@ export const PulseModal: React.FC = () => {
     <AnimatePresence>
       {isPulseModalOpen && (
         <div
-          className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-6 bg-black/80 select-none"
+          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/80 select-none"
           onClick={() => setPulseModalOpen(false)}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            data-mobile-sheet="true"
+            initial={{ opacity: 0, scale: 0.96, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ duration: 0.2 }}
+            exit={{ opacity: 0, scale: 0.96, y: 20 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[88dvh] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-5 sm:p-6 space-y-6"
+            className="w-full sm:max-w-3xl max-h-[90dvh] sm:max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[24px] sm:rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border-t sm:border border-[var(--border-active)] shadow-[var(--glow-shadow)] p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-6"
           >
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden flex justify-center -mt-2 pb-0.5" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+
             {/* Header */}
             <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
               <div className="space-y-1 min-w-0">

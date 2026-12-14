@@ -33,6 +33,7 @@ import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { isDesktopApp } from '@/lib/platform';
+import { triggerHaptic } from '@/lib/haptics';
 import { toggleMiniPlayer } from '@/lib/tauriBridge';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
@@ -250,6 +251,7 @@ export const DockPlayer: React.FC = () => {
   // Handle Play / Pause Toggle
   const handleTogglePlay = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    triggerHaptic('light');
     await togglePlay();
   };
 
@@ -742,9 +744,7 @@ export const DockPlayer: React.FC = () => {
 
           if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.25) {
             suppressMiniClickRef.current = true;
-            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-              navigator.vibrate(12);
-            }
+            triggerHaptic('medium');
             if (dx <= -55) {
               playNext(false);
             } else if (dx >= 55) {
@@ -820,6 +820,7 @@ export const DockPlayer: React.FC = () => {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                triggerHaptic('light');
                 dislikeTrack(currentTrack);
               }}
               className="w-10 h-10 rounded-full flex items-center justify-center text-white/55 hover:text-rose-400 active:scale-90 transition-transform shrink-0"
@@ -848,6 +849,7 @@ export const DockPlayer: React.FC = () => {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              triggerHaptic('light');
               playNext(false);
             }}
             className="w-10 h-10 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-90 transition-transform shrink-0"

@@ -38,6 +38,8 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { TrackActionSheet } from './TrackActionSheet';
+import { triggerHaptic } from '@/lib/haptics';
+import { DISMISS_MOBILE_OVERLAY_EVENT } from '@/lib/platform';
 import { formatDuration, formatDisplayTrackTitle } from '@/lib/utils';
 import {
   getCachedBpm,
@@ -293,16 +295,43 @@ const TrackRow = React.memo<TrackRowProps>(
     const resolvedBpm = Number.isFinite(rawBpm) && rawBpm > 0 ? Math.round(rawBpm) : 0;
     const albumGenreMeta = formatTrackAlbumGenre(track.album, track.genre);
 
-    // Mobile swipe-right to add to queue (< md)
+    // Mobile swipe-right to add to queue + long-press for TrackActionSheet (< md)
     const [swipeX, setSwipeX] = useState(0);
     const touchStartRef = useRef<{ x: number; y: number } | null>(null);
     const suppressClickRef = useRef(false);
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearLongPressTimer = () => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+    };
+
+    useEffect(() => {
+      return () => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+      };
+    }, []);
 
     const handleRowTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
       if (e.touches.length !== 1) return;
       if (typeof window !== 'undefined' && window.innerWidth >= 768) return;
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       suppressClickRef.current = false;
+      clearLongPressTimer();
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTimerRef.current = null;
+        if (!touchStartRef.current) return;
+        suppressClickRef.current = true;
+        touchStartRef.current = null;
+        setSwipeX(0);
+        triggerHaptic('medium');
+        onOpenActionSheet(track, index);
+      }, 480);
     };
 
     const handleRowTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -310,6 +339,9 @@ const TrackRow = React.memo<TrackRowProps>(
       if (!start || e.touches.length !== 1) return;
       const dx = e.touches[0].clientX - start.x;
       const dy = e.touches[0].clientY - start.y;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+        clearLongPressTimer();
+      }
       if (dx > 14 && dx > Math.abs(dy) * 1.4) {
         setSwipeX(Math.min(76, dx * 0.72));
       } else if (dx <= 8 && swipeX > 0) {
@@ -318,6 +350,7 @@ const TrackRow = React.memo<TrackRowProps>(
     };
 
     const handleRowTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+      clearLongPressTimer();
       const start = touchStartRef.current;
       touchStartRef.current = null;
       setSwipeX(0);
@@ -326,9 +359,7 @@ const TrackRow = React.memo<TrackRowProps>(
       const dy = e.changedTouches[0].clientY - start.y;
       if (dx >= 60 && dx > Math.abs(dy) * 1.4) {
         suppressClickRef.current = true;
-        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate(15);
-        }
+        triggerHaptic('medium');
         onAddToQueue(track);
       }
     };
@@ -354,6 +385,7 @@ const TrackRow = React.memo<TrackRowProps>(
         onTouchMove={handleRowTouchMove}
         onTouchEnd={handleRowTouchEnd}
         onTouchCancel={() => {
+          clearLongPressTimer();
           touchStartRef.current = null;
           setSwipeX(0);
         }}
@@ -1000,6 +1032,19 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
     index: number;
   } | null>(null);
 
+  useEffect(() => {
+    if (!actionSheetState) return;
+    const onDismissOverlay = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      setActionSheetState(null);
+    };
+    window.addEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    return () => {
+      window.removeEventListener(DISMISS_MOBILE_OVERLAY_EVENT, onDismissOverlay);
+    };
+  }, [actionSheetState]);
+
   // Drag-and-drop state for editable playlists
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -1111,6 +1156,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   const handleToggleLike = useCallback(
     (track: TrackItem, e: React.MouseEvent) => {
       e.stopPropagation();
+      triggerHaptic('medium');
       toggleLike(track.id, track);
     },
     [toggleLike]

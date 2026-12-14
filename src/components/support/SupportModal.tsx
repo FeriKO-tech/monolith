@@ -21,8 +21,31 @@ import {
 import { useMonolithStore, hasSupporterPerks } from '@/lib/store';
 import { SupporterBadge } from './SupporterBadge';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
+import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { useTranslation } from '@/lib/i18n';
+
+function parseTelegramContactLink(raw?: string | null): { label: string; href: string } | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const urlMatch = trimmed.match(/^https?:\/\/(?:t\.me|telegram\.me)\/([a-zA-Z0-9_]{3,64})\/?$/i);
+  if (urlMatch) {
+    return {
+      label: `@${urlMatch[1]}`,
+      href: `https://t.me/${urlMatch[1]}`,
+    };
+  }
+
+  const handle = trimmed.replace(/^@+/, '');
+  if (!/^[a-zA-Z0-9_]{3,64}$/.test(handle)) return null;
+  return {
+    label: `@${handle}`,
+    href: `https://t.me/${handle}`,
+  };
+}
 
 function shortenAddress(addr: string): string {
   const clean = addr.trim();
@@ -162,22 +185,39 @@ export const SupportModal: React.FC = () => {
     }
   };
 
+  const telegramChatUrl = resolveActiveTelegramChatUrl(cfg);
+  const contactTelegramLink = parseTelegramContactLink(cfg?.contactTelegram);
+  const telegramMarker = '__ECHOLITH_TG_HANDLE__';
+  const activationHintParts =
+    cfg?.contactTelegram && contactTelegramLink
+      ? t('support.activationHintWithTelegram', {
+          telegram: telegramMarker,
+          email: authUser?.email || 'email',
+        }).split(telegramMarker)
+      : null;
+
   return (
     <AnimatePresence>
       <div
-        className="fixed inset-0 z-[72] flex items-center justify-center p-4 bg-black/80"
+        className="fixed inset-0 z-[72] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80"
         onClick={() => setSupportModalOpen(false)}
       >
         <motion.div
-          initial={{ scale: 0.95, opacity: 0, y: 8 }}
+          data-mobile-sheet="true"
+          initial={{ scale: 0.96, opacity: 0, y: 20 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.95, opacity: 0, y: 8 }}
-          transition={{ duration: 0.18 }}
+          exit={{ scale: 0.96, opacity: 0, y: 20 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xl rounded-[var(--radius-lg)] glass-panel border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden flex flex-col max-h-[88dvh]"
+          className="w-full sm:max-w-xl rounded-t-[24px] sm:rounded-[var(--radius-lg)] glass-panel border-t sm:border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[88dvh]"
         >
+          {/* Mobile Sheet Handle */}
+          <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+            <div className="w-10 h-1 rounded-full bg-white/20" />
+          </div>
+
           {/* Header */}
-          <div className="p-5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+          <div className="p-4 sm:p-5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
                 {isSupporter ? (
@@ -217,7 +257,7 @@ export const SupportModal: React.FC = () => {
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 space-y-5">
             {/* Thank-you banner for active Supporters / Founders */}
             {isSupporter && (
               <div className="p-4 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-400/35 flex items-center justify-between gap-3">
@@ -379,42 +419,105 @@ export const SupportModal: React.FC = () => {
               <div className="pt-2.5 border-t border-[var(--border-subtle)] text-[11px] font-mono text-white/50 leading-relaxed flex items-start gap-2">
                 <Send className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
                 <span>
-                  {cfg?.contactTelegram
-                    ? t('support.activationHintWithTelegram', {
-                        telegram: cfg.contactTelegram,
-                        email: authUser?.email || 'email',
-                      })
-                    : t('support.activationHintNoTelegram')}
+                  {activationHintParts && contactTelegramLink ? (
+                    activationHintParts.map((part, idx) => (
+                      <React.Fragment key={idx}>
+                        {part}
+                        {idx < activationHintParts.length - 1 && (
+                          <a
+                            href={contactTelegramLink.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-telegram-contact-link="support-modal"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded bg-[var(--accent)]/15 border border-[var(--accent)]/35 text-[var(--accent)] font-semibold hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors"
+                          >
+                            <span>{contactTelegramLink.label}</span>
+                          </a>
+                        )}
+                      </React.Fragment>
+                    ))
+                  ) : cfg?.contactTelegram ? (
+                    t('support.activationHintWithTelegram', {
+                      telegram: cfg.contactTelegram,
+                      email: authUser?.email || 'email',
+                    })
+                  ) : (
+                    t('support.activationHintNoTelegram')
+                  )}
                 </span>
               </div>
             </div>
 
-            {/* Official Discord Community Card */}
-            <a
-              href={ECHOLITH_DISCORD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-discord-link="support-modal"
-              className="group flex items-center justify-between gap-3 p-4 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all"
+            {/* Official Community Cards (Discord + Telegram Chat) */}
+            <div
+              className={
+                telegramChatUrl
+                  ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+                  : 'grid grid-cols-1 gap-2.5'
+              }
             >
-              <div className="flex items-start gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-[var(--radius-sm)] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[var(--accent)] shrink-0">
-                  <DiscordIcon className="w-4 h-4" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-display font-bold text-white truncate">
-                    {t('support.discordCardTitle')}
+              <a
+                href={ECHOLITH_DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-discord-link="support-modal"
+                className={`group flex justify-between gap-3 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all ${
+                  telegramChatUrl
+                    ? 'items-center sm:flex-col sm:items-stretch'
+                    : 'items-center'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-[var(--radius-sm)] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[var(--accent)] shrink-0">
+                    <DiscordIcon className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-display font-bold text-white truncate">
+                      {t('support.discordCardTitle')}
+                    </div>
+                    <p className="text-[11px] text-white/60 leading-snug">
+                      {t('support.discordCardDesc')}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-white/60 leading-snug">
-                    {t('support.discordCardDesc')}
-                  </p>
                 </div>
-              </div>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 transition-colors">
-                <span>{t('support.discordJoinBtn')}</span>
-                <ExternalLink className="w-3 h-3" />
-              </span>
-            </a>
+                <span
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 transition-colors ${
+                    telegramChatUrl ? 'sm:w-full' : ''
+                  }`}
+                >
+                  <span>{t('support.discordJoinBtn')}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </span>
+              </a>
+
+              {telegramChatUrl && (
+                <a
+                  href={telegramChatUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-telegram-link="support-modal"
+                  className="group flex items-center sm:flex-col sm:items-stretch justify-between gap-3 p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-all"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-[var(--radius-sm)] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[var(--accent)] shrink-0">
+                      <TelegramIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-display font-bold text-white truncate">
+                        {t('support.telegramCardTitle')}
+                      </div>
+                      <p className="text-[11px] text-white/60 leading-snug">
+                        {t('support.telegramCardDesc')}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 sm:w-full transition-colors">
+                    <span>{t('support.telegramJoinBtn')}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </span>
+                </a>
+              )}
+            </div>
           </div>
         </motion.div>
       </div>

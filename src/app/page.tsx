@@ -153,7 +153,15 @@ import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
-import { isDesktopApp } from '@/lib/platform';
+import {
+  DISMISS_MOBILE_MODAL_EVENT,
+  DISMISS_MOBILE_OVERLAY_EVENT,
+  hideNativeSplashScreen,
+  isCapacitor,
+  isDesktopApp,
+  minimizeNativeApp,
+  registerAndroidBackHandler,
+} from '@/lib/platform';
 import {
   syncDiscordPresence,
   clearDiscordPresence,
@@ -318,11 +326,36 @@ function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIM
 
 export default function Home() {
   const [windowMode, setWindowMode] = useState<'pending' | 'main' | 'mini'>('pending');
+  const splashHiddenRef = useRef(false);
 
   useEffect(() => {
     const isMini = new URLSearchParams(window.location.search).get('mini') === '1';
     setWindowMode(isMini ? 'mini' : 'main');
   }, []);
+
+  // Hide Capacitor native SplashScreen seamlessly after first UI paint (with ironclad 2500ms safety fallback)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isCapacitor()) return;
+
+    const hideOnce = () => {
+      if (splashHiddenRef.current) return;
+      splashHiddenRef.current = true;
+      void hideNativeSplashScreen(220);
+    };
+
+    const safetyTimer = window.setTimeout(hideOnce, 2500);
+    let rafId: number | null = null;
+    if (windowMode !== 'pending') {
+      rafId = window.requestAnimationFrame(() => {
+        hideOnce();
+      });
+    }
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [windowMode]);
 
   if (windowMode === 'pending') {
     return <div className="h-screen w-screen bg-[var(--bg-base)]" />;
@@ -1349,6 +1382,130 @@ function MonolithMainApp() {
       isCancelled = true;
     };
   }, [tracksLoaded, setLibrary, setTracksLoaded]);
+
+  // Unified Android hardware / gesture Back button priority handler (Capacitor only)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isCapacitor()) return;
+
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+
+    const handleAndroidBack = () => {
+      const s = useMonolithStore.getState();
+
+      // Priority 1: Open mobile menu (Header), TrackActionSheet, ShareCardModal, CommandPalette
+      const overlayEvent = new CustomEvent(DISMISS_MOBILE_OVERLAY_EVENT, { cancelable: true });
+      window.dispatchEvent(overlayEvent);
+      if (overlayEvent.defaultPrevented) return;
+
+      if (s.isShareCardModalOpen) {
+        s.setShareCardModalOpen(false);
+        return;
+      }
+      if (s.commandPaletteOpen) {
+        s.setCommandPaletteOpen(false);
+        return;
+      }
+
+      // Priority 2: Any open modal (Support, Feedback, ThemeStudio, Friends, Jam, Pulse, StreamNode, Scrobble, Auth, Guide, Shortcuts, Admin, InstallApp)
+      if (s.isSupportModalOpen) {
+        s.setSupportModalOpen(false);
+        return;
+      }
+      if (s.isFeedbackModalOpen) {
+        s.setFeedbackModalOpen(false);
+        return;
+      }
+      if (s.isThemeStudioOpen) {
+        s.setThemeStudioOpen(false);
+        return;
+      }
+      if (s.isFriendsModalOpen) {
+        s.setFriendsModalOpen(false);
+        return;
+      }
+      if (s.isJamModalOpen) {
+        s.setJamModalOpen(false);
+        return;
+      }
+      if (s.isPulseModalOpen) {
+        s.setPulseModalOpen(false);
+        return;
+      }
+      if (s.isNodeModalOpen) {
+        s.setNodeModalOpen(false);
+        return;
+      }
+      if (s.isScrobbleModalOpen) {
+        s.setScrobbleModalOpen(false);
+        return;
+      }
+      if (s.isAuthModalOpen) {
+        s.setAuthModalOpen(false);
+        return;
+      }
+      if (s.isGuideModalOpen) {
+        s.setGuideModalOpen(false);
+        return;
+      }
+      if (s.isShortcutsModalOpen) {
+        s.setShortcutsModalOpen(false);
+        return;
+      }
+      if (s.isAdminModalOpen) {
+        s.setAdminModalOpen(false);
+        return;
+      }
+
+      const localModalEvent = new CustomEvent(DISMISS_MOBILE_MODAL_EVENT, { cancelable: true });
+      window.dispatchEvent(localModalEvent);
+      if (localModalEvent.defaultPrevented) return;
+
+      // Priority 3: Fullscreen modes (EdgeMode, CarMode, TheaterMode) or open side panel (DSP / Lyrics / Queue)
+      if (s.edgeModeOpen) {
+        s.setEdgeModeOpen(false);
+        return;
+      }
+      if (s.isCarModeOpen) {
+        s.setCarModeOpen(false);
+        return;
+      }
+      if (s.isTheaterMode) {
+        s.setTheaterMode(false);
+        return;
+      }
+      if (s.rightPanel !== null) {
+        s.setRightPanel(null);
+        return;
+      }
+
+      // Priority 4: Leave artist/album page or return from secondary tab to Discover
+      if (s.activePage === 'artist' || s.activePage === 'album') {
+        s.goBackFromEntityPage();
+        return;
+      }
+      if (s.activePage !== 'discover') {
+        s.setActivePage('discover');
+        return;
+      }
+
+      // Priority 5: Already on Discover with nothing open -> minimize app while keeping audio alive
+      void minimizeNativeApp();
+    };
+
+    void registerAndroidBackHandler(handleAndroidBack).then((unsub) => {
+      if (cancelled) {
+        unsub();
+      } else {
+        cleanup = unsub;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (cleanup) cleanup();
+    };
+  }, []);
 
   // Global window drag-and-drop listener for audio files
   useEffect(() => {

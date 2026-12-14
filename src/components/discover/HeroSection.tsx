@@ -2,11 +2,12 @@
 
 import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Play, Activity, Radio, Loader2 } from 'lucide-react';
+import { Play, Activity, Radio, Loader2, WifiOff } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
-import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
+import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
+import { triggerHaptic } from '@/lib/haptics';
 import { useTranslation } from '@/lib/i18n';
 
 export const HeroSection: React.FC = () => {
@@ -16,9 +17,10 @@ export const HeroSection: React.FC = () => {
     forYouTracks,
     playTrack,
     setActivePage,
+    setLibraryFilterTab,
     setCommandPaletteOpen,
     isTheaterMode,
-    streamNodeStatus,
+    isOnline,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
@@ -26,9 +28,10 @@ export const HeroSection: React.FC = () => {
       forYouTracks: s.forYouTracks,
       playTrack: s.playTrack,
       setActivePage: s.setActivePage,
+      setLibraryFilterTab: s.setLibraryFilterTab,
       setCommandPaletteOpen: s.setCommandPaletteOpen,
       isTheaterMode: s.isTheaterMode,
-      streamNodeStatus: s.streamNodeStatus,
+      isOnline: s.isOnline,
     }))
   );
   const { t } = useTranslation();
@@ -46,16 +49,16 @@ export const HeroSection: React.FC = () => {
     setIsLaunching(true);
     try {
       let tracks: TrackItem[] = [];
-      if (!isLocalOrigin() && streamNodeStatus === 'offline') {
-        tracks = await searchAudiusDirect(undefined, 12);
-      } else {
-        const res = await fetch(resolveApiUrl('/api/music/search?provider=youtube'));
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data?.tracks)) {
-            tracks = data.tracks;
+      if (isOnline) {
+        try {
+          const res = await fetch(resolveApiUrl('/api/music/search?provider=youtube'));
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data?.tracks)) {
+              tracks = data.tracks;
+            }
           }
-        }
+        } catch {}
         if (tracks.length === 0) {
           tracks = await searchAudiusDirect(undefined, 12);
         }
@@ -83,12 +86,86 @@ export const HeroSection: React.FC = () => {
   };
 
   return (
-    <div
-      className="relative w-full min-h-[240px] sm:h-80 rounded-[var(--radius-lg)] overflow-hidden border border-[var(--border-subtle)] shadow-2xl flex flex-col justify-between p-5 sm:p-10 select-none gap-4 transition-colors duration-500"
-      style={{
-        background: 'linear-gradient(to bottom, var(--surface-2), var(--bg-base))',
-      }}
-    >
+    <>
+      {/* MOBILE NATIVE QUICK-START BAR (< md, ~68px so tracks & search sit immediately above the fold) */}
+      <div
+        data-mobile-quick-hero="true"
+        className="md:hidden relative w-full min-h-[66px] rounded-[var(--radius-md)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 select-none overflow-hidden"
+        style={{
+          background:
+            'linear-gradient(135deg, rgba(var(--accent-rgb), 0.14) 0%, var(--surface-2) 55%, var(--bg-base) 100%)',
+        }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-[var(--accent)]/15 border border-[var(--accent)]/35 flex items-center justify-center text-[var(--accent)] shrink-0">
+            <Radio className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm text-white leading-tight truncate">
+              {t('discover.mobileWaveTitle')}
+            </div>
+            <div className="text-[10px] font-mono text-white/50 truncate mt-0.5">
+              {isOnline ? t('discover.mobileWaveSub') : t('header.offlineMode')}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!isOnline ? (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setLibraryFilterTab('offline');
+                setActivePage('library');
+              }}
+              className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-90 transition-transform"
+              aria-label={t('header.offlineMode')}
+              title={t('header.offlineMode')}
+            >
+              <WifiOff className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setActivePage('sonic-radar');
+              }}
+              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-white/80 flex items-center justify-center active:scale-90 transition-transform"
+              aria-label={t('nav.sonicRadar')}
+              title={t('nav.sonicRadar')}
+            >
+              <Activity className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              void handleStartRadio();
+            }}
+            disabled={isLaunching}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs shadow-[var(--glow-shadow)] active:scale-95 transition-transform disabled:opacity-70 whitespace-nowrap"
+          >
+            {isLaunching ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>{isLaunching ? t('discover.connectingStream') : t('discover.quickLaunch')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* DESKTOP HERO (>= md, untouched) */}
+      <div
+        className="hidden md:flex relative w-full min-h-[240px] sm:h-80 rounded-[var(--radius-lg)] overflow-hidden border border-[var(--border-subtle)] shadow-2xl flex-col justify-between p-5 sm:p-10 select-none gap-4 transition-colors duration-500"
+        style={{
+          background: 'linear-gradient(to bottom, var(--surface-2), var(--bg-base))',
+        }}
+      >
       {/* Background Audio Visualizer (unmounted in TheaterMode so only 1 WebGL context exists) */}
       <div className="absolute inset-0 pointer-events-none opacity-25">
         {!isTheaterMode && <AudioVisualizer />}
@@ -147,7 +224,8 @@ export const HeroSection: React.FC = () => {
           <span>{t('nav.sonicRadar')}</span>
         </button>
       </div>
-    </div>
+      </div>
+    </>
   );
 };
 

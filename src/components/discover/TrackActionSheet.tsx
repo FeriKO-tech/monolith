@@ -133,11 +133,12 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
 
           {/* Bottom Sheet */}
           <motion.div
+            data-mobile-sheet="true"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative z-10 w-full max-h-[85dvh] overflow-y-auto rounded-t-[var(--radius-lg)] bg-[var(--bg-surface)] border-t border-[var(--border-active)] shadow-2xl p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4"
+            className="relative z-10 w-full max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[24px] bg-[var(--bg-surface)] border-t border-[var(--border-active)] shadow-2xl p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4"
           >
             {/* Drag Indicator */}
             <div className="flex justify-center pb-1">

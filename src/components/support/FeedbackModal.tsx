@@ -133,19 +133,25 @@ export const FeedbackModal: React.FC = () => {
   return (
     <AnimatePresence>
       <div
-        className="fixed inset-0 z-[72] flex items-center justify-center p-4 bg-black/80"
+        className="fixed inset-0 z-[72] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80"
         onClick={() => !isSending && setFeedbackModalOpen(false)}
       >
         <motion.div
-          initial={{ scale: 0.95, opacity: 0, y: 8 }}
+          data-mobile-sheet="true"
+          initial={{ scale: 0.96, opacity: 0, y: 20 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.95, opacity: 0, y: 8 }}
-          transition={{ duration: 0.18 }}
+          exit={{ scale: 0.96, opacity: 0, y: 20 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-[var(--radius-lg)] glass-panel border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden"
+          className="w-full sm:max-w-md max-h-[90dvh] sm:max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[var(--radius-lg)] glass-panel border-t sm:border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden"
         >
+          {/* Mobile Sheet Handle */}
+          <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+            <div className="w-10 h-1 rounded-full bg-white/20" />
+          </div>
+
           {/* Header */}
-          <div className="p-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+          <div className="p-4 sm:p-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5">
               {category === 'bug' ? (
                 <Bug className="w-4 h-4 text-[var(--accent)]" />
@@ -166,7 +172,10 @@ export const FeedbackModal: React.FC = () => {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
+          <form
+            onSubmit={handleSubmit}
+            className="p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain"
+          >
             {sentSuccess ? (
               <div className="py-8 text-center space-y-2.5">
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />

@@ -207,6 +207,8 @@ export const ThemeStudioModal: React.FC = () => {
     }
   };
 
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+
   return (
     <AnimatePresence>
       {isThemeStudioOpen && (
@@ -215,18 +217,24 @@ export const ThemeStudioModal: React.FC = () => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setThemeStudioOpen(false)}
-          className="fixed inset-0 z-[75] bg-black/30 flex justify-end select-none"
+          className="fixed inset-0 z-[75] bg-black/65 md:bg-black/30 flex items-end md:items-stretch justify-center md:justify-end select-none"
         >
           <motion.aside
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
+            data-mobile-sheet="true"
+            initial={isMobileViewport ? { y: '100%' } : { x: '100%' }}
+            animate={isMobileViewport ? { y: 0 } : { x: 0 }}
+            exit={isMobileViewport ? { y: '100%' } : { x: '100%' }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[400px] h-full glass-panel border-0 border-l border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full md:max-w-[400px] max-h-[90dvh] md:max-h-none md:h-full rounded-t-[24px] md:rounded-none glass-panel border-0 border-t md:border-t-0 md:border-l border-[var(--border-active)] md:border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
           >
+            {/* Mobile Sheet Handle */}
+            <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+
             {/* Header */}
-            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+            <div className="px-5 py-3.5 md:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] shrink-0">
                   <Palette className="w-3.5 h-3.5" />
@@ -284,7 +292,7 @@ export const ThemeStudioModal: React.FC = () => {
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
               {activeTab === 'presets' && (() => {
                 const unlocked = hasSupporterPerks(supporterTier);
                 const freePresets = THEME_PRESETS.filter((p) => !p.supporterOnly);
@@ -707,7 +715,7 @@ export const ThemeStudioModal: React.FC = () => {
             </div>
 
             {/* Footer Actions */}
-            <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-black/35 space-y-2.5 shrink-0">
+            <div className="px-5 py-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:pb-3.5 border-t border-[var(--border-subtle)] bg-black/35 space-y-2.5 shrink-0">
               {showImportBox && (
                 <form onSubmit={handleImportSubmit} className="space-y-1.5">
                   <div className="flex items-center gap-1.5">

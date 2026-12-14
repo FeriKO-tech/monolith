@@ -10,6 +10,7 @@ import {
   HardDriveDownload,
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
+import { triggerHaptic } from '@/lib/haptics';
 import { useTranslation } from '@/lib/i18n';
 
 export const MobileNav: React.FC = () => {
@@ -48,7 +49,12 @@ export const MobileNav: React.FC = () => {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActivePage(item.id)}
+              onClick={() => {
+                if (activePage !== item.id) {
+                  triggerHaptic('light');
+                }
+                setActivePage(item.id);
+              }}
               className={`flex flex-col items-center justify-center flex-1 h-full gap-1 transition-colors relative ${
                 isActive ? 'text-[var(--accent)]' : 'text-white/40 hover:text-white/75'
               }`}

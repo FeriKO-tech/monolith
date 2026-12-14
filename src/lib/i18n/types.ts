@@ -103,11 +103,21 @@ export interface Dictionary {
     themeStudio: string;
     monolithPulse: string;
     monolithJam: string;
+    settingsLabel: string;
+    tileDsp: string;
+    tileEdge: string;
+    tileCar: string;
+    tileFriends: string;
+    telegramShort: string;
+    discordShort: string;
+    supportShort: string;
   };
   discover: {
     heroTag: string;
     heroDescription: string;
     quickLaunch: string;
+    mobileWaveTitle: string;
+    mobileWaveSub: string;
     connectingStream: string;
     searchPlaceholder: string;
     clearSearch: string;
@@ -1278,6 +1288,9 @@ export interface Dictionary {
     discordOnlineCount: string;
     telegramNavLabel: string;
     telegramChatBtn: string;
+    telegramCardTitle: string;
+    telegramCardDesc: string;
+    telegramJoinBtn: string;
   };
   feedback: {
     navLabel: string;

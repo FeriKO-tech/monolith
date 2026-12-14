@@ -40,6 +40,7 @@ import {
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { isMobileEdgeSupported } from '@/lib/platform';
+import { triggerHaptic } from '@/lib/haptics';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
@@ -487,6 +488,7 @@ export const TheaterMode: React.FC = () => {
 
   const handleTogglePlay = async () => {
     if (!currentTrack) return;
+    triggerHaptic('light');
     await useMonolithStore.getState().togglePlay();
   };
 
@@ -978,7 +980,10 @@ export const TheaterMode: React.FC = () => {
                 <div className="flex items-center justify-center gap-3 mt-4">
                   <button
                     type="button"
-                    onClick={() => toggleLike(currentTrack.id)}
+                    onClick={() => {
+                      triggerHaptic('medium');
+                      toggleLike(currentTrack.id);
+                    }}
                     className={`p-2 rounded-full border transition-colors duration-150 active:scale-90 ${
                       isLiked
                         ? 'bg-white text-black border-white'
@@ -1179,7 +1184,10 @@ export const TheaterMode: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={playPrevious}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        playPrevious();
+                      }}
                       className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
                       title={t('player.previous')}
                     >
@@ -1200,7 +1208,10 @@ export const TheaterMode: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => playNext(false)}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        playNext(false);
+                      }}
                       className="p-2 text-white/70 hover:text-white transition-transform active:scale-90"
                       title={t('player.next')}
                     >

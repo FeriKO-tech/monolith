@@ -92,14 +92,24 @@ export const StreamNodeModal: React.FC = () => {
   return (
     <AnimatePresence>
       {isNodeModalOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 select-none">
+        <div
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 select-none"
+          onClick={() => setNodeModalOpen(false)}
+        >
           <motion.div
-            initial={{ scale: 0.94, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.94, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="w-full max-w-md p-6 rounded-2xl bg-[#090909] border border-white/[0.14] shadow-2xl space-y-5"
+            data-mobile-sheet="true"
+            initial={{ scale: 0.96, opacity: 0, y: 20 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.96, opacity: 0, y: 20 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 rounded-t-[24px] sm:rounded-2xl bg-[#090909] border-t sm:border border-white/[0.14] shadow-2xl space-y-5"
           >
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden flex justify-center -mt-2 pb-0.5" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+
             {/* Header */}
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
               <div className="flex items-center gap-2.5">

@@ -570,21 +570,47 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.ServiceWorkerController;
 import android.webkit.ServiceWorkerWebSettings;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import com.getcapacitor.PluginHandle;
+import java.lang.reflect.Field;
 import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
+
+    private static final String DEFAULT_SERVER_URL = "https://echolith.web.app";
+    private static final String OFFLINE_FALLBACK_BASE_URL = "https://echolith.offline/";
+
+    private volatile boolean offlineCacheRetryAttempted = false;
+    private volatile boolean isShowingOfflineErrorPage = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback networkCallback = null;
+    private OnBackPressedCallback offlineBackCallback = null;
+
+    public final class MonolithAndroidShellBridge {
+
+        @JavascriptInterface
+        public void retryLoad() {
+            runOnUiThread(() -> retryLoadFromNative());
+        }
+    }
 
     public final class MonolithAndroidMediaBridge {
 
@@ -730,6 +756,209 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {}
     }
 
+    private String resolveTargetServerUrl() {
+        try {
+            if (this.bridge != null) {
+                String configured = this.bridge.getServerUrl();
+                if (configured != null && !configured.trim().isEmpty()) {
+                    return configured.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return DEFAULT_SERVER_URL;
+    }
+
+    private void dismissNativeSplashScreen() {
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge == null) return;
+                PluginHandle handle = this.bridge.getPlugin("SplashScreen");
+                if (handle == null) return;
+                Object pluginInstance = handle.getInstance();
+                if (pluginInstance == null) return;
+                Field splashField = pluginInstance.getClass().getDeclaredField("splashScreen");
+                splashField.setAccessible(true);
+                Object splashObj = splashField.get(pluginInstance);
+                if (splashObj != null) {
+                    Class<?> settingsClass = Class.forName(
+                        "com.capacitorjs.plugins.splashscreen.SplashScreenSettings"
+                    );
+                    Object settings = settingsClass.getDeclaredConstructor().newInstance();
+                    settingsClass.getMethod("setFadeOutDuration", Integer.class).invoke(settings, 220);
+                    splashObj.getClass().getMethod("hide", settingsClass).invoke(splashObj, settings);
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void retryLoadFromNative() {
+        try {
+            WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
+            if (webView == null) return;
+            isShowingOfflineErrorPage = false;
+            offlineCacheRetryAttempted = false;
+            if (offlineBackCallback != null) {
+                offlineBackCallback.setEnabled(false);
+            }
+            int mode = isNetworkAvailable()
+                ? WebSettings.LOAD_DEFAULT
+                : WebSettings.LOAD_CACHE_ELSE_NETWORK;
+            applyServiceWorkerCacheMode(mode);
+            webView.getSettings().setCacheMode(mode);
+            webView.stopLoading();
+            webView.loadUrl(resolveTargetServerUrl());
+        } catch (Throwable ignored) {}
+    }
+
+    private String buildOfflineFallbackHtml(String targetUrl) {
+        String safeUrl = targetUrl != null ? targetUrl.replace("'", "") : DEFAULT_SERVER_URL;
+        return "<!DOCTYPE html>"
+            + "<html lang='ru'><head><meta charset='utf-8'/>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'/>"
+            + "<title>ECHOLITH</title>"
+            + "<style>"
+            + "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}"
+            + "html,body{margin:0;padding:0;width:100%;height:100%;background:#09090d;color:#ffffff;"
+            + "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+            + "display:flex;align-items:center;justify-content:center;user-select:none;overflow:hidden;}"
+            + ".wrap{width:100%;max-width:360px;padding:28px 24px;margin:20px;border-radius:24px;"
+            + "background:rgba(17,17,23,0.92);border:1px solid rgba(255,255,255,0.12);"
+            + "box-shadow:0 24px 60px rgba(0,0,0,0.75);text-align:center;}"
+            + ".logo{width:56px;height:56px;margin:0 auto 18px;border-radius:14px;background:#ffffff;"
+            + "color:#09090d;display:flex;align-items:center;justify-content:center;"
+            + "box-shadow:0 0 28px rgba(255,255,255,0.16);}"
+            + ".logo svg{width:32px;height:32px;display:block;}"
+            + ".brand{font-size:11px;letter-spacing:0.28em;text-transform:uppercase;color:rgba(255,255,255,0.45);"
+            + "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-bottom:10px;}"
+            + "h1{margin:0 0 8px;font-size:21px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;}"
+            + "p{margin:0 0 6px;font-size:13px;line-height:1.5;color:rgba(255,255,255,0.62);}"
+            + ".sub{margin:0 0 22px;font-size:12px;line-height:1.45;color:rgba(255,255,255,0.42);}"
+            + ".btn{width:100%;height:46px;border:0;border-radius:14px;background:#ffffff;color:#09090d;"
+            + "font-size:13px;font-weight:700;letter-spacing:0.04em;cursor:pointer;"
+            + "display:inline-flex;align-items:center;justify-content:center;gap:8px;}"
+            + ".btn:active{transform:scale(0.97);opacity:0.9;}"
+            + ".btn:disabled{opacity:0.65;}"
+            + ".status{margin-top:14px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;"
+            + "color:rgba(255,255,255,0.42);min-height:16px;}"
+            + "</style></head><body>"
+            + "<div class='wrap'>"
+            + "<div class='logo' aria-hidden='true'>"
+            + "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='currentColor'>"
+            + "<rect x='116' y='100' width='76' height='312'/>"
+            + "<rect x='192' y='100' width='96' height='14'/>"
+            + "<rect x='192' y='121' width='132' height='14'/>"
+            + "<rect x='192' y='142' width='168' height='14'/>"
+            + "<rect x='192' y='163' width='204' height='14'/>"
+            + "<rect x='192' y='217' width='96' height='14'/>"
+            + "<rect x='192' y='238' width='132' height='14'/>"
+            + "<rect x='192' y='259' width='168' height='14'/>"
+            + "<rect x='192' y='280' width='204' height='14'/>"
+            + "<rect x='192' y='335' width='96' height='14'/>"
+            + "<rect x='192' y='356' width='132' height='14'/>"
+            + "<rect x='192' y='377' width='168' height='14'/>"
+            + "<rect x='192' y='398' width='204' height='14'/>"
+            + "</svg></div>"
+            + "<div class='brand'>ECHOLITH</div>"
+            + "<h1 id='t'>Нет соединения / No Connection</h1>"
+            + "<p id='d1'>Проверьте интернет или мобильную сеть.</p>"
+            + "<p class='sub' id='d2'>Check your Wi-Fi or mobile data. ECHOLITH will reconnect automatically once online.</p>"
+            + "<button class='btn' id='retryBtn' type='button'>Повторить / Retry</button>"
+            + "<div class='status' id='st'></div>"
+            + "</div>"
+            + "<script>"
+            + "(function(){"
+            + "var lang=(navigator.language||'').toLowerCase();"
+            + "var isRu=lang.indexOf('ru')===0;"
+            + "var isUk=lang.indexOf('uk')===0;"
+            + "var t=document.getElementById('t');"
+            + "var d1=document.getElementById('d1');"
+            + "var d2=document.getElementById('d2');"
+            + "var btn=document.getElementById('retryBtn');"
+            + "var st=document.getElementById('st');"
+            + "if(isUk){"
+            + "t.textContent='Немає з\u2019єднання';"
+            + "d1.textContent='Перевірте інтернет або мобільну мережу.';"
+            + "d2.textContent='No Connection · ECHOLITH підключиться автоматично, коли мережа повернеться.';"
+            + "btn.textContent='Повторити';"
+            + "}else if(isRu){"
+            + "t.textContent='Нет соединения';"
+            + "d1.textContent='Проверьте интернет или мобильную сеть.';"
+            + "d2.textContent='No Connection · ECHOLITH подключится автоматически, когда связь вернётся.';"
+            + "btn.textContent='Повторить';"
+            + "}else{"
+            + "t.textContent='No Connection';"
+            + "d1.textContent='Check your Wi-Fi or mobile network.';"
+            + "d2.textContent='Нет соединения · ECHOLITH will reconnect automatically when back online.';"
+            + "btn.textContent='Retry';"
+            + "}"
+            + "var busy=false;"
+            + "function doRetry(){"
+            + "if(busy)return;"
+            + "busy=true;"
+            + "btn.disabled=true;"
+            + "st.textContent=isUk?'Підключення...':(isRu?'Подключение...':'Reconnecting...');"
+            + "try{"
+            + "if(window.MonolithAndroidShell&&typeof window.MonolithAndroidShell.retryLoad==='function'){"
+            + "window.MonolithAndroidShell.retryLoad();"
+            + "return;"
+            + "}"
+            + "}catch(e){}"
+            + "window.location.replace('" + safeUrl + "');"
+            + "}"
+            + "btn.addEventListener('click',doRetry);"
+            + "window.addEventListener('online',function(){setTimeout(doRetry,500);});"
+            + "})();"
+            + "</script></body></html>";
+    }
+
+    private void showBrandedOfflineScreen(WebView view) {
+        if (view == null) return;
+        isShowingOfflineErrorPage = true;
+        if (offlineBackCallback != null) {
+            offlineBackCallback.setEnabled(true);
+        }
+        dismissNativeSplashScreen();
+        String html = buildOfflineFallbackHtml(resolveTargetServerUrl());
+        view.post(() -> {
+            try {
+                view.stopLoading();
+                view.loadDataWithBaseURL(
+                    OFFLINE_FALLBACK_BASE_URL,
+                    html,
+                    "text/html",
+                    "UTF-8",
+                    null
+                );
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void registerNetworkAutoRetryCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        try {
+            ConnectivityManager cm =
+                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    if (!isShowingOfflineErrorPage) return;
+                    mainHandler.postDelayed(() -> {
+                        if (isShowingOfflineErrorPage && isNetworkAvailable()) {
+                            retryLoadFromNative();
+                        }
+                    }, 600L);
+                }
+            };
+            NetworkRequest req = new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build();
+            cm.registerNetworkCallback(req, networkCallback);
+        } catch (Throwable ignored) {
+            networkCallback = null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Configure ServiceWorker offline cache mode BEFORE BridgeActivity triggers initial remote load
@@ -763,6 +992,72 @@ public class MainActivity extends BridgeActivity {
                     new MonolithAndroidMediaBridge(),
                     "MonolithAndroidMedia"
                 );
+                webView.addJavascriptInterface(
+                    new MonolithAndroidShellBridge(),
+                    "MonolithAndroidShell"
+                );
+
+                // Intercept main-frame load errors: retry from cache once, then render branded Neo-Noir offline screen
+                this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                    @Override
+                    public void onReceivedError(
+                        WebView view,
+                        WebResourceRequest request,
+                        WebResourceError error
+                    ) {
+                        if (request == null || !request.isForMainFrame()) {
+                            super.onReceivedError(view, request, error);
+                            return;
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && error != null) {
+                            if (error.getErrorCode() == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                                super.onReceivedError(view, request, error);
+                                return;
+                            }
+                        }
+
+                        String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                        if (failingUrl.startsWith(OFFLINE_FALLBACK_BASE_URL) || "about:blank".equals(failingUrl)) {
+                            return;
+                        }
+
+                        if (!offlineCacheRetryAttempted) {
+                            offlineCacheRetryAttempted = true;
+                            try {
+                                applyServiceWorkerCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                                view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                                String targetUrl = failingUrl.startsWith("http")
+                                    ? failingUrl
+                                    : resolveTargetServerUrl();
+                                view.post(() -> {
+                                    try {
+                                        view.stopLoading();
+                                        view.loadUrl(targetUrl);
+                                    } catch (Throwable ignored2) {}
+                                });
+                                return;
+                            } catch (Throwable ignored) {}
+                        }
+
+                        showBrandedOfflineScreen(view);
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        super.onPageFinished(view, url);
+                        if (url != null
+                            && (url.startsWith("https://") || url.startsWith("http://"))
+                            && !url.startsWith(OFFLINE_FALLBACK_BASE_URL)) {
+                            isShowingOfflineErrorPage = false;
+                            offlineCacheRetryAttempted = false;
+                            if (offlineBackCallback != null) {
+                                offlineBackCallback.setEnabled(false);
+                            }
+                        }
+                    }
+                });
+
                 if (initialCacheMode == WebSettings.LOAD_CACHE_ELSE_NETWORK) {
                     // Ensure initial load honors LOAD_CACHE_ELSE_NETWORK if started before WebSettings took effect
                     webView.post(() -> {
@@ -800,23 +1095,46 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {}
         }));
 
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+        // Only intercept Back natively when the offline fallback HTML screen is displayed;
+        // during normal operation @capacitor/app handles Back via the JS priority stack in page.tsx.
+        this.offlineBackCallback = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
-                WebView webView = bridge != null ? bridge.getWebView() : null;
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    moveTaskToBack(true);
-                }
+                moveTaskToBack(true);
             }
-        });
+        };
+        getOnBackPressedDispatcher().addCallback(this, this.offlineBackCallback);
+
+        registerNetworkAutoRetryCallback();
+
+        // Native safety valve: never allow launchAutoHide:false SplashScreen to hang forever on stalled networks
+        mainHandler.postDelayed(this::dismissNativeSplashScreen, 4500L);
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        if (isShowingOfflineErrorPage && isNetworkAvailable()) {
+            retryLoadFromNative();
+            return;
+        }
         applyWebViewOfflineCacheMode();
+    }
+
+    @Override
+    public void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                ConnectivityManager cm =
+                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(networkCallback);
+                }
+            } catch (Throwable ignored) {}
+            networkCallback = null;
+        }
+        super.onDestroy();
     }
 }
 `;
