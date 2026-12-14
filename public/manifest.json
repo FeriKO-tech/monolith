@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "ECHOLITH Audio Player",
   "short_name": "ECHOLITH",
   "description": "Cross-platform music player and live Web Audio DSP lab",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#09090d",
   "theme_color": "#09090d",

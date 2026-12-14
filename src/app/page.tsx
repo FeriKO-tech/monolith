@@ -136,6 +136,10 @@ const EdgeModeOverlay = dynamic(
   () => import('@/components/player/EdgeModeOverlay').then((m) => m.EdgeModeOverlay),
   { ssr: false }
 );
+const IosInstallPrompt = dynamic(
+  () => import('@/components/layout/IosInstallPrompt').then((m) => m.IosInstallPrompt),
+  { ssr: false }
+);
 
 import {
   publishDevicePresence,
@@ -160,6 +164,9 @@ import {
   hideNativeSplashScreen,
   isCapacitor,
   isDesktopApp,
+  isIosDevice,
+  isNativeApp,
+  isStandalonePwa,
   isTauri,
   minimizeNativeApp,
   registerAndroidBackHandler,
@@ -1375,8 +1382,14 @@ function MonolithMainApp() {
 
   // Keep lazy TheaterMode chunk mounted after first open so AnimatePresence exit transition completes cleanly
   const [hasMountedTheater, setHasMountedTheater] = useState(false);
+  const [mountIosInstallPrompt, setMountIosInstallPrompt] = useState(false);
   const [dspDeepLinkToast, setDspDeepLinkToast] = useState<string | null>(null);
   const dspToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!isNativeApp() && isIosDevice() && !isStandalonePwa()) {
+      setMountIosInstallPrompt(true);
+    }
+  }, []);
   useEffect(() => {
     return () => {
       if (dspToastTimerRef.current) clearTimeout(dspToastTimerRef.current);
@@ -1942,6 +1955,7 @@ function MonolithMainApp() {
       )}
       {isCarModeOpen && <CarModeOverlay />}
       {edgeModeOpen && <EdgeModeOverlay />}
+      {mountIosInstallPrompt && <IosInstallPrompt />}
     </div>
   );
 }

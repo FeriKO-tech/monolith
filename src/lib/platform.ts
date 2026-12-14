@@ -133,14 +133,46 @@ export function isIOS(): boolean {
 }
 
 /**
+ * Alias for iOS / iPadOS device detection (iPhone, iPad, iPod, including iPadOS desktop UA).
+ */
+export function isIosDevice(): boolean {
+  return isIOS();
+}
+
+export type IosBrowserKind = 'safari' | 'in-app' | 'other-browser';
+
+const IOS_IN_APP_UA_RE =
+  /Telegram|Instagram|TikTok|musical_ly|Bytedance|ByteLocale|TTWebView|FBAN|FBAV|FB_IAB|Discord|Snapchat|\bLine\/|Twitter|MicroMessenger|WhatsApp|LinkedInApp|Pinterest|GSA\//i;
+const IOS_OTHER_BROWSER_UA_RE =
+  /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|YaBrowser|DuckDuckGo/i;
+
+/**
+ * Distinguishes native iOS Safari from in-app WKWebView browsers (Telegram, TikTok, Instagram,
+ * Discord, etc.) and third-party iOS browsers (Chrome, Firefox, Edge, Opera).
+ */
+export function detectIosBrowser(): IosBrowserKind {
+  if (typeof window === 'undefined') return 'safari';
+  const ua = window.navigator?.userAgent || '';
+  if (IOS_IN_APP_UA_RE.test(ua)) {
+    return 'in-app';
+  }
+  if (IOS_OTHER_BROWSER_UA_RE.test(ua)) {
+    return 'other-browser';
+  }
+  if (!/Safari\//i.test(ua)) {
+    return 'in-app';
+  }
+  return 'safari';
+}
+
+/**
  * Returns true in mobile/tablet iOS Safari when not yet installed to Home Screen or running in Capacitor.
  */
 export function isIOSBrowser(): boolean {
   if (typeof window === 'undefined') return false;
   if (isDesktopApp() || isCapacitor() || isStandalonePwa()) return false;
   if (!isIOS()) return false;
-  const ua = window.navigator.userAgent || '';
-  return /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return detectIosBrowser() === 'safari';
 }
 
 export function isNativeApp(): boolean {

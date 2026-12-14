@@ -16,6 +16,14 @@
           "destination": "/about/index.html"
         },
         {
+          "source": "/install",
+          "destination": "/install/index.html"
+        },
+        {
+          "source": "/install/",
+          "destination": "/install/index.html"
+        },
+        {
           "source": "**",
           "destination": "/index.html"
         }
@@ -75,6 +83,24 @@
         },
         {
           "source": "/about/index.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/install",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/install/index.html",
           "headers": [
             {
               "key": "Cache-Control",
@@ -175,6 +201,14 @@
           "destination": "/about/index.html"
         },
         {
+          "source": "/install",
+          "destination": "/install/index.html"
+        },
+        {
+          "source": "/install/",
+          "destination": "/install/index.html"
+        },
+        {
           "source": "**",
           "destination": "/index.html"
         }
@@ -234,6 +268,24 @@
         },
         {
           "source": "/about/index.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/install",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/install/index.html",
           "headers": [
             {
               "key": "Cache-Control",

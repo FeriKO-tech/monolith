@@ -98,6 +98,16 @@ a,
 [data-track-row="true"] {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+/* Native standalone PWA feel (iOS Home Screen & installed PWAs): remove rubber-band pull */
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 /* Typography Helpers */
