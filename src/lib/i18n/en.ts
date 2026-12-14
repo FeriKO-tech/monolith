@@ -171,6 +171,12 @@ export const en: Dictionary = {
     byLyricsSearching: 'Scanning LRCLIB lyric index...',
     byLyricsEmpty: 'No songs matched the lyric phrase "{{query}}".',
     lyricAudioNotFound: 'Could not resolve playable audio for this match.',
+    audiusFallbackBanner:
+      "YouTube catalog is temporarily unreachable: showing Audius fallback results (many mainstream tracks aren't available there).",
+    retryBtn: 'Retry',
+    nodeSettingsBtn: 'Node Settings',
+    loadErrorTitle: 'Could not load catalog',
+    loadErrorDesc: 'Slow connection or temporary server timeout. Check your connection and try again.',
   },
   table: {
     tracksDefaultTitle: 'Tracks',
@@ -1275,6 +1281,7 @@ export const en: Dictionary = {
     adminGoalAmountLabel: 'Goal Amount',
     adminCurrencyLabel: 'Currency',
     adminContactTelegramLabel: 'Contact Telegram (@username)',
+    adminTelegramChatUrlLabel: 'Community Telegram Chat (https://t.me/...)',
     adminSaveBtn: 'Save Config',
     adminSavedToast: 'Support configuration saved.',
     adminSaveError: 'Failed to save support settings.',
@@ -1292,6 +1299,8 @@ export const en: Dictionary = {
     discordCardDesc: 'Claim your Supporter role, report bugs, share themes, and hop into live Jam rooms.',
     discordJoinBtn: 'Join',
     discordOnlineCount: '{{count}} online',
+    telegramNavLabel: 'Telegram Chat',
+    telegramChatBtn: 'Open Telegram',
   },
   feedback: {
     navLabel: 'Bug / Idea',
@@ -1309,6 +1318,8 @@ export const en: Dictionary = {
     sentTitle: 'Message Sent!',
     sentDesc: 'Thank you for helping make ECHOLITH better.',
     sendError: 'Could not send feedback. Please try again later.',
+    telegramBannerTitle: 'Discuss ideas and updates in Telegram chat',
+    telegramBannerDesc: 'Live feedback, bug fixes, new releases, and community chat.',
   },
   scrobble: {
     navLabel: 'Scrobbling',

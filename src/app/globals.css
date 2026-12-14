@@ -49,13 +49,49 @@
   box-sizing: border-box;
 }
 
+html {
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   background-color: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.45s ease, color 0.35s ease;
+}
+
+/* Always allow text selection & copy inside form fields and lyrics */
+input,
+textarea,
+[contenteditable="true"],
+.select-text,
+[data-selectable-text="true"],
+[data-selectable-text="true"] * {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+[data-selectable-text="true"] .select-none {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Native touch ergonomics for mobile browsers & Android/iOS WebView */
+button,
+a,
+[role="button"],
+[data-track-row="true"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Typography Helpers */

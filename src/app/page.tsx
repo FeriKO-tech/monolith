@@ -1425,7 +1425,7 @@ function MonolithMainApp() {
 
         {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
         <main
-          className={`flex-1 overflow-y-auto px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
+          className={`flex-1 overflow-y-auto overscroll-y-contain px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
             hasCurrentTrack
               ? 'pb-36 sm:pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'

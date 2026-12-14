@@ -2,6 +2,7 @@
 
 export const DEFAULT_SITE_URL = 'https://echolith.web.app';
 export const ECHOLITH_DISCORD_URL = 'https://discord.gg/kkmcPsbmcr';
+export const ECHOLITH_TELEGRAM_URL = 'https://t.me/echolith_chat';
 
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL)
   .trim()

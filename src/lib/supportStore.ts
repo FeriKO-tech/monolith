@@ -3,8 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getSuperAdminEmails, isValidEmailFormat, normalizeEmail } from './accessStore';
 import {
+  DEFAULT_TELEGRAM_CHAT_URL,
   LocalizedSupportText,
   PublicSupportConfig,
+  sanitizeTelegramChatUrl,
   SupportConfig,
   SupporterRecord,
   SupporterTier,
@@ -66,6 +68,7 @@ function createDefaultSupportConfig(): SupportConfig {
     usdtTrc20: '',
     tonAddress: '',
     contactTelegram: '',
+    telegramChatUrl: DEFAULT_TELEGRAM_CHAT_URL,
     supporters: {},
     updatedAt: Date.now(),
   };
@@ -199,6 +202,10 @@ function normalizeSupportConfig(raw: unknown): SupportConfig {
     usdtTrc20: sanitizeText(obj.usdtTrc20, 128),
     tonAddress: sanitizeText(obj.tonAddress, 128),
     contactTelegram: sanitizeTelegramHandle(obj.contactTelegram),
+    telegramChatUrl:
+      obj.telegramChatUrl === undefined
+        ? base.telegramChatUrl
+        : sanitizeTelegramChatUrl(obj.telegramChatUrl) ?? '',
     supporters,
     updatedAt:
       typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
@@ -288,6 +295,7 @@ export function toPublicSupportConfig(
     usdtTrc20: config.usdtTrc20,
     tonAddress: config.tonAddress,
     contactTelegram: config.contactTelegram,
+    telegramChatUrl: config.telegramChatUrl,
     supportersCount: Object.keys(config.supporters).length,
     updatedAt: config.updatedAt,
   };
@@ -331,6 +339,16 @@ export async function mutateSupportStore(mutation: SupportMutation): Promise<Sup
       const nextBase = checkUrlField(p.monobankBaseUrl, 'monobankBaseUrl');
       const nextTribute = checkUrlField(p.tributeUrl, 'tributeUrl');
       const nextKofi = checkUrlField(p.kofiUrl, 'kofiUrl');
+      let nextTelegramChatUrl: string | undefined;
+      if (p.telegramChatUrl !== undefined) {
+        const validated = sanitizeTelegramChatUrl(p.telegramChatUrl);
+        if (validated === null) {
+          throw new Error(
+            'Invalid URL for telegramChatUrl: must be empty or a valid https://t.me/... link'
+          );
+        }
+        nextTelegramChatUrl = validated;
+      }
 
       if (p.currentAmount !== undefined) {
         const num = Number(p.currentAmount);
@@ -381,6 +399,9 @@ export async function mutateSupportStore(mutation: SupportMutation): Promise<Sup
       if (p.tonAddress !== undefined) store.tonAddress = sanitizeText(p.tonAddress, 128);
       if (p.contactTelegram !== undefined) {
         store.contactTelegram = sanitizeTelegramHandle(p.contactTelegram);
+      }
+      if (nextTelegramChatUrl !== undefined) {
+        store.telegramChatUrl = nextTelegramChatUrl;
       }
 
       store.updatedAt = Date.now();

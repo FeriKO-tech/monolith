@@ -26,6 +26,8 @@ import {
   Moon,
   Zap,
   Quote,
+  AlertTriangle,
+  Server,
 } from 'lucide-react';
 import {
   useMonolithStore,
@@ -46,6 +48,9 @@ import {
   resolveApiUrl,
   awaitStreamNodeResolution,
   isLocalOrigin,
+  hasReachableStreamNodeCandidate,
+  markStreamNodeOnline,
+  recheckStreamNodeHealth,
   getCachedClientSearch,
   searchMusicWithCache,
   fetchSearchSuggestionsWithCache,
@@ -152,6 +157,7 @@ export const DiscoverSearch: React.FC = () => {
     playTrack,
     setAutoRadio,
     addImportedPlaylist,
+    setNodeModalOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
@@ -168,6 +174,7 @@ export const DiscoverSearch: React.FC = () => {
       playTrack: s.playTrack,
       setAutoRadio: s.setAutoRadio,
       addImportedPlaylist: s.addImportedPlaylist,
+      setNodeModalOpen: s.setNodeModalOpen,
     }))
   );
 
@@ -184,6 +191,9 @@ export const DiscoverSearch: React.FC = () => {
   const [isForYouRefreshing, setIsForYouRefreshing] = useState(false);
   const [isLaunchingWave, setIsLaunchingWave] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [audiusFallbackActive, setAudiusFallbackActive] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [isRetryingNode, setIsRetryingNode] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [activeMixMode, setActiveMixMode] = useState<
     'wave' | 'discover' | 'repeat' | 'night' | 'energy'
@@ -224,6 +234,7 @@ export const DiscoverSearch: React.FC = () => {
   const lastForYouUidRef = useRef<string | null | undefined>(authUser?.uid);
   const isComposingRef = useRef(false);
   const activeRequestKeyRef = useRef<string | null>(null);
+  const forceBypassCacheRef = useRef(false);
 
   // Sync recent search history, reset session guard on account change & hydrate 0ms For You cache
   useEffect(() => {
@@ -316,7 +327,7 @@ export const DiscoverSearch: React.FC = () => {
     }
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (streamNodeStatus === 'offline') return;
+    if (!hasReachableStreamNodeCandidate()) return;
 
     let cancelled = false;
     suggestTimerRef.current = setTimeout(async () => {
@@ -384,38 +395,41 @@ export const DiscoverSearch: React.FC = () => {
       };
       const queries = buildSpotifySearchQueries(preview);
 
-      if (streamNodeStatus === 'offline') {
-        const direct = await searchAudiusDirect(queries.primary, 8);
-        const picked = pickBestYouTubeMatch(preview, direct, { relaxed: true }) || direct[0];
-        if (picked) {
-          await playTrack(picked, 0, [picked]);
-          return;
+      let best: TrackItem | null = null;
+      if (hasReachableStreamNodeCandidate()) {
+        try {
+          const primaryRes = await searchMusicWithCache({
+            query: queries.primary,
+            provider: 'youtube',
+            filter: 'tracks',
+            timeoutMs: 7000,
+          });
+          best = pickBestYouTubeMatch(preview, primaryRes.tracks);
+          if (!best && queries.fallback) {
+            const fbRes = await searchMusicWithCache({
+              query: queries.fallback,
+              provider: 'youtube',
+              filter: 'tracks',
+              timeoutMs: 7000,
+            });
+            best =
+              pickBestYouTubeMatch(preview, fbRes.tracks, { relaxed: true }) ||
+              fbRes.tracks[0] ||
+              null;
+          }
+          if (!best && primaryRes.tracks.length > 0) {
+            best =
+              pickBestYouTubeMatch(preview, primaryRes.tracks, { relaxed: true }) ||
+              primaryRes.tracks[0];
+          }
+        } catch {
+          // Fall through to Audius direct if YouTube node failed
         }
-        setLyricStatusNotice(t('discover.lyricAudioNotFound'));
-        return;
       }
 
-      const primaryRes = await searchMusicWithCache({
-        query: queries.primary,
-        provider: 'youtube',
-        filter: 'tracks',
-      });
-      let best = pickBestYouTubeMatch(preview, primaryRes.tracks);
-      if (!best && queries.fallback) {
-        const fbRes = await searchMusicWithCache({
-          query: queries.fallback,
-          provider: 'youtube',
-          filter: 'tracks',
-        });
-        best =
-          pickBestYouTubeMatch(preview, fbRes.tracks, { relaxed: true }) ||
-          fbRes.tracks[0] ||
-          null;
-      }
-      if (!best && primaryRes.tracks.length > 0) {
-        best =
-          pickBestYouTubeMatch(preview, primaryRes.tracks, { relaxed: true }) ||
-          primaryRes.tracks[0];
+      if (!best) {
+        const direct = await searchAudiusDirect(queries.primary, 8);
+        best = pickBestYouTubeMatch(preview, direct, { relaxed: true }) || direct[0] || null;
       }
 
       if (best) {
@@ -505,7 +519,53 @@ export const DiscoverSearch: React.FC = () => {
   };
 
   const handleRefreshWave = () => {
+    forceBypassCacheRef.current = true;
     setRefreshTrigger((prev) => prev + 1);
+  };
+
+  const handleRetryNodeSearch = async () => {
+    if (isRetryingNode) return;
+    setIsRetryingNode(true);
+    setLoadError(false);
+    try {
+      await recheckStreamNodeHealth({ force: true });
+    } catch {
+      // Search effect below still makes a direct attempt to the node
+    } finally {
+      setIsRetryingNode(false);
+      forceBypassCacheRef.current = true;
+      if (debouncedQuery.length > 0) {
+        setSearchSubmitNonce((prev) => prev + 1);
+      } else {
+        setRefreshTrigger((prev) => prev + 1);
+      }
+    }
+  };
+
+  const fetchNodeJsonWithTimeout = async (
+    url: string,
+    init: RequestInit,
+    timeoutMs = 7000
+  ): Promise<Response> => {
+    const extSignal = init.signal;
+    const timeoutController = new AbortController();
+    const onExtAbort = () => timeoutController.abort(extSignal?.reason);
+    if (extSignal) {
+      if (extSignal.aborted) {
+        timeoutController.abort(extSignal.reason);
+      } else {
+        extSignal.addEventListener('abort', onExtAbort, { once: true });
+      }
+    }
+    const timer = setTimeout(() => {
+      timeoutController.abort(new DOMException('Request timed out', 'TimeoutError'));
+    }, timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: timeoutController.signal });
+    } finally {
+      clearTimeout(timer);
+      if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
+    }
   };
 
   const handleLaunchMyWave = async () => {
@@ -524,46 +584,55 @@ export const DiscoverSearch: React.FC = () => {
     setIsLaunchingWave(true);
     try {
       const payload = buildForYouPayloadFromStore();
-      let effectiveStatus = streamNodeStatus;
-      if (!isLocalOrigin() && effectiveStatus === 'checking') {
-        const resolved = await awaitStreamNodeResolution(4500);
-        effectiveStatus = resolved.status;
+      if (!isLocalOrigin() && streamNodeStatus === 'checking') {
+        await awaitStreamNodeResolution(4500);
       }
 
-      if (effectiveStatus === 'offline') {
-        const { seeds, excludeIds } = getTopSeeds();
-        const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
-        if (directWave.length > 0) {
-          forYouHasLoadedRef.current = true;
-          setForYouFeed({ tracks: directWave, basedOn: [], coldStart: true });
-          await playTrack(directWave[0], 0, directWave);
+      if (hasReachableStreamNodeCandidate()) {
+        try {
+          const res = await fetchNodeJsonWithTimeout(
+            resolveApiUrl('/api/music/for-you'),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...payload,
+                limit: 20,
+                refresh: false,
+              }),
+            },
+            7000
+          );
+
+          if (res.ok) {
+            markStreamNodeOnline();
+            const data = await res.json();
+            if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+              const tracks = data.tracks as TrackItem[];
+              const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
+              const coldStart = Boolean(data.coldStart);
+              const fetchedAt = Date.now();
+              forYouHasLoadedRef.current = true;
+              forYouFetchedAtRef.current = fetchedAt;
+              setAudiusFallbackActive(false);
+              setForYouFeed({ tracks, basedOn, coldStart });
+              saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
+              await playTrack(tracks[0], 0, tracks);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to Audius direct wave
         }
-        return;
       }
 
-      const res = await fetch(resolveApiUrl('/api/music/for-you'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...payload,
-          limit: 20,
-          refresh: false,
-        }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
-          const tracks = data.tracks as TrackItem[];
-          const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
-          const coldStart = Boolean(data.coldStart);
-          const fetchedAt = Date.now();
-          forYouHasLoadedRef.current = true;
-          forYouFetchedAtRef.current = fetchedAt;
-          setForYouFeed({ tracks, basedOn, coldStart });
-          saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
-          await playTrack(tracks[0], 0, tracks);
-        }
+      const { seeds, excludeIds } = getTopSeeds();
+      const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+      if (directWave.length > 0) {
+        forYouHasLoadedRef.current = true;
+        setAudiusFallbackActive(true);
+        setForYouFeed({ tracks: directWave, basedOn: [], coldStart: true });
+        await playTrack(directWave[0], 0, directWave);
       }
     } catch (err) {
       console.warn('[MY WAVE LAUNCH ERROR]', err);
@@ -780,29 +849,43 @@ export const DiscoverSearch: React.FC = () => {
       if (activeTab === 'vault') {
         setSearchArtists([]);
         setSearchPlaylists([]);
+        setAudiusFallbackActive(false);
+        setLoadError(false);
         setIsLoading(false);
         return;
       }
 
-      let effectiveStatus = streamNodeStatus;
-      if (!isLocalOrigin() && effectiveStatus === 'checking') {
-        if (debouncedQuery.length > 0) {
+      const bypassCache = forceBypassCacheRef.current;
+      forceBypassCacheRef.current = false;
+
+      if (!isLocalOrigin() && streamNodeStatus === 'checking') {
+        const hasCachedForYou =
+          activeTab === 'foryou' &&
+          debouncedQuery.length === 0 &&
+          useMonolithStore.getState().forYouTracks.length > 0;
+        if (!hasCachedForYou) {
           setIsLoading(true);
+        }
+        if (debouncedQuery.length > 0) {
           setHasSearched(true);
         }
-        const resolved = await awaitStreamNodeResolution(4500);
+        await awaitStreamNodeResolution(4500);
         if (isCancelled || controller.signal.aborted) return;
-        effectiveStatus = resolved.status;
       }
 
-      // Active search query takes priority across providers
+      const canTryNode = hasReachableStreamNodeCandidate();
+
+      // Active search query takes priority across providers.
+      // NEVER skip /api/music/search just because cached streamNodeStatus blinked 'offline'.
       if (debouncedQuery.length > 0) {
-        if (effectiveStatus !== 'offline') {
+        if (!bypassCache && canTryNode) {
           const cached = getCachedClientSearch(debouncedQuery, providerParam);
           if (cached) {
             setOnlineResults(cached.tracks);
             setSearchArtists(cached.artists);
             setSearchPlaylists(cached.playlists);
+            setAudiusFallbackActive(false);
+            setLoadError(false);
             setHasSearched(true);
             setIsLoading(false);
             return;
@@ -810,41 +893,49 @@ export const DiscoverSearch: React.FC = () => {
         }
 
         setIsLoading(true);
+        setLoadError(false);
         setHasSearched(true);
         try {
-          if (effectiveStatus === 'offline') {
-            const direct =
-              activeTab === 'youtube' ? [] : await searchAudiusDirect(debouncedQuery, 20);
-            if (!isCancelled) {
-              setOnlineResults(direct);
-              setSearchArtists([]);
-              setSearchPlaylists([]);
-            }
-          } else {
+          if (canTryNode) {
             const data = await searchMusicWithCache({
               query: debouncedQuery,
               provider: providerParam,
               filter: 'all',
               signal: controller.signal,
+              bypassCache,
+              timeoutMs: 7000,
             });
             if (!isCancelled && !controller.signal.aborted) {
               setOnlineResults(data.tracks);
               setSearchArtists(data.artists);
               setSearchPlaylists(data.playlists);
+              setAudiusFallbackActive(false);
+              setLoadError(false);
             }
+            return;
           }
+          throw new Error('Stream node URL unavailable');
         } catch (err) {
           if (isAbort(err)) return;
-          console.warn('Search error, trying direct Audius fallback:', err);
-          if (activeTab !== 'youtube') {
-            try {
-              const direct = await searchAudiusDirect(debouncedQuery, 20);
-              if (!isCancelled) {
-                setOnlineResults(direct);
-                setSearchArtists([]);
-                setSearchPlaylists([]);
-              }
-            } catch {}
+          console.warn('YouTube node search failed, falling back to Audius direct:', err);
+          try {
+            const direct = await searchAudiusDirect(debouncedQuery, 20);
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults(direct);
+              setSearchArtists([]);
+              setSearchPlaylists([]);
+              setLoadError(false);
+              setAudiusFallbackActive(activeTab !== 'audius');
+            }
+          } catch (fallbackErr) {
+            if (isAbort(fallbackErr)) return;
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults([]);
+              setSearchArtists([]);
+              setSearchPlaylists([]);
+              setAudiusFallbackActive(false);
+              setLoadError(true);
+            }
           }
         } finally {
           if (activeRequestKeyRef.current === reqKey) {
@@ -898,24 +989,27 @@ export const DiscoverSearch: React.FC = () => {
 
         if (
           !isManualRefresh &&
+          !bypassCache &&
           hasExistingTracks &&
           isWithinCacheTtl &&
           !currentStore.forYouStale
         ) {
           forYouHasLoadedRef.current = true;
+          setLoadError(false);
           setIsLoading(false);
           setIsForYouRefreshing(false);
           setHasSearched(false);
           return;
         }
 
-        if (forYouInFlightRef.current && !isManualRefresh) {
+        if (forYouInFlightRef.current && !isManualRefresh && !bypassCache) {
           return;
         }
 
         const payload = buildForYouPayloadFromStore();
         forYouControllerRef.current = controller;
         forYouInFlightRef.current = true;
+        setLoadError(false);
         // Never hide existing tracks behind a blank skeleton — use subtle background refresh indicator instead
         if (hasExistingTracks) {
           setIsLoading(false);
@@ -926,50 +1020,41 @@ export const DiscoverSearch: React.FC = () => {
         }
         setHasSearched(false);
         try {
-          if (effectiveStatus === 'offline') {
-            const { seeds, excludeIds } = getTopSeeds();
-            const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
-            if (!isCancelled && directWave.length > 0) {
+          if (canTryNode) {
+            const res = await fetchNodeJsonWithTimeout(
+              resolveApiUrl('/api/music/for-you'),
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({
+                  ...payload,
+                  limit: 20,
+                  refresh: isManualRefresh || bypassCache,
+                }),
+              },
+              7000
+            );
+            if (!res.ok) {
+              throw new Error(`For You request failed (${res.status})`);
+            }
+            markStreamNodeOnline();
+            const data = await res.json();
+            if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
+              const tracks = data.tracks as TrackItem[];
+              const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
+              const coldStart = Boolean(data.coldStart);
               const fetchedAt = Date.now();
               forYouHasLoadedRef.current = true;
               forYouFetchedAtRef.current = fetchedAt;
-              setForYouFeed({
-                tracks: directWave,
-                basedOn: [],
-                coldStart: true,
-              });
-              saveForYouCache(authUser?.uid, {
-                tracks: directWave,
-                basedOn: [],
-                coldStart: true,
-                fetchedAt,
-              });
+              setAudiusFallbackActive(false);
+              setLoadError(false);
+              setForYouFeed({ tracks, basedOn, coldStart });
+              saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
             }
-          } else {
-            const res = await fetch(resolveApiUrl('/api/music/for-you'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              signal: controller.signal,
-              body: JSON.stringify({
-                ...payload,
-                limit: 20,
-                refresh: isManualRefresh,
-              }),
-            });
-            if (res.ok) {
-              const data = await res.json();
-              if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
-                const tracks = data.tracks as TrackItem[];
-                const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
-                const coldStart = Boolean(data.coldStart);
-                const fetchedAt = Date.now();
-                forYouHasLoadedRef.current = true;
-                forYouFetchedAtRef.current = fetchedAt;
-                setForYouFeed({ tracks, basedOn, coldStart });
-                saveForYouCache(authUser?.uid, { tracks, basedOn, coldStart, fetchedAt });
-              }
-            }
+            return;
           }
+          throw new Error('Stream node URL unavailable');
         } catch (err) {
           if (isAbort(err)) return;
           console.warn('Personalized mix error, falling back to Audius Direct:', err);
@@ -977,23 +1062,33 @@ export const DiscoverSearch: React.FC = () => {
             try {
               const { seeds, excludeIds } = getTopSeeds();
               const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
-              if (!isCancelled && directWave.length > 0) {
-                const fetchedAt = Date.now();
-                forYouHasLoadedRef.current = true;
-                forYouFetchedAtRef.current = fetchedAt;
-                setForYouFeed({
-                  tracks: directWave,
-                  basedOn: [],
-                  coldStart: true,
-                });
-                saveForYouCache(authUser?.uid, {
-                  tracks: directWave,
-                  basedOn: [],
-                  coldStart: true,
-                  fetchedAt,
-                });
+              if (!isCancelled && !controller.signal.aborted) {
+                if (directWave.length > 0) {
+                  const fetchedAt = Date.now();
+                  forYouHasLoadedRef.current = true;
+                  forYouFetchedAtRef.current = fetchedAt;
+                  setAudiusFallbackActive(true);
+                  setLoadError(false);
+                  setForYouFeed({
+                    tracks: directWave,
+                    basedOn: [],
+                    coldStart: true,
+                  });
+                  saveForYouCache(authUser?.uid, {
+                    tracks: directWave,
+                    basedOn: [],
+                    coldStart: true,
+                    fetchedAt,
+                  });
+                } else {
+                  setLoadError(true);
+                }
               }
-            } catch {}
+            } catch {
+              if (!isCancelled && !controller.signal.aborted) {
+                setLoadError(true);
+              }
+            }
           }
         } finally {
           if (forYouControllerRef.current === controller) {
@@ -1013,12 +1108,12 @@ export const DiscoverSearch: React.FC = () => {
         activeTab === 'youtube' ||
         activeTab === 'all'
       ) {
-        const allowAudiusFallback = activeTab !== 'youtube';
-
-        if (effectiveStatus !== 'offline') {
+        if (!bypassCache && canTryNode) {
           const cached = getCachedClientSearch('', activeTab);
           if (cached) {
             setOnlineResults(cached.tracks);
+            setAudiusFallbackActive(false);
+            setLoadError(false);
             if (activeTab === 'trending') setHasSearched(false);
             setIsLoading(false);
             return;
@@ -1026,32 +1121,42 @@ export const DiscoverSearch: React.FC = () => {
         }
 
         setIsLoading(true);
+        setLoadError(false);
         try {
-          if (effectiveStatus === 'offline') {
-            const direct = allowAudiusFallback ? await searchAudiusDirect(undefined, 20) : [];
-            if (!isCancelled) {
-              setOnlineResults(direct);
-              if (activeTab === 'trending') setHasSearched(false);
-            }
-          } else {
+          if (canTryNode) {
             const data = await searchMusicWithCache({
               query: '',
               provider: activeTab,
               signal: controller.signal,
+              bypassCache,
+              timeoutMs: 7000,
             });
             if (!isCancelled && !controller.signal.aborted) {
               setOnlineResults(data.tracks);
+              setAudiusFallbackActive(false);
+              setLoadError(false);
               if (activeTab === 'trending') setHasSearched(false);
             }
+            return;
           }
+          throw new Error('Stream node URL unavailable');
         } catch (err) {
           if (isAbort(err)) return;
-          console.warn(`Failed to load ${activeTab} tracks:`, err);
-          if (allowAudiusFallback) {
-            try {
-              const direct = await searchAudiusDirect(undefined, 20);
-              if (!isCancelled) setOnlineResults(direct);
-            } catch {}
+          console.warn(`Failed to load ${activeTab} tracks from node, trying Audius fallback:`, err);
+          try {
+            const direct = await searchAudiusDirect(undefined, 20);
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults(direct);
+              setLoadError(direct.length === 0);
+              setAudiusFallbackActive(activeTab !== 'audius' && direct.length > 0);
+              if (activeTab === 'trending') setHasSearched(false);
+            }
+          } catch {
+            if (!isCancelled && !controller.signal.aborted) {
+              setOnlineResults([]);
+              setAudiusFallbackActive(false);
+              setLoadError(true);
+            }
           }
         } finally {
           if (!isCancelled && !controller.signal.aborted) setIsLoading(false);
@@ -1931,8 +2036,95 @@ export const DiscoverSearch: React.FC = () => {
         </div>
       )}
 
+      {/* Honest Neo-Noir Banner when YouTube Stream Node failed and results fell back to Audius */}
+      {!lyricSearchMode &&
+        !isOnlineLoading &&
+        activeTab !== 'vault' &&
+        activeTab !== 'audius' &&
+        audiusFallbackActive && (
+          <div
+            role="status"
+            data-audius-fallback-banner="true"
+            className="p-3.5 sm:px-4 rounded-[var(--radius-lg)] bg-[#131018]/95 border border-amber-400/35 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-xs font-mono text-amber-100/90 leading-relaxed">
+                {t('discover.audiusFallbackBanner')}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleRetryNodeSearch()}
+                disabled={isRetryingNode}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55 transition-opacity"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRetryingNode ? 'animate-spin' : ''}`} />
+                <span>{t('discover.retryBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setNodeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-mono text-white/85 hover:text-white transition-colors"
+              >
+                <Server className="w-3.5 h-3.5 text-white/65" />
+                <span>{t('discover.nodeSettingsBtn')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Compact Network / Timeout Error State (never leave a blank void on slow mobile networks) */}
+      {!lyricSearchMode &&
+        !isOnlineLoading &&
+        activeTab !== 'vault' &&
+        loadError &&
+        displayedTracks.length === 0 &&
+        searchArtists.length === 0 &&
+        searchPlaylists.length === 0 && (
+          <div
+            role="alert"
+            className="p-6 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-3"
+          >
+            <div className="w-10 h-10 rounded-full bg-amber-500/12 border border-amber-400/30 flex items-center justify-center mx-auto text-amber-400">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h3 className="font-display font-bold text-sm text-white">
+                {t('discover.loadErrorTitle')}
+              </h3>
+              <p className="text-xs font-mono text-white/55 leading-relaxed">
+                {t('discover.loadErrorDesc')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleRetryNodeSearch()}
+                disabled={isRetryingNode}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRetryingNode ? 'animate-spin' : ''}`} />
+                <span>{t('discover.retryBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setNodeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-mono text-white/85"
+              >
+                <Server className="w-3.5 h-3.5 text-white/65" />
+                <span>{t('discover.nodeSettingsBtn')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Track Table Display */}
-      {showTracksSection && <TrackTable tracks={displayedTracks} title={tableTitle} />}
+      {showTracksSection &&
+        !(loadError && displayedTracks.length === 0 && activeTab !== 'vault') && (
+          <TrackTable tracks={displayedTracks} title={tableTitle} />
+        )}
     </div>
   );
 };

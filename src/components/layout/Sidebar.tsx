@@ -34,7 +34,9 @@ import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
+import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { isNativeApp } from '@/lib/platform';
 import audioEngine from '@/lib/audioEngine';
 import { signOutUser } from '@/lib/firebase';
@@ -61,6 +63,7 @@ export const Sidebar: React.FC = () => {
     friendUids,
     incomingFriendRequestCount,
     supporterTier,
+    supportConfig,
     setSupportModalOpen,
     setFeedbackModalOpen,
     setScrobbleModalOpen,
@@ -97,6 +100,7 @@ export const Sidebar: React.FC = () => {
       friendUids: s.friendUids,
       incomingFriendRequestCount: s.incomingFriendRequests.length,
       supporterTier: s.supporterTier,
+      supportConfig: s.supportConfig,
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       setScrobbleModalOpen: s.setScrobbleModalOpen,
@@ -115,6 +119,7 @@ export const Sidebar: React.FC = () => {
     }))
   );
   const { locale, setLocale, t } = useTranslation();
+  const telegramChatUrl = resolveActiveTelegramChatUrl(supportConfig);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isNative, setIsNative] = useState(false);
@@ -617,6 +622,25 @@ export const Sidebar: React.FC = () => {
                   </span>
                   <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
                 </a>
+
+                {/* 9. Telegram Community Chat */}
+                {telegramChatUrl && (
+                  <a
+                    href={telegramChatUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    role="menuitem"
+                    data-telegram-link="profile-menu"
+                    onClick={() => setProfileMenuOpen(false)}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <TelegramIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="font-medium truncate">{t('support.telegramNavLabel')}</span>
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+                  </a>
+                )}
 
                 {/* 8. Inline Language Switcher (EN | UA | RU) */}
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.05]">

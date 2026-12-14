@@ -37,7 +37,9 @@ import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i
 import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
+import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
 
 export const Header: React.FC = () => {
@@ -110,6 +112,8 @@ export const Header: React.FC = () => {
   const isAuthModalOpen = useMonolithStore((s) => s.isAuthModalOpen);
   const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
   const incomingFriendRequestCount = useMonolithStore((s) => s.incomingFriendRequests.length);
+  const supportConfig = useMonolithStore((s) => s.supportConfig);
+  const telegramChatUrl = resolveActiveTelegramChatUrl(supportConfig);
 
   // Auto-launch Monolitik interactive tour once for newcomers (never overlapping Taste Onboarding or Auth)
   React.useEffect(() => {
@@ -828,6 +832,23 @@ export const Header: React.FC = () => {
                 </span>
                 <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
               </a>
+
+              {telegramChatUrl && (
+                <a
+                  href={telegramChatUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-telegram-link="mobile-menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.07] text-white/90 transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <TelegramIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate">{t('support.telegramNavLabel')}</span>
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+                </a>
+              )}
 
               {!isNative && (
                 <button

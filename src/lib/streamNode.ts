@@ -988,14 +988,86 @@ export function initStreamNodeRouter(): void {
 }
 
 /**
+ * Returns the best known remote Stream Node base URL (empty on localhost, where relative /api/* applies).
+ */
+export function getKnownStreamNodeBaseUrl(): string {
+  if (isLocalOrigin()) return '';
+  return (
+    nodeState.activeUrl ||
+    getCustomNodeUrl() ||
+    nodeState.firestoreUrl ||
+    (!firestoreDocConfirmedOffline ? getLastWorkingNodeUrl() : '')
+  )
+    .trim()
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Returns true when the app has a usable Stream Node endpoint to attempt real API requests against,
+ * even if the cached health status temporarily blinked to 'offline'.
+ */
+export function hasReachableStreamNodeCandidate(): boolean {
+  if (!isBrowserOnline()) return false;
+  if (isLocalOrigin()) return true;
+  return Boolean(getKnownStreamNodeBaseUrl());
+}
+
+/**
+ * Immediately promotes Stream Node state back to 'online' (clearing any stale negative offline cache)
+ * after a live API request like /api/music/search or /api/music/for-you succeeds with HTTP 200.
+ */
+export function markStreamNodeOnline(sourceBaseUrl?: string): void {
+  const now = Date.now();
+  if (isLocalOrigin()) {
+    lastSuccessfulHealthCheckAt = now;
+    stopAutoReconnect(true);
+    if (nodeState.status !== 'local') {
+      nodeState = {
+        ...nodeState,
+        status: 'local',
+        lastCheckedAt: now,
+        lastSuccessAt: now,
+      };
+      notify();
+    }
+    return;
+  }
+
+  const cleanSource = (sourceBaseUrl || getKnownStreamNodeBaseUrl() || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!cleanSource) return;
+
+  firestoreDocConfirmedOffline = false;
+  healthResultCache.clear();
+  healthResultCache.set(cleanSource, { ok: true, checkedAt: now });
+  lastSuccessfulHealthCheckAt = now;
+  saveLastWorkingNodeUrl(cleanSource);
+  stopAutoReconnect(true);
+
+  const shouldNotify =
+    nodeState.status !== 'online' || nodeState.activeUrl !== cleanSource;
+  nodeState = {
+    ...nodeState,
+    activeUrl: cleanSource,
+    status: 'online',
+    lastCheckedAt: now,
+    lastSuccessAt: now,
+  };
+  if (shouldNotify) {
+    notify();
+  }
+}
+
+/**
  * Resolves an API path like '/api/music/search?q=...' against the active stream node.
- * Returns relative path on localhost, or 'https://<tunnel>.trycloudflare.com/api/...' on remote web.app.
+ * Returns relative path on localhost, or 'https://<node>/api/...' on remote web.app.
  */
 export function resolveApiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   if (isLocalOrigin()) return normalizedPath;
 
-  const base = nodeState.activeUrl;
+  const base = getKnownStreamNodeBaseUrl();
   if (!base) return normalizedPath;
   return `${base}${normalizedPath}`;
 }
@@ -1228,15 +1300,59 @@ export interface SearchMusicWithCacheParams {
   filter?: string;
   signal?: AbortSignal;
   bypassCache?: boolean;
+  timeoutMs?: number;
 }
 
-/** Fetches /api/music/search with AbortSignal cancellation and client LRU caching. */
+function createCombinedTimeoutSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+        }, timeoutMs)
+      : null;
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
+
+/**
+ * Fetches /api/music/search with AbortSignal cancellation, 7000ms mobile-safe timeout,
+ * automatic offline -> online promotion on HTTP 200, and client LRU caching.
+ */
 export async function searchMusicWithCache({
   query = '',
   provider,
   filter = 'all',
   signal,
   bypassCache = false,
+  timeoutMs = 7000,
 }: SearchMusicWithCacheParams): Promise<CachedSearchPayload> {
   const normalizedQuery = query.trim();
 
@@ -1249,6 +1365,11 @@ export async function searchMusicWithCache({
     if (cached) return cached;
   }
 
+  const knownBase = getKnownStreamNodeBaseUrl();
+  if (!isLocalOrigin() && !knownBase) {
+    throw new Error('No stream node URL configured');
+  }
+
   const params = new URLSearchParams();
   if (normalizedQuery) {
     params.set('q', normalizedQuery);
@@ -1256,35 +1377,49 @@ export async function searchMusicWithCache({
   }
   params.set('provider', provider);
 
-  const res = await fetch(resolveApiUrl(`/api/music/search?${params.toString()}`), {
-    signal,
-  });
-  if (!res.ok) {
-    throw new Error(`Search request failed (${res.status})`);
+  const combined = createCombinedTimeoutSignal(signal, timeoutMs);
+  try {
+    const res = await fetch(resolveApiUrl(`/api/music/search?${params.toString()}`), {
+      signal: combined.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Search request failed (${res.status})`);
+    }
+
+    // Live HTTP 200 from Stream Node immediately revives node status from any cached 'offline' blink
+    markStreamNodeOnline(knownBase);
+
+    const json = await res.json();
+    const payload: CachedSearchPayload = {
+      tracks: Array.isArray(json?.tracks) ? json.tracks : [],
+      artists: Array.isArray(json?.artists) ? json.artists : [],
+      playlists: Array.isArray(json?.playlists) ? json.playlists : [],
+      total: typeof json?.total === 'number' ? json.total : undefined,
+      cacheHit: res.headers.get('X-Search-Cache') === 'HIT',
+    };
+
+    const hasResults =
+      payload.tracks.length > 0 || payload.artists.length > 0 || payload.playlists.length > 0;
+    if (hasResults && (!normalizedQuery || !filter || filter === 'all')) {
+      setCachedClientSearch(normalizedQuery, provider, payload);
+    }
+
+    return payload;
+  } catch (err) {
+    if (combined.didTimeout() && !signal?.aborted) {
+      throw new Error(`Search request timed out (${timeoutMs}ms)`);
+    }
+    throw err;
+  } finally {
+    combined.cleanup();
   }
-
-  const json = await res.json();
-  const payload: CachedSearchPayload = {
-    tracks: Array.isArray(json?.tracks) ? json.tracks : [],
-    artists: Array.isArray(json?.artists) ? json.artists : [],
-    playlists: Array.isArray(json?.playlists) ? json.playlists : [],
-    total: typeof json?.total === 'number' ? json.total : undefined,
-    cacheHit: res.headers.get('X-Search-Cache') === 'HIT',
-  };
-
-  const hasResults =
-    payload.tracks.length > 0 || payload.artists.length > 0 || payload.playlists.length > 0;
-  if (hasResults && (!normalizedQuery || !filter || filter === 'all')) {
-    setCachedClientSearch(normalizedQuery, provider, payload);
-  }
-
-  return payload;
 }
 
-/** Fetches autocomplete suggestions with AbortSignal support and a 5m client LRU cache. */
+/** Fetches autocomplete suggestions with AbortSignal support, 4500ms timeout, and a 5m client LRU cache. */
 export async function fetchSearchSuggestionsWithCache(
   query: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs = 4500
 ): Promise<string[]> {
   const key = query.trim().toLowerCase();
   if (!key) return [];
@@ -1296,19 +1431,29 @@ export async function fetchSearchSuggestionsWithCache(
   const cached = readLruEntry(clientSuggestCache, key, CLIENT_SEARCH_TTL_MS);
   if (cached) return cached;
 
-  const res = await fetch(
-    resolveApiUrl(`/api/music/suggest?q=${encodeURIComponent(query.trim())}`),
-    { signal }
-  );
-  if (!res.ok) return [];
+  const knownBase = getKnownStreamNodeBaseUrl();
+  if (!isLocalOrigin() && !knownBase) return [];
 
-  const data = await res.json();
-  const items = Array.isArray(data?.suggestions)
-    ? data.suggestions.slice(0, 8).map(String)
-    : [];
+  const combined = createCombinedTimeoutSignal(signal, timeoutMs);
+  try {
+    const res = await fetch(
+      resolveApiUrl(`/api/music/suggest?q=${encodeURIComponent(query.trim())}`),
+      { signal: combined.signal }
+    );
+    if (!res.ok) return [];
 
-  if (items.length > 0) {
-    writeLruEntry(clientSuggestCache, key, items, MAX_CLIENT_SUGGEST_CACHE);
+    markStreamNodeOnline(knownBase);
+
+    const data = await res.json();
+    const items = Array.isArray(data?.suggestions)
+      ? data.suggestions.slice(0, 8).map(String)
+      : [];
+
+    if (items.length > 0) {
+      writeLruEntry(clientSuggestCache, key, items, MAX_CLIENT_SUGGEST_CACHE);
+    }
+    return items;
+  } finally {
+    combined.cleanup();
   }
-  return items;
 }

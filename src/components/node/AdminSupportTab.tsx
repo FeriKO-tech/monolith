@@ -55,6 +55,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
   const [goalAmount, setGoalAmount] = useState('2000');
   const [currency, setCurrency] = useState('₴');
   const [contactTelegram, setContactTelegram] = useState('');
+  const [telegramChatUrl, setTelegramChatUrl] = useState('');
   const [monobankJarUrl, setMonobankJarUrl] = useState('');
   const [monobankBaseUrl, setMonobankBaseUrl] = useState('');
   const [tributeUrl, setTributeUrl] = useState('');
@@ -83,6 +84,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
     setGoalAmount(String(cfg.goalAmount ?? 0));
     setCurrency(cfg.currency || '₴');
     setContactTelegram(cfg.contactTelegram || '');
+    setTelegramChatUrl(cfg.telegramChatUrl || '');
     setMonobankJarUrl(cfg.monobankJarUrl || '');
     setMonobankBaseUrl(cfg.monobankBaseUrl || '');
     setTributeUrl(cfg.tributeUrl || '');
@@ -147,6 +149,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
             goalAmount: Number(goalAmount) || 0,
             currency,
             contactTelegram,
+            telegramChatUrl,
             monobankJarUrl,
             monobankBaseUrl,
             tributeUrl,
@@ -363,7 +366,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
             </div>
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
               {t('support.adminContactTelegramLabel')}
             </label>
@@ -372,6 +375,19 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={contactTelegram}
               onChange={(e) => setContactTelegram(e.target.value)}
               placeholder="@username"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+              {t('support.adminTelegramChatUrlLabel')}
+            </label>
+            <input
+              type="text"
+              value={telegramChatUrl}
+              onChange={(e) => setTelegramChatUrl(e.target.value)}
+              placeholder="https://t.me/echolith_chat"
               className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
             />
           </div>

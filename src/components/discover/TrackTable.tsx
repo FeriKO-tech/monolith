@@ -344,6 +344,7 @@ const TrackRow = React.memo<TrackRowProps>(
           </div>
         )}
       <div
+        data-track-row="true"
         draggable={canReorderHere}
         onDragStart={(e) => onDragStartRow(index, e)}
         onDragOver={(e) => onDragOverRow(index, e)}

@@ -172,6 +172,11 @@ export interface Dictionary {
     byLyricsSearching: string;
     byLyricsEmpty: string;
     lyricAudioNotFound: string;
+    audiusFallbackBanner: string;
+    retryBtn: string;
+    nodeSettingsBtn: string;
+    loadErrorTitle: string;
+    loadErrorDesc: string;
   };
   table: {
     tracksDefaultTitle: string;
@@ -1253,6 +1258,7 @@ export interface Dictionary {
     adminGoalAmountLabel: string;
     adminCurrencyLabel: string;
     adminContactTelegramLabel: string;
+    adminTelegramChatUrlLabel: string;
     adminSaveBtn: string;
     adminSavedToast: string;
     adminSaveError: string;
@@ -1270,6 +1276,8 @@ export interface Dictionary {
     discordCardDesc: string;
     discordJoinBtn: string;
     discordOnlineCount: string;
+    telegramNavLabel: string;
+    telegramChatBtn: string;
   };
   feedback: {
     navLabel: string;
@@ -1287,6 +1295,8 @@ export interface Dictionary {
     sentTitle: string;
     sentDesc: string;
     sendError: string;
+    telegramBannerTitle: string;
+    telegramBannerDesc: string;
   };
   scrobble: {
     navLabel: string;

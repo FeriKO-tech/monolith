@@ -171,6 +171,12 @@ export const uk: Dictionary = {
     byLyricsSearching: 'Шукаємо в базі текстів LRCLIB...',
     byLyricsEmpty: 'За рядком «{{query}}» пісень не знайдено.',
     lyricAudioNotFound: 'Не вдалося знайти аудіоверсію для цього треку.',
+    audiusFallbackBanner:
+      'Каталог YouTube тимчасово недоступний: показано треки з резервного джерела Audius (багатьох популярних пісень там немає).',
+    retryBtn: 'Повторити',
+    nodeSettingsBtn: 'Налаштування ноди',
+    loadErrorTitle: 'Не вдалося завантажити каталог',
+    loadErrorDesc: 'Повільний інтернет або тимчасовий таймаут сервера. Спробуйте оновити ще раз.',
   },
   table: {
     tracksDefaultTitle: 'Треки',
@@ -1274,6 +1280,7 @@ export const uk: Dictionary = {
     adminGoalAmountLabel: 'Ціль збору',
     adminCurrencyLabel: 'Валюта',
     adminContactTelegramLabel: 'Контакт у Telegram (@username)',
+    adminTelegramChatUrlLabel: 'Telegram-чат спільноти (https://t.me/...)',
     adminSaveBtn: 'Зберегти',
     adminSavedToast: 'Налаштування підтримки збережено.',
     adminSaveError: 'Не вдалося зберегти налаштування підтримки.',
@@ -1291,6 +1298,8 @@ export const uk: Dictionary = {
     discordCardDesc: 'Отримайте роль Supporter, повідомляйте про баги, діліться темами та заходьте в живі кімнати Jam.',
     discordJoinBtn: 'Відкрити',
     discordOnlineCount: '{{count}} онлайн',
+    telegramNavLabel: 'Telegram-чат',
+    telegramChatBtn: 'Відкрити Telegram',
   },
   feedback: {
     navLabel: 'Баг / Ідея',
@@ -1308,6 +1317,8 @@ export const uk: Dictionary = {
     sentTitle: 'Надіслано!',
     sentDesc: 'Дякуємо, що допомагаєте робити ECHOLITH кращим.',
     sendError: 'Не вдалося надіслати повідомлення. Спробуйте пізніше.',
+    telegramBannerTitle: 'Обговорити ідеї й оновлення в Telegram-чаті',
+    telegramBannerDesc: 'Живий чат спільноти, швидкі виправлення багів і новини релізів.',
   },
   scrobble: {
     navLabel: 'Скробблінг',

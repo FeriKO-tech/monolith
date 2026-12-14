@@ -11,10 +11,15 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  ExternalLink,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { APP_VERSION } from '@/lib/platform';
+import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
+import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
+import { DiscordIcon } from '@/components/ui/DiscordIcon';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { detectClientUsagePlatform } from '@/lib/usageClient';
 import { useTranslation } from '@/lib/i18n';
 
@@ -25,14 +30,17 @@ export const FeedbackModal: React.FC = () => {
     setFeedbackModalOpen,
     authUser,
     currentTrack,
+    supportConfig,
   } = useMonolithStore(
     useShallow((s) => ({
       isFeedbackModalOpen: s.isFeedbackModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       authUser: s.authUser,
       currentTrack: s.currentTrack,
+      supportConfig: s.supportConfig,
     }))
   );
+  const telegramChatUrl = resolveActiveTelegramChatUrl(supportConfig);
 
   const [category, setCategory] = useState<'bug' | 'idea'>('bug');
   const [message, setMessage] = useState('');
@@ -173,6 +181,47 @@ export const FeedbackModal: React.FC = () => {
                   <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/35 flex items-start gap-2 text-xs font-mono text-rose-200">
                     <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                     <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {/* Community Telegram + Discord Quick Invite Card */}
+                {telegramChatUrl && (
+                  <div
+                    data-telegram-feedback-banner="true"
+                    className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/[0.08] border border-[var(--border-active)] space-y-2.5"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-display font-bold text-white">
+                        {t('feedback.telegramBannerTitle')}
+                      </div>
+                      <p className="text-[11px] font-mono text-white/60 leading-relaxed">
+                        {t('feedback.telegramBannerDesc')}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={telegramChatUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-telegram-link="feedback-modal"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity"
+                      >
+                        <TelegramIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('support.telegramChatBtn')}</span>
+                        <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                      </a>
+                      <a
+                        href={ECHOLITH_DISCORD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-discord-link="feedback-modal"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-mono text-white/85 hover:text-white transition-colors"
+                      >
+                        <DiscordIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Discord</span>
+                        <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
+                      </a>
+                    </div>
                   </div>
                 )}
 

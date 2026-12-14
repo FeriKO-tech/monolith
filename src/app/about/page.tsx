@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
 import { DiscordLiveBadge } from '@/components/about/DiscordLiveBadge';
+import { TelegramCommunityLink } from '@/components/about/TelegramCommunityLink';
 import {
   ECHOLITH_DISCORD_URL,
   OG_IMAGE_PATH,
@@ -209,6 +210,7 @@ export default function AboutPage() {
                 <span>Discord Community</span>
                 <DiscordLiveBadge />
               </a>
+              <TelegramCommunityLink variant="hero" />
               <a
                 href="#faq"
                 className="inline-flex items-center px-5 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] text-sm font-mono text-white/85 transition-colors"
@@ -356,6 +358,7 @@ export default function AboutPage() {
                 <DiscordIcon className="w-4 h-4 shrink-0" />
                 <span>Discord</span>
               </a>
+              <TelegramCommunityLink variant="cta" />
               <Link
                 href="/"
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-black font-display font-bold text-sm hover:opacity-90 transition-opacity"
@@ -381,6 +384,7 @@ export default function AboutPage() {
             >
               Discord
             </a>
+            <TelegramCommunityLink variant="footer" />
             <a href="/llms.txt" className="hover:text-white transition-colors">
               llms.txt
             </a>
