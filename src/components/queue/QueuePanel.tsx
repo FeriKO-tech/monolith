@@ -183,7 +183,11 @@ const QueueRow = React.memo<QueueRowProps>(
 
 QueueRow.displayName = 'QueueRow';
 
-export const QueuePanel: React.FC = () => {
+export interface QueuePanelProps {
+  compact?: boolean;
+}
+
+export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
   const {
     queue,
     queueIndex,
@@ -312,7 +316,11 @@ export const QueuePanel: React.FC = () => {
   return (
     <div className="flex flex-col h-full select-none">
       {/* Header Toolbar */}
-      <div className="p-3.5 sm:p-4 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
+      <div
+        className={`${
+          compact ? 'p-3 space-y-2.5' : 'p-3.5 sm:p-4 space-y-3'
+        } border-b border-[var(--border-subtle)] shrink-0`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -437,7 +445,11 @@ export const QueuePanel: React.FC = () => {
       </div>
 
       {/* Scrollable Queue List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+      <div
+        className={`flex-1 overflow-y-auto overscroll-contain ${
+          compact ? 'p-2.5 space-y-1.5' : 'p-3 space-y-1.5'
+        }`}
+      >
         {queue.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             <ListMusic className="w-7 h-7 text-white/20 mx-auto" />

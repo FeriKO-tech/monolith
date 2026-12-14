@@ -35,6 +35,7 @@ import {
   BarChart2,
   Orbit,
   Box,
+  X,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
@@ -47,8 +48,12 @@ import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { SyncedYouTubeVideo } from './SyncedYouTubeVideo';
 import { LiveLyrics } from '@/components/lyrics/LiveLyrics';
+import { QueuePanel } from '@/components/queue/QueuePanel';
+import { DSPPanel } from '@/components/dsp/DSPPanel';
 import { formatTime, formatDuration } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+
+type TheaterSidePanel = 'lyrics' | 'queue' | 'dsp' | null;
 
 const YT_ID_FALLBACK_RE = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -106,7 +111,6 @@ export const TheaterMode: React.FC = () => {
     removeOfflineTrack,
     openArtistPage,
     setShareCardModalOpen,
-    setRightPanel,
     setCarModeOpen,
     setEdgeModeOpen,
     volume,
@@ -140,7 +144,6 @@ export const TheaterMode: React.FC = () => {
         removeOfflineTrack: s.removeOfflineTrack,
         openArtistPage: s.openArtistPage,
         setShareCardModalOpen: s.setShareCardModalOpen,
-        setRightPanel: s.setRightPanel,
         setCarModeOpen: s.setCarModeOpen,
         setEdgeModeOpen: s.setEdgeModeOpen,
         volume: s.volume,
@@ -151,7 +154,8 @@ export const TheaterMode: React.FC = () => {
     })
   );
 
-  const [showLyrics, setShowLyrics] = useState(false);
+  const [theaterPanel, setTheaterPanel] = useState<TheaterSidePanel>(null);
+  const [isLgViewport, setIsLgViewport] = useState(false);
   const [stageMode, setStageMode] = useState<'cover' | 'video'>('cover');
   const [isCinemaBackdrop, setIsCinemaBackdrop] = useState(false);
   const [blockedVideoIds, setBlockedVideoIds] = useState<Record<string, boolean>>({});
@@ -167,6 +171,15 @@ export const TheaterMode: React.FC = () => {
     sync();
     window.addEventListener('resize', sync, { passive: true });
     return () => window.removeEventListener('resize', sync);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsLgViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
   }, []);
 
   // Defer heavy WebGL/Visualizer initialization by 200ms so the GPU open transition never stutters on shader compilation,
@@ -245,22 +258,39 @@ export const TheaterMode: React.FC = () => {
     };
   }, []);
 
-  // Auto-hide header & secondary chrome in Video / Cinema mode after 4.5s of mouse inactivity during playback
+  // Auto-hide header & secondary chrome in Video / Cinema mode after 4.5s of mouse inactivity during playback,
+  // but keep controls visible whenever DSP / FX or Queue panel is open inside Zen Theater.
+  const shouldHoldControlsVisible = theaterPanel === 'dsp' || theaterPanel === 'queue';
+
   const resetIdleActivity = useCallback(() => {
     setIsIdleHidden(false);
     if (idleTimerRef.current) {
       clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
-    if (isTheaterMode && stageMode === 'video' && isYouTubeTrack && isPlaying) {
+    if (
+      isTheaterMode &&
+      stageMode === 'video' &&
+      isYouTubeTrack &&
+      isPlaying &&
+      !shouldHoldControlsVisible
+    ) {
       idleTimerRef.current = setTimeout(() => {
         setIsIdleHidden(true);
       }, 4500);
     }
-  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying]);
+  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, shouldHoldControlsVisible]);
 
   useEffect(() => {
-    if (!(isTheaterMode && stageMode === 'video' && isYouTubeTrack && isPlaying)) {
+    if (
+      !(
+        isTheaterMode &&
+        stageMode === 'video' &&
+        isYouTubeTrack &&
+        isPlaying &&
+        !shouldHoldControlsVisible
+      )
+    ) {
       if (idleTimerRef.current) {
         clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
@@ -289,7 +319,7 @@ export const TheaterMode: React.FC = () => {
       window.removeEventListener('touchstart', onActivity);
       window.removeEventListener('keydown', onActivity);
     };
-  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, resetIdleActivity]);
+  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, shouldHoldControlsVisible, resetIdleActivity]);
 
   // GPU-composited Audio-Reactive Bass Aura (opacity + scale3d only, disabled in 3D mode to keep fullscreen WebGL at 144Hz)
   const is3dMode = visualizerMode === 'monolith3d';
@@ -460,17 +490,13 @@ export const TheaterMode: React.FC = () => {
     await useMonolithStore.getState().togglePlay();
   };
 
-  const openPanelFromTheater = (panel: 'queue' | 'lyrics' | 'dsp') => {
-    if (panel === 'lyrics') {
-      setShowLyrics((v) => !v);
-    } else if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-      setTheaterMode(false);
-      setRightPanel(panel);
-    } else {
-      // On mobile, RightPanel slides over TheaterMode cleanly
-      setRightPanel(panel);
-    }
-  };
+  const toggleTheaterPanel = useCallback(
+    (panel: Exclude<TheaterSidePanel, null>) => {
+      setIsIdleHidden(false);
+      setTheaterPanel((prev) => (prev === panel ? null : panel));
+    },
+    []
+  );
 
   const duration = currentTrack?.duration || 0;
   const canDownloadOffline = Boolean(currentTrack?.streamUrl);
@@ -818,9 +844,9 @@ export const TheaterMode: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => openPanelFromTheater('lyrics')}
+                  onClick={() => toggleTheaterPanel('lyrics')}
                   className={`hidden md:inline-flex items-center gap-2 px-2 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors duration-150 border ${
-                    showLyrics
+                    theaterPanel === 'lyrics'
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
                   }`}
@@ -828,7 +854,9 @@ export const TheaterMode: React.FC = () => {
                 >
                   <AlignLeft className="w-3.5 h-3.5" />
                   <span className="hidden xl:inline">
-                    {showLyrics ? t('theater.standardViewBtn') : t('theater.lyricsFocusBtn')}
+                    {theaterPanel === 'lyrics'
+                      ? t('theater.standardViewBtn')
+                      : t('theater.lyricsFocusBtn')}
                   </span>
                 </button>
 
@@ -845,20 +873,18 @@ export const TheaterMode: React.FC = () => {
             </div>
           </div>
 
-          {/* CENTER STAGE: Cover Art / Inline Video / Cinema Stage + Side-by-Side Lyrics */}
+          {/* CENTER STAGE: Cover Art / Inline Video / Cinema Stage + Embedded In-Theater Side Panel */}
           <div
             className={`relative z-10 flex-1 flex flex-col lg:flex-row items-center ${
               isCinemaActive
-                ? showLyrics
+                ? theaterPanel && isLgViewport
                   ? 'justify-end lg:items-end lg:justify-between pb-2'
                   : 'justify-end lg:items-end lg:justify-center pb-2'
                 : 'justify-center'
-            } gap-6 sm:gap-12 my-4 min-h-0`}
+            } gap-6 sm:gap-10 xl:gap-12 my-4 min-h-0`}
           >
             <div
-              className={`${
-                showLyrics ? 'hidden lg:flex' : 'flex'
-              } flex-col items-center text-center w-full ${
+              className={`flex flex-col items-center text-center w-full min-w-0 ${
                 isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
               } px-2 transition-opacity duration-300`}
             >
@@ -1025,21 +1051,78 @@ export const TheaterMode: React.FC = () => {
               </div>
             </div>
 
-            {/* Kinetic Lyrics Stage (Mobile swaps cover <-> lyrics; Desktop shows side-by-side) */}
-            {showLyrics && (
-              <motion.div
-                data-lyrics-stage="true"
-                initial={{ opacity: 0, x: 30 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 30 }}
-                className={`flex w-full max-w-md lg:w-96 h-[340px] sm:h-[420px] lg:h-[460px] flex-col rounded-[var(--radius-lg)] bg-black/85 border border-[var(--border-active)] p-4 sm:p-6 shadow-2xl overflow-hidden ${
-                  isCinemaActive ? 'lg:ml-auto' : ''
-                }`}
-                style={{ contain: 'layout style paint' }}
-              >
-                <LiveLyrics compact />
-              </motion.div>
-            )}
+            {/* Embedded In-Theater Glass Side Panel (Desktop lg+: side-by-side card, never exits fullscreen) */}
+            <AnimatePresence>
+              {theaterPanel && isLgViewport && (
+                <motion.div
+                  key="theater-desktop-panel"
+                  data-lyrics-stage="true"
+                  data-theater-panel={theaterPanel}
+                  initial={{ opacity: 0, x: 28 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 28 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  onPointerDown={resetIdleActivity}
+                  onWheel={resetIdleActivity}
+                  className={`flex w-[400px] xl:w-[430px] h-[min(560px,calc(100vh-250px))] min-h-[340px] max-h-[calc(100vh-230px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-black/85 border border-[var(--border-active)] shadow-2xl overflow-hidden ${
+                    isCinemaActive ? 'lg:ml-auto' : ''
+                  }`}
+                  style={{ contain: 'layout style paint' }}
+                >
+                  {/* Compact In-Card Tab Header */}
+                  <div className="shrink-0 flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--border-subtle)] bg-white/[0.03]">
+                    <div className="flex items-center gap-1 min-w-0">
+                      {(
+                        [
+                          { id: 'lyrics', label: t('theater.lyricsBtn'), Icon: AlignLeft },
+                          { id: 'queue', label: t('theater.queueBtn'), Icon: ListMusic },
+                          { id: 'dsp', label: t('theater.dspFxBtn'), Icon: Sliders },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const active = theaterPanel === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setTheaterPanel(id)}
+                            aria-pressed={active}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors ${
+                              active
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
+                                : 'text-white/65 hover:text-white hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setTheaterPanel(null)}
+                      className="p-1.5 rounded-[var(--radius-sm)] text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                      title={t('common.close')}
+                      aria-label={t('common.close')}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Active Panel Body (single mounted instance, instant tab switch) */}
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    {theaterPanel === 'lyrics' ? (
+                      <LiveLyrics compact isActiveOverride />
+                    ) : theaterPanel === 'queue' ? (
+                      <QueuePanel compact />
+                    ) : (
+                      <DSPPanel compact />
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* BOTTOM STAGE: Scrubber, Transport Controls, Volume Studio & Quick Context Tabs */}
@@ -1208,7 +1291,7 @@ export const TheaterMode: React.FC = () => {
               );
             })()}
 
-            {/* Secondary Quick Context Drawer Triggers (auto-hide on idle in Video/Cinema) */}
+            {/* Secondary Quick Context Drawer Triggers (never exit Theater Mode; active tab highlighted) */}
             <div
               className={`flex items-center justify-center gap-2 pt-1 transition-[opacity,transform] duration-300 ${
                 isIdleHidden
@@ -1216,33 +1299,116 @@ export const TheaterMode: React.FC = () => {
                   : 'opacity-100 translate-y-0'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => openPanelFromTheater('lyrics')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/55 hover:bg-black/75 border border-white/10 text-[11px] font-mono text-white/75 hover:text-white transition-colors"
-              >
-                <AlignLeft className="w-3.5 h-3.5" />
-                <span>{t('theater.lyricsBtn')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openPanelFromTheater('queue')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/55 hover:bg-black/75 border border-white/10 text-[11px] font-mono text-white/75 hover:text-white transition-colors"
-              >
-                <ListMusic className="w-3.5 h-3.5" />
-                <span>{t('theater.queueBtn')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openPanelFromTheater('dsp')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/55 hover:bg-black/75 border border-white/10 text-[11px] font-mono text-white/75 hover:text-white transition-colors"
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>{t('theater.dspFxBtn')}</span>
-              </button>
+              {(
+                [
+                  { id: 'lyrics', label: t('theater.lyricsBtn'), Icon: AlignLeft },
+                  { id: 'queue', label: t('theater.queueBtn'), Icon: ListMusic },
+                  { id: 'dsp', label: t('theater.dspFxBtn'), Icon: Sliders },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = theaterPanel === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => toggleTheaterPanel(id)}
+                    aria-pressed={active}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                        : 'bg-black/55 hover:bg-black/75 border-white/10 text-white/75 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
+
+          {/* Mobile / Narrow-Screen (< lg) In-Theater Glass Sheet Overlay (never exits Theater Mode) */}
+          <AnimatePresence>
+            {theaterPanel && !isLgViewport && (
+              <motion.div
+                key="theater-mobile-sheet"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="absolute inset-0 z-30 flex flex-col justify-end p-2 sm:p-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+              >
+                <div
+                  aria-hidden="true"
+                  onClick={() => setTheaterPanel(null)}
+                  className="absolute inset-0 bg-black/65"
+                />
+
+                <motion.div
+                  data-lyrics-stage="true"
+                  data-theater-panel={theaterPanel}
+                  initial={{ y: 36, opacity: 0.85 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: 36, opacity: 0 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  onPointerDown={resetIdleActivity}
+                  className="relative z-10 w-full max-w-xl mx-auto h-[min(78dvh,640px)] flex flex-col rounded-2xl bg-[#09090d]/95 border border-[var(--border-active)] shadow-2xl overflow-hidden"
+                  style={{ contain: 'layout style paint' }}
+                >
+                  <div className="shrink-0 flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--border-subtle)] bg-white/[0.03]">
+                    <div className="flex items-center gap-1 min-w-0">
+                      {(
+                        [
+                          { id: 'lyrics', label: t('theater.lyricsBtn'), Icon: AlignLeft },
+                          { id: 'queue', label: t('theater.queueBtn'), Icon: ListMusic },
+                          { id: 'dsp', label: t('theater.dspFxBtn'), Icon: Sliders },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const active = theaterPanel === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setTheaterPanel(id)}
+                            aria-pressed={active}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors ${
+                              active
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
+                                : 'text-white/65 hover:text-white hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setTheaterPanel(null)}
+                      className="p-1.5 rounded-[var(--radius-sm)] text-white/60 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                      title={t('common.close')}
+                      aria-label={t('common.close')}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    {theaterPanel === 'lyrics' ? (
+                      <LiveLyrics compact isActiveOverride />
+                    ) : theaterPanel === 'queue' ? (
+                      <QueuePanel compact />
+                    ) : (
+                      <DSPPanel compact />
+                    )}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>

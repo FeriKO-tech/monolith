@@ -43,7 +43,11 @@ import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton
 
 const EQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
 
-export const DSPPanel: React.FC = () => {
+export interface DSPPanelProps {
+  compact?: boolean;
+}
+
+export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
   const {
     currentTrack,
     dspPreset,
@@ -449,7 +453,11 @@ export const DSPPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto p-4 space-y-5 select-none">
+    <div
+      className={`flex flex-col h-full overflow-y-auto overscroll-contain select-none ${
+        compact ? 'p-3 space-y-4' : 'p-4 space-y-5'
+      }`}
+    >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3 shrink-0">
         <div className="flex items-center gap-2">

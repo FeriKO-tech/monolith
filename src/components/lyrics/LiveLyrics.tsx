@@ -19,9 +19,14 @@ import {
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import {
+  AutoFlowAnchor,
+  buildAutoFlowLines,
   cacheTrackLyricsSelection,
+  computeAutoFlowActiveIndex,
   fetchTrackLyrics,
+  isSectionHeaderLine,
   LyricsCandidate,
+  LyricsSource,
   normalizeTrackQuery,
   searchLyricsCandidates,
   SyncedLyricLine,
@@ -32,6 +37,8 @@ import { useTranslation } from '@/lib/i18n';
 
 interface LiveLyricsProps {
   compact?: boolean;
+  /** Optional explicit visibility override when hosted inside Zen Theater tabbed side panel. */
+  isActiveOverride?: boolean;
 }
 
 const LYRICS_OFFSET_PREFIX = 'monolith_lyrics_offset_';
@@ -114,28 +121,37 @@ function computeSyncedActiveIndex(
   return found;
 }
 
-function computeApproxPlainIndex(
-  hasSynced: boolean,
-  nonEmptyPlainIndices: number[],
-  timeSec: number,
-  durationSec: number
-): number {
-  if (hasSynced || nonEmptyPlainIndices.length === 0) return -1;
-  if (durationSec <= 5) return nonEmptyPlainIndices[0];
-  const spanRatio =
-    durationSec > 12 ? (timeSec / durationSec - 0.05) / (1 - 0.05 - 0.07) : timeSec / durationSec;
-  const clamped = Math.max(0, Math.min(1, spanRatio));
-  const bucketIdx = Math.round(clamped * (nonEmptyPlainIndices.length - 1));
-  return nonEmptyPlainIndices[bucketIdx] ?? -1;
+function formatSourceTag(source?: LyricsSource): string {
+  switch (source) {
+    case 'ytmusic':
+      return 'YT MUSIC';
+    case 'netease':
+      return 'NETEASE';
+    case 'lyrics_ovh':
+      return 'LYRICS.OVH';
+    case 'genius':
+      return 'GENIUS';
+    case 'lrclib':
+    default:
+      return 'LRCLIB';
+  }
 }
 
-export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
+export const LiveLyrics: React.FC<LiveLyricsProps> = ({
+  compact = false,
+  isActiveOverride,
+}) => {
   const { currentTrack, isPlaying, isPanelActive, setCurrentTime, setShareCardModalOpen } =
     useMonolithStore(
       useShallow((s) => ({
         currentTrack: s.currentTrack,
         isPlaying: s.isPlaying,
-        isPanelActive: compact ? s.isTheaterMode : s.rightPanel === 'lyrics',
+        isPanelActive:
+          typeof isActiveOverride === 'boolean'
+            ? isActiveOverride && s.isTheaterMode
+            : compact
+            ? s.isTheaterMode
+            : s.rightPanel === 'lyrics',
         setCurrentTime: s.setCurrentTime,
         setShareCardModalOpen: s.setShareCardModalOpen,
       }))
@@ -144,12 +160,17 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
 
   const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[] | null>(null);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
+  const [lyricsSource, setLyricsSource] = useState<LyricsSource | undefined>(undefined);
   const [instrumental, setInstrumental] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<{ artist?: string; title?: string } | null>(
     null
   );
   const [isLoading, setIsLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
+
+  // AUTO-FLOW vs Static mode + Tap-to-Sync anchor for plain lyrics
+  const [plainDisplayMode, setPlainDisplayMode] = useState<'auto-flow' | 'static'>('auto-flow');
+  const [autoFlowAnchor, setAutoFlowAnchor] = useState<AutoFlowAnchor | null>(null);
 
   // Line-index-only state (re-renders only when the active line actually changes, not every tick)
   const [activeIndex, setActiveIndex] = useState<number>(-1);
@@ -166,31 +187,38 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const [isSearchingCandidates, setIsSearchingCandidates] = useState(false);
   const [hasSearchedCandidates, setHasSearchedCandidates] = useState(false);
 
-  // Inline Translation state
+  // Inline Translation / Notice state
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
-  const [translateNotice, setTranslateNotice] = useState<string | null>(null);
-  const translateNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showTranslateToast = (msg: string) => {
-    setTranslateNotice(msg);
-    if (translateNoticeTimerRef.current) clearTimeout(translateNoticeTimerRef.current);
-    translateNoticeTimerRef.current = setTimeout(() => {
-      setTranslateNotice(null);
-      translateNoticeTimerRef.current = null;
-    }, 3200);
+  const showNoticeToast = (msg: string, durationMs = 2800) => {
+    setStatusNotice(msg);
+    if (statusNoticeTimerRef.current) clearTimeout(statusNoticeTimerRef.current);
+    statusNoticeTimerRef.current = setTimeout(() => {
+      setStatusNotice(null);
+      statusNoticeTimerRef.current = null;
+    }, durationMs);
   };
 
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
-  const activePlainLineRef = useRef<HTMLParagraphElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const candidateSeqRef = useRef<number>(0);
   const translateSeqRef = useRef<number>(0);
   const translateAbortRef = useRef<AbortController | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
+
+  const cancelLyricsFetchInFlight = () => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+      fetchAbortRef.current = null;
+    }
+  };
 
   const cancelTranslationInFlight = () => {
     translateSeqRef.current += 1;
@@ -222,11 +250,12 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
 
   useEffect(() => {
     return () => {
+      cancelLyricsFetchInFlight();
       if (manualPauseTimerRef.current) {
         clearTimeout(manualPauseTimerRef.current);
       }
-      if (translateNoticeTimerRef.current) {
-        clearTimeout(translateNoticeTimerRef.current);
+      if (statusNoticeTimerRef.current) {
+        clearTimeout(statusNoticeTimerRef.current);
       }
       if (translateAbortRef.current) {
         translateAbortRef.current.abort();
@@ -242,6 +271,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   }) => {
     if (!currentTrack) return;
     const seq = ++requestSeqRef.current;
+    cancelLyricsFetchInFlight();
 
     if (
       !opts?.bypassCache &&
@@ -252,8 +282,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     ) {
       setSyncedLines(currentTrack.syncedLyrics);
       setPlainLyrics(currentTrack.plainLyrics || null);
+      setLyricsSource('lrclib');
       setInstrumental(false);
       setResolvedMeta({ artist: currentTrack.artist, title: currentTrack.title });
+      setAutoFlowAnchor(null);
       setNotFound(false);
       setIsLoading(false);
       return;
@@ -267,13 +299,17 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     ) {
       setSyncedLines(null);
       setPlainLyrics(currentTrack.plainLyrics);
+      setLyricsSource('lrclib');
       setInstrumental(false);
       setResolvedMeta({ artist: currentTrack.artist, title: currentTrack.title });
+      setAutoFlowAnchor(null);
       setNotFound(false);
       setIsLoading(false);
       return;
     }
 
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
     setIsLoading(true);
     setNotFound(false);
 
@@ -282,33 +318,47 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         bypassCache: opts?.bypassCache,
         customArtist: opts?.artistOverride,
         customTitle: opts?.titleOverride,
+        signal: controller.signal,
       });
 
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
+
+      if (result.candidates && result.candidates.length > 0) {
+        setCandidates(result.candidates);
+      }
 
       if (!result.success) {
         setSyncedLines(null);
         setPlainLyrics(null);
+        setLyricsSource(undefined);
         setInstrumental(false);
         setResolvedMeta(null);
+        setAutoFlowAnchor(null);
         setNotFound(true);
       } else {
         setSyncedLines(result.syncedLyrics);
         setPlainLyrics(result.plainLyrics);
+        setLyricsSource(result.source);
         setInstrumental(result.instrumental);
         setResolvedMeta({
           artist: result.resolvedArtist || currentTrack.artist,
           title: result.resolvedTitle || currentTrack.title,
         });
+        setAutoFlowAnchor(null);
         setNotFound(false);
       }
     } catch {
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
       setSyncedLines(null);
       setPlainLyrics(null);
+      setLyricsSource(undefined);
       setInstrumental(false);
+      setAutoFlowAnchor(null);
       setNotFound(true);
     } finally {
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+      }
       if (seq === requestSeqRef.current) {
         setIsLoading(false);
       }
@@ -318,6 +368,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   useEffect(() => {
     requestSeqRef.current += 1;
     candidateSeqRef.current += 1;
+    cancelLyricsFetchInFlight();
     cancelTranslationInFlight();
     loadedTrackIdRef.current = null;
     setIsLoading(false);
@@ -327,12 +378,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     setHasSearchedCandidates(false);
     setShowTranslation(false);
     setTranslatedLines(null);
-    setTranslateNotice(null);
+    setStatusNotice(null);
     clearManualPause();
     setSyncedLines(null);
     setPlainLyrics(null);
+    setLyricsSource(undefined);
     setInstrumental(false);
     setResolvedMeta(null);
+    setAutoFlowAnchor(null);
     setNotFound(false);
     setActiveIndex(-1);
     setApproxPlainIndex(-1);
@@ -408,7 +461,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
   const handleToggleSearchPanel = () => {
     const nextOpen = !showRefineForm;
     setShowRefineForm(nextOpen);
-    if (nextOpen && !hasSearchedCandidates && candidateQuery.trim()) {
+    if (nextOpen && !hasSearchedCandidates && candidates.length === 0 && candidateQuery.trim()) {
       void runCandidateSearch(candidateQuery);
     }
   };
@@ -417,17 +470,20 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     if (!currentTrack) return;
     requestSeqRef.current += 1;
     candidateSeqRef.current += 1;
+    cancelLyricsFetchInFlight();
     cancelTranslationInFlight();
     setIsLoading(false);
     setIsSearchingCandidates(false);
     const applied = cacheTrackLyricsSelection(currentTrack.id, candidate);
     setSyncedLines(applied.syncedLyrics);
     setPlainLyrics(applied.plainLyrics);
+    setLyricsSource(applied.source || candidate.source || 'lrclib');
     setInstrumental(false);
     setResolvedMeta({
       artist: applied.resolvedArtist || candidate.artistName,
       title: applied.resolvedTitle || candidate.trackName,
     });
+    setAutoFlowAnchor(null);
     setNotFound(!applied.success);
     setShowRefineForm(false);
     setShowTranslation(false);
@@ -441,6 +497,23 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     setTranslatedLines(null);
   }, [locale]);
 
+  const hasSynced = Boolean(syncedLines && syncedLines.length > 0);
+  const isAutoFlowActive = !hasSynced && Boolean(plainLyrics) && plainDisplayMode === 'auto-flow';
+
+  const plainLines = useMemo(
+    () => (plainLyrics ? plainLyrics.split(/\r?\n/) : []),
+    [plainLyrics]
+  );
+
+  const effectiveDuration =
+    (currentTrack?.duration && currentTrack.duration > 0 ? currentTrack.duration : 0) ||
+    (audioEngine.duration && Number.isFinite(audioEngine.duration) ? audioEngine.duration : 0);
+
+  const autoFlowLines = useMemo(() => {
+    if (hasSynced || !plainLyrics) return [];
+    return buildAutoFlowLines(plainLyrics, effectiveDuration, autoFlowAnchor);
+  }, [hasSynced, plainLyrics, effectiveDuration, autoFlowAnchor]);
+
   const handleToggleTranslate = async () => {
     if (!currentTrack || isTranslating) return;
     if (showTranslation) {
@@ -448,10 +521,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       return;
     }
 
-    const sourceLines =
-      syncedLines && syncedLines.length > 0
-        ? syncedLines.map((l) => l.text)
-        : plainLines;
+    const sourceLines = hasSynced
+      ? syncedLines!.map((l) => l.text)
+      : plainLines;
     if (sourceLines.length === 0) return;
 
     // 1. Check already loaded in memory
@@ -464,7 +536,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     const cached = readStoredTranslation(currentTrack.id, locale);
     if (cached && cached.lines.length === sourceLines.length) {
       if (cached.detectedLang && cached.detectedLang.startsWith(locale)) {
-        showTranslateToast(t('lyrics.alreadyInLang'));
+        showNoticeToast(t('lyrics.alreadyInLang'));
         return;
       }
       setTranslatedLines(cached.lines);
@@ -515,7 +587,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       });
 
       if (detected && detected.startsWith(reqLocale)) {
-        showTranslateToast(t('lyrics.alreadyInLang'));
+        showNoticeToast(t('lyrics.alreadyInLang'));
         return;
       }
 
@@ -529,7 +601,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       ) {
         return;
       }
-      showTranslateToast(t('lyrics.translateError'));
+      showNoticeToast(t('lyrics.translateError'));
     } finally {
       if (translateAbortRef.current === controller) {
         translateAbortRef.current = null;
@@ -540,26 +612,12 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     }
   };
 
-  const plainLines = useMemo(
-    () => (plainLyrics ? plainLyrics.split(/\r?\n/) : []),
-    [plainLyrics]
-  );
-
-  const nonEmptyPlainIndices = useMemo(() => {
-    const indices: number[] = [];
-    plainLines.forEach((line, i) => {
-      if (line.trim().length > 0) indices.push(i);
-    });
-    return indices;
-  }, [plainLines]);
-
   // Active-line tracker: 0 work when lyrics panel is hidden/collapsed or tab is hidden;
   // only updates React state when the highlighted line index actually changes.
   useEffect(() => {
     if (!isPanelActive) return;
 
-    const hasSynced = Boolean(syncedLines && syncedLines.length > 0);
-    if (!hasSynced && nonEmptyPlainIndices.length === 0) {
+    if (!hasSynced && (!isAutoFlowActive || autoFlowLines.length === 0)) {
       setActiveIndex(-1);
       setApproxPlainIndex(-1);
       return;
@@ -579,9 +637,8 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
         const nextActive = computeSyncedActiveIndex(syncedLines, nowTime, syncOffsetSec);
         setActiveIndex((prev) => (prev === nextActive ? prev : nextActive));
         setApproxPlainIndex((prev) => (prev === -1 ? prev : -1));
-      } else {
-        const dur = currentTrack?.duration || audioEngine.duration || 0;
-        const nextPlain = computeApproxPlainIndex(false, nonEmptyPlainIndices, nowTime, dur);
+      } else if (isAutoFlowActive) {
+        const nextPlain = computeAutoFlowActiveIndex(autoFlowLines, nowTime, syncOffsetSec);
         setApproxPlainIndex((prev) => (prev === nextPlain ? prev : nextPlain));
         setActiveIndex((prev) => (prev === -1 ? prev : -1));
       }
@@ -630,37 +687,43 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
       unsubSeek();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isPanelActive, isPlaying, syncedLines, nonEmptyPlainIndices, syncOffsetSec, currentTrack?.duration]);
+  }, [
+    isPanelActive,
+    isPlaying,
+    hasSynced,
+    syncedLines,
+    isAutoFlowActive,
+    autoFlowLines,
+    syncOffsetSec,
+  ]);
 
   // Smooth auto-scroll on active line change (paused for 5s if user scrolled manually)
   useEffect(() => {
     if (!isPanelActive || isAutoScrollPaused) return;
-    if (syncedLines && syncedLines.length > 0 && activeIndex >= 0) {
+    if (hasSynced && activeIndex >= 0) {
       activeLineRef.current?.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
-    } else if (
-      (!syncedLines || syncedLines.length === 0) &&
-      plainLines.length > 0 &&
-      approxPlainIndex >= 0 &&
-      isPlaying
-    ) {
-      activePlainLineRef.current?.scrollIntoView({
+    } else if (isAutoFlowActive && approxPlainIndex >= 0) {
+      activeLineRef.current?.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
     }
-  }, [isPanelActive, activeIndex, approxPlainIndex, isPlaying, isAutoScrollPaused, syncedLines, plainLines.length]);
+  }, [
+    isPanelActive,
+    activeIndex,
+    approxPlainIndex,
+    isAutoScrollPaused,
+    hasSynced,
+    isAutoFlowActive,
+  ]);
 
   const handleReturnToActive = () => {
     clearManualPause();
     requestAnimationFrame(() => {
-      if (syncedLines?.length) {
-        activeLineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else {
-        activePlainLineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      activeLineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   };
 
@@ -671,6 +734,27 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
     setCurrentTime(targetAudioTime);
     setActiveIndex(computeSyncedActiveIndex(syncedLines, targetAudioTime, syncOffsetSec));
     clearManualPause();
+  };
+
+  /**
+   * Tap-to-Sync (AUTO-FLOW mode): pins the tapped line strictly to currentTime
+   * and proportionally recalibrates all remaining lines to the end of the track.
+   */
+  const handleTapToSyncAutoFlow = (lineIndex: number) => {
+    if (!currentTrack) return;
+    const liveTime = audioEngine.isPlaying
+      ? audioEngine.getCurrentTime()
+      : useMonolithStore.getState().currentTime;
+    const safeTime = Math.max(0, Number.isFinite(liveTime) ? liveTime : 0);
+
+    setAutoFlowAnchor({ lineIndex, anchorTimeSec: safeTime });
+    if (Math.abs(syncOffsetSec) > 0.01) {
+      setSyncOffsetSec(0);
+      writeStoredOffset(currentTrack.id, 0);
+    }
+    setApproxPlainIndex(lineIndex);
+    clearManualPause();
+    showNoticeToast(t('lyrics.tapToSyncNotice'), 2000);
   };
 
   const handleRefineSubmit = (e: React.FormEvent) => {
@@ -697,29 +781,73 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
 
   const canReturnToActive =
     isAutoScrollPaused &&
-    ((Boolean(syncedLines?.length) && activeIndex >= 0) ||
-      (!syncedLines?.length && plainLines.length > 0 && approxPlainIndex >= 0));
+    ((hasSynced && activeIndex >= 0) || (isAutoFlowActive && approxPlainIndex >= 0));
+
+  const showOffsetControls = hasSynced || isAutoFlowActive;
+
+  const badgeLabel = hasSynced
+    ? lyricsSource && lyricsSource !== 'lrclib'
+      ? `SYNCED · ${formatSourceTag(lyricsSource)}`
+      : t('lyrics.syncedBadge')
+    : plainLyrics
+    ? plainDisplayMode === 'auto-flow'
+      ? `${t('lyrics.autoFlowBadge')}${lyricsSource ? ` · ${formatSourceTag(lyricsSource)}` : ''}`
+      : t('lyrics.textLyricsBadge')
+    : t('lyrics.engineBadge');
 
   return (
     <div className="flex flex-col h-full select-none">
-      {/* Header Toolbar (Two-row layout: full-width metadata on Row 1, clean actions on Row 2) */}
+      {/* Header Toolbar */}
       <div
         className={`@container ${
           compact ? 'px-3 py-2.5' : 'px-4 py-3'
         } border-b border-[var(--border-subtle)] flex flex-col gap-2.5 shrink-0`}
       >
-        {/* Row 1: Source badge + full-width track title & artist (never squeezed by buttons) */}
+        {/* Row 1: Source / AUTO-FLOW badge + track title & artist */}
         <div className="flex flex-col min-w-0 w-full">
-          <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full">
-            <Sparkles className="w-3 h-3 shrink-0" />
-            <span className="truncate">
-              {syncedLines
-                ? t('lyrics.syncedBadge')
-                : plainLyrics
-                ? t('lyrics.plainAutoScrollBadge')
-                : t('lyrics.engineBadge')}
-            </span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div
+              className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
+              title={isAutoFlowActive ? t('lyrics.autoFlowHint') : undefined}
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span className="truncate">{badgeLabel}</span>
+            </div>
+
+            {!hasSynced && Boolean(plainLyrics) && !instrumental && (
+              <div className="inline-flex items-center rounded-full bg-black/45 border border-[var(--border-subtle)] p-0.5 text-[9px] font-mono shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPlainDisplayMode('auto-flow')}
+                  className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
+                    plainDisplayMode === 'auto-flow'
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  {t('lyrics.autoFlowToggle')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlainDisplayMode('static')}
+                  className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
+                    plainDisplayMode === 'static'
+                      ? 'bg-white/15 text-white font-bold'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  {t('lyrics.staticToggle')}
+                </button>
+              </div>
+            )}
           </div>
+
+          {isAutoFlowActive && (
+            <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+              {t('lyrics.autoFlowHint')}
+            </div>
+          )}
+
           <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
             {resolvedMeta?.title || currentTrack.title}
           </div>
@@ -728,10 +856,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           </div>
         </div>
 
-        {/* Row 2: Actions toolbar (pill buttons on left, icon controls + sync offset on right) */}
+        {/* Row 2: Actions toolbar */}
         <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
           <div className="flex items-center gap-1.5 shrink-0">
-            {(Boolean(syncedLines?.length) || Boolean(plainLyrics)) && !instrumental && (
+            {(hasSynced || Boolean(plainLyrics)) && !instrumental && (
               <button
                 type="button"
                 onClick={handleToggleTranslate}
@@ -754,21 +882,30 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={() => {
-                const lines = syncedLines?.length
-                  ? syncedLines.map((l) => l.text.trim()).filter(Boolean)
-                  : plainLyrics
-                  ? plainLyrics
-                      .split(/\r?\n/)
-                      .map((s) => s.trim())
-                      .filter(Boolean)
-                  : [];
-                const preset =
-                  syncedLines?.length && activeIndex >= 0
-                    ? syncedLines
-                        .slice(activeIndex, activeIndex + 2)
-                        .map((l) => l.text.trim())
-                        .filter(Boolean)
-                    : lines.slice(0, 2);
+                const singablePlain = plainLines
+                  .map((s) => s.trim())
+                  .filter((s) => Boolean(s) && !isSectionHeaderLine(s));
+
+                let preset: string[] = [];
+                if (hasSynced && activeIndex >= 0) {
+                  preset = syncedLines!
+                    .slice(activeIndex, activeIndex + 2)
+                    .map((l) => l.text.trim())
+                    .filter(Boolean);
+                } else if (isAutoFlowActive && approxPlainIndex >= 0) {
+                  preset = autoFlowLines
+                    .filter((l) => !l.isBlank && !l.isSectionHeader && l.index >= approxPlainIndex)
+                    .slice(0, 2)
+                    .map((l) => l.text.trim())
+                    .filter(Boolean);
+                } else if (hasSynced) {
+                  preset = syncedLines!
+                    .slice(0, 2)
+                    .map((l) => l.text.trim())
+                    .filter(Boolean);
+                } else {
+                  preset = singablePlain.slice(0, 2);
+                }
                 setShareCardModalOpen(true, preset.length > 0 ? preset : undefined);
               }}
               className="inline-flex items-center justify-center gap-1.5 h-7 min-w-7 px-2 @[440px]:px-2.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors"
@@ -781,7 +918,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           </div>
 
           <div className="flex items-center gap-1 shrink-0 ml-auto">
-            {syncedLines && syncedLines.length > 0 && (
+            {showOffsetControls && (
               <div
                 className="inline-flex items-center h-7 rounded-full bg-black/45 border border-[var(--border-subtle)] overflow-hidden text-[10px] font-mono shrink-0"
                 title={t('lyrics.syncOffsetLabel')}
@@ -846,16 +983,16 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           </div>
         </div>
 
-        {/* Translate Status Toast */}
+        {/* Status / Translate / Tap-to-Sync Toast */}
         <AnimatePresence>
-          {translateNotice && (
+          {statusNotice && (
             <motion.div
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-[11px] font-mono text-white/85"
             >
-              {translateNotice}
+              {statusNotice}
             </motion.div>
           )}
         </AnimatePresence>
@@ -895,7 +1032,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                   {t('lyrics.searchingCandidates')}
                 </div>
               ) : candidates.length > 0 ? (
-                <div className="max-h-48 overflow-y-auto rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
+                <div className="max-h-48 overflow-y-auto overscroll-contain rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] divide-y divide-white/[0.05]">
                   {candidates.map((cand) => (
                     <button
                       key={`cand-${cand.id}`}
@@ -954,7 +1091,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
             WebkitMaskImage:
               'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
           }}
-          className="flex-1 overflow-y-auto px-4 py-8 scroll-smooth"
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-8 scroll-smooth"
         >
           {isLoading ? (
             <div className="flex flex-col items-center justify-center h-48 space-y-3">
@@ -977,9 +1114,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                 </p>
               </div>
             </div>
-          ) : syncedLines && syncedLines.length > 0 ? (
+          ) : hasSynced ? (
             <div className="space-y-4 py-10">
-              {syncedLines.map((line, idx) => {
+              {syncedLines!.map((line, idx) => {
                 const isActive = idx === activeIndex;
                 const isPast = activeIndex >= 0 && idx < activeIndex;
                 return (
@@ -1023,31 +1160,87 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
                 );
               })}
             </div>
+          ) : plainLyrics && isAutoFlowActive ? (
+            <div className="space-y-3.5 py-10">
+              {autoFlowLines.map((line) => {
+                if (line.isBlank) {
+                  return <div key={`af-gap-${line.index}`} className="h-2.5" />;
+                }
+                if (line.isSectionHeader) {
+                  return (
+                    <div
+                      key={`af-sec-${line.index}`}
+                      className="pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none"
+                    >
+                      {line.text}
+                    </div>
+                  );
+                }
+                const isActive = line.index === approxPlainIndex;
+                const isPast = approxPlainIndex >= 0 && line.index < approxPlainIndex;
+                return (
+                  <button
+                    key={`af-line-${line.index}`}
+                    ref={isActive ? activeLineRef : undefined}
+                    type="button"
+                    onClick={() => handleTapToSyncAutoFlow(line.index)}
+                    className={`block w-full text-left font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
+                      isActive
+                        ? 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] origin-left bg-white/[0.04]'
+                        : isPast
+                        ? 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
+                        : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
+                    }`}
+                    style={
+                      isActive
+                        ? { textShadow: '0 0 16px rgba(var(--accent-rgb), 0.35)' }
+                        : undefined
+                    }
+                    title={t('lyrics.tapToSyncTooltip')}
+                  >
+                    <span className="block">{line.text}</span>
+                    {showTranslation &&
+                      translatedLines?.[line.index] &&
+                      translatedLines[line.index].trim().toLowerCase() !==
+                        line.text.trim().toLowerCase() && (
+                        <span
+                          className={`block font-sans font-normal leading-snug mt-0.5 ${
+                            isActive ? 'text-xs sm:text-sm text-white/75' : 'text-xs text-white/40'
+                          }`}
+                        >
+                          {translatedLines[line.index]}
+                        </span>
+                      )}
+                  </button>
+                );
+              })}
+            </div>
           ) : plainLyrics ? (
             <div className="space-y-1.5 py-6">
               {plainLines.map((line, idx) => {
-                if (!line.trim()) {
+                const trimmed = line.trim();
+                if (!trimmed) {
                   return <div key={`plain-gap-${idx}`} className="h-3" />;
                 }
-                const isApproxActive = idx === approxPlainIndex;
-                const isNearActive =
-                  approxPlainIndex >= 0 && Math.abs(idx - approxPlainIndex) <= 2;
+                if (isSectionHeaderLine(trimmed)) {
+                  return (
+                    <div
+                      key={`plain-sec-${idx}`}
+                      className="pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none"
+                    >
+                      {trimmed}
+                    </div>
+                  );
+                }
                 return (
                   <p
                     key={`plain-line-${idx}`}
-                    ref={isApproxActive ? activePlainLineRef : undefined}
-                    className={`font-sans text-sm leading-relaxed rounded-[var(--radius-sm)] px-2 py-0.5 transition-colors duration-300 ${
-                      isApproxActive
-                        ? 'text-white font-semibold bg-white/[0.05]'
-                        : isNearActive
-                        ? 'text-white/85'
-                        : 'text-white/60'
-                    }`}
+                    className="font-sans text-sm leading-relaxed rounded-[var(--radius-sm)] px-2 py-0.5 text-white/80"
                   >
-                    <span className="block">{line}</span>
+                    <span className="block">{trimmed}</span>
                     {showTranslation &&
                       translatedLines?.[idx] &&
-                      translatedLines[idx].trim().toLowerCase() !== line.trim().toLowerCase() && (
+                      translatedLines[idx].trim().toLowerCase() !== trimmed.toLowerCase() && (
                         <span className="block text-xs text-white/45 mt-0.5 leading-snug">
                           {translatedLines[idx]}
                         </span>
@@ -1078,7 +1271,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({ compact = false }) => {
           ) : null}
         </div>
 
-        {/* Return to active synced/auto-scrolled line button */}
+        {/* Return to active synced / AUTO-FLOW line button */}
         <AnimatePresence>
           {canReturnToActive && (
             <motion.button

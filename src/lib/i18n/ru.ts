@@ -550,6 +550,12 @@ export const ru: Dictionary = {
     translateTooltip: 'Показать подстрочный перевод текста',
     alreadyInLang: 'Текст уже на вашем языке.',
     translateError: 'Не удалось перевести текст. Попробуйте позже.',
+    autoFlowBadge: 'AUTO-FLOW',
+    autoFlowHint: 'Клик по строке подстраивает ритм',
+    autoFlowToggle: 'Auto-Flow',
+    staticToggle: 'Статика',
+    tapToSyncTooltip: 'Нажмите, чтобы синхронизировать строку с текущим моментом',
+    tapToSyncNotice: 'Ритм откалиброван по текущей секунде',
   },
   dsp: {
     studioTitle: 'АУДИОСТУДИЯ 2.0',

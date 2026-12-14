@@ -540,6 +540,12 @@ export interface Dictionary {
     translateTooltip: string;
     alreadyInLang: string;
     translateError: string;
+    autoFlowBadge: string;
+    autoFlowHint: string;
+    autoFlowToggle: string;
+    staticToggle: string;
+    tapToSyncTooltip: string;
+    tapToSyncNotice: string;
   };
   dsp: {
     studioTitle: string;

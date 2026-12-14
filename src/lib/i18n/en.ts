@@ -551,6 +551,12 @@ export const en: Dictionary = {
     translateTooltip: 'Toggle inline lyrics translation',
     alreadyInLang: 'Lyrics are already in your language.',
     translateError: 'Could not translate lyrics right now.',
+    autoFlowBadge: 'AUTO-FLOW',
+    autoFlowHint: 'Tap any line to sync rhythm',
+    autoFlowToggle: 'Auto-Flow',
+    staticToggle: 'Static',
+    tapToSyncTooltip: 'Tap to sync this line to current playback time',
+    tapToSyncNotice: 'Rhythm calibrated to current moment',
   },
   dsp: {
     studioTitle: 'AUDIO STUDIO 2.0',

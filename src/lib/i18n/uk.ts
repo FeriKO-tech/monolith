@@ -550,6 +550,12 @@ export const uk: Dictionary = {
     translateTooltip: 'Показати підрядковий переклад тексту',
     alreadyInLang: 'Текст уже вашою мовою.',
     translateError: 'Не вдалося перекласти текст. Спробуйте пізніше.',
+    autoFlowBadge: 'AUTO-FLOW',
+    autoFlowHint: 'Клік по рядку підлаштовує ритм',
+    autoFlowToggle: 'Auto-Flow',
+    staticToggle: 'Статика',
+    tapToSyncTooltip: 'Натисніть, щоб синхронізувати рядок із поточним моментом',
+    tapToSyncNotice: 'Ритм відкалібровано за поточною секундою',
   },
   dsp: {
     studioTitle: 'АУДІОСТУДІЯ 2.0',
