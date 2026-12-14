@@ -10,7 +10,7 @@ export const RATE_LIMITS = {
   album: 30,
   forYou: 15,
   recommend: 20,
-  stream: 60,
+  stream: 180,
   prefetch: 20,
   playlist: 12,
   lyrics: 30,
@@ -191,6 +191,47 @@ export function checkRateLimit(
   entry.timestamps.push(now);
   store.entries.set(key, entry);
   return null;
+}
+
+/**
+ * Non-consuming read-only rate-limit check used by lightweight HEAD diagnostics so
+ * probing after a 429 never consumes an extra slot or extends the block window.
+ */
+export function peekRateLimit(
+  req: NextRequest,
+  scope: string,
+  maxRequests: number,
+  windowMs: number = DEFAULT_WINDOW_MS
+): NextResponse | null {
+  const now = Date.now();
+  const store = getRateLimitStore();
+  const ip = getClientIp(req);
+  const key = `${scope}:${ip}`;
+  const entry = store.entries.get(key);
+  if (!entry) return null;
+
+  const cutoff = now - windowMs;
+  const active = entry.timestamps.filter((ts) => ts > cutoff);
+  if (active.length < maxRequests) {
+    return null;
+  }
+
+  const oldest = active[0] ?? now;
+  const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+  return corsJson(
+    {
+      error: 'Rate limit exceeded. Please slow down.',
+      retryAfter: retryAfterSec,
+    },
+    {
+      status: 429,
+      headers: {
+        'Retry-After': String(retryAfterSec),
+        'Cache-Control': 'no-store',
+      },
+    },
+    req
+  );
 }
 
 /**

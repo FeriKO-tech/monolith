@@ -3,8 +3,8 @@ import { Readable } from 'stream';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
-import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import { corsJson, corsOptionsResponse, enforceCors, getCorsHeaders } from '@/lib/cors';
+import { getClientIp, guardApiRequest, peekRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
 import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
 import {
   getDefaultYtDlpTimeoutMs,
@@ -1097,8 +1097,103 @@ async function prepareValidatedAudioProxyResponse(
   };
 }
 
+interface RecentStreamFailureEntry {
+  status: number;
+  retryAfter?: string;
+  at: number;
+}
+
+const RECENT_FAILURE_TTL_MS = 15_000;
+const MAX_RECENT_FAILURE_ENTRIES = 256;
+const recentStreamFailures = new Map<string, RecentStreamFailureEntry>();
+
+function buildStreamStatusKey(req: NextRequest, provider: string, id: string): string {
+  return `${getClientIp(req)}:${provider}:${id}`;
+}
+
+function recordRecentStreamFailure(
+  req: NextRequest,
+  provider: string,
+  id: string,
+  status: number,
+  retryAfter?: string
+): void {
+  const key = buildStreamStatusKey(req, provider, id);
+  const now = Date.now();
+  recentStreamFailures.delete(key);
+  recentStreamFailures.set(key, { status, retryAfter, at: now });
+  if (recentStreamFailures.size > MAX_RECENT_FAILURE_ENTRIES) {
+    const oldestKey = recentStreamFailures.keys().next().value;
+    if (oldestKey) recentStreamFailures.delete(oldestKey);
+  }
+}
+
+function getRecentStreamFailure(
+  req: NextRequest,
+  provider: string,
+  id: string
+): RecentStreamFailureEntry | null {
+  const key = buildStreamStatusKey(req, provider, id);
+  const entry = recentStreamFailures.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at > RECENT_FAILURE_TTL_MS) {
+    recentStreamFailures.delete(key);
+    return null;
+  }
+  return entry;
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
+}
+
+/**
+ * Lightweight non-blocking HEAD status probe so clients can distinguish HTTP 429 / 503 / 410
+ * from audio decoder errors without triggering upstream YouTube resolution or yt-dlp.
+ */
+export async function HEAD(req: NextRequest) {
+  const corsError = enforceCors(req);
+  if (corsError) return corsError;
+
+  const corsHeaders = getCorsHeaders(req);
+  const rateLimited = peekRateLimit(req, 'stream', RATE_LIMITS.stream);
+  if (rateLimited) {
+    const headers = new Headers(corsHeaders);
+    const retryAfter = rateLimited.headers.get('Retry-After');
+    if (retryAfter) headers.set('Retry-After', retryAfter);
+    headers.set('Cache-Control', 'no-store');
+    return new Response(null, { status: 429, headers });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const provider = searchParams.get('provider')?.toLowerCase() || '';
+  const id = searchParams.get('id') || '';
+  if (!provider || !id) {
+    return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+  }
+
+  const recentFailure = getRecentStreamFailure(req, provider, id);
+  if (recentFailure) {
+    const headers = new Headers(corsHeaders);
+    if (recentFailure.retryAfter) headers.set('Retry-After', recentFailure.retryAfter);
+    headers.set('Cache-Control', 'no-store');
+    return new Response(null, { status: recentFailure.status, headers });
+  }
+
+  if (provider === 'youtube') {
+    if (!isValidYtVideoId(id)) {
+      return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+    }
+    const effectiveId = getMirrorVideoId(id) || id;
+    if (isYtVideoUnavailable(id) || isYtVideoUnavailable(effectiveId)) {
+      return new Response(null, { status: 410, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+    }
+    if (isYtVideoLive(id) || isYtVideoLive(effectiveId)) {
+      return new Response(null, { status: 422, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+    }
+  }
+
+  return new Response(null, { status: 200, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
 }
 
 export async function GET(req: NextRequest) {
@@ -1117,21 +1212,27 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Missing provider or id' }, { status: 400 }, req);
   }
 
+  recentStreamFailures.delete(buildStreamStatusKey(req, provider, id));
+
   const corsHeaders = getCorsHeaders(req);
   const clientRange = req.headers.get('range');
-  const unavailableResponse = () =>
-    corsJson(
+  const unavailableResponse = () => {
+    recordRecentStreamFailure(req, provider, id, 410);
+    return corsJson(
       { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE' },
       { status: 410 },
       req
     );
+  };
 
-  const liveStreamResponse = () =>
-    corsJson(
+  const liveStreamResponse = () => {
+    recordRecentStreamFailure(req, provider, id, 422);
+    return corsJson(
       { error: 'Live streams are not supported', code: 'LIVE_STREAM_UNSUPPORTED' },
       { status: 422 },
       req
     );
+  };
 
   try {
     // 1. AUDIUS STREAM (Strict ID validation + SSRF-safe manual redirects)
@@ -1287,12 +1388,14 @@ export async function GET(req: NextRequest) {
         return await streamFile(cachedDiskFile, req);
       }
 
-      const timeoutResponse = () =>
-        corsJson(
+      const timeoutResponse = () => {
+        recordRecentStreamFailure(req, provider, id, 504, '5');
+        return corsJson(
           { error: 'Upstream resolver timed out. Please retry shortly.', code: 'RESOLVER_TIMEOUT' },
           { status: 504, headers: { 'Retry-After': '5' } },
           req
         );
+      };
 
       // Explicit Offline Download Mode (?download=1): reuse cached/resolved direct URL as 200 OK
       // first so auto-cache never spawns a redundant full disk yt-dlp alongside active playback.
@@ -1791,6 +1894,7 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: `Unsupported provider: ${provider}` }, { status: 400 }, req);
   } catch (err: any) {
     if (isVideoUnavailableErr(err)) {
+      recordRecentStreamFailure(req, provider, id, 410);
       return corsJson(
         { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE' },
         { status: 410 },
@@ -1798,6 +1902,7 @@ export async function GET(req: NextRequest) {
       );
     }
     if (isYtDlpBusyError(err)) {
+      recordRecentStreamFailure(req, provider, id, 503, '5');
       return corsJson(
         { error: 'Server busy: yt-dlp worker queue is full. Retry shortly.' },
         { status: 503, headers: { 'Retry-After': '5' } },
@@ -1808,7 +1913,12 @@ export async function GET(req: NextRequest) {
       return new Response(null, { status: 499, headers: corsHeaders });
     }
     recordStreamError(err?.message || 'Internal stream proxy error');
+    recordRecentStreamFailure(req, provider, id, 503, '3');
     console.error('[STREAM ERROR] Internal proxy error:', err?.message || err);
-    return corsJson({ error: 'Audio stream unavailable from YouTube upstream' }, { status: 503 }, req);
+    return corsJson(
+      { error: 'Audio stream unavailable from YouTube upstream' },
+      { status: 503, headers: { 'Retry-After': '3' } },
+      req
+    );
   }
 }

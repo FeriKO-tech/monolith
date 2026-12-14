@@ -4,6 +4,7 @@
 
 import { LiveBpmTracker } from './bpmDetector';
 import { isIOS } from './platform';
+import { computeStreamRetryDelayMs, shouldIgnoreDeckMediaError } from './playbackGuard';
 
 export interface AudioEngineState {
   isPlaying: boolean;
@@ -64,7 +65,14 @@ interface DeckInstance {
   sourceNode: MediaElementAudioSourceNode | null;
   gainNode: GainNode | null;
   streamUrl: string | null;
+  expectedSrc: string | null;
+  loadGen: number;
+  isResetting: boolean;
   isPlaying: boolean;
+  stallTimer: ReturnType<typeof setTimeout> | null;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  probeAbort: AbortController | null;
+  handledFailureGen: number;
 }
 
 class AudioEngine {
@@ -156,6 +164,8 @@ class AudioEngine {
   private _stallRecoverAttempts = 0;
   private _isRecoveringStall = false;
   private _isTearingDown = false;
+  private _statusRetryReqId = -1;
+  private _lastProbedStatusForReq: { reqId: number; status: number } | null = null;
   private _lastProgressAnchor = 0;
   private _lastKnownElementTime = 0;
   private _lastPausedAt = 0;
@@ -603,10 +613,18 @@ class AudioEngine {
         sourceNode,
         gainNode,
         streamUrl: null,
+        expectedSrc: null,
+        loadGen: 0,
+        isResetting: false,
         isPlaying: false,
+        stallTimer: null,
+        retryTimer: null,
+        probeAbort: null,
+        handledFailureGen: -1,
       };
 
       const emitDurationIfActive = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id) {
           const dur = audio.duration;
           if (Number.isFinite(dur) && dur > 0) {
@@ -619,6 +637,7 @@ class AudioEngine {
       audio.ondurationchange = emitDurationIfActive;
 
       audio.ontimeupdate = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id && deck.isPlaying) {
           const cur = audio.currentTime;
           const dur = audio.duration || 0;
@@ -626,7 +645,7 @@ class AudioEngine {
           if (Math.abs(cur - this._lastProgressAnchor) >= 0.25) {
             this._lastProgressAnchor = cur;
             this._stallRecoverAttempts = 0;
-            this.clearStallTimer();
+            this.clearDeckStallTimer(deck);
           }
           if (this.checkElementAbLoop(deck, cur, dur)) {
             return;
@@ -637,20 +656,23 @@ class AudioEngine {
       };
 
       audio.onwaiting = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id && this._isPlaying && !audio.paused) {
-          this.armStallGuard(deck);
+          this.armStallGuard(deck, deck.loadGen);
         }
       };
 
       audio.onstalled = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id && this._isPlaying && !audio.paused) {
-          this.armStallGuard(deck);
+          this.armStallGuard(deck, deck.loadGen);
         }
       };
 
       audio.onplaying = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id) {
-          this.clearStallTimer();
+          this.clearDeckStallTimer(deck);
           this._isRecoveringStall = false;
           this._onBufferingChange?.(false);
           this._onTelemetryChange?.();
@@ -658,6 +680,7 @@ class AudioEngine {
       };
 
       audio.oncanplay = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this.activeDeckId !== id && deck.streamUrl) {
           this._onTelemetryChange?.();
         }
@@ -665,9 +688,10 @@ class AudioEngine {
 
       audio.onended = () => {
         deck.isPlaying = false;
+        if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id) {
           if (this._crossfadeTriggered || this._isCrossfading) return;
-          this.clearStallTimer();
+          this.clearDeckStallTimer(deck);
           this._isPlaying = false;
           this.syncPlaybackTicker();
           this._onEnded?.();
@@ -676,46 +700,45 @@ class AudioEngine {
 
       audio.onerror = () => {
         deck.isPlaying = false;
-        if (this._isTearingDown) return;
-        if (this._isRecoveringStall && this.activeDeckId === id) return;
+        const err = audio.error;
+        const capturedDeckGen = deck.loadGen;
+        const capturedReqId = this._playRequestId;
 
-        if (this._isUsingElement && this.activeDeckId === id) {
-          this.clearStallTimer();
-          const sourceUrl = this._baseStreamUrl || deck.streamUrl;
-          const expiredAfterPause =
-            this._lastPausedAt > 0 && Date.now() - this._lastPausedAt > 4000;
-          const canRecover = Boolean(
-            sourceUrl &&
-              this.buildCacheBustedUrl(sourceUrl) &&
-              this._stallRecoverAttempts < 2 &&
-              (this._isPlaying || expiredAfterPause)
-          );
-
-          if (canRecover && !this._isRecoveringStall) {
-            void this.attemptDeckRecovery(deck);
-            return;
-          }
-
-          this.cancelActiveTransition(false);
-          this._isPlaying = false;
-          this.syncPlaybackTicker();
-          this._onBufferingChange?.(false);
-          const err = audio.error;
-          const normalizedCode = this.classifyMediaError(err, id, audio.currentSrc || deck.streamUrl);
-          this._onError?.(normalizedCode);
-        } else {
+        if (!this._isUsingElement || this.activeDeckId !== id) {
           // Silently discard failed standby pre-buffer without disrupting active deck
-          try {
-            deck.audio.pause();
-            deck.audio.removeAttribute('src');
-            deck.streamUrl = null;
-            if (this.ctx && deck.gainNode) {
-              deck.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-              deck.gainNode.gain.setValueAtTime(0, this.ctx.currentTime);
-            }
-          } catch {}
-          this._onTelemetryChange?.();
+          if (!deck.isResetting && (deck.streamUrl || deck.expectedSrc)) {
+            this.resetDeck(deck, { clearSrc: true, zeroGain: true });
+            this._onTelemetryChange?.();
+          }
+          return;
         }
+
+        if (this._isRecoveringStall) return;
+
+        if (
+          shouldIgnoreDeckMediaError({
+            isTearingDown: this._isTearingDown,
+            deckIsResetting: deck.isResetting,
+            isActiveDeck: this.activeDeckId === id,
+            isUsingElement: this._isUsingElement,
+            capturedLoadGen: capturedDeckGen,
+            currentLoadGen: deck.loadGen,
+            attrSrc: audio.getAttribute('src'),
+            currentSrc: audio.currentSrc,
+            expectedSrc: deck.expectedSrc,
+            errorCode: err?.code ?? null,
+            normalizeUrl: (u) => this.normalizeComparableUrl(u),
+          })
+        ) {
+          return;
+        }
+
+        const normalizedCode = this.classifyMediaError(
+          err,
+          id,
+          audio.currentSrc || deck.expectedSrc || deck.streamUrl
+        );
+        void this.handleActiveDeckMediaFailure(deck, capturedDeckGen, capturedReqId, normalizedCode);
       };
 
       return deck;
@@ -1067,10 +1090,50 @@ class AudioEngine {
     });
   }
 
+  private clearDeckStallTimer(deck: DeckInstance | null | undefined) {
+    if (deck?.stallTimer) {
+      clearTimeout(deck.stallTimer);
+      deck.stallTimer = null;
+    }
+    this.clearStallTimer();
+  }
+
+  private cancelDeckAsyncWork(deck: DeckInstance | null | undefined) {
+    if (!deck) return;
+    if (deck.stallTimer) {
+      clearTimeout(deck.stallTimer);
+      deck.stallTimer = null;
+    }
+    if (deck.retryTimer) {
+      clearTimeout(deck.retryTimer);
+      deck.retryTimer = null;
+    }
+    if (deck.probeAbort) {
+      try {
+        deck.probeAbort.abort();
+      } catch {}
+      deck.probeAbort = null;
+    }
+  }
+
+  private cancelAllDeckAsyncWork() {
+    this.clearStallTimer();
+    this.cancelDeckAsyncWork(this.deckA);
+    this.cancelDeckAsyncWork(this.deckB);
+  }
+
   private clearStallTimer() {
     if (this._stallTimer) {
       clearTimeout(this._stallTimer);
       this._stallTimer = null;
+    }
+    if (this.deckA?.stallTimer) {
+      clearTimeout(this.deckA.stallTimer);
+      this.deckA.stallTimer = null;
+    }
+    if (this.deckB?.stallTimer) {
+      clearTimeout(this.deckB.stallTimer);
+      this.deckB.stallTimer = null;
     }
   }
 
@@ -1100,15 +1163,57 @@ class AudioEngine {
     return a === b || this.normalizeComparableUrl(a) === this.normalizeComparableUrl(b);
   }
 
-  private clearDeckElementSource(deck: DeckInstance): void {
+  private isStreamProxyUrl(url?: string | null): boolean {
+    if (!url || url.startsWith('blob:') || url.startsWith('data:')) return false;
+    return url.includes('/api/music/stream');
+  }
+
+  private assignDeckSource(deck: DeckInstance, url: string): number {
+    this.cancelDeckAsyncWork(deck);
+    const nextGen = ++deck.loadGen;
+    deck.isResetting = false;
+    deck.handledFailureGen = -1;
+    const prevUrl = deck.streamUrl;
+    deck.streamUrl = url;
+    deck.expectedSrc = url;
+    this.syncDeckPlaybackProps(deck.audio);
+    deck.audio.src = url;
+    try {
+      deck.audio.currentTime = 0;
+    } catch {}
+    deck.audio.load();
+    if (prevUrl && !this.isSameStreamUrl(prevUrl, url)) {
+      this.revokeBlobUrl(prevUrl);
+    }
+    return nextGen;
+  }
+
+  private resetDeck(
+    deck: DeckInstance | null | undefined,
+    options?: { clearSrc?: boolean; zeroGain?: boolean }
+  ): void {
+    if (!deck) return;
+    this.cancelDeckAsyncWork(deck);
+    deck.loadGen += 1;
+    deck.isResetting = true;
+    deck.handledFailureGen = deck.loadGen;
+    deck.isPlaying = false;
+    deck.expectedSrc = null;
+    const deadUrl = deck.streamUrl;
+    deck.streamUrl = null;
+    const clearSrc = options?.clearSrc !== false;
+
     this._isTearingDown = true;
     try {
       deck.audio.pause();
-      deck.isPlaying = false;
-      const deadUrl = deck.streamUrl;
-      deck.streamUrl = null;
-      deck.audio.removeAttribute('src');
-      deck.audio.load();
+      if (options?.zeroGain && this.ctx && deck.gainNode) {
+        deck.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+        deck.gainNode.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
+      if (clearSrc) {
+        deck.audio.removeAttribute('src');
+        deck.audio.load();
+      }
       this.revokeBlobUrl(deadUrl);
     } catch {
       // Ignore media element cleanup errors during teardown
@@ -1117,9 +1222,68 @@ class AudioEngine {
     }
   }
 
-  private armStallGuard(deck: DeckInstance) {
-    if (this._stallTimer || this._isRecoveringStall || this._stallRecoverAttempts >= 1) return;
-    if (!this.buildCacheBustedUrl(this._baseStreamUrl || deck.streamUrl || '')) return;
+  private clearDeckElementSource(deck: DeckInstance): void {
+    this.resetDeck(deck, { clearSrc: true, zeroGain: false });
+  }
+
+  /**
+   * Immediately silence active and standby decks during rapid track skipping
+   * without triggering phantom media error events.
+   */
+  prepareForTrackSwitch() {
+    this._playRequestId += 1;
+    this.clearFadeTimers();
+    this.cancelAllDeckAsyncWork();
+    this.cancelAutoDjTempoRamp(true);
+    this.clearAbLoop();
+    this._stallRecoverAttempts = 0;
+    this._isRecoveringStall = false;
+    this._lastPausedAt = 0;
+    this._baseStreamUrl = null;
+    this._isCrossfading = false;
+    this._crossfadeTriggered = false;
+    this._preloadTriggered = false;
+    if (this._crossfadeTimer) {
+      clearTimeout(this._crossfadeTimer);
+      this._crossfadeTimer = null;
+    }
+
+    if (this._directElementMode) {
+      // iOS Direct Playback: pause without clearing src so AVFoundation keeps the unlocked element
+      this.resetDeck(this.deckA, { clearSrc: false, zeroGain: false });
+    } else {
+      this.resetDeck(this.deckA, { clearSrc: true, zeroGain: this.activeDeckId !== 'deckA' });
+      this.resetDeck(this.deckB, { clearSrc: true, zeroGain: this.activeDeckId !== 'deckB' });
+    }
+
+    if (this.bufferSourceNode) {
+      this.bufferSourceNode.onended = null;
+      try {
+        this.bufferSourceNode.stop();
+        this.bufferSourceNode.disconnect();
+      } catch {}
+      this.bufferSourceNode = null;
+    }
+
+    this._isPlaying = false;
+    this.syncPlaybackTicker();
+    this.rampAntiClickGain(1, 0);
+    this._onTelemetryChange?.();
+  }
+
+  private armStallGuard(deck: DeckInstance, expectedDeckGen: number) {
+    if (
+      deck.stallTimer ||
+      deck.isResetting ||
+      !deck.expectedSrc ||
+      this._isRecoveringStall ||
+      this._stallRecoverAttempts >= 1
+    ) {
+      return;
+    }
+    if (!this.buildCacheBustedUrl(this._baseStreamUrl || deck.expectedSrc || deck.streamUrl || '')) {
+      return;
+    }
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this._isPlaying = false;
@@ -1132,20 +1296,268 @@ class AudioEngine {
     const anchorTime = deck.audio.currentTime;
     const expectedReqId = this._playRequestId;
     const stallTimeoutMs = deck.audio.readyState === 0 ? 40_000 : 15_000;
-    this._stallTimer = setTimeout(() => {
-      this._stallTimer = null;
+    deck.stallTimer = setTimeout(() => {
+      deck.stallTimer = null;
       if (
         !this._isUsingElement ||
         !this._isPlaying ||
+        deck.isResetting ||
+        deck.loadGen !== expectedDeckGen ||
         this.activeDeckId !== deck.id ||
         this._playRequestId !== expectedReqId
       ) {
         return;
       }
       if (Math.abs(deck.audio.currentTime - anchorTime) < 0.2 && !deck.audio.paused) {
-        void this.attemptDeckRecovery(deck);
+        void this.attemptDeckRecovery(deck, expectedDeckGen, expectedReqId);
       }
     }, stallTimeoutMs);
+  }
+
+  private async probeStreamErrorStatus(
+    deck: DeckInstance,
+    capturedDeckGen: number,
+    capturedReqId: number,
+    streamUrl: string
+  ): Promise<{ status: number; retryAfter: string | null }> {
+    if (typeof fetch !== 'function' || !this.isStreamProxyUrl(streamUrl)) {
+      return { status: 0, retryAfter: null };
+    }
+    if (deck.probeAbort) {
+      try {
+        deck.probeAbort.abort();
+      } catch {}
+      deck.probeAbort = null;
+    }
+
+    const controller = new AbortController();
+    deck.probeAbort = controller;
+    const timeoutId = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {}
+    }, 2000);
+
+    try {
+      const res = await fetch(streamUrl, {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (
+        capturedReqId !== this._playRequestId ||
+        capturedDeckGen !== deck.loadGen ||
+        deck.isResetting
+      ) {
+        return { status: 0, retryAfter: null };
+      }
+      return {
+        status: res.status,
+        retryAfter: res.headers.get('Retry-After'),
+      };
+    } catch {
+      return { status: 0, retryAfter: null };
+    } finally {
+      clearTimeout(timeoutId);
+      if (deck.probeAbort === controller) {
+        deck.probeAbort = null;
+      }
+    }
+  }
+
+  private async executeSilentStatusRetry(
+    deck: DeckInstance,
+    expectedDeckGen: number,
+    capturedReqId: number,
+    sourceUrl: string,
+    priorStatus: number
+  ): Promise<void> {
+    if (
+      capturedReqId !== this._playRequestId ||
+      expectedDeckGen !== deck.loadGen ||
+      deck.isResetting ||
+      !this._isUsingElement ||
+      this.activeDeckId !== deck.id
+    ) {
+      return;
+    }
+
+    const retryUrl = this.buildCacheBustedUrl(sourceUrl) || sourceUrl;
+    if (!this._directElementMode && this.ctx && this.ctx.state === 'suspended') {
+      await this.ctx.resume().catch(() => {});
+    }
+    if (
+      capturedReqId !== this._playRequestId ||
+      expectedDeckGen !== deck.loadGen ||
+      deck.isResetting
+    ) {
+      return;
+    }
+
+    const retryGen = this.assignDeckSource(deck, retryUrl);
+    try {
+      this.rampAntiClickGain(0, 0);
+      await deck.audio.play();
+      if (
+        capturedReqId !== this._playRequestId ||
+        retryGen !== deck.loadGen ||
+        deck.isResetting
+      ) {
+        deck.audio.pause();
+        deck.isPlaying = false;
+        return;
+      }
+      deck.isPlaying = true;
+      this._isPlaying = true;
+      this.syncPlaybackTicker();
+      this.rampAntiClickGain(1, 0.025, 0);
+      this._onBufferingChange?.(false);
+      this.emitDeckDurationIfKnown(deck.audio);
+      this._onTelemetryChange?.();
+    } catch (err: any) {
+      if (
+        err?.name === 'AbortError' ||
+        capturedReqId !== this._playRequestId ||
+        retryGen !== deck.loadGen ||
+        deck.isResetting
+      ) {
+        return;
+      }
+      deck.isPlaying = false;
+      this._isPlaying = false;
+      this.syncPlaybackTicker();
+      if (err?.name === 'NotAllowedError') {
+        this._onBufferingChange?.(false);
+        this._onAutoplayBlocked?.();
+        return;
+      }
+      const fallbackCode = priorStatus === 429 ? 'HTTP_429_RATE_LIMIT' : 'HTTP_503_OVERLOADED';
+      void this.handleActiveDeckMediaFailure(deck, retryGen, capturedReqId, fallbackCode);
+    }
+  }
+
+  private async handleActiveDeckMediaFailure(
+    deck: DeckInstance,
+    capturedDeckGen: number,
+    capturedReqId: number,
+    normalizedCode: string
+  ): Promise<void> {
+    if (
+      capturedReqId !== this._playRequestId ||
+      capturedDeckGen !== deck.loadGen ||
+      deck.isResetting ||
+      !this._isUsingElement ||
+      this.activeDeckId !== deck.id
+    ) {
+      return;
+    }
+    if (normalizedCode === 'MEDIA_ERR_ABORTED') return;
+    if (deck.handledFailureGen === capturedDeckGen) return;
+    deck.handledFailureGen = capturedDeckGen;
+
+    this.clearDeckStallTimer(deck);
+    const sourceUrl = this._baseStreamUrl || deck.expectedSrc || deck.streamUrl;
+
+    // Inspect lightweight HEAD status for our stream proxy before surfacing format/decoder errors
+    const shouldProbeProxyStatus = Boolean(
+      sourceUrl &&
+        this.isStreamProxyUrl(sourceUrl) &&
+        (normalizedCode === 'MEDIA_ERR_SRC_NOT_SUPPORTED' ||
+          normalizedCode === 'MEDIA_ERR_DECODE' ||
+          normalizedCode === 'HTTP_429_RATE_LIMIT' ||
+          normalizedCode === 'HTTP_503_OVERLOADED' ||
+          normalizedCode.includes('stream source playback error'))
+    );
+
+    if (shouldProbeProxyStatus && sourceUrl) {
+      const probe = await this.probeStreamErrorStatus(deck, capturedDeckGen, capturedReqId, sourceUrl);
+      if (
+        capturedReqId !== this._playRequestId ||
+        capturedDeckGen !== deck.loadGen ||
+        deck.isResetting ||
+        !this._isUsingElement ||
+        this.activeDeckId !== deck.id
+      ) {
+        return;
+      }
+
+      const effectiveStatus =
+        probe.status > 0
+          ? probe.status
+          : this._lastProbedStatusForReq?.reqId === capturedReqId
+          ? this._lastProbedStatusForReq.status
+          : 0;
+
+      if (effectiveStatus === 429 || effectiveStatus === 503 || effectiveStatus === 504) {
+        this._lastProbedStatusForReq = { reqId: capturedReqId, status: effectiveStatus };
+        if (
+          (effectiveStatus === 429 || effectiveStatus === 503) &&
+          this._statusRetryReqId !== capturedReqId
+        ) {
+          this._statusRetryReqId = capturedReqId;
+          const retryDelayMs = computeStreamRetryDelayMs(probe.retryAfter, effectiveStatus);
+          this._onBufferingChange?.(true);
+          deck.retryTimer = setTimeout(() => {
+            deck.retryTimer = null;
+            void this.executeSilentStatusRetry(
+              deck,
+              capturedDeckGen,
+              capturedReqId,
+              sourceUrl,
+              effectiveStatus
+            );
+          }, retryDelayMs);
+          return;
+        }
+
+        this.cancelActiveTransition(false);
+        this._isPlaying = false;
+        this.syncPlaybackTicker();
+        this._onBufferingChange?.(false);
+        this._onError?.(
+          effectiveStatus === 429 ? 'HTTP_429_RATE_LIMIT' : 'HTTP_503_OVERLOADED'
+        );
+        return;
+      }
+
+      if (effectiveStatus === 410) {
+        this.cancelActiveTransition(false);
+        this._isPlaying = false;
+        this.syncPlaybackTicker();
+        this._onBufferingChange?.(false);
+        this._onError?.('VIDEO_UNAVAILABLE');
+        return;
+      }
+
+      if (effectiveStatus === 422) {
+        this.cancelActiveTransition(false);
+        this._isPlaying = false;
+        this.syncPlaybackTicker();
+        this._onBufferingChange?.(false);
+        this._onError?.('LIVE_STREAM_UNSUPPORTED');
+        return;
+      }
+    }
+
+    const expiredAfterPause =
+      this._lastPausedAt > 0 && Date.now() - this._lastPausedAt > 4000;
+    const canRecover = Boolean(
+      sourceUrl &&
+        this.buildCacheBustedUrl(sourceUrl) &&
+        this._stallRecoverAttempts < 1 &&
+        (this._isPlaying || expiredAfterPause)
+    );
+
+    if (canRecover && !this._isRecoveringStall) {
+      void this.attemptDeckRecovery(deck, capturedDeckGen, capturedReqId);
+      return;
+    }
+
+    this.cancelActiveTransition(false);
+    this._isPlaying = false;
+    this.syncPlaybackTicker();
+    this._onBufferingChange?.(false);
+    this._onError?.(normalizedCode);
   }
 
   private classifyMediaError(
@@ -1208,8 +1620,22 @@ class AudioEngine {
     return `${cleaned}${sep}_cb=${Date.now()}`;
   }
 
-  private async attemptDeckRecovery(deck: DeckInstance): Promise<void> {
+  private async attemptDeckRecovery(
+    deck: DeckInstance,
+    expectedDeckGen?: number,
+    expectedReqId?: number
+  ): Promise<void> {
     if (this._isRecoveringStall) return;
+    const capturedReqId = expectedReqId ?? this._playRequestId;
+    const initialDeckGen = expectedDeckGen ?? deck.loadGen;
+    if (
+      capturedReqId !== this._playRequestId ||
+      initialDeckGen !== deck.loadGen ||
+      deck.isResetting ||
+      this.activeDeckId !== deck.id
+    ) {
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this._isPlaying = false;
       this.syncPlaybackTicker();
@@ -1217,7 +1643,7 @@ class AudioEngine {
       this._onError?.('NETWORK_OFFLINE');
       return;
     }
-    const sourceUrl = this._baseStreamUrl || deck.streamUrl;
+    const sourceUrl = this._baseStreamUrl || deck.expectedSrc || deck.streamUrl;
     if (!sourceUrl || this._stallRecoverAttempts >= 1) {
       this.clearDeckElementSource(deck);
       this._isPlaying = false;
@@ -1227,7 +1653,6 @@ class AudioEngine {
       return;
     }
 
-    const capturedReqId = this._playRequestId;
     this._isRecoveringStall = true;
     this._onBufferingChange?.(true);
 
@@ -1242,6 +1667,7 @@ class AudioEngine {
         }
         if (
           capturedReqId !== this._playRequestId ||
+          deck.isResetting ||
           !this._isUsingElement ||
           this.activeDeckId !== deck.id
         ) {
@@ -1256,7 +1682,11 @@ class AudioEngine {
         if (!this._directElementMode && this.ctx && this.ctx.state === 'suspended') {
           await this.ctx.resume().catch(() => {});
         }
+        if (capturedReqId !== this._playRequestId || deck.isResetting) {
+          return;
+        }
 
+        let recoveryGen = deck.loadGen;
         const loaded = await new Promise<boolean>((resolve) => {
           let done = false;
           const cleanup = () => {
@@ -1282,10 +1712,7 @@ class AudioEngine {
           this._isTearingDown = true;
           try {
             deck.audio.pause();
-            deck.streamUrl = retryUrl;
-            this.syncDeckPlaybackProps(deck.audio);
-            deck.audio.src = retryUrl;
-            deck.audio.load();
+            recoveryGen = this.assignDeckSource(deck, retryUrl);
           } finally {
             this._isTearingDown = false;
           }
@@ -1293,6 +1720,8 @@ class AudioEngine {
 
         if (
           capturedReqId !== this._playRequestId ||
+          recoveryGen !== deck.loadGen ||
+          deck.isResetting ||
           !this._isUsingElement ||
           this.activeDeckId !== deck.id
         ) {
@@ -1309,6 +1738,15 @@ class AudioEngine {
           }
           this.rampAntiClickGain(0, 0);
           await deck.audio.play();
+          if (
+            capturedReqId !== this._playRequestId ||
+            recoveryGen !== deck.loadGen ||
+            deck.isResetting
+          ) {
+            deck.audio.pause();
+            deck.isPlaying = false;
+            return;
+          }
           deck.isPlaying = true;
           this._isPlaying = true;
           this.syncPlaybackTicker();
@@ -1318,10 +1756,19 @@ class AudioEngine {
           this._onBufferingChange?.(false);
           return;
         } catch (err: any) {
-          if (err?.name === 'AbortError' || capturedReqId !== this._playRequestId) {
+          if (
+            err?.name === 'AbortError' ||
+            capturedReqId !== this._playRequestId ||
+            recoveryGen !== deck.loadGen ||
+            deck.isResetting
+          ) {
             return;
           }
         }
+      }
+
+      if (capturedReqId !== this._playRequestId || deck.isResetting) {
+        return;
       }
 
       // Release dangling HTTP connection so server yt-dlp slot is not held after recovery fails
@@ -1498,17 +1945,15 @@ class AudioEngine {
     const standbyDeck = this.activeDeckId === 'deckA' ? this.deckB : this.deckA;
 
     if (standbyDeck) {
-      try {
-        standbyDeck.audio.pause();
-        standbyDeck.isPlaying = false;
-        if (clearStandbySrc) {
-          const staleUrl = standbyDeck.streamUrl;
-          standbyDeck.streamUrl = null;
-          standbyDeck.audio.removeAttribute('src');
-          standbyDeck.audio.load();
-          this.revokeBlobUrl(staleUrl);
-        }
-      } catch {}
+      if (clearStandbySrc) {
+        this.resetDeck(standbyDeck, { clearSrc: true, zeroGain: true });
+      } else {
+        this.cancelDeckAsyncWork(standbyDeck);
+        try {
+          standbyDeck.audio.pause();
+          standbyDeck.isPlaying = false;
+        } catch {}
+      }
     }
 
     if (this.ctx) {
@@ -1563,18 +2008,7 @@ class AudioEngine {
     if (this._isCrossfading) return;
     const standbyDeck = this.activeDeckId === 'deckA' ? this.deckB : this.deckA;
     if (!standbyDeck) return;
-    try {
-      standbyDeck.audio.pause();
-      standbyDeck.isPlaying = false;
-      const oldUrl = standbyDeck.streamUrl;
-      standbyDeck.streamUrl = null;
-      standbyDeck.audio.removeAttribute('src');
-      this.revokeBlobUrl(oldUrl);
-      if (this.ctx && standbyDeck.gainNode) {
-        standbyDeck.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-        standbyDeck.gainNode.gain.setValueAtTime(0, this.ctx.currentTime);
-      }
-    } catch {}
+    this.resetDeck(standbyDeck, { clearSrc: true, zeroGain: true });
     this._preloadTriggered = false;
     this._onTelemetryChange?.();
   }
@@ -1608,16 +2042,8 @@ class AudioEngine {
         standbyDeck.gainNode.gain.cancelScheduledValues(now);
         standbyDeck.gainNode.gain.setValueAtTime(0, now);
       }
-      const prevUrl = standbyDeck.streamUrl;
-      standbyDeck.streamUrl = url;
-      this.syncDeckPlaybackProps(standbyDeck.audio);
-      standbyDeck.audio.src = url;
-      standbyDeck.audio.currentTime = 0;
       standbyDeck.audio.preload = 'auto';
-      standbyDeck.audio.load();
-      if (prevUrl && prevUrl !== url) {
-        this.revokeBlobUrl(prevUrl);
-      }
+      this.assignDeckSource(standbyDeck, url);
       this._onTelemetryChange?.();
     } catch {}
   }
@@ -1658,30 +2084,31 @@ class AudioEngine {
     transitionMode: boolean | 'crossfade' | 'gapless' | 'cut' = false,
     bpmMeta?: { currentBpm?: number; nextBpm?: number }
   ) {
-    // Capture prior playback state for crossfade decision, then immediately clear _isPlaying
-    // BEFORE load()/play() so stall watchdog and store.ts never mistake a cold-buffering track
-    // for an already-playing previous track.
+    // Bump monotonic request token BEFORE any await so overlapping playURL calls supersede cleanly
+    const reqId = ++this._playRequestId;
     const wasPlayingBeforeSwitch = this._isPlaying;
     this._isPlaying = false;
     this.syncPlaybackTicker();
 
     if (!this.isInitialized) await this.init();
+    if (reqId !== this._playRequestId) return;
     if (!this._directElementMode && this.ctx && this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
+    if (reqId !== this._playRequestId) return;
 
     this.clearAbLoop();
     this.cancelAutoDjTempoRamp(true);
     this.clearFadeTimers();
-    this.clearStallTimer();
+    this.cancelAllDeckAsyncWork();
     this._stallRecoverAttempts = 0;
     this._isRecoveringStall = false;
     this._lastPausedAt = 0;
     this._lastProgressAnchor = 0;
     this._lastKnownElementTime = 0;
+    this._lastProbedStatusForReq = null;
     this._baseStreamUrl = url;
 
-    const reqId = ++this._playRequestId;
     const mode: 'crossfade' | 'gapless' | 'cut' =
       transitionMode === true
         ? 'crossfade'
@@ -1715,23 +2142,20 @@ class AudioEngine {
       this._preloadTriggered = false;
       this._isCrossfading = false;
       const activeDeck = this.deckA;
-      this.syncDeckPlaybackProps(activeDeck.audio);
+      let activeDeckGen: number;
 
       if (
+        activeDeck.isResetting ||
         !this.isSameStreamUrl(activeDeck.streamUrl, url) ||
         !this.isSameStreamUrl(activeDeck.audio.src, url)
       ) {
-        const prevActiveUrl = activeDeck.streamUrl;
-        activeDeck.streamUrl = url;
-        activeDeck.audio.src = url;
-        try {
-          activeDeck.audio.currentTime = 0;
-        } catch {}
-        activeDeck.audio.load();
-        if (prevActiveUrl && !this.isSameStreamUrl(prevActiveUrl, url)) {
-          this.revokeBlobUrl(prevActiveUrl);
-        }
+        activeDeckGen = this.assignDeckSource(activeDeck, url);
       } else {
+        activeDeckGen = ++activeDeck.loadGen;
+        activeDeck.isResetting = false;
+        activeDeck.handledFailureGen = -1;
+        activeDeck.expectedSrc = url;
+        this.syncDeckPlaybackProps(activeDeck.audio);
         try {
           activeDeck.audio.currentTime = 0;
         } catch {}
@@ -1739,7 +2163,11 @@ class AudioEngine {
 
       try {
         await activeDeck.audio.play();
-        if (reqId !== this._playRequestId) {
+        if (
+          reqId !== this._playRequestId ||
+          activeDeckGen !== activeDeck.loadGen ||
+          activeDeck.isResetting
+        ) {
           activeDeck.audio.pause();
           activeDeck.isPlaying = false;
           return;
@@ -1751,7 +2179,14 @@ class AudioEngine {
         this._onTelemetryChange?.();
         this.emitDeckSwitchedEvent();
       } catch (err: any) {
-        if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
+        if (
+          err?.name === 'AbortError' ||
+          reqId !== this._playRequestId ||
+          activeDeckGen !== activeDeck.loadGen ||
+          activeDeck.isResetting
+        ) {
+          return;
+        }
         activeDeck.isPlaying = false;
         this._isPlaying = false;
         this.syncPlaybackTicker();
@@ -1759,9 +2194,12 @@ class AudioEngine {
           this._onAutoplayBlocked?.();
           return;
         }
-        this._onError?.(
-          this.formatCaughtPlaybackError(err, activeDeck.id, 'Audio stream could not be loaded')
+        const formatted = this.formatCaughtPlaybackError(
+          err,
+          activeDeck.id,
+          'Audio stream could not be loaded'
         );
+        void this.handleActiveDeckMediaFailure(activeDeck, activeDeckGen, reqId, formatted);
       }
       return;
     }
@@ -1773,7 +2211,8 @@ class AudioEngine {
     const incomingDeck = incomingDeckId === 'deckA' ? this.deckA! : this.deckB!;
 
     // Keep standby deck's active request alive even when readyState === 0 so cold yt-dlp isn't aborted at EOF
-    const standbyMatchesUrl = this.isSameStreamUrl(incomingDeck.streamUrl, url);
+    const standbyMatchesUrl =
+      !incomingDeck.isResetting && this.isSameStreamUrl(incomingDeck.streamUrl, url);
     const standbyHasActiveRequest =
       standbyMatchesUrl &&
       (incomingDeck.audio.readyState > 0 || Boolean(incomingDeck.audio.getAttribute('src')));
@@ -1786,17 +2225,14 @@ class AudioEngine {
         this._crossfadeTimer = null;
       }
 
+      let incomingDeckGen: number;
       if (!standbyAlreadyBuffered && !standbyHasActiveRequest) {
-        const prevIncomingUrl = incomingDeck.streamUrl;
-        incomingDeck.streamUrl = url;
-        this.syncDeckPlaybackProps(incomingDeck.audio);
-        incomingDeck.audio.src = url;
-        incomingDeck.audio.currentTime = 0;
-        incomingDeck.audio.load();
-        if (prevIncomingUrl && !this.isSameStreamUrl(prevIncomingUrl, url)) {
-          this.revokeBlobUrl(prevIncomingUrl);
-        }
+        incomingDeckGen = this.assignDeckSource(incomingDeck, url);
       } else {
+        incomingDeckGen = ++incomingDeck.loadGen;
+        incomingDeck.isResetting = false;
+        incomingDeck.handledFailureGen = -1;
+        incomingDeck.expectedSrc = url;
         this.syncDeckPlaybackProps(incomingDeck.audio);
         if (incomingDeck.audio.readyState > 0 && incomingDeck.audio.currentTime > 0.25) {
           incomingDeck.audio.currentTime = 0;
@@ -1832,7 +2268,11 @@ class AudioEngine {
       try {
         this.rampAntiClickGain(1, 0.025);
         await incomingDeck.audio.play();
-        if (reqId !== this._playRequestId) {
+        if (
+          reqId !== this._playRequestId ||
+          incomingDeckGen !== incomingDeck.loadGen ||
+          incomingDeck.isResetting
+        ) {
           incomingDeck.audio.pause();
           incomingDeck.isPlaying = false;
           return;
@@ -1844,7 +2284,14 @@ class AudioEngine {
         this._onTelemetryChange?.();
         this.emitDeckSwitchedEvent();
       } catch (err: any) {
-        if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
+        if (
+          err?.name === 'AbortError' ||
+          reqId !== this._playRequestId ||
+          incomingDeckGen !== incomingDeck.loadGen ||
+          incomingDeck.isResetting
+        ) {
+          return;
+        }
         this.cancelActiveTransition(false);
         this._isPlaying = false;
         this.syncPlaybackTicker();
@@ -1852,9 +2299,12 @@ class AudioEngine {
           this._onAutoplayBlocked?.();
           return;
         }
-        this._onError?.(
-          this.formatCaughtPlaybackError(err, incomingDeck.id, 'Crossfade deck audio stream error')
+        const formatted = this.formatCaughtPlaybackError(
+          err,
+          incomingDeck.id,
+          'Crossfade deck audio stream error'
         );
+        void this.handleActiveDeckMediaFailure(incomingDeck, incomingDeckGen, reqId, formatted);
         return;
       }
 
@@ -1863,18 +2313,7 @@ class AudioEngine {
         this._isCrossfading = false;
         this._crossfadeTimer = null;
         if (outgoingDeck.id === this.activeDeckId) return;
-        try {
-          outgoingDeck.audio.pause();
-          outgoingDeck.isPlaying = false;
-          if (this.ctx && outgoingDeck.gainNode) {
-            outgoingDeck.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-            outgoingDeck.gainNode.gain.setValueAtTime(0, this.ctx.currentTime);
-          }
-          const deadUrl = outgoingDeck.streamUrl;
-          outgoingDeck.streamUrl = null;
-          outgoingDeck.audio.removeAttribute('src');
-          this.revokeBlobUrl(deadUrl);
-        } catch {}
+        this.resetDeck(outgoingDeck, { clearSrc: true, zeroGain: true });
         this._onTelemetryChange?.();
         this.emitDeckSwitchedEvent();
       }, fadeDuration * 1000 + 90);
@@ -1897,17 +2336,14 @@ class AudioEngine {
       }
       this._isCrossfading = false;
 
+      let incomingDeckGen: number;
       if (!standbyAlreadyBuffered && !standbyHasActiveRequest) {
-        const prevIncomingUrl = incomingDeck.streamUrl;
-        incomingDeck.streamUrl = url;
-        this.syncDeckPlaybackProps(incomingDeck.audio);
-        incomingDeck.audio.src = url;
-        incomingDeck.audio.currentTime = 0;
-        incomingDeck.audio.load();
-        if (prevIncomingUrl && !this.isSameStreamUrl(prevIncomingUrl, url)) {
-          this.revokeBlobUrl(prevIncomingUrl);
-        }
+        incomingDeckGen = this.assignDeckSource(incomingDeck, url);
       } else {
+        incomingDeckGen = ++incomingDeck.loadGen;
+        incomingDeck.isResetting = false;
+        incomingDeck.handledFailureGen = -1;
+        incomingDeck.expectedSrc = url;
         this.syncDeckPlaybackProps(incomingDeck.audio);
         if (incomingDeck.audio.readyState > 0 && incomingDeck.audio.currentTime > 0.25) {
           incomingDeck.audio.currentTime = 0;
@@ -1920,23 +2356,12 @@ class AudioEngine {
         this.masterGain.gain.setValueAtTime(1, now);
       }
 
-      if (outgoingDeck.gainNode) {
-        outgoingDeck.gainNode.gain.cancelScheduledValues(now);
-        outgoingDeck.gainNode.gain.setValueAtTime(0, now);
-      }
       if (incomingDeck.gainNode) {
         incomingDeck.gainNode.gain.cancelScheduledValues(now);
         incomingDeck.gainNode.gain.setValueAtTime(1, now);
       }
 
-      try {
-        outgoingDeck.audio.pause();
-        outgoingDeck.isPlaying = false;
-        const deadUrl = outgoingDeck.streamUrl;
-        outgoingDeck.streamUrl = null;
-        outgoingDeck.audio.removeAttribute('src');
-        this.revokeBlobUrl(deadUrl);
-      } catch {}
+      this.resetDeck(outgoingDeck, { clearSrc: true, zeroGain: true });
 
       this.activeDeckId = incomingDeckId;
       this._crossfadeTriggered = false;
@@ -1945,7 +2370,11 @@ class AudioEngine {
       try {
         this.rampAntiClickGain(1, 0.025);
         await incomingDeck.audio.play();
-        if (reqId !== this._playRequestId) {
+        if (
+          reqId !== this._playRequestId ||
+          incomingDeckGen !== incomingDeck.loadGen ||
+          incomingDeck.isResetting
+        ) {
           incomingDeck.audio.pause();
           incomingDeck.isPlaying = false;
           return;
@@ -1957,16 +2386,26 @@ class AudioEngine {
         this._onTelemetryChange?.();
         this.emitDeckSwitchedEvent();
       } catch (err: any) {
-        if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
+        if (
+          err?.name === 'AbortError' ||
+          reqId !== this._playRequestId ||
+          incomingDeckGen !== incomingDeck.loadGen ||
+          incomingDeck.isResetting
+        ) {
+          return;
+        }
         this._isPlaying = false;
         this.syncPlaybackTicker();
         if (err?.name === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
         }
-        this._onError?.(
-          this.formatCaughtPlaybackError(err, incomingDeck.id, 'Gapless deck audio stream error')
+        const formatted = this.formatCaughtPlaybackError(
+          err,
+          incomingDeck.id,
+          'Gapless deck audio stream error'
         );
+        void this.handleActiveDeckMediaFailure(incomingDeck, incomingDeckGen, reqId, formatted);
       }
       return;
     }
@@ -1974,28 +2413,31 @@ class AudioEngine {
     // Instant Cut / Manual Track Change: cancel crossfade, zero deck bleed & apply 25ms anti-click fade-in
     this.cancelActiveTransition(true);
     const activeDeck = this.activeDeckId === 'deckA' ? this.deckA! : this.deckB!;
-    this.syncDeckPlaybackProps(activeDeck.audio);
+    let activeDeckGen: number;
 
     if (
+      activeDeck.isResetting ||
       !this.isSameStreamUrl(activeDeck.streamUrl, url) ||
       !this.isSameStreamUrl(activeDeck.audio.src, url)
     ) {
-      const prevActiveUrl = activeDeck.streamUrl;
-      activeDeck.streamUrl = url;
-      activeDeck.audio.src = url;
-      activeDeck.audio.currentTime = 0;
-      activeDeck.audio.load();
-      if (prevActiveUrl && !this.isSameStreamUrl(prevActiveUrl, url)) {
-        this.revokeBlobUrl(prevActiveUrl);
-      }
+      activeDeckGen = this.assignDeckSource(activeDeck, url);
     } else {
+      activeDeckGen = ++activeDeck.loadGen;
+      activeDeck.isResetting = false;
+      activeDeck.handledFailureGen = -1;
+      activeDeck.expectedSrc = url;
+      this.syncDeckPlaybackProps(activeDeck.audio);
       activeDeck.audio.currentTime = 0;
     }
 
     try {
       this.rampAntiClickGain(0, 0);
       await activeDeck.audio.play();
-      if (reqId !== this._playRequestId) {
+      if (
+        reqId !== this._playRequestId ||
+        activeDeckGen !== activeDeck.loadGen ||
+        activeDeck.isResetting
+      ) {
         activeDeck.audio.pause();
         activeDeck.isPlaying = false;
         return;
@@ -2007,7 +2449,14 @@ class AudioEngine {
       this.emitDeckDurationIfKnown(activeDeck.audio);
       this._onTelemetryChange?.();
     } catch (err: any) {
-      if (err?.name === 'AbortError' || reqId !== this._playRequestId) return;
+      if (
+        err?.name === 'AbortError' ||
+        reqId !== this._playRequestId ||
+        activeDeckGen !== activeDeck.loadGen ||
+        activeDeck.isResetting
+      ) {
+        return;
+      }
       activeDeck.isPlaying = false;
       this._isPlaying = false;
       this.syncPlaybackTicker();
@@ -2015,9 +2464,12 @@ class AudioEngine {
         this._onAutoplayBlocked?.();
         return;
       }
-      this._onError?.(
-        this.formatCaughtPlaybackError(err, activeDeck.id, 'Audio stream could not be loaded')
+      const formatted = this.formatCaughtPlaybackError(
+        err,
+        activeDeck.id,
+        'Audio stream could not be loaded'
       );
+      void this.handleActiveDeckMediaFailure(activeDeck, activeDeckGen, reqId, formatted);
     }
   }
 
@@ -2037,22 +2489,8 @@ class AudioEngine {
     }
     this.cancelActiveTransition(true);
     if (this._isUsingElement) {
-      try {
-        this.deckA?.audio.pause();
-        this.deckB?.audio.pause();
-      } catch {}
-      if (this.deckA) {
-        this.deckA.isPlaying = false;
-        this.revokeBlobUrl(this.deckA.streamUrl);
-        this.deckA.streamUrl = null;
-        this.deckA.audio.removeAttribute('src');
-      }
-      if (this.deckB) {
-        this.deckB.isPlaying = false;
-        this.revokeBlobUrl(this.deckB.streamUrl);
-        this.deckB.streamUrl = null;
-        this.deckB.audio.removeAttribute('src');
-      }
+      this.resetDeck(this.deckA, { clearSrc: true, zeroGain: false });
+      this.resetDeck(this.deckB, { clearSrc: true, zeroGain: false });
       this._isUsingElement = false;
     }
 
@@ -2137,7 +2575,7 @@ class AudioEngine {
   pause() {
     this.cancelAutoDjTempoRamp(true);
     this.cancelActiveTransition(false);
-    this.clearStallTimer();
+    this.cancelAllDeckAsyncWork();
     if (this._pauseFadeTimer) {
       clearTimeout(this._pauseFadeTimer);
       this._pauseFadeTimer = null;
@@ -2248,38 +2686,22 @@ class AudioEngine {
   }
 
   stop() {
+    this._playRequestId += 1;
     this.clearFadeTimers();
-    this.clearStallTimer();
+    this.cancelAllDeckAsyncWork();
     this.cancelAutoDjTempoRamp(true);
     this.clearAbLoop();
     this._stallRecoverAttempts = 0;
     this._isRecoveringStall = false;
     this._lastPausedAt = 0;
+    this._lastProbedStatusForReq = null;
     this._baseStreamUrl = null;
     this.cancelActiveTransition(true);
     this._isTearingDown = true;
 
     try {
-      if (this.deckA) {
-        try {
-          this.deckA.audio.pause();
-          this.deckA.audio.currentTime = 0;
-          this.revokeBlobUrl(this.deckA.streamUrl);
-          this.deckA.streamUrl = null;
-          this.deckA.audio.removeAttribute('src');
-        } catch {}
-        this.deckA.isPlaying = false;
-      }
-      if (this.deckB) {
-        try {
-          this.deckB.audio.pause();
-          this.deckB.audio.currentTime = 0;
-          this.revokeBlobUrl(this.deckB.streamUrl);
-          this.deckB.streamUrl = null;
-          this.deckB.audio.removeAttribute('src');
-        } catch {}
-        this.deckB.isPlaying = false;
-      }
+      this.resetDeck(this.deckA, { clearSrc: true, zeroGain: false });
+      this.resetDeck(this.deckB, { clearSrc: true, zeroGain: false });
 
       if (this.bufferSourceNode) {
         this.bufferSourceNode.onended = null;
