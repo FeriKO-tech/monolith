@@ -297,151 +297,177 @@ export const DesktopTitlebar: React.FC = () => {
   };
 
   return (
-    <div
-      data-desktop-titlebar="true"
-      data-tauri-drag-region=""
-      onMouseDown={handleDragMouseDown}
-      onDoubleClick={handleDragDoubleClick}
-      style={DRAG_REGION_STYLE}
-      className="relative z-[60] flex items-center justify-between h-8 w-full shrink-0 bg-[#07070b] border-b border-white/[0.06] select-none"
-    >
-      {/* Left: Internal Back / Forward Navigation (mini brand mark shown ONLY when Sidebar is collapsed) */}
-      <div
-        className="flex items-center gap-1.5 pl-2.5 pr-2 shrink-0"
-        data-no-drag="true"
-        style={NO_DRAG_REGION_STYLE}
-      >
-        {sidebarCollapsed ? (
-          <button
-            type="button"
-            onClick={() => setActivePage('discover')}
-            style={NO_DRAG_REGION_STYLE}
-            className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors pr-1.5"
-            title="ECHOLITH"
-            aria-label="ECHOLITH"
-          >
-            <span className="w-4 h-4 rounded-[4px] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
-              <BrandLogo className="w-2.5 h-2.5" />
-            </span>
-            <span className="font-display font-black text-[11px] tracking-[0.18em] text-white/90">
-              ECHOLITH
-            </span>
-          </button>
-        ) : (
-          <span
-            aria-hidden="true"
-            className="w-1.5 h-1.5 rounded-full bg-white/30 ml-1 mr-1 shrink-0"
-          />
-        )}
-
+    <>
+      {!isMaximized && (
         <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-[9999] border border-white/[0.08]"
+        />
+      )}
+      <div
+        data-desktop-titlebar="true"
+        data-tauri-drag-region=""
+        onMouseDown={handleDragMouseDown}
+        onDoubleClick={handleDragDoubleClick}
+        style={DRAG_REGION_STYLE}
+        className="relative z-[60] flex items-center justify-between h-8 w-full shrink-0 bg-[#07070b] border-b border-white/[0.06] select-none"
+      >
+        {/* Left: Internal Back / Forward Navigation (mini brand mark shown ONLY when Sidebar is collapsed) */}
+        <div
+          className="flex items-center gap-1.5 pl-2.5 pr-2 shrink-0"
+          data-no-drag="true"
           style={NO_DRAG_REGION_STYLE}
-          className={`flex items-center gap-0.5 ${
-            sidebarCollapsed ? 'pl-1 border-l border-white/[0.07]' : ''
-          }`}
+        >
+          {sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setActivePage('discover');
+              }}
+              style={NO_DRAG_REGION_STYLE}
+              className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors pr-1.5 rounded outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+              title="ECHOLITH"
+              aria-label="ECHOLITH"
+            >
+              <span className="w-4 h-4 rounded-[4px] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
+                <BrandLogo className="w-2.5 h-2.5" />
+              </span>
+              <span className="font-display font-black text-[11px] tracking-[0.18em] text-white/90">
+                ECHOLITH
+              </span>
+            </button>
+          ) : (
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-white/30 ml-1 mr-1 shrink-0"
+            />
+          )}
+
+          <div
+            style={NO_DRAG_REGION_STYLE}
+            className={`flex items-center gap-0.5 ${
+              sidebarCollapsed ? 'pl-1 border-l border-white/[0.07]' : ''
+            }`}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                void handleNavBack();
+              }}
+              disabled={!canGoBack && activePage === 'discover'}
+              style={NO_DRAG_REGION_STYLE}
+              className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+              title={t('header.navBack')}
+              aria-label={t('header.navBack')}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                void handleNavForward();
+              }}
+              disabled={!canGoForward}
+              style={NO_DRAG_REGION_STYLE}
+              className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+              title={t('header.navForward')}
+              aria-label={t('header.navForward')}
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Center: Full Draggable Window Strip + Subtle Now Playing Indicator */}
+        <div
+          data-tauri-drag-region=""
+          style={DRAG_REGION_STYLE}
+          className="flex-1 h-full min-w-0 flex items-center justify-center px-3 cursor-default"
+        >
+          {nowPlayingSummary && (
+            <div className="pointer-events-none flex items-center gap-1.5 max-w-[460px] min-w-0 text-[11px] font-mono text-white/45 truncate">
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isPlaying
+                    ? 'bg-[var(--accent)] shadow-[0_0_6px_var(--accent)]'
+                    : 'bg-white/25'
+                }`}
+              />
+              <span className="truncate">{nowPlayingSummary}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Authentic Windows 11 Caption Controls (Minimize / Maximize-Restore / Close to Tray) */}
+        <div
+          className="flex items-center h-full shrink-0"
+          data-no-drag="true"
+          style={NO_DRAG_REGION_STYLE}
         >
           <button
             type="button"
-            onClick={() => void handleNavBack()}
-            disabled={!canGoBack && activePage === 'discover'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void minimizeDesktopWindow();
+            }}
             style={NO_DRAG_REGION_STYLE}
-            className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors"
-            title={t('header.navBack')}
-            aria-label={t('header.navBack')}
+            className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+            title={t('header.winMinimize')}
+            aria-label={t('header.winMinimize')}
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M1 5H9" stroke="currentColor" strokeWidth="1" />
+            </svg>
           </button>
+
           <button
             type="button"
-            onClick={() => void handleNavForward()}
-            disabled={!canGoForward}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void handleToggleMaximize();
+            }}
             style={NO_DRAG_REGION_STYLE}
-            className="w-6 h-6 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:hover:bg-transparent transition-colors"
-            title={t('header.navForward')}
-            aria-label={t('header.navForward')}
+            className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+            title={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
+            aria-label={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
           >
-            <ChevronRight className="w-3.5 h-3.5" />
+            {isMaximized ? (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path
+                  d="M3 3V1.5H8.5V7H7M1.5 3H7V8.5H1.5V3Z"
+                  stroke="currentColor"
+                  strokeWidth="1"
+                />
+              </svg>
+            ) : (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" strokeWidth="1" />
+              </svg>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void closeDesktopWindow();
+            }}
+            style={NO_DRAG_REGION_STYLE}
+            className="w-11 h-8 flex items-center justify-center text-white/70 hover:bg-[#c42b1c] hover:text-white transition-colors outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+            title={t('header.winClose')}
+            aria-label={t('header.winClose')}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1.1" />
+            </svg>
           </button>
         </div>
       </div>
-
-      {/* Center: Full Draggable Window Strip + Subtle Now Playing Indicator */}
-      <div
-        data-tauri-drag-region=""
-        style={DRAG_REGION_STYLE}
-        className="flex-1 h-full min-w-0 flex items-center justify-center px-3 cursor-default"
-      >
-        {nowPlayingSummary && (
-          <div className="pointer-events-none flex items-center gap-1.5 max-w-[460px] min-w-0 text-[11px] font-mono text-white/45 truncate">
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                isPlaying
-                  ? 'bg-[var(--accent)] shadow-[0_0_6px_var(--accent)]'
-                  : 'bg-white/25'
-              }`}
-            />
-            <span className="truncate">{nowPlayingSummary}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Right: Authentic Windows 11 Caption Controls (Minimize / Maximize-Restore / Close to Tray) */}
-      <div
-        className="flex items-center h-full shrink-0"
-        data-no-drag="true"
-        style={NO_DRAG_REGION_STYLE}
-      >
-        <button
-          type="button"
-          onClick={() => void minimizeDesktopWindow()}
-          style={NO_DRAG_REGION_STYLE}
-          className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
-          title={t('header.winMinimize')}
-          aria-label={t('header.winMinimize')}
-        >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-            <path d="M1 5H9" stroke="currentColor" strokeWidth="1" />
-          </svg>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleToggleMaximize()}
-          style={NO_DRAG_REGION_STYLE}
-          className="w-11 h-8 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
-          title={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
-          aria-label={isMaximized ? t('header.winRestore') : t('header.winMaximize')}
-        >
-          {isMaximized ? (
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-              <path
-                d="M3 3V1.5H8.5V7H7M1.5 3H7V8.5H1.5V3Z"
-                stroke="currentColor"
-                strokeWidth="1"
-              />
-            </svg>
-          ) : (
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-              <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" strokeWidth="1" />
-            </svg>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void closeDesktopWindow()}
-          style={NO_DRAG_REGION_STYLE}
-          className="w-11 h-8 flex items-center justify-center text-white/70 hover:bg-[#c42b1c] hover:text-white transition-colors"
-          title={t('header.winClose')}
-          aria-label={t('header.winClose')}
-        >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-            <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1.1" />
-          </svg>
-        </button>
-      </div>
-    </div>
+    </>
   );
 };
 

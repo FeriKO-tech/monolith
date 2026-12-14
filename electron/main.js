@@ -11,6 +11,7 @@ const {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   screen,
   shell,
   Tray,
@@ -47,6 +48,20 @@ app.commandLine.appendSwitch('force_high_performance_gpu');
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_ID);
+}
+
+const WINDOW_BORDER_DEFAULT = '#2c2c36';
+const WINDOW_BORDER_FOCUSED = '#2e2e38';
+const WINDOW_BORDER_BLURRED = '#1a1a22';
+
+function applyWindowAccentColor(win, color) {
+  if (!win || win.isDestroyed()) return;
+  if (typeof win.setAccentColor !== 'function') return;
+  try {
+    win.setAccentColor(color);
+  } catch {
+    // Ignore on platforms/DWM builds that do not support setAccentColor
+  }
 }
 
 let mainWindow = null;
@@ -538,6 +553,7 @@ function createMainWindow(initialDeepLink) {
     title: 'ECHOLITH',
     icon: ICON_PATH,
     backgroundColor: '#09090d',
+    accentColor: WINDOW_BORDER_DEFAULT,
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -589,6 +605,14 @@ function createMainWindow(initialDeepLink) {
   win.on('unmaximize', () => {
     sendToWindow(win, 'echolith-window-maximized', false);
     scheduleWindowStateSave(win);
+  });
+
+  win.on('focus', () => {
+    applyWindowAccentColor(win, WINDOW_BORDER_FOCUSED);
+  });
+
+  win.on('blur', () => {
+    applyWindowAccentColor(win, WINDOW_BORDER_BLURRED);
   });
 
   win.webContents.on('did-finish-load', () => {
@@ -708,6 +732,7 @@ function toggleMiniPlayerWindow() {
     title: 'ECHOLITH Mini',
     icon: ICON_PATH,
     backgroundColor: '#09090d',
+    accentColor: WINDOW_BORDER_DEFAULT,
     frame: false,
     alwaysOnTop: true,
     resizable: false,
@@ -729,6 +754,14 @@ function toggleMiniPlayerWindow() {
   win.setMenu(null);
   win.setMenuBarVisibility(false);
   attachNativeWebContentsLock(win);
+
+  win.on('focus', () => {
+    applyWindowAccentColor(win, WINDOW_BORDER_FOCUSED);
+  });
+
+  win.on('blur', () => {
+    applyWindowAccentColor(win, WINDOW_BORDER_BLURRED);
+  });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternalSafely(url);
@@ -1193,6 +1226,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    nativeTheme.themeSource = 'dark';
     registerIpcHandlers();
     createTray();
     registerGlobalShortcuts();
