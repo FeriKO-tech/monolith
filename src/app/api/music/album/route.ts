@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchAlbumDetail } from '@/lib/yt-music-helpers';
-import { getCachedOrCoalesce } from '@/lib/serverCache';
+import { getCachedOrCoalesce, setCachedEntry } from '@/lib/serverCache';
 import {
   enrichTracksFromMetaCache,
   hydrateMissingTrackDurationsInline,
@@ -23,9 +23,10 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Missing or invalid album browse id' }, { status: 400 }, req);
   }
 
+  const albumCacheKey = `album:${id}`;
   const { data: album, cacheStatus } = await getCachedOrCoalesce(
     'entity',
-    `album:${id}`,
+    albumCacheKey,
     () => fetchAlbumDetail(id),
     {
       shouldCache: (val) => val !== null,
@@ -36,18 +37,28 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Album not found' }, { status: 404 }, req);
   }
 
-  const enrichedTracks = enrichTracksFromMetaCache(album.tracks || [], {
+  const rawTracks = album.tracks || [];
+  const enrichedTracks = enrichTracksFromMetaCache(rawTracks, {
     skipDurationQueue: true,
   });
   const hydratedTracks = await hydrateMissingTrackDurationsInline(enrichedTracks, {
-    maxLookups: 8,
-    timeoutMs: 1800,
+    maxLookups: 6,
+    timeoutMs: 12_500,
   });
 
   const enrichedAlbum = {
     ...album,
     tracks: hydratedTracks,
   };
+
+  const hydratedCount = hydratedTracks.reduce((acc, track, idx) => {
+    const prevDur = rawTracks[idx]?.duration ?? 0;
+    const nextDur = track?.duration ?? 0;
+    return prevDur <= 0 && nextDur > 0 ? acc + 1 : acc;
+  }, 0);
+  if (hydratedCount > 0) {
+    setCachedEntry('entity', albumCacheKey, enrichedAlbum);
+  }
 
   return corsJson(
     enrichedAlbum,

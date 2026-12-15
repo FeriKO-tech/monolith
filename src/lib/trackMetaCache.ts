@@ -46,10 +46,13 @@ const CACHE_FILE_PATH = path.join(process.cwd(), 'data', 'track-meta-cache.json'
 const MAX_DB_ENTRIES = 2000;
 const COOLDOWN_PRUNE_INTERVAL_MS = 2 * 60 * 1000;
 const FLUSH_DEBOUNCE_MS = 1500;
-const MAX_CONCURRENT_DURATION = 2;
-const INLINE_DURATION_CONCURRENCY = 4;
-const DEFAULT_INLINE_DURATION_MAX_LOOKUPS = 8;
-const DEFAULT_INLINE_DURATION_TIMEOUT_MS = 1800;
+const MAX_CONCURRENT_DURATION = 1;
+const YT_SEARCH_DURATION_TIMEOUT_MS = 24_000;
+const INNERTUBE_DURATION_TIMEOUT_MS = 2_500;
+const DURATION_WORKER_TIMEOUT_MS = 26_000;
+const INLINE_DURATION_CONCURRENCY = 2;
+const DEFAULT_INLINE_DURATION_MAX_LOOKUPS = 6;
+const DEFAULT_INLINE_DURATION_TIMEOUT_MS = 12_500;
 const MAX_CONCURRENT_BPM = 1;
 const MAX_ENRICH_QUEUE_PER_RESPONSE = 30;
 const MAX_QUEUE_SIZE = 250;
@@ -351,6 +354,9 @@ function isInCooldownMap(map: Map<string, number>, videoId: string): boolean {
 function withPromiseTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`Timeout after ${ms}ms`)), ms);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
     promise.then(
       (val) => {
         clearTimeout(timer);
@@ -366,7 +372,7 @@ function withPromiseTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   try {
-    const res = await withPromiseTimeout(ytSearch({ videoId }), 2500);
+    const res = await withPromiseTimeout(ytSearch({ videoId }), YT_SEARCH_DURATION_TIMEOUT_MS);
     const dur = sanitizeDurationValue(
       (res as { seconds?: number; duration?: { seconds?: number } })?.seconds ??
         (res as { duration?: { seconds?: number } })?.duration?.seconds
@@ -377,8 +383,8 @@ async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
   }
 
   try {
-    const yt = await withPromiseTimeout(getAnonymousInnertube(), 2500);
-    const info = await withPromiseTimeout(yt.getBasicInfo(videoId), 2500);
+    const yt = await withPromiseTimeout(getAnonymousInnertube(), INNERTUBE_DURATION_TIMEOUT_MS);
+    const info = await withPromiseTimeout(yt.getBasicInfo(videoId), INNERTUBE_DURATION_TIMEOUT_MS);
     const dur = sanitizeDurationValue(
       (info as { basic_info?: { duration?: number } })?.basic_info?.duration
     );
@@ -606,7 +612,7 @@ function pumpDurationQueue(): void {
     }
 
     state.durationActiveSet.add(videoId);
-    void resolveDurationForYtTrack(videoId)
+    void withPromiseTimeout(resolveDurationForYtTrack(videoId), DURATION_WORKER_TIMEOUT_MS)
       .catch(() => {
         state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
       })
@@ -645,8 +651,13 @@ function pumpBpmQueue(): void {
   }
 }
 
-export function queueServerTrackAnalysis(ids: string[]): void {
-  if (!SERVER_DURATION_LOOKUP_ENABLED && !SERVER_BPM_ANALYSIS_ENABLED) return;
+export function queueServerTrackAnalysis(
+  ids: string[],
+  options?: { durationOnly?: boolean }
+): void {
+  const allowDuration = SERVER_DURATION_LOOKUP_ENABLED;
+  const allowBpm = SERVER_BPM_ANALYSIS_ENABLED && !options?.durationOnly;
+  if (!allowDuration && !allowBpm) return;
   if (!Array.isArray(ids) || ids.length === 0) return;
   const state = getMetaState();
   pruneExpiredCooldowns(state);
@@ -661,7 +672,7 @@ export function queueServerTrackAnalysis(ids: string[]): void {
     const needsBpm = !existing || existing.bpm <= 0;
 
     if (
-      SERVER_DURATION_LOOKUP_ENABLED &&
+      allowDuration &&
       needsDuration &&
       !state.durationActiveSet.has(videoId) &&
       !state.durationQueuedSet.has(videoId) &&
@@ -673,7 +684,7 @@ export function queueServerTrackAnalysis(ids: string[]): void {
     }
 
     if (
-      SERVER_BPM_ANALYSIS_ENABLED &&
+      allowBpm &&
       needsBpm &&
       !state.bpmActiveSet.has(videoId) &&
       !state.bpmQueuedSet.has(videoId) &&
@@ -685,10 +696,10 @@ export function queueServerTrackAnalysis(ids: string[]): void {
     }
   }
 
-  if (SERVER_DURATION_LOOKUP_ENABLED) {
+  if (allowDuration) {
     pumpDurationQueue();
   }
-  if (SERVER_BPM_ANALYSIS_ENABLED) {
+  if (allowBpm) {
     pumpBpmQueue();
   }
 }
@@ -816,7 +827,7 @@ export async function hydrateMissingTrackDurationsInline<
   );
   const timeoutMs = Math.max(
     250,
-    Math.min(5000, Math.floor(options?.timeoutMs ?? DEFAULT_INLINE_DURATION_TIMEOUT_MS))
+    Math.min(25_000, Math.floor(options?.timeoutMs ?? DEFAULT_INLINE_DURATION_TIMEOUT_MS))
   );
 
   // Step 1: Substitute cached durations from state.db synchronously and gather remaining missing YT IDs
@@ -885,13 +896,28 @@ export async function hydrateMissingTrackDurationsInline<
           continue;
         }
 
-        const dur = await fetchExactYtDurationSeconds(videoId).catch(() => 0);
-        if (dur > 0) {
-          saveEntryPatch(key, { duration: dur });
-          resolvedByVideoId.set(videoId, dur);
-        } else {
-          failedOrEmpty.add(videoId);
-          state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+        if (state.durationActiveSet.has(videoId)) {
+          continue;
+        }
+
+        state.durationActiveSet.add(videoId);
+        try {
+          const dur = await withPromiseTimeout(
+            fetchExactYtDurationSeconds(videoId),
+            DURATION_WORKER_TIMEOUT_MS
+          ).catch(() => 0);
+          if (dur > 0) {
+            saveEntryPatch(key, { duration: dur });
+            resolvedByVideoId.set(videoId, dur);
+          } else {
+            failedOrEmpty.add(videoId);
+            state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
+          }
+        } finally {
+          state.durationActiveSet.delete(videoId);
+          if (deadlineReached && state.durationQueue.length > 0) {
+            pumpDurationQueue();
+          }
         }
       }
     };
@@ -931,7 +957,7 @@ export async function hydrateMissingTrackDurationsInline<
     backgroundToQueue.push(videoId);
   }
   if (backgroundToQueue.length > 0) {
-    queueServerTrackAnalysis(backgroundToQueue);
+    queueServerTrackAnalysis(backgroundToQueue, { durationOnly: true });
   }
 
   if (resolvedByVideoId.size === 0) {
