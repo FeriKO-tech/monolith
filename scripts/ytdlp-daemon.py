@@ -48,6 +48,44 @@ ORIGIN = "https://www.youtube.com"
 PREF_VALUE = "f4=4000000&f6=40000000&tz=UTC&hl=en"
 VIDEO_ID_RE = re.compile(r"(?:v=|/v/|/embed/|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})")
 
+_NODE_PREPROCESS_JS = r"""
+const fs = require("fs");
+const vm = require("vm");
+
+const [rawPath, prepPath, libPath, corePath] = process.argv.slice(1);
+const rawJs = fs.readFileSync(rawPath, "utf8");
+const libCode = fs.readFileSync(libPath, "utf8");
+const coreCode = fs.readFileSync(corePath, "utf8");
+const box = {
+  console, URL, URLSearchParams, TextEncoder, TextDecoder,
+  Uint8Array, ArrayBuffer, DataView, Math, Date, JSON, RegExp,
+  Error, TypeError, RangeError, Map, Set, Object, Array, String,
+  Number, Boolean, Symbol, Promise, BigInt, Intl,
+  parseInt, parseFloat, isNaN, isFinite,
+  decodeURIComponent, encodeURIComponent, atob, btoa,
+};
+box.globalThis = box;
+box.self = box;
+box.window = box;
+box.global = box;
+box.structuredClone = (x) => JSON.parse(JSON.stringify(x));
+vm.createContext(box);
+vm.runInContext(
+  libCode +
+    '\nfunction require(name) { const r = (typeof lib !== "undefined" ? (lib?.lib ?? lib) : globalThis)[name]; if (!r) throw new Error("Missing: " + name); return r; }\n' +
+    coreCode,
+  box
+);
+const jsc = box.jsc?.default ?? box.jsc;
+const out = jsc({ type: "player", player: rawJs, output_preprocessed: true, requests: [] });
+if (!out || !out.preprocessed_player) {
+  throw new Error("Empty preprocessed_player from jsc");
+}
+const tmpPath = `${prepPath}.tmp.${process.pid}`;
+fs.writeFileSync(tmpPath, out.preprocessed_player, "utf8");
+fs.renameSync(tmpPath, prepPath);
+"""
+
 _NODE_SOLVER_JS = r"""
 const fs = require("fs");
 const vm = require("vm");
@@ -81,42 +119,11 @@ function loadSolver(prepPath) {
   return solvedFns;
 }
 
-function runPreprocess(rawPath, prepPath, libPath, corePath) {
-  const rawJs = fs.readFileSync(rawPath, "utf8");
-  const libCode = fs.readFileSync(libPath, "utf8");
-  const coreCode = fs.readFileSync(corePath, "utf8");
-  const box = makeBaseBox();
-  box.global = box;
-  box.structuredClone = (x) => JSON.parse(JSON.stringify(x));
-  vm.createContext(box);
-  vm.runInContext(
-    libCode +
-      '\nfunction require(name) { const r = (typeof lib !== "undefined" ? (lib?.lib ?? lib) : globalThis)[name]; if (!r) throw new Error("Missing: " + name); return r; }\n' +
-      coreCode,
-    box
-  );
-  const jsc = box.jsc?.default ?? box.jsc;
-  const out = jsc({ type: "player", player: rawJs, output_preprocessed: true, requests: [] });
-  if (!out || !out.preprocessed_player) {
-    throw new Error("Empty preprocessed_player from jsc");
-  }
-  const tmpPath = `${prepPath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmpPath, out.preprocessed_player, "utf8");
-  fs.renameSync(tmpPath, prepPath);
-  loadedPrepPath = "";
-  solvedFns = null;
-}
-
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   if (!line.trim()) return;
   try {
     const req = JSON.parse(line);
-    if (req.cmd === "preprocess") {
-      runPreprocess(req.rawPath, req.prepPath, req.libPath, req.corePath);
-      process.stdout.write(JSON.stringify({ ok: true }) + "\n");
-      return;
-    }
     const fns = loadSolver(req.prepPath);
     const sigOut = req.s && typeof fns.sig === "function" ? String(fns.sig(req.s) || "") : "";
     const nOut = req.n && typeof fns.n === "function" ? String(fns.n(req.n) || "") : "";
@@ -186,7 +193,10 @@ def _fast_http_read(
     data: bytes | None = None,
     timeout: float = 15.0,
 ) -> str:
-    req = urllib.request.Request(req_url, data=data, headers=headers)
+    req_headers = {"Accept-Encoding": "gzip"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(req_url, data=data, headers=req_headers)
     with opener.open(req, timeout=timeout) as resp:
         raw = resp.read()
         enc = (resp.headers.get("Content-Encoding") or "").lower()
@@ -392,6 +402,48 @@ def _make_auth_header(cookiejar) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _prune_old_player_cache(cache_dir: str, keep_player_id: str, max_keep: int = 2) -> None:
+    try:
+        prep_files = glob.glob(os.path.join(cache_dir, "tcl-prep-*.js"))
+        if len(prep_files) <= max_keep:
+            return
+        prep_files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        keep_ids = {keep_player_id}
+        for path in prep_files:
+            base = os.path.basename(path)
+            pid = base[len("tcl-prep-"):-len(".js")]
+            if len(keep_ids) < max_keep:
+                keep_ids.add(pid)
+            if pid not in keep_ids:
+                for target in (
+                    os.path.join(cache_dir, f"tcl-prep-{pid}.js"),
+                    os.path.join(cache_dir, f"tcl-sts-{pid}.txt"),
+                ):
+                    try:
+                        if os.path.exists(target):
+                            os.remove(target)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+
+def _run_one_shot_preprocess(raw_path: str, prep_path: str, lib_path: str, core_path: str) -> None:
+    # Run heavy AST preprocessing in an isolated one-shot Node process so ~180 MB V8 heap
+    # is returned to the OS immediately instead of bloating the persistent solver process.
+    proc = subprocess.run(
+        ["node", "-e", _NODE_PREPROCESS_JS, "--", raw_path, prep_path, lib_path, core_path],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=80,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout or "").strip()[-240:]
+        raise RuntimeError(f"One-shot preprocess failed (exit={proc.returncode}): {err_tail}")
+
+
 def _ensure_player_cache(opener: urllib.request.OpenerDirector, player_id: str, cache_dir: str) -> tuple[str, int]:
     os.makedirs(cache_dir, exist_ok=True)
     prep_path = os.path.join(cache_dir, f"tcl-prep-{player_id}.js")
@@ -418,15 +470,10 @@ def _ensure_player_cache(opener: urllib.request.OpenerDirector, player_id: str, 
     try:
         with open(raw_path, "w", encoding="utf-8") as fh:
             fh.write(raw_js)
-        _call_node_solver({
-            "cmd": "preprocess",
-            "rawPath": raw_path,
-            "prepPath": prep_path,
-            "libPath": lib_path,
-            "corePath": core_path,
-        })
+        _run_one_shot_preprocess(raw_path, prep_path, lib_path, core_path)
         with open(sts_path, "w", encoding="utf-8") as fh:
             fh.write(str(sts_val))
+        _prune_old_player_cache(cache_dir, player_id, max_keep=2)
     finally:
         try:
             if os.path.exists(raw_path):
@@ -851,6 +898,7 @@ def main() -> int:
                         payload = {
                             "id": req_id,
                             "ok": True,
+                            "mode": "fast_tv",
                             "url": stream_url,
                             "ext": ext,
                             "http_headers": headers,
@@ -868,7 +916,7 @@ def main() -> int:
                 if is_live:
                     _send({"id": req_id, "ok": False, "isLive": True, "error": "Live stream rejected", "rssMb": _get_rss_mb()})
                 elif stream_url:
-                    _send({"id": req_id, "ok": True, "url": stream_url, "ext": ext, "http_headers": headers, "rssMb": _get_rss_mb()})
+                    _send({"id": req_id, "ok": True, "mode": "ydl_fallback", "url": stream_url, "ext": ext, "http_headers": headers, "rssMb": _get_rss_mb()})
                 else:
                     _send({"id": req_id, "ok": False, "error": "No playable stream URL extracted", "rssMb": _get_rss_mb()})
             except Exception as exc:

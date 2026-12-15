@@ -751,6 +751,12 @@ function getOrSpawnDaemon(pythonBin: string, scriptPath: string): YtDlpDaemonIns
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk: string) => {
     instance.stderrTail = (instance.stderrTail + chunk).slice(-2048);
+    for (const rawLine of chunk.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.startsWith('[ytdlp-daemon]')) {
+        console.warn(`[YTDLP DAEMON] ${line.slice(0, 260)}`);
+      }
+    }
   });
 
   child.stdin.on('error', (err) => {
@@ -889,6 +895,7 @@ export async function resolveYtStreamViaDaemon(
     interface DaemonWireResponse {
       id?: unknown;
       ok?: unknown;
+      mode?: unknown;
       url?: unknown;
       ext?: unknown;
       http_headers?: unknown;
@@ -980,6 +987,9 @@ export async function resolveYtStreamViaDaemon(
     });
 
     const rssMb = typeof wire.rssMb === 'number' && Number.isFinite(wire.rssMb) ? wire.rssMb : 0;
+    if (wire.mode === 'ydl_fallback') {
+      console.warn(`[YTDLP DAEMON] Resolved via ydl_fallback (rssMb=${rssMb}) for ${options.url}`);
+    }
     daemon.requestCount += 1;
 
     // Preventive worker recycle BETWEEN requests (never aborts the completed response)
@@ -1028,7 +1038,8 @@ export async function resolveYtStreamViaDaemon(
   }
 }
 
-const DAEMON_WARMUP_TIMEOUT_MS = 30_000;
+const DAEMON_WARMUP_DELAY_MS = 3_000;
+const DAEMON_WARMUP_TIMEOUT_MS = 90_000;
 
 /**
  * Idempotent fire-and-forget warmup of the persistent yt-dlp daemon (Python process + TVHTML5
@@ -1178,7 +1189,7 @@ export function warmYtDlpDaemonOnce(): void {
         }
       }
     })();
-  }, 0);
+  }, DAEMON_WARMUP_DELAY_MS);
 
   if (typeof timer.unref === 'function') {
     timer.unref();
