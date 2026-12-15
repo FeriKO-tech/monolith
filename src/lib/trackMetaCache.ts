@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import ytSearch from 'yt-search';
-import { extractCleanVideoId, getAnonymousInnertube } from './yt-recommend';
+import { extractCleanVideoId } from './yt-recommend';
 import { isValidYtVideoId, resolveYtStream } from './yt-stream-resolver';
 import { detectBpmFromMonoPcm, normalizeMusicalBpm } from './bpmDetector';
 
@@ -31,7 +30,7 @@ interface TrackMetaCacheState {
   lastCooldownPruneAt: number;
 }
 
-const SERVER_DURATION_LOOKUP_ENABLED = process.env.DISABLE_SERVER_DURATION_LOOKUP !== 'true';
+const SERVER_DURATION_LOOKUP_ENABLED = process.env.ENABLE_SERVER_DURATION_LOOKUP === 'true';
 const SERVER_BPM_ANALYSIS_ENABLED = process.env.ENABLE_SERVER_BPM_ANALYSIS === 'true';
 
 export function isServerDurationLookupEnabled(): boolean {
@@ -47,12 +46,8 @@ const MAX_DB_ENTRIES = 2000;
 const COOLDOWN_PRUNE_INTERVAL_MS = 2 * 60 * 1000;
 const FLUSH_DEBOUNCE_MS = 1500;
 const MAX_CONCURRENT_DURATION = 1;
-const YT_SEARCH_DURATION_TIMEOUT_MS = 24_000;
-const INNERTUBE_DURATION_TIMEOUT_MS = 2_500;
-const DURATION_WORKER_TIMEOUT_MS = 26_000;
-const INLINE_DURATION_CONCURRENCY = 2;
-const DEFAULT_INLINE_DURATION_MAX_LOOKUPS = 6;
-const DEFAULT_INLINE_DURATION_TIMEOUT_MS = 12_500;
+const DURATION_JSON_TIMEOUT_MS = 2_500;
+const DURATION_WORKER_TIMEOUT_MS = 3_500;
 const MAX_CONCURRENT_BPM = 1;
 const MAX_ENRICH_QUEUE_PER_RESPONSE = 30;
 const MAX_QUEUE_SIZE = 250;
@@ -370,30 +365,37 @@ function withPromiseTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+// Ultra-light ~10 KB JSON lookup (no HTML/cheerio parsing; never blocks Node.js event loop)
 async function fetchExactYtDurationSeconds(videoId: string): Promise<number> {
+  if (!SERVER_DURATION_LOOKUP_ENABLED) return 0;
   try {
-    const res = await withPromiseTimeout(ytSearch({ videoId }), YT_SEARCH_DURATION_TIMEOUT_MS);
-    const dur = sanitizeDurationValue(
-      (res as { seconds?: number; duration?: { seconds?: number } })?.seconds ??
-        (res as { duration?: { seconds?: number } })?.duration?.seconds
-    );
-    if (dur > 0) return dur;
+    const res = await fetch('https://music.youtube.com/youtubei/v1/player', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20250630.03.00',
+            hl: 'en',
+            gl: 'US',
+          },
+        },
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
+      }),
+      signal: AbortSignal.timeout(DURATION_JSON_TIMEOUT_MS),
+    });
+    if (!res.ok) return 0;
+    const data = (await res.json()) as { videoDetails?: { lengthSeconds?: string | number } };
+    return sanitizeDurationValue(data?.videoDetails?.lengthSeconds);
   } catch {
-    // Fall through to lightweight anonymous Innertube lookup
+    return 0;
   }
-
-  try {
-    const yt = await withPromiseTimeout(getAnonymousInnertube(), INNERTUBE_DURATION_TIMEOUT_MS);
-    const info = await withPromiseTimeout(yt.getBasicInfo(videoId), INNERTUBE_DURATION_TIMEOUT_MS);
-    const dur = sanitizeDurationValue(
-      (info as { basic_info?: { duration?: number } })?.basic_info?.duration
-    );
-    if (dur > 0) return dur;
-  } catch {
-    // Ignore fallback failure
-  }
-
-  return 0;
 }
 
 function buildFfmpegHeaderArg(headers?: Record<string, string>): string {
@@ -806,179 +808,6 @@ export function getTrackMetaBatchSnapshot(
   }
 
   return { items, pending };
-}
-
-export async function hydrateMissingTrackDurationsInline<
-  T extends { id: string; duration?: number }
->(
-  tracks: T[],
-  options?: { maxLookups?: number; timeoutMs?: number }
-): Promise<T[]> {
-  if (!Array.isArray(tracks) || tracks.length === 0) return tracks;
-
-  const state = getMetaState();
-  if (SERVER_DURATION_LOOKUP_ENABLED) {
-    pruneExpiredCooldowns(state);
-  }
-
-  const maxLookups = Math.max(
-    0,
-    Math.min(20, Math.floor(options?.maxLookups ?? DEFAULT_INLINE_DURATION_MAX_LOOKUPS))
-  );
-  const timeoutMs = Math.max(
-    250,
-    Math.min(25_000, Math.floor(options?.timeoutMs ?? DEFAULT_INLINE_DURATION_TIMEOUT_MS))
-  );
-
-  // Step 1: Substitute cached durations from state.db synchronously and gather remaining missing YT IDs
-  const missingUniqueVideoIds: string[] = [];
-  const seenMissing = new Set<string>();
-  let touchedFromCache = false;
-
-  const fromCache = tracks.map((track) => {
-    if (!track || typeof track !== 'object' || typeof track.id !== 'string') {
-      return track;
-    }
-    const currentDuration =
-      typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
-        ? Math.round(track.duration)
-        : 0;
-    if (currentDuration > 0) return track;
-
-    const norm = normalizeMetaTrackKey(track.id);
-    if (!norm) return track;
-
-    const cached = state.db[norm.key];
-    if (cached && cached.duration > 0) {
-      touchedFromCache = true;
-      return { ...track, duration: cached.duration };
-    }
-
-    if (
-      SERVER_DURATION_LOOKUP_ENABLED &&
-      norm.videoId &&
-      isValidYtVideoId(norm.videoId) &&
-      !seenMissing.has(norm.videoId) &&
-      !isInCooldownMap(state.durationCooldownUntil, norm.videoId)
-    ) {
-      seenMissing.add(norm.videoId);
-      missingUniqueVideoIds.push(norm.videoId);
-    }
-
-    return track;
-  });
-
-  if (!SERVER_DURATION_LOOKUP_ENABLED || missingUniqueVideoIds.length === 0) {
-    return touchedFromCache ? fromCache : tracks;
-  }
-
-  const inlineTargets = missingUniqueVideoIds.slice(0, maxLookups);
-  const overflowTargets = missingUniqueVideoIds.slice(maxLookups);
-
-  const resolvedByVideoId = new Map<string, number>();
-  const failedOrEmpty = new Set<string>();
-  let cursor = 0;
-  let deadlineReached = false;
-
-  if (inlineTargets.length > 0) {
-    const workerCount = Math.min(INLINE_DURATION_CONCURRENCY, inlineTargets.length);
-
-    const runWorker = async () => {
-      while (!deadlineReached) {
-        const idx = cursor++;
-        if (idx >= inlineTargets.length) return;
-        const videoId = inlineTargets[idx];
-        const key = `yt-${videoId}`;
-
-        const cachedNow = state.db[key];
-        if (cachedNow && cachedNow.duration > 0) {
-          resolvedByVideoId.set(videoId, cachedNow.duration);
-          continue;
-        }
-
-        if (state.durationActiveSet.has(videoId)) {
-          continue;
-        }
-
-        state.durationActiveSet.add(videoId);
-        try {
-          const dur = await withPromiseTimeout(
-            fetchExactYtDurationSeconds(videoId),
-            DURATION_WORKER_TIMEOUT_MS
-          ).catch(() => 0);
-          if (dur > 0) {
-            saveEntryPatch(key, { duration: dur });
-            resolvedByVideoId.set(videoId, dur);
-          } else {
-            failedOrEmpty.add(videoId);
-            state.durationCooldownUntil.set(videoId, Date.now() + ANALYSIS_FAILURE_COOLDOWN_MS);
-          }
-        } finally {
-          state.durationActiveSet.delete(videoId);
-          if (deadlineReached && state.durationQueue.length > 0) {
-            pumpDurationQueue();
-          }
-        }
-      }
-    };
-
-    const workersPromise = Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    let budgetTimer: ReturnType<typeof setTimeout> | null = null;
-    const budgetPromise = new Promise<void>((resolve) => {
-      budgetTimer = setTimeout(() => {
-        deadlineReached = true;
-        resolve();
-      }, timeoutMs);
-      if (typeof budgetTimer.unref === 'function') {
-        budgetTimer.unref();
-      }
-    });
-
-    await Promise.race([workersPromise, budgetPromise]);
-    if (budgetTimer) {
-      clearTimeout(budgetTimer);
-      budgetTimer = null;
-    }
-  }
-
-  // Queue any timed-out or overflow IDs into the lightweight background durationQueue
-  const backgroundToQueue: string[] = [];
-  for (const videoId of inlineTargets) {
-    if (resolvedByVideoId.has(videoId) || failedOrEmpty.has(videoId)) continue;
-    const existing = state.db[`yt-${videoId}`];
-    if (existing && existing.duration > 0) {
-      resolvedByVideoId.set(videoId, existing.duration);
-      continue;
-    }
-    backgroundToQueue.push(videoId);
-  }
-  for (const videoId of overflowTargets) {
-    if (backgroundToQueue.length >= MAX_ENRICH_QUEUE_PER_RESPONSE) break;
-    backgroundToQueue.push(videoId);
-  }
-  if (backgroundToQueue.length > 0) {
-    queueServerTrackAnalysis(backgroundToQueue, { durationOnly: true });
-  }
-
-  if (resolvedByVideoId.size === 0) {
-    return touchedFromCache ? fromCache : tracks;
-  }
-
-  return fromCache.map((track) => {
-    if (!track || typeof track !== 'object' || typeof track.id !== 'string') {
-      return track;
-    }
-    const currentDuration =
-      typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
-        ? Math.round(track.duration)
-        : 0;
-    if (currentDuration > 0) return track;
-
-    const norm = normalizeMetaTrackKey(track.id);
-    const hydratedDuration = norm?.videoId ? resolvedByVideoId.get(norm.videoId) : undefined;
-    if (!hydratedDuration || hydratedDuration <= 0) return track;
-    return { ...track, duration: hydratedDuration };
-  });
 }
 
 export function enrichTracksFromMetaCache<

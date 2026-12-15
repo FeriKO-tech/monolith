@@ -3,11 +3,8 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchArtistProfile } from '@/lib/yt-music-helpers';
 import { normalizeArtistForMatch } from '@/lib/artistUtils';
-import { getCachedOrCoalesce, setCachedEntry } from '@/lib/serverCache';
-import {
-  enrichTracksFromMetaCache,
-  hydrateMissingTrackDurationsInline,
-} from '@/lib/trackMetaCache';
+import { getCachedOrCoalesce } from '@/lib/serverCache';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -50,28 +47,10 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Artist profile not found' }, { status: 404 }, req);
   }
 
-  const rawTopTracks = profile.topTracks || [];
-  const enrichedTopTracks = enrichTracksFromMetaCache(rawTopTracks, {
-    skipDurationQueue: true,
-  });
-  const hydratedTopTracks = await hydrateMissingTrackDurationsInline(enrichedTopTracks, {
-    maxLookups: 6,
-    timeoutMs: 12_500,
-  });
-
   const enrichedProfile = {
     ...profile,
-    topTracks: hydratedTopTracks,
+    topTracks: enrichTracksFromMetaCache(profile.topTracks || []),
   };
-
-  const hydratedCount = hydratedTopTracks.reduce((acc, track, idx) => {
-    const prevDur = rawTopTracks[idx]?.duration ?? 0;
-    const nextDur = track?.duration ?? 0;
-    return prevDur <= 0 && nextDur > 0 ? acc + 1 : acc;
-  }, 0);
-  if (hydratedCount > 0) {
-    setCachedEntry('entity', cacheKey, enrichedProfile);
-  }
 
   return corsJson(
     enrichedProfile,

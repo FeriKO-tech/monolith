@@ -3,11 +3,8 @@ import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
-import { getCachedOrCoalesce, setCachedEntry } from '@/lib/serverCache';
-import {
-  enrichTracksFromMetaCache,
-  hydrateMissingTrackDurationsInline,
-} from '@/lib/trackMetaCache';
+import { getCachedOrCoalesce } from '@/lib/serverCache';
+import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 
 function cleanTitle(raw: string): string {
   return raw
@@ -172,27 +169,9 @@ export async function GET(req: NextRequest) {
       }
     );
 
-    let enrichedResult = result;
-    if (result?.tracks) {
-      const rawTracks = result.tracks;
-      const enrichedTracks = enrichTracksFromMetaCache(rawTracks, {
-        skipDurationQueue: true,
-      });
-      const hydratedTracks = await hydrateMissingTrackDurationsInline(enrichedTracks, {
-        maxLookups: 6,
-        timeoutMs: 12_500,
-      });
-      enrichedResult = { ...result, tracks: hydratedTracks };
-
-      const hydratedCount = hydratedTracks.reduce((acc, track, idx) => {
-        const prevDur = rawTracks[idx]?.duration ?? 0;
-        const nextDur = track?.duration ?? 0;
-        return prevDur <= 0 && nextDur > 0 ? acc + 1 : acc;
-      }, 0);
-      if (hydratedCount > 0) {
-        setCachedEntry('entity', playlistCacheKey, enrichedResult);
-      }
-    }
+    const enrichedResult = result?.tracks
+      ? { ...result, tracks: enrichTracksFromMetaCache(result.tracks) }
+      : result;
 
     return corsJson(
       enrichedResult,
