@@ -1352,9 +1352,9 @@ export const DiscoverSearch: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Live Search & Provider Filter Bar */}
-      <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-3 relative z-20">
-        {/* Top Row: Full-width Search Input + By Lyrics Toggle (never squished by source tabs on 960-1440px) */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full">
+      <div className="p-3 sm:p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-2.5 sm:space-y-3 relative z-20">
+        {/* Top Row: Search Input + Compact By Lyrics Toggle on same horizontal row */}
+        <div className="flex flex-row items-center gap-2 sm:gap-2.5 w-full">
           {/* Search Input + Dropdown */}
           <div ref={searchBoxRef} className="relative flex-1 min-w-0 sm:min-w-[260px]">
             <form
@@ -1399,7 +1399,9 @@ export const DiscoverSearch: React.FC = () => {
                     ? t('discover.lyricSearchPlaceholder')
                     : t('discover.searchPlaceholder')
                 }
-                className="w-full pl-10 pr-20 py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden"
+                className={`w-full pl-10 ${
+                  searchQuery ? 'pr-20' : 'pr-3.5'
+                } py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
               />
               {searchQuery && (
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -1539,14 +1541,15 @@ export const DiscoverSearch: React.FC = () => {
               setLyricStatusNotice(null);
             }}
             title={t('discover.byLyricsTooltip')}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
+            aria-label={t('discover.byLyricsBtn')}
+            className={`inline-flex items-center justify-center gap-1.5 h-[38px] w-[38px] sm:h-auto sm:w-auto sm:px-3 sm:py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
               lyricSearchMode
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
                 : 'bg-white/[0.04] text-white/70 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
             }`}
           >
             <Quote className="w-3.5 h-3.5 shrink-0" />
-            <span>{t('discover.byLyricsBtn')}</span>
+            <span className="hidden sm:inline">{t('discover.byLyricsBtn')}</span>
           </button>
         </div>
 
@@ -1610,14 +1613,14 @@ export const DiscoverSearch: React.FC = () => {
                 <span className="truncate">{forYouStatusLabel}</span>
               </span>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
                 {activeMixMode !== 'wave' && (
                   <button
                     type="button"
                     onClick={() => handleSelectMixMode('wave')}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white border border-[var(--border-subtle)] transition-colors"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white border border-[var(--border-subtle)] transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Sparkles className="w-3 h-3 text-[var(--accent)]" />
+                    <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                     <span>{t('discover.backToMyWave')}</span>
                   </button>
                 )}
@@ -1633,7 +1636,7 @@ export const DiscoverSearch: React.FC = () => {
                     }
                   }}
                   disabled={isLaunchingWave || isMixLoading}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all shrink-0 disabled:opacity-60"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 disabled:opacity-60"
                   title={t('discover.playMyWaveTooltip')}
                 >
                   {isLaunchingWave ? (
@@ -1654,7 +1657,7 @@ export const DiscoverSearch: React.FC = () => {
                     }
                   }}
                   disabled={isLoading || isForYouRefreshing || isLaunchingWave || isMixLoading}
-                  className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors shrink-0 disabled:opacity-60"
+                  className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
                   title={t('discover.refreshMixTooltip')}
                 >
                   <RefreshCw className={`w-3 h-3 ${isLoading || isForYouRefreshing || isMixLoading ? 'animate-spin' : ''}`} />

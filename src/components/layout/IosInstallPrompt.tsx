@@ -185,7 +185,7 @@ export const IosInstallPrompt: React.FC = () => {
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
           className={
             isSafari
-              ? 'fixed inset-x-2.5 bottom-0 z-[76] mx-auto max-w-md pb-[calc(0.45rem+env(safe-area-inset-bottom))] select-none'
+              ? 'fixed inset-x-2.5 bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-4 z-[76] mx-auto max-w-md select-none'
               : 'fixed inset-x-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-5 z-[72] mx-auto max-w-md pb-[env(safe-area-inset-bottom)] select-none'
           }
         >
@@ -264,16 +264,16 @@ export const IosInstallPrompt: React.FC = () => {
                 </div>
               </div>
 
-              {/* Pulsing downward arrow pointing to Safari's Share toolbar icon */}
+              {/* Compact pulsing downward cue above MobileNav (never overlaps MobileNav icons) */}
               <motion.div
                 aria-hidden="true"
-                animate={{ y: [0, 4, 0], opacity: [0.75, 1, 0.75] }}
+                animate={{ y: [0, 3, 0], opacity: [0.7, 1, 0.7] }}
                 transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
-                className="mt-1 flex flex-col items-center text-[#c4b5fd] drop-shadow-[0_0_8px_rgba(139,92,246,0.75)]"
+                className="mt-1 flex flex-col items-center text-[#c4b5fd] drop-shadow-[0_0_8px_rgba(139,92,246,0.75)] pointer-events-none"
               >
-                <svg width="20" height="14" viewBox="0 0 20 14" fill="none">
+                <svg width="18" height="10" viewBox="0 0 20 12" fill="none">
                   <path
-                    d="M2 2.5L10 11L18 2.5"
+                    d="M2 2L10 9.5L18 2"
                     stroke="currentColor"
                     strokeWidth="2.2"
                     strokeLinecap="round"

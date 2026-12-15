@@ -201,7 +201,7 @@ export const LibraryView: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6 select-none">
+    <div className="py-2 sm:p-6 max-w-6xl mx-auto space-y-6 select-none">
       {/* Header & Storage Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div className="space-y-1">

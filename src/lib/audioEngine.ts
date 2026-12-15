@@ -1168,7 +1168,11 @@ class AudioEngine {
     return url.includes('/api/music/stream');
   }
 
-  private assignDeckSource(deck: DeckInstance, url: string): number {
+  private assignDeckSource(
+    deck: DeckInstance,
+    url: string,
+    options?: { forceLoad?: boolean }
+  ): number {
     this.cancelDeckAsyncWork(deck);
     const nextGen = ++deck.loadGen;
     deck.isResetting = false;
@@ -1178,10 +1182,21 @@ class AudioEngine {
     deck.expectedSrc = url;
     this.syncDeckPlaybackProps(deck.audio);
     deck.audio.src = url;
-    try {
-      deck.audio.currentTime = 0;
-    } catch {}
-    deck.audio.load();
+    if (this._directElementMode) {
+      if (deck.audio.readyState > 0) {
+        try {
+          deck.audio.currentTime = 0;
+        } catch {}
+      }
+      if (options?.forceLoad) {
+        deck.audio.load();
+      }
+    } else {
+      try {
+        deck.audio.currentTime = 0;
+      } catch {}
+      deck.audio.load();
+    }
     if (prevUrl && !this.isSameStreamUrl(prevUrl, url)) {
       this.revokeBlobUrl(prevUrl);
     }
@@ -1712,7 +1727,7 @@ class AudioEngine {
           this._isTearingDown = true;
           try {
             deck.audio.pause();
-            recoveryGen = this.assignDeckSource(deck, retryUrl);
+            recoveryGen = this.assignDeckSource(deck, retryUrl, { forceLoad: true });
           } finally {
             this._isTearingDown = false;
           }

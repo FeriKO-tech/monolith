@@ -3,7 +3,7 @@
 const CACHE_NAME = 'monolith-shell-v16';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
-const NAV_TIMEOUT_MS = 2500;
+const NAV_TIMEOUT_MS = 4500;
 
 const CORE_ASSETS = [
   '/',
@@ -122,8 +122,9 @@ function shouldBypassCache(req, url) {
   if (req.method !== 'GET') return true;
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
 
-  // Never intercept byte-range media requests
+  // Never intercept byte-range media requests or update-check probes
   if (req.headers.has('range')) return true;
+  if (url.searchParams.has('_uc')) return true;
 
   const href = url.href;
   const pathname = url.pathname;
@@ -232,12 +233,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. HTML Navigation: Network-First with short 2500ms timeout & guaranteed cached shell fallback
+  // 1. HTML Navigation: Network-First with 4500ms timeout & guaranteed cached shell fallback
   // Normalize cache key strictly to url.pathname so deep links (/?jam=..., /?track=..., /?invite=...) never pollute cache or overwrite '/'
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
     const navCacheKey = url.pathname || '/';
+    let networkReq = req;
+    try {
+      networkReq = new Request(req, {
+        cache: 'no-cache',
+        redirect: req.mode === 'navigate' ? 'manual' : 'follow',
+      });
+    } catch {
+      networkReq = req;
+    }
     event.respondWith(
-      fetchWithTimeout(req, NAV_TIMEOUT_MS)
+      fetchWithTimeout(networkReq, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res && res.status === 200) {
             const copyForPath = res.clone();

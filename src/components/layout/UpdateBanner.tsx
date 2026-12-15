@@ -106,6 +106,7 @@ export const UpdateBanner: React.FC = () => {
     };
 
     window.addEventListener('focus', handleResumeCheck, { passive: true });
+    window.addEventListener('pageshow', handleResumeCheck, { passive: true });
     document.addEventListener('visibilitychange', handleResumeCheck);
 
     const unlistenTrayCheck = listenDesktopCheckUpdates(() => {
@@ -115,6 +116,7 @@ export const UpdateBanner: React.FC = () => {
     return () => {
       clearInterval(intervalId);
       window.removeEventListener('focus', handleResumeCheck);
+      window.removeEventListener('pageshow', handleResumeCheck);
       document.removeEventListener('visibilitychange', handleResumeCheck);
       unlistenTrayCheck();
     };
@@ -184,8 +186,24 @@ export const UpdateBanner: React.FC = () => {
     setWebDismissedSig(webSig);
   };
 
-  const handleReloadWebUi = () => {
+  const handleReloadWebUi = async () => {
     if (typeof window === 'undefined') return;
+    try {
+      if (typeof window.caches !== 'undefined') {
+        const keys = await window.caches.keys();
+        await Promise.allSettled(
+          keys
+            .filter((key) => key.startsWith('monolith-shell-'))
+            .map((key) => window.caches.delete(key))
+        );
+      }
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.allSettled(registrations.map((reg) => reg.update()));
+      }
+    } catch {
+      // Fall through to hard reload even if cache or SW update fails
+    }
     window.location.reload();
   };
 

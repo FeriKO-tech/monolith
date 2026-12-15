@@ -1603,16 +1603,44 @@ export async function GET(req: NextRequest) {
             const resolvedAt = stream.resolvedAt ?? 0;
             const closedRangeMatch = upstreamRange?.match(/^bytes=(\d+)-(\d+)$/i);
             const rangeEnd = closedRangeMatch ? Number.parseInt(closedRangeMatch[2], 10) : null;
+            const isSafariTwoByteProbe = Boolean(
+              upstreamRange && /^bytes\s*=\s*0\s*-\s*1$/i.test(upstreamRange.trim())
+            );
+            const isFreshYtDlpStream =
+              stream.source === 'yt-dlp' && (resolvedAt === 0 || Date.now() - resolvedAt < 4_200);
             const useFastStart =
               Boolean(stream.fastStartUrl) &&
-              stream.source === 'yt-dlp' &&
+              isFreshYtDlpStream &&
               rangeEnd !== null &&
               Number.isSafeInteger(rangeEnd) &&
-              rangeEnd < 1_048_576 &&
-              (resolvedAt === 0 || Date.now() - resolvedAt < 4_200);
+              rangeEnd < MAX_UPSTREAM_RANGE_CHUNK_BYTES;
 
-            // Instant t+0s playback for the first 1 MB (~64s) via byte-identical WEB_CREATOR URL
+            const buildInstantSafariProbeFromClen = (): Response | null => {
+              if (!isSafariTwoByteProbe || !isFreshYtDlpStream) return null;
+              const mime = (stream.mimeType || '').toLowerCase();
+              const isMp4Audio = preferMp4 || mime.includes('mp4') || stream.ext === 'm4a';
+              if (!isMp4Audio) return null;
+              const clenMatch = stream.url.match(/[?&]clen=(\d+)/);
+              const totalSize = clenMatch ? Number.parseInt(clenMatch[1], 10) : NaN;
+              if (!Number.isSafeInteger(totalSize) || totalSize < 2) return null;
+              const probeHeaders = new Headers(corsHeaders);
+              probeHeaders.set('Accept-Ranges', 'bytes');
+              probeHeaders.set('Cache-Control', 'no-store');
+              probeHeaders.set('Content-Type', preferMp4 ? 'audio/mp4' : stream.mimeType || 'audio/mp4');
+              probeHeaders.set('Content-Encoding', 'identity');
+              probeHeaders.set('Content-Length', '2');
+              probeHeaders.set('Content-Range', `bytes 0-1/${totalSize}`);
+              mergeVaryRange(probeHeaders, preferMp4);
+              // ISO-BMFF MP4/M4A files start with a 32-bit big-endian ftyp box size (< 65536), so bytes 0..1 are 0x00 0x00.
+              return new Response(new Uint8Array([0x00, 0x00]), {
+                status: 206,
+                headers: probeHeaders,
+              });
+            };
+
+            // Instant t+0s playback for the first 512 KB via byte-identical WEB_CREATOR URL
             // while the full-track TVHTML5 URL completes its ~3.5s googlevideo activation window.
+            // Chunks >= 512 KB skip WEB_CREATOR (which returns HTTP 403 at byte 524288) and go straight to TVHTML5.
             if (useFastStart && stream.fastStartUrl) {
               try {
                 const fastRes = await ytFetch(
@@ -1639,6 +1667,13 @@ export async function GET(req: NextRequest) {
                   throw fastErr;
                 }
               }
+            }
+
+            // If Safari sent Range: bytes=0-1 while TVHTML5 is still activating and fastStartUrl was unavailable/rejected,
+            // answer the 2-byte probe immediately from known clen instead of sleeping 3.65s on TVHTML5.
+            const instantProbeRes = buildInstantSafariProbeFromClen();
+            if (instantProbeRes) {
+              return { response: instantProbeRes };
             }
 
             const maxActivationRetries =

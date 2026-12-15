@@ -1597,7 +1597,11 @@ function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
     if (!nextTrack || nextTrack.id === s.currentTrack?.id) return;
 
     lastPrefetchedForPlaybackToken = activeToken;
-    void prefetchYoutubeTrackNow(nextTrack);
+    void prefetchYoutubeTrackNow(nextTrack).then((warmed) => {
+      if (!warmed && lastPrefetchedForPlaybackToken === activeToken) {
+        lastPrefetchedForPlaybackToken = -1;
+      }
+    });
   }, NEXT_TRACK_PREFETCH_STABLE_DELAY_MS);
 }
 
@@ -2554,6 +2558,16 @@ async function preloadStandbyDeckForNextTrack(): Promise<void> {
 
     if (!target || preloadGen !== standbyPreloadToken) return;
 
+    // On iOS Direct Playback (single <audio> element), standby deckB is disabled;
+    // warm the upcoming track's YouTube stream URL on the server ~30s before track end
+    // so TVHTML5 resolves and finishes its 3.5s edge activation before auto-advance.
+    if (audioEngine.isDirectElementMode) {
+      if (!isTrackLocallyAvailable(target.track, s.offlineTrackIds, s.autoOfflineIds)) {
+        void prefetchYoutubeTrackNow(target.track);
+      }
+      return;
+    }
+
     const url = await resolvePlayableUrlForPreload(target.track);
     if (preloadGen !== standbyPreloadToken) return;
     if (url) {
@@ -3033,58 +3047,66 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         );
       }
 
-      // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming)
-      try {
-        const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
-        if (reqId !== playbackRequestToken) return;
-        if (offlineDetails?.url) {
-          audioEngine.setSourceType('OFFLINE VAULT');
-          set({
-            currentTrack: activeTrack,
-            queueIndex: targetIndex,
-            currentTime: startAtSec,
-            isPlaying: true,
-            isBuffering: false,
-            ...(autoAdvancing ? {} : { playbackError: null }),
-            activeAudioMeta: {
-              mimeType: offlineDetails.mimeType,
-              sizeBytes: offlineDetails.sizeBytes,
-              sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
-            },
-          });
+      // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming).
+      // Check in-memory offlineTrackIds / autoOfflineIds first so online track taps on iOS never stall on IndexedDB.
+      const { offlineTrackIds: cachedPinnedIds, autoOfflineIds: cachedAutoIds } = get();
+      const shouldProbeOfflineVault =
+        cachedPinnedIds.includes(activeTrack.id) ||
+        cachedAutoIds.includes(activeTrack.id) ||
+        (typeof navigator !== 'undefined' && !navigator.onLine);
+      if (shouldProbeOfflineVault) {
+        try {
+          const offlineDetails = await getOfflineAudioDetails(activeTrack.id);
+          if (reqId !== playbackRequestToken) return;
+          if (offlineDetails?.url) {
+            audioEngine.setSourceType('OFFLINE VAULT');
+            set({
+              currentTrack: activeTrack,
+              queueIndex: targetIndex,
+              currentTime: startAtSec,
+              isPlaying: true,
+              isBuffering: false,
+              ...(autoAdvancing ? {} : { playbackError: null }),
+              activeAudioMeta: {
+                mimeType: offlineDetails.mimeType,
+                sizeBytes: offlineDetails.sizeBytes,
+                sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
+              },
+            });
 
-          try {
-            scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
-            await audioEngine.playURL(offlineDetails.url, false);
-            if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
-            offlineSkipVisitedIds.clear();
-            applyStreamStartSeek();
-            lastSessionSaveAt = Date.now();
-            persistCurrentPlaybackSessionNow();
-            flushHandoffPlaybackNow();
-            broadcastJamTrackChange(activeTrack, get().queue);
-            prefetchNextInQueue(get().queue, get().queueIndex);
-            return;
-          } catch (err) {
-            if (reqId !== playbackRequestToken) return;
-            if (isAutoplayBlockedError(err)) {
-              set({
-                currentTrack: activeTrack,
-                queueIndex: targetIndex,
-                isPlaying: false,
-                isBuffering: false,
-                playbackError: null,
-              });
-              get().showPlaylistToast(formatAutoplayBlockedToast(get().locale, activeTrack.title));
+            try {
+              scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
+              await audioEngine.playURL(offlineDetails.url, false);
+              if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+              offlineSkipVisitedIds.clear();
+              applyStreamStartSeek();
+              lastSessionSaveAt = Date.now();
+              persistCurrentPlaybackSessionNow();
+              flushHandoffPlaybackNow();
+              broadcastJamTrackChange(activeTrack, get().queue);
+              prefetchNextInQueue(get().queue, get().queueIndex);
               return;
+            } catch (err) {
+              if (reqId !== playbackRequestToken) return;
+              if (isAutoplayBlockedError(err)) {
+                set({
+                  currentTrack: activeTrack,
+                  queueIndex: targetIndex,
+                  isPlaying: false,
+                  isBuffering: false,
+                  playbackError: null,
+                });
+                get().showPlaylistToast(formatAutoplayBlockedToast(get().locale, activeTrack.title));
+                return;
+              }
+              console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
+              revokeActiveOfflineAudioUrl();
             }
-            console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
-            revokeActiveOfflineAudioUrl();
           }
+        } catch (err) {
+          if (reqId !== playbackRequestToken) return;
+          console.warn('[OFFLINE CACHE CHECK ERROR]', err);
         }
-      } catch (err) {
-        if (reqId !== playbackRequestToken) return;
-        console.warn('[OFFLINE CACHE CHECK ERROR]', err);
       }
 
       if (reqId !== playbackRequestToken) return;

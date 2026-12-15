@@ -9,7 +9,7 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL)
   .replace(/\/+$/, '');
 
 export const SITE_NAME = 'ECHOLITH';
-export const SITE_VERSION = '2.3.4';
+export const SITE_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || '3.4.3').replace(/^v/i, '');
 export const OG_IMAGE_PATH = '/og-image.png?v=2';
 
 export const SITE_TITLE_DEFAULT = 'ECHOLITH | Music Player & DSP Audio Lab';

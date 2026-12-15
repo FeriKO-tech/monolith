@@ -481,18 +481,29 @@ const TrackRow = React.memo<TrackRowProps>(
               {displayTitle}
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-              <ArtistLinks
-                artist={track.artist}
-                onOpenArtist={onOpenArtist}
-                stopPropagation
-                titlePrefix={t('nav.artistProfile')}
-                className={`text-[11px] truncate text-left ${
+              {/* Mobile (< md): plain non-clickable text so tapping row center always plays the track */}
+              <span
+                className={`md:hidden min-w-0 max-w-full block truncate text-[11px] text-left ${
                   isCurrent ? 'opacity-80' : 'text-white/50'
                 }`}
-                buttonClassName={
-                  isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
-                }
-              />
+              >
+                {track.artist}
+              </span>
+              {/* Desktop (>= md): interactive clickable collaborator links */}
+              <span className="hidden md:flex items-center min-w-0">
+                <ArtistLinks
+                  artist={track.artist}
+                  onOpenArtist={onOpenArtist}
+                  stopPropagation
+                  titlePrefix={t('nav.artistProfile')}
+                  className={`text-[11px] truncate text-left ${
+                    isCurrent ? 'opacity-80' : 'text-white/50'
+                  }`}
+                  buttonClassName={
+                    isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
+                  }
+                />
+              </span>
               <span
                 className={`font-mono text-[8px] sm:text-[9px] px-1 py-0.2 rounded-[var(--radius-sm)] border shrink-0 ${
                   isCurrent
@@ -916,7 +927,7 @@ const TrackRow = React.memo<TrackRowProps>(
           <button
             type="button"
             onClick={(e) => onToggleLike(track, e)}
-            className={`p-1.5 transition-transform active:scale-125 ${
+            className={`w-9 h-9 md:w-auto md:h-auto md:p-1.5 flex items-center justify-center rounded-[var(--radius-sm)] transition-transform active:scale-125 ${
               isLiked
                 ? isCurrent
                   ? 'text-[var(--accent-foreground)]'
@@ -935,14 +946,14 @@ const TrackRow = React.memo<TrackRowProps>(
             />
           </button>
 
-          {/* Mobile More Action Sheet Trigger (< md only) */}
+          {/* Mobile More Action Sheet Trigger (< md only, 36x36px touch target) */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenActionSheet(track, index);
             }}
-            className={`md:hidden p-1.5 rounded-[var(--radius-sm)] transition-colors duration-150 ${
+            className={`md:hidden w-9 h-9 flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
                 : 'text-white/55 hover:text-white hover:bg-white/[0.08]'

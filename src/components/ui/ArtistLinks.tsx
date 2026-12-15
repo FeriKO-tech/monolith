@@ -40,7 +40,7 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
             if (stopPropagation) e.stopPropagation();
             onOpenArtist(single);
           }}
-          className={`${className} ${buttonClassName}`.trim()}
+          className={`min-w-0 max-w-full block ${className} ${buttonClassName}`.trim()}
           title={titlePrefix ? `${titlePrefix}: ${single}` : single}
         >
           {single}
@@ -49,7 +49,7 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
     }
 
     return (
-      <span className={`min-w-0 truncate ${className}`.trim()}>
+      <span className={`min-w-0 max-w-full block truncate ${className}`.trim()}>
         {artists.map((name, idx) => (
           <React.Fragment key={`${name}-${idx}`}>
             {idx > 0 && (

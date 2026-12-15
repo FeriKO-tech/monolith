@@ -76,6 +76,7 @@ interface WebFingerprint {
   lastModified: string;
   scriptSig: string;
   scriptUrls: string[];
+  fromDom?: boolean;
 }
 
 let snapshot: AppUpdaterSnapshot = {
@@ -248,12 +249,30 @@ async function fetchLiveWebFingerprint(timeoutMs = 7000): Promise<WebFingerprint
   }
 }
 
+function buildDomWebFingerprint(): WebFingerprint | null {
+  const domScripts = Array.from(getDomStaticScriptUrls()).sort();
+  if (domScripts.length === 0) return null;
+  return {
+    etag: '',
+    lastModified: '',
+    scriptSig: domScripts.join('|'),
+    scriptUrls: domScripts,
+    fromDom: true,
+  };
+}
+
 function didWebFingerprintChange(
   baseline: WebFingerprint,
   latest: WebFingerprint
 ): boolean {
   // Primary: compare Next.js static chunk list from live HTML
   if (baseline.scriptSig && latest.scriptSig) {
+    if (baseline.fromDom) {
+      // Running DOM may contain extra lazy-loaded chunks beyond initial index.html;
+      // a fresh deploy introduces chunk URLs in latest HTML that do not exist in running DOM.
+      const baseSet = new Set(baseline.scriptUrls);
+      return latest.scriptUrls.some((url) => !baseSet.has(url));
+    }
     return baseline.scriptSig !== latest.scriptSig;
   }
   // Secondary: compare HTTP caching validators
@@ -382,18 +401,64 @@ export function dismissWebUpdateSignature(sig: string): void {
 }
 
 /**
- * Captures the initial running web-bundle fingerprint right after boot
- * so subsequent periodic/focus/manual checks can detect fresh Firebase deploys cleanly.
+ * Signals that a newer Service Worker just took control of this window (controllerchange)
+ * so UpdateBanner immediately prompts the user to reload into the fresh web bundle.
+ */
+export function notifyWebUpdateFromServiceWorker(signature?: string): void {
+  if (typeof window === 'undefined' || isLocalDevServer()) return;
+  const sig = signature || `sw-${Date.now()}`;
+  if (snapshot.webUpdateAvailable && snapshot.webSignature === sig) return;
+  snapshot = {
+    ...snapshot,
+    status: snapshot.nativeUpdate ? 'update-available' : 'web-update-available',
+    webUpdateAvailable: true,
+    webSignature: snapshot.webSignature || sig,
+    lastCheckedAt: Date.now(),
+  };
+  emitSnapshot();
+}
+
+/**
+ * Captures the running web-bundle fingerprint synchronously from live DOM `<script>` tags
+ * before checking the live server HTML, so a stale SW-cached PWA shell is detected right at boot
+ * instead of poisoning the baseline with the newer server HTML.
  */
 export async function initWebBundleBaseline(): Promise<void> {
-  if (typeof window === 'undefined' || baselineWebFingerprint || isLocalDevServer()) return;
+  if (typeof window === 'undefined' || isLocalDevServer()) return;
+  if (!baselineWebFingerprint) {
+    baselineWebFingerprint = buildDomWebFingerprint();
+  }
   const live = await fetchLiveWebFingerprint(7000);
-  if (live && !baselineWebFingerprint) {
+  if (!live) return;
+
+  if (!baselineWebFingerprint) {
     baselineWebFingerprint = live;
     if (snapshot.lastCheckedAt === 0) {
       snapshot = { ...snapshot, lastCheckedAt: Date.now() };
       emitSnapshot();
     }
+    return;
+  }
+
+  if (didWebFingerprintChange(baselineWebFingerprint, live)) {
+    // Keep baseline pinned to the actually running DOM build; surface update immediately
+    const webSignature = fingerprintToId(live);
+    snapshot = {
+      ...snapshot,
+      status: snapshot.nativeUpdate ? 'update-available' : 'web-update-available',
+      webUpdateAvailable: true,
+      webSignature,
+      lastCheckedAt: Date.now(),
+    };
+    emitSnapshot();
+    return;
+  }
+
+  // Running DOM matches live server build: upgrade baseline with server ETag/Last-Modified
+  baselineWebFingerprint = live;
+  if (snapshot.lastCheckedAt === 0) {
+    snapshot = { ...snapshot, lastCheckedAt: Date.now() };
+    emitSnapshot();
   }
 }
 

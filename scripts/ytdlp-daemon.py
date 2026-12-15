@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import glob
+import gzip
 import hashlib
+import http.client
 import http.cookiejar
 import json
 import os
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 
 # Isolate protocol stdout so any print() from yt_dlp or third-party plugins goes to stderr
 PROTO_OUT = sys.stdout
@@ -30,7 +33,10 @@ except ImportError:  # Windows fallback
     resource = None
 
 import yt_dlp  # noqa: E402
-from yt_dlp.networking import Request  # noqa: E402
+try:
+    from yt_dlp.cookies import YoutubeDLCookieJar  # noqa: E402
+except Exception:
+    YoutubeDLCookieJar = None
 
 MAX_YDL_INSTANCES = 2
 DEFAULT_CACHE_DIR = "/tmp/yt-dlp-cache"
@@ -123,7 +129,70 @@ rl.on("line", (line) => {
 
 _ydl_cache: "OrderedDict[tuple, yt_dlp.YoutubeDL]" = OrderedDict()
 _tv_session_state: dict = {"cookie_file": "", "cookie_mtime_ns": 0, "player_id": "", "sts": 0, "warmed_at": 0.0}
+_fast_http_state: dict = {"cookie_file": "", "cookie_mtime_ns": -1, "cookiejar": None, "opener": None}
 _node_solver_proc: subprocess.Popen | None = None
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port=None, **kwargs):
+        kwargs.setdefault("source_address", ("0.0.0.0", 0))
+        super().__init__(host, port=port, **kwargs)
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_IPv4HTTPSConnection, req, context=self._context)
+
+
+def _get_fast_http_session(cookie_file: str) -> tuple[http.cookiejar.CookieJar, urllib.request.OpenerDirector]:
+    mtime = _get_cookie_mtime_ns(cookie_file)
+    if (
+        _fast_http_state["opener"] is not None
+        and _fast_http_state["cookiejar"] is not None
+        and _fast_http_state["cookie_file"] == cookie_file
+        and _fast_http_state["cookie_mtime_ns"] == mtime
+    ):
+        return _fast_http_state["cookiejar"], _fast_http_state["opener"]
+
+    if YoutubeDLCookieJar is not None:
+        jar = YoutubeDLCookieJar(cookie_file if cookie_file else None)
+        if cookie_file and os.path.isfile(cookie_file):
+            jar.load(ignore_discard=True, ignore_expires=True)
+    else:
+        jar = http.cookiejar.MozillaCookieJar()
+        if cookie_file and os.path.isfile(cookie_file):
+            jar.load(cookie_file, ignore_discard=True, ignore_expires=True)
+
+    jar.set_cookie(http.cookiejar.Cookie(
+        version=0, name="PREF", value=PREF_VALUE,
+        port=None, port_specified=False, domain=".youtube.com",
+        domain_specified=True, domain_initial_dot=True, path="/", path_specified=True,
+        secure=False, expires=None, discard=True, comment=None, comment_url=None, rest={}, rfc2109=False,
+    ))
+    opener = urllib.request.build_opener(_IPv4HTTPSHandler(), urllib.request.HTTPCookieProcessor(jar))
+    _fast_http_state.update({
+        "cookie_file": cookie_file,
+        "cookie_mtime_ns": mtime,
+        "cookiejar": jar,
+        "opener": opener,
+    })
+    return jar, opener
+
+
+def _fast_http_read(
+    opener: urllib.request.OpenerDirector,
+    req_url: str,
+    headers: dict,
+    data: bytes | None = None,
+    timeout: float = 15.0,
+) -> str:
+    req = urllib.request.Request(req_url, data=data, headers=headers)
+    with opener.open(req, timeout=timeout) as resp:
+        raw = resp.read()
+        enc = (resp.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in enc:
+            raw = gzip.decompress(raw)
+        return raw.decode("utf-8", "ignore")
 
 
 class _QuietLogger:
@@ -323,7 +392,7 @@ def _make_auth_header(cookiejar) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _ensure_player_cache(ydl: yt_dlp.YoutubeDL, player_id: str, cache_dir: str) -> tuple[str, int]:
+def _ensure_player_cache(opener: urllib.request.OpenerDirector, player_id: str, cache_dir: str) -> tuple[str, int]:
     os.makedirs(cache_dir, exist_ok=True)
     prep_path = os.path.join(cache_dir, f"tcl-prep-{player_id}.js")
     sts_path = os.path.join(cache_dir, f"tcl-sts-{player_id}.txt")
@@ -341,7 +410,7 @@ def _ensure_player_cache(ydl: yt_dlp.YoutubeDL, player_id: str, cache_dir: str) 
         return "", 0
 
     tcl_url = f"{ORIGIN}/s/player/{player_id}/player_ias_tcl.vflset/en_US/base.js"
-    raw_js = ydl.urlopen(Request(tcl_url, headers={"User-Agent": TV_UA})).read().decode("utf-8", "ignore")
+    raw_js = _fast_http_read(opener, tcl_url, headers={"User-Agent": TV_UA})
     m_sts = re.search(r"signatureTimestamp[:=]\s*(\d+)", raw_js)
     sts_val = int(m_sts.group(1)) if m_sts else 20789001
 
@@ -368,7 +437,7 @@ def _ensure_player_cache(ydl: yt_dlp.YoutubeDL, player_id: str, cache_dir: str) 
     return prep_path, sts_val
 
 
-def _ensure_tv_session(ydl: yt_dlp.YoutubeDL, cookie_file: str, cache_dir: str) -> tuple[str, str, int]:
+def _ensure_tv_session(opener: urllib.request.OpenerDirector, cookie_file: str, cache_dir: str) -> tuple[str, str, int]:
     now = time.time()
     mtime = _get_cookie_mtime_ns(cookie_file)
     same_session = (
@@ -384,20 +453,15 @@ def _ensure_tv_session(ydl: yt_dlp.YoutubeDL, cookie_file: str, cache_dir: str) 
         if os.path.isfile(prep_path):
             return player_id, prep_path, _tv_session_state["sts"]
 
-    ydl.cookiejar.set_cookie(http.cookiejar.Cookie(
-        version=0, name="PREF", value=PREF_VALUE,
-        port=None, port_specified=False, domain=".youtube.com",
-        domain_specified=True, domain_initial_dot=True, path="/", path_specified=True,
-        secure=False, expires=None, discard=True, comment=None, comment_url=None, rest={}, rfc2109=False,
-    ))
-    tv_html = ydl.urlopen(Request(
+    tv_html = _fast_http_read(
+        opener,
         f"{ORIGIN}/tv",
         headers={"User-Agent": TV_UA, "Accept-Language": "en-US,en;q=0.9"},
-    )).read().decode("utf-8", "ignore")
+    )
 
     m = re.search(r"/s/player/([a-zA-Z0-9_-]+)/", tv_html)
     player_id = m.group(1) if m else (_tv_session_state["player_id"] or "4478f82b")
-    prep_path, sts = _ensure_player_cache(ydl, player_id, cache_dir)
+    prep_path, sts = _ensure_player_cache(opener, player_id, cache_dir)
     if not prep_path or sts <= 0:
         return "", "", 0
 
@@ -457,7 +521,7 @@ def _solve_format_url(fmt: dict, prep_path: str) -> str | None:
 
 
 def _try_fast_web_creator_url(
-    ydl: yt_dlp.YoutubeDL,
+    opener: urllib.request.OpenerDirector,
     video_id: str,
     prep_path: str,
     sts: int,
@@ -499,7 +563,12 @@ def _try_fast_web_creator_url(
     if auth:
         wc_headers["Authorization"] = auth
 
-    resp_raw = ydl.urlopen(Request(f"{ORIGIN}/youtubei/v1/player?prettyPrint=false", data=wc_body, headers=wc_headers)).read().decode("utf-8", "ignore")
+    resp_raw = _fast_http_read(
+        opener,
+        f"{ORIGIN}/youtubei/v1/player?prettyPrint=false",
+        headers=wc_headers,
+        data=wc_body,
+    )
     data = json.loads(resp_raw)
     if ((data.get("playabilityStatus") or {}).get("status") or "").upper() != "OK":
         return None
@@ -516,7 +585,6 @@ def _try_fast_web_creator_url(
 
 
 def _try_fast_tv_stream(
-    ydl: yt_dlp.YoutubeDL,
     url: str,
     cookie_file: str,
     proxy_url: str,
@@ -529,7 +597,8 @@ def _try_fast_tv_stream(
     if not video_id:
         return None
 
-    _, prep_path, sts = _ensure_tv_session(ydl, cookie_file, cache_dir)
+    cookiejar, opener = _get_fast_http_session(cookie_file)
+    _, prep_path, sts = _ensure_tv_session(opener, cookie_file, cache_dir)
     if not prep_path or not os.path.isfile(prep_path):
         return None
 
@@ -563,11 +632,16 @@ def _try_fast_tv_stream(
         "Origin": ORIGIN,
         "X-Origin": ORIGIN,
     }
-    auth = _make_auth_header(ydl.cookiejar)
+    auth = _make_auth_header(cookiejar)
     if auth:
         headers["Authorization"] = auth
 
-    resp_raw = ydl.urlopen(Request(f"{ORIGIN}/youtubei/v1/player?prettyPrint=false", data=body, headers=headers)).read().decode("utf-8", "ignore")
+    resp_raw = _fast_http_read(
+        opener,
+        f"{ORIGIN}/youtubei/v1/player?prettyPrint=false",
+        headers=headers,
+        data=body,
+    )
     data = json.loads(resp_raw)
 
     video_details = data.get("videoDetails") or {}
@@ -610,7 +684,7 @@ def _try_fast_tv_stream(
     try:
         target_itag = int(fmt.get("itag") or 0)
         target_clen = _extract_clen(fmt, final_url)
-        fast_start_url = _try_fast_web_creator_url(ydl, video_id, prep_path, sts, target_itag, target_clen, auth)
+        fast_start_url = _try_fast_web_creator_url(opener, video_id, prep_path, sts, target_itag, target_clen, auth)
     except Exception:
         fast_start_url = None
 
@@ -670,10 +744,9 @@ def main() -> int:
                 fmt = str(req.get("format") or "bestaudio[ext=m4a]/bestaudio").strip()
                 cache_dir = str(req.get("cacheDir") or DEFAULT_CACHE_DIR).strip() or DEFAULT_CACHE_DIR
 
-                ydl = _get_ydl(cookie_file, proxy_url, fmt, pot_base_url, cache_dir)
                 fast = None
                 try:
-                    fast = _try_fast_tv_stream(ydl, url, cookie_file, proxy_url, cache_dir, fmt)
+                    fast = _try_fast_tv_stream(url, cookie_file, proxy_url, cache_dir, fmt)
                 except Exception as fast_exc:
                     sys.stderr.write(f"[ytdlp-daemon] fast path fallback: {str(fast_exc)[:180]}\n")
 
@@ -696,6 +769,8 @@ def main() -> int:
                         _send(payload)
                         continue
 
+                # Lazy YoutubeDL instantiation strictly on fallback to ydl.extract_info
+                ydl = _get_ydl(cookie_file, proxy_url, fmt, pot_base_url, cache_dir)
                 info = ydl.extract_info(url, download=False)
                 stream_url, ext, headers, is_live = _extract_stream_fields(info)
                 if is_live:

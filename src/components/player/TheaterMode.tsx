@@ -717,24 +717,24 @@ export const TheaterMode: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* FOREGROUND SCROLLABLE CONTENT */}
-          <div className="relative z-10 w-full h-full overflow-y-auto flex flex-col justify-between px-4 sm:px-10 pt-0 md:pt-10 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+          {/* FOREGROUND CONTENT SHELL (TOP BAR + CENTER STAGE + BOTTOM CONTROLS) */}
+          <div className="relative z-10 w-full h-full overflow-hidden flex flex-col justify-between px-4 sm:px-6 lg:px-10 pt-0 md:pt-6 lg:pt-8 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
 
           {/* TOP BAR: Clean mobile bar (Cover/Video left, Minimize right); full bar on md+ */}
           <div
-            className={`relative z-10 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-0 transition-[opacity,transform] duration-300 ${
+            className={`relative z-20 shrink-0 flex items-center justify-between gap-2.5 lg:gap-3 min-w-0 w-full pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-0 transition-[opacity,transform] duration-300 ${
               isIdleHidden
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
             }`}
           >
-            <div className="hidden md:flex items-center gap-2 min-w-0">
+            <div className="hidden md:flex items-center gap-2 min-w-0 shrink overflow-hidden">
               <BrandLogo className="w-4 h-4 text-white/75 shrink-0" />
-              <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60">
+              <span className="font-display font-black tracking-widest text-xs sm:text-sm text-white/60 whitespace-nowrap shrink-0">
                 ECHOLITH
               </span>
-              <span className="hidden lg:inline-block h-1.5 w-1.5 rounded-full bg-white/30" />
-              <span className="hidden lg:inline font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate">
+              <span className="hidden lg:inline-block h-1.5 w-1.5 rounded-full bg-white/30 shrink-0" />
+              <span className="hidden lg:inline font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate min-w-0">
                 {isOffline
                   ? t('theater.offlineStream')
                   : isCinemaActive
@@ -747,7 +747,7 @@ export const TheaterMode: React.FC = () => {
 
             <div
               data-theater-topbar="true"
-              className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-1.5 lg:gap-2.5 min-w-0 max-w-full"
+              className="flex-1 md:flex-initial flex items-center justify-between md:justify-end gap-2 md:gap-2.5 lg:gap-3 min-w-0 shrink max-w-full md:overflow-x-auto scrollbar-none py-1 -my-1"
             >
               {/* Mobile Compact Visualizer Mode Pill (< md, shown in Cover mode) */}
               {!isCinemaActive && !isVideoActive && (
@@ -774,13 +774,13 @@ export const TheaterMode: React.FC = () => {
                         onClick={() => setVisualizerMode(modeItem.id)}
                         title={modeItem.label}
                         aria-label={modeItem.label}
-                        className={`w-7 h-7 flex items-center justify-center rounded-full transition-all ${
+                        className={`w-7 h-7 flex items-center justify-center rounded-full whitespace-nowrap shrink-0 transition-all ${
                           isActive
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                             : 'text-white/55 hover:text-white'
                         }`}
                       >
-                        <Icon className="w-3.5 h-3.5" />
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
                       </button>
                     );
                   })}
@@ -789,7 +789,7 @@ export const TheaterMode: React.FC = () => {
 
               {/* Visualizer Mode Switcher (desktop md+ & hidden while Cinema replaces BG) */}
               {!isCinemaActive && (
-                <div className="hidden md:flex items-center bg-black/55 p-1 rounded-lg border border-white/10">
+                <div className="hidden md:flex items-center bg-black/55 p-1 rounded-lg border border-white/10 gap-0.5 shrink-0">
                   {(
                     [
                       { id: 'wave' as const, label: t('theater.waveMode') },
@@ -806,7 +806,7 @@ export const TheaterMode: React.FC = () => {
                         key={modeItem.id}
                         type="button"
                         onClick={() => setVisualizerMode(modeItem.id)}
-                        className={`px-2 lg:px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider transition-colors duration-150 ${
+                        className={`px-2 lg:px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider whitespace-nowrap shrink-0 transition-colors duration-150 ${
                           isActive
                             ? 'bg-white text-black font-bold shadow-sm'
                             : 'text-white/50 hover:text-white'
@@ -822,7 +822,7 @@ export const TheaterMode: React.FC = () => {
               {/* Cover | Video Switcher (icon-only below 460px to guarantee clear spacing without overlap) */}
               <div
                 data-theater-topbar-group="stage-mode"
-                className="flex items-center gap-1.5 shrink-0"
+                className="flex items-center gap-2 lg:gap-2.5 shrink-0"
               >
                 {!isYouTubeTrack && (isCinemaActive || isVideoActive) && (
                   <div className="md:hidden w-8 h-8 shrink-0" aria-hidden="true" />
@@ -842,7 +842,7 @@ export const TheaterMode: React.FC = () => {
                       setIsCinemaBackdrop(false);
                       setIsIdleHidden(false);
                     }}
-                    className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
+                    className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
                       stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
@@ -874,7 +874,7 @@ export const TheaterMode: React.FC = () => {
                         }
                         setStageMode('video');
                       }}
-                      className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap transition-colors duration-150 shrink-0 ${
+                      className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
                         !isYouTubeTrack
                           ? 'text-white/30 opacity-45 cursor-not-allowed'
                           : stageMode === 'video' && !isCurrentEmbedBlocked
@@ -901,7 +901,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsCinemaBackdrop((v) => !v)}
-                    className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors duration-150 border shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 border ${
                       isCinemaBackdrop
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
@@ -916,7 +916,7 @@ export const TheaterMode: React.FC = () => {
 
               <div
                 data-theater-topbar-group="actions"
-                className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0"
+                className="flex items-center gap-1.5 md:gap-2.5 lg:gap-3 shrink-0"
               >
                 {canUseEdgeMode && (
                   <button
@@ -926,11 +926,11 @@ export const TheaterMode: React.FC = () => {
                       setTheaterMode(false);
                       setEdgeModeOpen(true);
                     }}
-                    className="inline-flex md:hidden items-center justify-center w-8 h-8 rounded-full text-xs font-mono bg-black/60 text-white/75 border border-white/15 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
+                    className="inline-flex md:hidden items-center justify-center w-8 h-8 rounded-full text-xs font-mono whitespace-nowrap shrink-0 bg-black/60 text-white/75 border border-white/15 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
                     title={t('edgeMode.navLabel')}
                     aria-label={t('edgeMode.navLabel')}
                   >
-                    <ScanLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <ScanLine className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                   </button>
                 )}
 
@@ -940,25 +940,25 @@ export const TheaterMode: React.FC = () => {
                     setTheaterMode(false);
                     setCarModeOpen(true);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 md:w-auto md:h-auto md:px-2 xl:px-2.5 md:py-1.5 rounded-full md:rounded-[var(--radius-sm)] text-xs font-mono bg-black/60 md:bg-black/55 text-white/75 border border-white/15 md:border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150 shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 md:w-auto md:h-auto md:px-2.5 xl:px-3 md:py-1.5 rounded-full md:rounded-[var(--radius-sm)] text-xs font-mono whitespace-nowrap shrink-0 bg-black/60 md:bg-black/55 text-white/75 border border-white/15 md:border-white/10 hover:text-white hover:border-[var(--border-active)] transition-colors duration-150"
                   title={t('carMode.navLabel')}
                   aria-label={t('carMode.navLabel')}
                 >
-                  <Car className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <Car className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                   <span className="hidden xl:inline">{t('carMode.shortBtn')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => toggleTheaterPanel('lyrics')}
-                  className={`hidden md:inline-flex items-center gap-2 px-2 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors duration-150 border ${
+                  className={`hidden md:inline-flex items-center gap-1.5 xl:gap-2 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono whitespace-nowrap shrink-0 transition-colors duration-150 border ${
                     theaterPanel === 'lyrics'
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                       : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
                   }`}
                   title={t('theater.lyricsToggleTooltip')}
                 >
-                  <AlignLeft className="w-3.5 h-3.5" />
+                  <AlignLeft className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden xl:inline">
                     {theaterPanel === 'lyrics'
                       ? t('theater.standardViewBtn')
@@ -969,11 +969,11 @@ export const TheaterMode: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setTheaterMode(false)}
-                  className="w-8 h-8 md:w-auto md:h-auto md:p-2 rounded-full md:rounded-lg flex items-center justify-center bg-black/60 md:bg-black/55 hover:bg-white/[0.15] border border-white/15 md:border-white/10 text-white/85 hover:text-white transition-colors shrink-0"
+                  className="w-8 h-8 md:w-auto md:h-auto md:p-2 rounded-full md:rounded-lg flex items-center justify-center whitespace-nowrap shrink-0 bg-black/60 md:bg-black/55 hover:bg-white/[0.15] border border-white/15 md:border-white/10 text-white/85 hover:text-white transition-colors"
                   title={t('theater.minimizeTooltip')}
                   aria-label={t('theater.minimizeTooltip')}
                 >
-                  <Minimize2 className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                  <Minimize2 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
                 </button>
               </div>
             </div>
@@ -981,15 +981,15 @@ export const TheaterMode: React.FC = () => {
 
           {/* CENTER STAGE: Cover Art / Inline Video / Frameless Mobile Lyrics + Desktop Side Panel */}
           <div
-            className={`relative z-10 flex-1 flex flex-col lg:flex-row items-center ${
+            className={`relative z-10 min-h-0 flex-1 flex flex-col lg:flex-row items-center ${
               isMobileInlineLyrics
-                ? 'justify-stretch my-1.5 sm:my-3'
+                ? 'justify-stretch overflow-hidden py-1.5 sm:py-3'
                 : isCinemaActive
                 ? theaterPanel && isLgViewport
-                  ? 'justify-end lg:items-end lg:justify-between pb-2 my-4'
-                  : 'justify-end lg:items-end lg:justify-center pb-2 my-4'
-                : 'justify-center my-4'
-            } gap-6 sm:gap-10 xl:gap-12 min-h-0`}
+                  ? 'justify-end lg:items-end lg:justify-between overflow-y-auto scrollbar-none py-3 sm:py-4 pb-2'
+                  : 'justify-end lg:items-end lg:justify-center overflow-y-auto scrollbar-none py-3 sm:py-4 pb-2'
+                : 'justify-center overflow-y-auto scrollbar-none py-3 sm:py-4'
+            } gap-5 sm:gap-8 xl:gap-12`}
           >
             {isMobileInlineLyrics ? (
               <motion.div
@@ -1020,11 +1020,13 @@ export const TheaterMode: React.FC = () => {
             ) : (
             <div
               className={`flex flex-col items-center text-center w-full min-w-0 ${
+                isCinemaActive ? '' : 'my-auto'
+              } ${
                 isVideoActive && !isCinemaActive ? 'max-w-2xl' : 'max-w-md'
               } px-2 transition-opacity duration-300`}
             >
               {isVideoActive && effectiveVideoId && !isCinemaActive ? (
-                <div className="relative w-full max-w-[min(88vw,600px)] [@media(max-height:740px)]:max-w-[min(88vw,440px)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-5 sm:mb-7 [@media(max-height:740px)]:mb-3">
+                <div className="relative w-full max-w-[min(88vw,600px,68vh)] [@media(max-height:700px)]:max-w-[min(88vw,440px,56vh)] aspect-video rounded-2xl overflow-hidden border border-[var(--border-active)] shadow-[0_30px_60px_-12px_rgba(0,0,0,0.9)] bg-black mb-4 sm:mb-6 [@media(max-height:740px)]:mb-3 shrink-0">
                   {isResolvingClip ? (
                     <div className="relative w-full h-full flex items-center justify-center bg-black">
                       <CoverArt
@@ -1051,7 +1053,7 @@ export const TheaterMode: React.FC = () => {
                   )}
                 </div>
               ) : !isCinemaActive ? (
-                <div className="relative mb-5 sm:mb-8 [@media(max-height:740px)]:mb-3 w-60 h-60 sm:w-[340px] sm:h-[340px] [@media(max-height:740px)]:w-52 [@media(max-height:740px)]:h-52">
+                <div className="relative mb-3 sm:mb-5 lg:mb-6 [@media(max-height:740px)]:mb-3 aspect-square h-[min(66vw,256px)] sm:h-[min(42vw,320px)] lg:h-[min(340px,40vh)] max-h-[42vh] sm:max-h-[46vh] lg:max-h-[50vh] [@media(max-height:700px)]:max-h-[32vh] w-auto max-w-full shrink-0">
                   <div
                     ref={coverAuraGlowRef}
                     aria-hidden="true"
@@ -1219,7 +1221,7 @@ export const TheaterMode: React.FC = () => {
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   onPointerDown={resetIdleActivity}
                   onWheel={resetIdleActivity}
-                  className={`relative flex w-[400px] xl:w-[430px] h-[min(560px,calc(100vh-250px))] min-h-[340px] max-h-[calc(100vh-230px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-black/75 border border-white/[0.08] shadow-2xl overflow-hidden ${
+                  className={`relative flex w-[400px] xl:w-[430px] h-[min(560px,calc(100vh-250px))] min-h-[240px] max-h-[calc(100vh-230px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-black/75 border border-white/[0.08] shadow-2xl overflow-hidden ${
                     isCinemaActive ? 'lg:ml-auto' : ''
                   }`}
                   style={{ contain: 'layout style paint' }}
@@ -1278,7 +1280,7 @@ export const TheaterMode: React.FC = () => {
           {/* BOTTOM STAGE: Scrubber, Transport Controls, Volume Studio & Quick Context Tabs */}
           <div
             onPointerEnter={resetIdleActivity}
-            className={`relative z-10 max-w-3xl w-full mx-auto flex flex-col items-center ${
+            className={`relative z-20 shrink-0 max-w-3xl w-full mx-auto flex flex-col items-center ${
               isMobileInlineLyrics ? 'space-y-2.5' : 'space-y-4'
             }`}
             style={{ contain: 'layout style' }}

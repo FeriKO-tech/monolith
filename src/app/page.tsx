@@ -13,6 +13,7 @@ import {
   parseFriendCodeParam,
 } from '@/lib/friendDeepLink';
 import { t as translateKey } from '@/lib/i18n/core';
+import { notifyWebUpdateFromServiceWorker } from '@/lib/appUpdater';
 
 // Core first-paint shell components (static)
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -1443,9 +1444,49 @@ function MonolithMainApp() {
     }
 
     if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
+      const SW_UPDATE_THROTTLE_MS = 5 * 60 * 1000;
+      const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+      let activeRegistration: ServiceWorkerRegistration | null = null;
+      let lastSwUpdateCheckAt = Date.now();
+      let controllerChangeHandled = false;
+
+      const checkSwUpdateThrottled = () => {
+        if (!activeRegistration) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        const now = Date.now();
+        if (now - lastSwUpdateCheckAt < SW_UPDATE_THROTTLE_MS) return;
+        lastSwUpdateCheckAt = now;
+        void activeRegistration.update().catch(() => {});
+      };
+
+      const handleControllerChange = () => {
+        if (!hadControllerAtBoot || controllerChangeHandled) return;
+        controllerChangeHandled = true;
+        notifyWebUpdateFromServiceWorker();
+      };
+
+      navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+      window.addEventListener('pageshow', checkSwUpdateThrottled, { passive: true });
+      document.addEventListener('visibilitychange', checkSwUpdateThrottled);
+
       navigator.serviceWorker
-        .register('/sw.js')
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          activeRegistration = reg;
+          lastSwUpdateCheckAt = Date.now();
+          if (reg.waiting && hadControllerAtBoot) {
+            notifyWebUpdateFromServiceWorker();
+          }
+          void reg.update().catch(() => {});
+        })
         .catch((err) => console.warn('[SW REGISTRATION ERROR]', err));
+
+      return () => {
+        navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+        window.removeEventListener('pageshow', checkSwUpdateThrottled);
+        document.removeEventListener('visibilitychange', checkSwUpdateThrottled);
+      };
     }
   }, []);
 
@@ -1792,7 +1833,7 @@ function MonolithMainApp() {
   }, [addToLibrary, addToQueue]);
 
   return (
-    <div className="relative flex flex-col h-screen w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
+    <div className="relative flex flex-col h-[100dvh] w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans transition-colors duration-500">
       {/* Isolated headless background hooks (0 root re-renders on currentTime / RPC / cloud updates) */}
       <SystemIntegrations />
       <CloudSocialBridges />
@@ -1831,7 +1872,7 @@ function MonolithMainApp() {
         <main
           className={`flex-1 overflow-y-auto overscroll-y-contain px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
             hasCurrentTrack
-              ? 'pb-36 sm:pb-[calc(11rem+env(safe-area-inset-bottom))] md:pb-28'
+              ? 'pb-[calc(10.5rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'
           }`}
         >
