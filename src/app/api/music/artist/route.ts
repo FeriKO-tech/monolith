@@ -4,7 +4,10 @@ import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { fetchArtistProfile } from '@/lib/yt-music-helpers';
 import { normalizeArtistForMatch } from '@/lib/artistUtils';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
-import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
+import {
+  enrichTracksFromMetaCache,
+  hydrateMissingTrackDurationsInline,
+} from '@/lib/trackMetaCache';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -47,9 +50,17 @@ export async function GET(req: NextRequest) {
     return corsJson({ error: 'Artist profile not found' }, { status: 404 }, req);
   }
 
+  const enrichedTopTracks = enrichTracksFromMetaCache(profile.topTracks || [], {
+    skipDurationQueue: true,
+  });
+  const hydratedTopTracks = await hydrateMissingTrackDurationsInline(enrichedTopTracks, {
+    maxLookups: 8,
+    timeoutMs: 1800,
+  });
+
   const enrichedProfile = {
     ...profile,
-    topTracks: enrichTracksFromMetaCache(profile.topTracks || []),
+    topTracks: hydratedTopTracks,
   };
 
   return corsJson(

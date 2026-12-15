@@ -311,9 +311,14 @@ function parseDurationSeconds(item: any): number {
     item?.length?.text,
     item?.length,
     item?.timestamp,
+    item?.overlay?.content?.time_status,
     item?.overlay?.content?.text,
     item?.overlay?.text,
     item?.overlay,
+    item?.thumbnail_overlay?.time_status,
+    item?.thumbnail_overlay?.content?.text,
+    item?.thumbnail_overlay?.text,
+    item?.thumbnail_overlay,
     item?.subtitle,
     item?.second_subtitle,
   ];
@@ -322,12 +327,16 @@ function parseDurationSeconds(item: any): number {
     if (parsed > 0) return parsed;
   }
 
-  // 4. Thumbnail overlays (e.g. ThumbnailOverlayTimeStatus)
-  if (Array.isArray(item?.thumbnail_overlays)) {
-    for (const ov of item.thumbnail_overlays) {
+  // 4. Thumbnail overlays (e.g. ThumbnailOverlayTimeStatus, snake_case and camelCase)
+  const overlayLists = [item?.thumbnail_overlays, item?.thumbnailOverlays];
+  for (const overlays of overlayLists) {
+    if (!Array.isArray(overlays)) continue;
+    for (const ov of overlays) {
       const parsed =
         parseDurationTextToSeconds(ov?.text) ||
         parseDurationTextToSeconds(ov?.content?.text) ||
+        parseDurationTextToSeconds(ov?.thumbnailOverlayTimeStatusRenderer?.text) ||
+        parseDurationTextToSeconds(ov?.time_status) ||
         parseDurationTextToSeconds(ov);
       if (parsed > 0) return parsed;
     }

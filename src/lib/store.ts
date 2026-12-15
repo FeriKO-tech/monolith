@@ -833,7 +833,8 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
 
   const now = Date.now();
   const metaById = useMonolithStore.getState().trackMetaById;
-  const missingIds: string[] = [];
+  const missingDurationIds: string[] = [];
+  const missingBpmOnlyIds: string[] = [];
   const seen = new Set<string>();
 
   for (const tr of tracks) {
@@ -859,9 +860,21 @@ export function startTracksMetadataSync(tracks: TrackItem[]): () => void {
     const lastChecked = recentMetadataSyncAt.get(tr.id) || 0;
     if (now - lastChecked < 15_000) continue;
 
-    missingIds.push(tr.id);
-    if (missingIds.length >= MAX_BATCH_IDS_PER_REQUEST) break;
+    if (verifiedDuration <= 0) {
+      missingDurationIds.push(tr.id);
+      if (missingDurationIds.length >= MAX_BATCH_IDS_PER_REQUEST) break;
+    } else if (missingBpmOnlyIds.length < MAX_BATCH_IDS_PER_REQUEST) {
+      missingBpmOnlyIds.push(tr.id);
+    }
   }
+
+  const missingIds = [
+    ...missingDurationIds,
+    ...missingBpmOnlyIds.slice(
+      0,
+      Math.max(0, MAX_BATCH_IDS_PER_REQUEST - missingDurationIds.length)
+    ),
+  ];
 
   if (missingIds.length === 0) {
     return () => {};

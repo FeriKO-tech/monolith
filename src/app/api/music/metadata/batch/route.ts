@@ -9,7 +9,6 @@ import {
 } from '@/lib/requestGuard';
 import {
   getTrackMetaBatchSnapshot,
-  isServerBpmAnalysisEnabled,
   upsertTrackMetaUpdates,
 } from '@/lib/trackMetaCache';
 
@@ -75,7 +74,8 @@ export async function POST(req: NextRequest) {
 
     if (candidateItems.length > 0) {
       const { items: existingItems } = getTrackMetaBatchSnapshot(
-        candidateItems.map((c) => c.id)
+        candidateItems.map((c) => c.id),
+        { queueMissing: false }
       );
       const validUpdates: Array<{
         id: string;
@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
   return corsJson(
     {
       items,
-      pending: isServerBpmAnalysisEnabled() ? pending : [],
+      pending,
     },
     undefined,
     req
