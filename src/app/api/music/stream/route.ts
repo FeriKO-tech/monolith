@@ -404,6 +404,7 @@ function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): voi
 
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
 const MAX_UPSTREAM_RANGE_CHUNK_BYTES = 524_288; // 512 KB max chunk (1 MB gets HTTP 403 on WEB_CREATOR)
+const FAST_START_MAX_END_BYTES = 1_048_576; // 1 MB (~64s AAC 128 kbps) served via WEB_CREATOR in <= 512 KB chunks
 const FULL_STREAM_CHUNK_BYTES = MAX_UPSTREAM_RANGE_CHUNK_BYTES; // 512 KB sequential chunks for 200 OK fallback
 const MAX_CHUNKED_FULL_STREAM_BYTES = 100 * 1024 * 1024; // 100 MB safety guard
 
@@ -1604,6 +1605,7 @@ export async function GET(req: NextRequest) {
             > | null = null;
             const resolvedAt = stream.resolvedAt ?? 0;
             const closedRangeMatch = upstreamRange?.match(/^bytes=(\d+)-(\d+)$/i);
+            const rangeStart = closedRangeMatch ? Number.parseInt(closedRangeMatch[1], 10) : null;
             const rangeEnd = closedRangeMatch ? Number.parseInt(closedRangeMatch[2], 10) : null;
             const isFreshYtDlpStream =
               stream.source === 'yt-dlp' && (resolvedAt === 0 || Date.now() - resolvedAt < 4_200);
@@ -1615,20 +1617,33 @@ export async function GET(req: NextRequest) {
             const useFastStart =
               fastStartStrictlyMatchesPrimary &&
               isFreshYtDlpStream &&
+              rangeStart !== null &&
               rangeEnd !== null &&
+              Number.isSafeInteger(rangeStart) &&
               Number.isSafeInteger(rangeEnd) &&
-              rangeEnd < MAX_UPSTREAM_RANGE_CHUNK_BYTES;
+              rangeStart < FAST_START_MAX_END_BYTES &&
+              rangeEnd >= rangeStart;
 
-            // Instant t+0s playback for the first 512 KB ONLY when fastStartUrl (WEB_CREATOR)
+            // Instant t+0s playback up to 1 MB (<= 512 KB chunks) ONLY when fastStartUrl (WEB_CREATOR)
             // has strictly identical itag + clen to stream.url (TVHTML5), preventing MP4 moov/stco corruption.
             // Never return synthetic/placeholder bytes for Range: bytes=0-1; always serve real upstream bytes.
-            if (useFastStart && stream.fastStartUrl) {
+            if (useFastStart && stream.fastStartUrl && rangeStart !== null && rangeEnd !== null) {
               try {
+                const fastEnd = Math.min(
+                  rangeEnd,
+                  rangeStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1,
+                  FAST_START_MAX_END_BYTES - 1
+                );
+                const fastRange = `bytes=${rangeStart}-${fastEnd}`;
+                const fastFetchHeaders =
+                  fastRange === upstreamRange
+                    ? fetchHeaders
+                    : buildYtUpstreamRequestHeaders(stream.headers, fastRange);
                 const fastRes = await ytFetch(
                   stream.fastStartUrl,
                   {
                     method: 'GET',
-                    headers: fetchHeaders,
+                    headers: fastFetchHeaders,
                     redirect: 'follow',
                     signal: req.signal,
                   },
@@ -1653,7 +1668,7 @@ export async function GET(req: NextRequest) {
                     fastRes,
                     stream.mimeType || 'audio/mp4',
                     corsHeaders,
-                    { requestedRange: upstreamRange, preferMp4 }
+                    { requestedRange: fastRange, preferMp4 }
                   );
                   if ('response' in fastPrepared) {
                     return { response: fastPrepared.response };

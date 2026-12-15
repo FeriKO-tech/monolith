@@ -36,7 +36,7 @@ Canonical URL: https://echolith.web.app
 
 ## Community
 
-- [Official ECHOLITH Discord](https://discord.gg/kkmcPsbmcr): Announcements, release notifications, live Jam rooms, Theme Studio palettes, DSP presets, bug reports, and Oracle VPS server status updates.
+- [Official ECHOLITH Discord](https://discord.com/invite/u8tuSxSZC9): Announcements, release notifications, live Jam rooms, Theme Studio palettes, DSP presets, bug reports, and Oracle VPS server status updates.
 
 ## Frequently Asked Questions
 

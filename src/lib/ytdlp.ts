@@ -74,6 +74,7 @@ const globalYtDlpState = globalThis as typeof globalThis & {
   __monolithYtDlpSemaphore?: YtDlpSemaphoreState;
   __monolithYtDlpDaemon?: YtDlpDaemonInstance | null;
   __monolithYtDlpDaemonSeq?: number;
+  __monolithYtDlpDaemonWarmAttempted?: boolean;
 };
 
 function killProcessGroup(
@@ -1024,5 +1025,162 @@ export async function resolveYtStreamViaDaemon(
     };
   } finally {
     releaseYtDlpSlot();
+  }
+}
+
+const DAEMON_WARMUP_TIMEOUT_MS = 30_000;
+
+/**
+ * Idempotent fire-and-forget warmup of the persistent yt-dlp daemon (Python process + TVHTML5
+ * player cache + in-memory Node JS solver) triggered once on container boot via `/api/health`.
+ * Never blocks the caller, skips silently when the daemon is unavailable locally, and never throws.
+ */
+export function warmYtDlpDaemonOnce(): void {
+  if (globalYtDlpState.__monolithYtDlpDaemonWarmAttempted) {
+    return;
+  }
+  const binaries = resolveDaemonBinaries();
+  if (!binaries) {
+    globalYtDlpState.__monolithYtDlpDaemonWarmAttempted = true;
+    return;
+  }
+  globalYtDlpState.__monolithYtDlpDaemonWarmAttempted = true;
+
+  const timer = setTimeout(() => {
+    void (async () => {
+      const existing = globalYtDlpState.__monolithYtDlpDaemon;
+      if (existing && existing.alive && !existing.child.killed && existing.child.exitCode === null) {
+        return;
+      }
+      const pool = getSemaphoreState();
+      if (pool.activeCount > 0 || pool.queue.length > 0) {
+        return;
+      }
+
+      const start = Date.now();
+      let acquired = false;
+      try {
+        await acquireYtDlpSlot();
+        acquired = true;
+
+        const alreadyAlive = globalYtDlpState.__monolithYtDlpDaemon;
+        if (
+          alreadyAlive &&
+          alreadyAlive.alive &&
+          !alreadyAlive.child.killed &&
+          alreadyAlive.child.exitCode === null
+        ) {
+          return;
+        }
+
+        const slot = selectNextCookieSlot();
+        const cookieFile = slot?.filePath
+          ? getWritableCookiesPath(slot.filePath)
+          : getWritableCookiesPath();
+        const potBaseUrl = process.env.YTDLP_POT_BASE_URL?.trim() || null;
+
+        const reqId = (globalYtDlpState.__monolithYtDlpDaemonSeq =
+          ((globalYtDlpState.__monolithYtDlpDaemonSeq || 0) % 1_000_000_000) + 1);
+        const daemon = getOrSpawnDaemon(binaries.pythonBin, binaries.scriptPath);
+
+        interface DaemonWarmupWireResponse {
+          id?: unknown;
+          ok?: unknown;
+          warmed?: unknown;
+          playerId?: unknown;
+          sts?: unknown;
+          rssMb?: unknown;
+        }
+
+        const wire = await new Promise<DaemonWarmupWireResponse>((resolve, reject) => {
+          let settled = false;
+          const cleanup = () => {
+            clearTimeout(killTimer);
+            if (daemon.onLine === onLine) daemon.onLine = null;
+            if (daemon.onExit === onExit) daemon.onExit = null;
+          };
+          const finish = (err?: Error, response?: DaemonWarmupWireResponse) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (err) {
+              reject(err);
+            } else {
+              resolve(response || {});
+            }
+          };
+
+          const onExit = (err: Error) => {
+            finish(err);
+          };
+
+          const onLine = (line: string) => {
+            let parsed: DaemonWarmupWireResponse;
+            try {
+              parsed = JSON.parse(line) as DaemonWarmupWireResponse;
+            } catch {
+              destroyDaemonHard(daemon);
+              finish(new Error(`yt-dlp daemon warmup invalid JSON (${line.slice(0, 120)})`));
+              return;
+            }
+            if (parsed.id !== reqId) {
+              destroyDaemonHard(daemon);
+              finish(
+                new Error(
+                  `yt-dlp daemon warmup mismatched response id (expected ${reqId}, got ${String(parsed.id)})`
+                )
+              );
+              return;
+            }
+            finish(undefined, parsed);
+          };
+
+          daemon.onLine = onLine;
+          daemon.onExit = onExit;
+
+          const killTimer = setTimeout(() => {
+            destroyDaemonHard(daemon);
+            finish(
+              new Error(
+                `yt-dlp daemon warmup timed out after ${Math.round(DAEMON_WARMUP_TIMEOUT_MS / 1000)}s`
+              )
+            );
+          }, DAEMON_WARMUP_TIMEOUT_MS);
+          if (typeof killTimer.unref === 'function') {
+            killTimer.unref();
+          }
+
+          const payload = JSON.stringify({
+            id: reqId,
+            action: 'warmup',
+            cookieFile,
+            potBaseUrl,
+          });
+
+          try {
+            daemon.child.stdin.write(`${payload}\n`);
+          } catch (writeErr) {
+            destroyDaemonHard(daemon);
+            finish(writeErr instanceof Error ? writeErr : new Error(String(writeErr)));
+          }
+        });
+
+        const rssMb = typeof wire.rssMb === 'number' && Number.isFinite(wire.rssMb) ? wire.rssMb : 0;
+        console.log(
+          `[YTDLP DAEMON] Background warmup completed (warmed=${wire.warmed === true}, playerId=${typeof wire.playerId === 'string' ? wire.playerId : ''}, rssMb=${rssMb}) in ${Date.now() - start}ms`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[YTDLP DAEMON] Background warmup skipped/failed: ${msg}`);
+      } finally {
+        if (acquired) {
+          releaseYtDlpSlot();
+        }
+      }
+    })();
+  }, 0);
+
+  if (typeof timer.unref === 'function') {
+    timer.unref();
   }
 }

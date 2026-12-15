@@ -800,6 +800,33 @@ def main() -> int:
             try:
                 req = json.loads(line)
                 req_id = req.get("id")
+                action = str(req.get("action") or "").strip().lower()
+                if action == "warmup":
+                    cookie_file = str(req.get("cookieFile") or "").strip()
+                    proxy_url = str(req.get("proxyUrl") or "").strip()
+                    cache_dir = str(req.get("cacheDir") or DEFAULT_CACHE_DIR).strip() or DEFAULT_CACHE_DIR
+                    warmed = False
+                    player_id = ""
+                    sts = 0
+                    try:
+                        if not proxy_url:
+                            _, opener = _get_fast_http_session(cookie_file)
+                            player_id, prep_path, sts = _ensure_tv_session(opener, cookie_file, cache_dir)
+                            if prep_path and os.path.isfile(prep_path):
+                                _call_node_solver({"cmd": "solve", "prepPath": prep_path, "s": "", "n": ""})
+                                warmed = True
+                    except Exception as warm_exc:
+                        sys.stderr.write(f"[ytdlp-daemon] warmup non-fatal error: {str(warm_exc)[:200]}\n")
+                    _send({
+                        "id": req_id,
+                        "ok": True,
+                        "warmed": warmed,
+                        "playerId": player_id,
+                        "sts": sts,
+                        "rssMb": _get_rss_mb(),
+                    })
+                    continue
+
                 url = str(req.get("url") or "").strip()
                 if not url:
                     raise ValueError("Missing url")

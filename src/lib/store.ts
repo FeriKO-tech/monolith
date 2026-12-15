@@ -1557,7 +1557,7 @@ function filterAndSpaceRadioCandidates(
   });
 }
 
-const NEXT_TRACK_PREFETCH_STABLE_DELAY_MS = 8_000;
+const NEXT_TRACK_PREFETCH_STABLE_DELAY_MS = 2_000;
 let nextTrackPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let lastPrefetchedForPlaybackToken = -1;
 
@@ -1570,7 +1570,7 @@ function cancelScheduledNextTrackPrefetch(): void {
 }
 
 /**
- * Gently warm ONLY the single next track in the active queue, strictly 8000ms after the
+ * Gently warm ONLY the single next track in the active queue, strictly 2000ms after the
  * current track is stably playing (isPlaying === true && !isBuffering), and at most once per track change.
  */
 function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {

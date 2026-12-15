@@ -3,6 +3,8 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { ensureBackupSchedulerStarted } from '@/lib/telegramBackup';
 import { warmLayer2ResolverOnce } from '@/lib/yt-stream-resolver';
+import { warmYtDlpDaemonOnce } from '@/lib/ytdlp';
+import { isYtProxyEnabled } from '@/lib/ytProxy';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -13,7 +15,11 @@ export async function GET(req: NextRequest) {
   if (blocked) return blocked;
 
   ensureBackupSchedulerStarted();
-  void warmLayer2ResolverOnce();
+  if (isYtProxyEnabled()) {
+    void warmLayer2ResolverOnce();
+  } else {
+    void warmYtDlpDaemonOnce();
+  }
 
   return corsJson(
     {
