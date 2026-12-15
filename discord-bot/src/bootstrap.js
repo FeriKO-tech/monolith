@@ -19,6 +19,64 @@ const READ_ONLY_DENY = String((1n << 11n) | (1n << 35n) | (1n << 36n) | (1n << 3
 const VOICE_VIEW_ALLOW = String(1n << 10n);
 const VOICE_CONNECT_DENY = String(1n << 20n);
 
+export const ANTI_SCAM_RULE_NAME = 'ECHOLITH Anti-Scam & Invite Filter';
+
+export const ANTI_SCAM_REQUIRED_ALLOW_LIST = [
+  '*discord.com/invite/u8tuSxSZC9*',
+  '*discord.gg/u8tuSxSZC9*',
+  '*discord.com/invite/kkmcPsbmcr*',
+  '*discord.gg/kkmcPsbmcr*',
+  '*echolith.web.app*',
+];
+
+export function buildAutoModAllowListPatch(
+  existingRule,
+  requiredAllowList = ANTI_SCAM_REQUIRED_ALLOW_LIST
+) {
+  const existingMeta =
+    existingRule?.trigger_metadata && typeof existingRule.trigger_metadata === 'object'
+      ? existingRule.trigger_metadata
+      : {};
+  const currentAllowList = Array.isArray(existingMeta.allow_list) ? existingMeta.allow_list : [];
+
+  const mergedAllowList = [];
+  const seen = new Set();
+
+  for (const item of currentAllowList) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mergedAllowList.push(trimmed);
+  }
+
+  const added = [];
+  for (const required of Array.isArray(requiredAllowList) ? requiredAllowList : []) {
+    if (typeof required !== 'string') continue;
+    const trimmed = required.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mergedAllowList.push(trimmed);
+    added.push(trimmed);
+  }
+
+  if (added.length === 0) {
+    return null;
+  }
+
+  return {
+    added,
+    trigger_metadata: {
+      ...existingMeta,
+      allow_list: mergedAllowList,
+    },
+  };
+}
+
 export function hydrateRolesAndEmojis(roles, emojis) {
   const editable = (Array.isArray(roles) ? roles : []).filter((r) => !r.managed);
   const findRoleId = (keys) =>
@@ -376,7 +434,9 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
   try {
     const rulesListRes = await discordRest('GET', `/guilds/${guildId}/auto-moderation/rules`);
     if (rulesListRes.ok && Array.isArray(rulesListRes.data)) {
-      const existingNames = new Set(rulesListRes.data.map((r) => String(r.name || '').toLowerCase()));
+      const existingByName = new Map(
+        rulesListRes.data.map((r) => [String(r.name || '').toLowerCase(), r])
+      );
       const exemptRoles = [state.roles.founderId, state.roles.coreTeamId].filter(Boolean);
       const actions = [
         { type: 1, metadata: { custom_message: 'Blocked by ECHOLITH AutoMod.' } },
@@ -387,7 +447,7 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
 
       const desiredRules = [
         {
-          name: 'ECHOLITH Anti-Scam & Invite Filter',
+          name: ANTI_SCAM_RULE_NAME,
           event_type: 1,
           trigger_type: 1,
           trigger_metadata: {
@@ -398,7 +458,7 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
               '*free nitro*',
               '*airdrop*',
             ],
-            allow_list: ['*discord.gg/kkmcPsbmcr*', '*echolith.web.app*'],
+            allow_list: [...ANTI_SCAM_REQUIRED_ALLOW_LIST],
           },
           actions,
           enabled: true,
@@ -421,7 +481,43 @@ export async function runGuildBootstrap({ probeNodeHealth, fetchListenerCount, s
       ];
 
       for (const rule of desiredRules) {
-        if (existingNames.has(rule.name.toLowerCase())) continue;
+        const existingRule = existingByName.get(rule.name.toLowerCase());
+        if (existingRule) {
+          if (rule.name.toLowerCase() === ANTI_SCAM_RULE_NAME.toLowerCase() && existingRule.id) {
+            const patchPlan = buildAutoModAllowListPatch(
+              existingRule,
+              ANTI_SCAM_REQUIRED_ALLOW_LIST
+            );
+            if (patchPlan) {
+              try {
+                const upd = await discordRest(
+                  'PATCH',
+                  `/guilds/${guildId}/auto-moderation/rules/${existingRule.id}`,
+                  {
+                    body: { trigger_metadata: patchPlan.trigger_metadata },
+                    reason: 'Sync official ECHOLITH invite patterns in AutoMod allow_list',
+                  }
+                );
+                if (upd.ok) {
+                  console.log(
+                    `[BOOTSTRAP] Updated AutoMod rule "${existingRule.name}" allow_list (+${patchPlan.added.length}: ${patchPlan.added.join(', ')}).`
+                  );
+                } else {
+                  console.warn(
+                    `[BOOTSTRAP] AutoMod rule "${existingRule.name}" allow_list update skipped: ${upd.error}`
+                  );
+                }
+              } catch (patchErr) {
+                console.warn(
+                  `[BOOTSTRAP] AutoMod rule "${existingRule.name}" allow_list update error:`,
+                  patchErr?.message || patchErr
+                );
+              }
+              await sleep(350);
+            }
+          }
+          continue;
+        }
         const crt = await discordRest('POST', `/guilds/${guildId}/auto-moderation/rules`, {
           body: rule,
           reason: 'Create default ECHOLITH AutoMod rule',
