@@ -205,6 +205,11 @@ export function setCachedDuration(trackId: string, rawDurationSec: number): numb
   if (!cleanId || !Number.isFinite(num) || num <= 0 || num > 36000) return null;
 
   const map = loadDurationCacheMap();
+  const prev = map.get(cleanId);
+  // Protect valid cached duration from >35% / ~2x iOS Safari MP4 duration inflation
+  if (prev !== undefined && prev >= 20 && num > prev * 1.35) {
+    return prev;
+  }
   if (map.has(cleanId)) {
     map.delete(cleanId);
   }
@@ -236,9 +241,12 @@ export function cacheTrackMetaEntriesBatch(
     if (typeof meta.duration === 'number' && Number.isFinite(meta.duration) && meta.duration > 0) {
       const dur = Math.round(meta.duration);
       if (dur > 0 && dur <= 36000) {
-        if (durMap.has(primaryKey)) durMap.delete(primaryKey);
-        durMap.set(primaryKey, dur);
-        durDirty = true;
+        const prevDur = durMap.get(primaryKey);
+        if (prevDur === undefined || prevDur < 20 || dur <= prevDur * 1.35) {
+          if (durMap.has(primaryKey)) durMap.delete(primaryKey);
+          durMap.set(primaryKey, dur);
+          durDirty = true;
+        }
       }
     }
   }

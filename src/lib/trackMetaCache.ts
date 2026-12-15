@@ -273,9 +273,15 @@ function getEntryByRawId(rawId: string): TrackMetaEntry | null {
   return state.db[norm.key] || null;
 }
 
+function isSuspiciousDurationInflation(existingDuration: number, incomingDuration: number): boolean {
+  if (existingDuration < 20 || incomingDuration <= existingDuration) return false;
+  return incomingDuration > existingDuration * 1.35;
+}
+
 function saveEntryPatch(
   rawId: string,
-  patch: { bpm?: number; duration?: number }
+  patch: { bpm?: number; duration?: number },
+  options?: { allowOverwriteExistingDuration?: boolean }
 ): TrackMetaEntry | null {
   const state = getMetaState();
   const norm = normalizeMetaTrackKey(rawId);
@@ -289,7 +295,25 @@ function saveEntryPatch(
 
   const prev = state.db[norm.key] || { bpm: 0, duration: 0, updatedAt: 0 };
   const mergedBpm = nextBpm > 0 ? nextBpm : prev.bpm;
-  const mergedDuration = nextDuration > 0 ? nextDuration : prev.duration;
+
+  let mergedDuration = prev.duration;
+  if (nextDuration > 0) {
+    if (prev.duration <= 0) {
+      mergedDuration = nextDuration;
+    } else if (isSuspiciousDurationInflation(prev.duration, nextDuration)) {
+      // Never overwrite a known valid duration with an anomalous >35% / ~2x Safari duration jump
+      mergedDuration = prev.duration;
+    } else if (
+      nextDuration >= 20 &&
+      prev.duration >= nextDuration * 1.85 &&
+      prev.duration <= nextDuration * 2.15
+    ) {
+      // Heal previously poisoned ~2x iOS duration back to the authoritative shorter value
+      mergedDuration = nextDuration;
+    } else if (options?.allowOverwriteExistingDuration !== false) {
+      mergedDuration = nextDuration;
+    }
+  }
 
   if (mergedBpm === prev.bpm && mergedDuration === prev.duration && prev.updatedAt > 0) {
     return prev;
@@ -677,10 +701,14 @@ export function upsertTrackMetaUpdates(
     const duration = item.duration !== undefined ? sanitizeDurationValue(item.duration) : 0;
     if (bpm <= 0 && duration <= 0) continue;
 
-    const entry = saveEntryPatch(rawId, {
-      ...(bpm > 0 ? { bpm } : {}),
-      ...(duration > 0 ? { duration } : {}),
-    });
+    const entry = saveEntryPatch(
+      rawId,
+      {
+        ...(bpm > 0 ? { bpm } : {}),
+        ...(duration > 0 ? { duration } : {}),
+      },
+      { allowOverwriteExistingDuration: isVerified }
+    );
     if (entry) {
       saved[rawId] = { bpm: entry.bpm, duration: entry.duration };
     }

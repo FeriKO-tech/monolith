@@ -520,6 +520,37 @@ def _solve_format_url(fmt: dict, prep_path: str) -> str | None:
     return final_url
 
 
+def _is_he_aac_format(fmt: dict) -> bool:
+    try:
+        if int(fmt.get("itag") or 0) == 139:
+            return True
+    except Exception:
+        pass
+    mime = str(fmt.get("mimeType") or "").lower()
+    return "mp4a.40.5" in mime
+
+
+def _is_non_default_or_drc_audio(fmt: dict) -> bool:
+    if fmt.get("isDrc") is True:
+        return True
+    track = fmt.get("audioTrack")
+    if isinstance(track, dict) and track.get("audioIsDefault") is False:
+        return True
+    return False
+
+
+def _pick_format_by_itag(formats: list, wanted_itag: int) -> dict | None:
+    fallback = None
+    for f in formats:
+        if f.get("itag") != wanted_itag:
+            continue
+        if not _is_non_default_or_drc_audio(f):
+            return f
+        if fallback is None:
+            fallback = f
+    return fallback
+
+
 def _try_fast_web_creator_url(
     opener: urllib.request.OpenerDirector,
     video_id: str,
@@ -527,6 +558,7 @@ def _try_fast_web_creator_url(
     sts: int,
     target_itag: int,
     target_clen: str,
+    target_is_drc: bool,
     auth: str,
 ) -> str | None:
     if not target_itag or not target_clen:
@@ -577,6 +609,8 @@ def _try_fast_web_creator_url(
     formats = streaming.get("adaptiveFormats") or streaming.get("formats") or []
     for cand in formats:
         if cand.get("itag") != target_itag:
+            continue
+        if bool(cand.get("isDrc")) != target_is_drc:
             continue
         solved = _solve_format_url(cand, prep_path)
         if solved and _extract_clen(cand, solved) == target_clen:
@@ -655,12 +689,40 @@ def _try_fast_tv_stream(
     formats = streaming.get("adaptiveFormats") or streaming.get("formats") or []
     require_mp4 = "ext=m4a" in fmt_selector and "ext=webm" not in fmt_selector
     prefer_low = "abr<=80" in fmt_selector
-    primary_itags = (139, 140, 141) if prefer_low else (140, 141, 139)
+    # For iOS/Safari (require_mp4), strictly prioritize AAC-LC 44.1kHz (itag 140 / 141)
+    # and avoid HE-AAC 22.05kHz (itag 139 / mp4a.40.5), which causes 2x duration bugs in AppleCoreMedia.
+    primary_itags = (140, 141) if require_mp4 else ((139, 140, 141) if prefer_low else (140, 141, 139))
     fmt = None
     for wanted_itag in primary_itags:
-        fmt = next((f for f in formats if f.get("itag") == wanted_itag), None)
+        fmt = _pick_format_by_itag(formats, wanted_itag)
         if fmt:
             break
+    if not fmt:
+        # Prefer standard AAC-LC (mp4a.40.2) audio/mp4 before falling back to HE-AAC (itag 139 / mp4a.40.5)
+        fmt = next(
+            (
+                f
+                for f in formats
+                if str(f.get("mimeType") or "").lower().startswith("audio/mp4")
+                and "opus" not in str(f.get("mimeType") or "").lower()
+                and not _is_he_aac_format(f)
+                and not _is_non_default_or_drc_audio(f)
+            ),
+            None,
+        )
+    if not fmt:
+        fmt = next(
+            (
+                f
+                for f in formats
+                if str(f.get("mimeType") or "").lower().startswith("audio/mp4")
+                and "opus" not in str(f.get("mimeType") or "").lower()
+                and not _is_he_aac_format(f)
+            ),
+            None,
+        )
+    if not fmt:
+        fmt = _pick_format_by_itag(formats, 139)
     if not fmt:
         fmt = next(
             (
@@ -684,7 +746,10 @@ def _try_fast_tv_stream(
     try:
         target_itag = int(fmt.get("itag") or 0)
         target_clen = _extract_clen(fmt, final_url)
-        fast_start_url = _try_fast_web_creator_url(opener, video_id, prep_path, sts, target_itag, target_clen, auth)
+        target_is_drc = bool(fmt.get("isDrc"))
+        fast_start_url = _try_fast_web_creator_url(
+            opener, video_id, prep_path, sts, target_itag, target_clen, target_is_drc, auth
+        )
     except Exception:
         fast_start_url = None
 

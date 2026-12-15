@@ -2585,6 +2585,46 @@ async function preloadStandbyDeckForNextTrack(): Promise<void> {
   }
 }
 
+function isAnomalousDurationInflation(knownDur: number, incomingDur: number): boolean {
+  if (!Number.isFinite(knownDur) || !Number.isFinite(incomingDur)) return false;
+  if (knownDur < 20 || incomingDur <= knownDur) return false;
+  // Guard against iOS Safari ~2x MP4/HE-AAC duration inflation (>35% above known valid metadata)
+  return incomingDur > knownDur * 1.35;
+}
+
+function isLikelyDoubledDurationPair(shorterDur: number, longerDur: number): boolean {
+  if (!Number.isFinite(shorterDur) || !Number.isFinite(longerDur)) return false;
+  if (shorterDur < 20 || longerDur <= shorterDur) return false;
+  const ratio = longerDur / shorterDur;
+  return ratio >= 1.85 && ratio <= 2.15;
+}
+
+function resolveAuthoritativeExpectedDuration(
+  track: TrackItem,
+  trackMetaById: Record<string, { bpm?: number; duration?: number }>
+): number {
+  if (track.isLocal || track.source === 'local') return 0;
+  const own =
+    typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
+      ? Math.round(track.duration)
+      : 0;
+  const meta = getTrackMetaFromMap(trackMetaById, track.id);
+  const metaDur =
+    typeof meta?.duration === 'number' && Number.isFinite(meta.duration) && meta.duration > 0
+      ? Math.round(meta.duration)
+      : 0;
+  const cachedDur = getCachedDuration(track.id) ?? 0;
+  // If one candidate looks like a 2x-poisoned version of another valid candidate, prefer the shorter true duration
+  const candidates = [own, metaDur, cachedDur].filter((d) => d >= 20);
+  if (candidates.length >= 2) {
+    const minDur = Math.min(...candidates);
+    if (candidates.some((d) => isLikelyDoubledDurationPair(minDur, d))) {
+      return minDur;
+    }
+  }
+  return own || metaDur || cachedDur || 0;
+}
+
 export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Player
   currentTrack: null,
@@ -3075,6 +3115,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             });
 
             try {
+              audioEngine.setExpectedDuration(
+                resolveAuthoritativeExpectedDuration(activeTrack, get().trackMetaById)
+              );
               scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
               await audioEngine.playURL(offlineDetails.url, false);
               if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
@@ -3152,6 +3195,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
 
         try {
+          audioEngine.setExpectedDuration(
+            resolveAuthoritativeExpectedDuration(activeTrack, get().trackMetaById)
+          );
           audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
           await audioEngine.playURL(resolvedUrl, false);
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
@@ -3369,6 +3415,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
               sampleRateHz: audioEngine.getStreamTelemetry().sampleRateHz,
             },
           });
+          audioEngine.setExpectedDuration(
+            resolveAuthoritativeExpectedDuration(activeTrack, get().trackMetaById)
+          );
           scheduleOfflineBpmAnalysis(activeTrack, reqId, get);
           transitionCommitted = true;
           await audioEngine.playURL(offlineDetails.url, transitionMode, {
@@ -3429,6 +3478,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
 
         try {
+          audioEngine.setExpectedDuration(
+            resolveAuthoritativeExpectedDuration(activeTrack, get().trackMetaById)
+          );
           audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
           transitionCommitted = true;
           await audioEngine.playURL(resolvedUrl, transitionMode, {
@@ -3727,11 +3779,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const cur = s.currentTrack;
     if (!cur) return;
 
+    const isRemoteTrack = !cur.isLocal && cur.source !== 'local';
+    const knownDuration = resolveAuthoritativeExpectedDuration(cur, s.trackMetaById);
+    if (isRemoteTrack && knownDuration >= 20 && isAnomalousDurationInflation(knownDuration, rounded)) {
+      // Never overwrite valid YouTube track metadata or pollute library/playlists/cloud with iOS Safari ~2x MP4 duration
+      return;
+    }
+
     setCachedDuration(cur.id, rounded);
 
     const needsUpdate = !cur.duration || cur.duration <= 0 || Math.abs(cur.duration - rounded) >= 2;
     if (!needsUpdate) {
-      if (!cur.isLocal && cur.source !== 'local') {
+      if (isRemoteTrack) {
         postTrackMetaUpdatesToNode([{ id: cur.id, duration: rounded }]);
       }
       return;
@@ -3961,7 +4020,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     for (const [k, patch] of metaMap.entries()) {
       const prev = nextTrackMetaById[k];
       const nextBpm = patch.bpm > 0 ? patch.bpm : prev?.bpm;
-      const nextDur = patch.duration > 0 ? patch.duration : prev?.duration;
+      const prevDur = prev?.duration && prev.duration > 0 ? prev.duration : 0;
+      const nextDur =
+        patch.duration > 0 && !(prevDur >= 20 && isAnomalousDurationInflation(prevDur, patch.duration))
+          ? patch.duration
+          : prev?.duration;
       if (prev?.bpm !== nextBpm || prev?.duration !== nextDur) {
         nextTrackMetaById[k] = {
           ...(nextBpm && nextBpm > 0 ? { bpm: nextBpm } : {}),
@@ -3975,11 +4038,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const patch = metaMap.get(tr.id);
       if (!patch) return tr;
       const nextBpm = patch.bpm > 0 ? patch.bpm : tr.bpm;
-      const nextDuration =
+      const shouldAcceptDuration =
         patch.duration > 0 &&
-        (!tr.duration || tr.duration <= 0 || Math.abs(tr.duration - patch.duration) >= 2)
-          ? patch.duration
-          : tr.duration;
+        (!tr.duration ||
+          tr.duration <= 0 ||
+          (Math.abs(tr.duration - patch.duration) >= 2 &&
+            !isAnomalousDurationInflation(tr.duration, patch.duration)));
+      const nextDuration = shouldAcceptDuration ? patch.duration : tr.duration;
       if (nextBpm === tr.bpm && nextDuration === tr.duration) return tr;
       return { ...tr, bpm: nextBpm, duration: nextDuration };
     };
@@ -4028,11 +4093,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         const patch = metaMap.get(item.id);
         if (!patch) return item;
         const nextBpm = patch.bpm > 0 ? patch.bpm : item.bpm;
-        const nextDuration =
+        const shouldAcceptDuration =
           patch.duration > 0 &&
-          (!item.duration || item.duration <= 0 || Math.abs(item.duration - patch.duration) >= 2)
-            ? patch.duration
-            : item.duration;
+          (!item.duration ||
+            item.duration <= 0 ||
+            (Math.abs(item.duration - patch.duration) >= 2 &&
+              !isAnomalousDurationInflation(item.duration, patch.duration)));
+        const nextDuration = shouldAcceptDuration ? patch.duration : item.duration;
         if (nextBpm === item.bpm && nextDuration === item.duration) return item;
         onlineChanged = true;
         return { ...item, bpm: nextBpm, duration: nextDuration };

@@ -169,6 +169,8 @@ class AudioEngine {
   private _lastProgressAnchor = 0;
   private _lastKnownElementTime = 0;
   private _lastPausedAt = 0;
+  private _expectedDurationSec = 0;
+  private _syntheticEndedDeckGen = -1;
 
   // DJ Crossfade & Dual-Deck Gapless Settings & State
   private _crossfadeDuration = 0; // 0 = gapless/cut, 1-8 seconds
@@ -626,9 +628,12 @@ class AudioEngine {
       const emitDurationIfActive = () => {
         if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id) {
-          const dur = audio.duration;
-          if (Number.isFinite(dur) && dur > 0) {
-            this._onDurationChange?.(Math.round(dur));
+          const rawDur = audio.duration;
+          if (Number.isFinite(rawDur) && rawDur > 0) {
+            if (this.isSafariDoubledDuration(rawDur)) {
+              return;
+            }
+            this._onDurationChange?.(Math.round(rawDur));
           }
         }
       };
@@ -640,13 +645,17 @@ class AudioEngine {
         if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id && deck.isPlaying) {
           const cur = audio.currentTime;
-          const dur = audio.duration || 0;
+          const rawDur = audio.duration || 0;
           this._lastKnownElementTime = cur;
           if (Math.abs(cur - this._lastProgressAnchor) >= 0.25) {
             this._lastProgressAnchor = cur;
             this._stallRecoverAttempts = 0;
             this.clearDeckStallTimer(deck);
           }
+          if (this.maybeCompleteIosSilentTail(deck, cur, rawDur)) {
+            return;
+          }
+          const dur = this.resolveEffectiveElementDuration(rawDur);
           if (this.checkElementAbLoop(deck, cur, dur)) {
             return;
           }
@@ -877,7 +886,11 @@ class AudioEngine {
       const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
       if (activeDeck?.isPlaying && activeDeck.audio) {
         const cur = activeDeck.audio.currentTime;
-        const dur = activeDeck.audio.duration || 0;
+        const rawDur = activeDeck.audio.duration || 0;
+        if (this.maybeCompleteIosSilentTail(activeDeck, cur, rawDur)) {
+          return;
+        }
+        const dur = this.resolveEffectiveElementDuration(rawDur);
         if (!this.checkElementAbLoop(activeDeck, cur, dur)) {
           this.evaluateDeckTransitions(cur, dur);
         }
@@ -1024,10 +1037,71 @@ class AudioEngine {
     }
   }
 
+  /**
+   * Registers the authoritative track duration (from YouTube metadata) for the active track
+   * so iOS Safari Direct Playback can detect AppleCoreMedia's ~2x MP4/HE-AAC duration inflation
+   * and advance cleanly instead of playing trailing silence.
+   */
+  setExpectedDuration(durationSec?: number | null) {
+    const clean =
+      typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0
+        ? Math.round(durationSec)
+        : 0;
+    this._expectedDurationSec = clean;
+    this._syntheticEndedDeckGen = -1;
+  }
+
+  private isSafariDoubledDuration(rawDur: number): boolean {
+    if (!this._directElementMode) return false;
+    const expected = this._expectedDurationSec;
+    if (expected < 20 || !Number.isFinite(rawDur) || rawDur <= expected) return false;
+    const ratio = rawDur / expected;
+    return ratio >= 1.85 && ratio <= 2.15;
+  }
+
+  private resolveEffectiveElementDuration(rawDur: number): number {
+    if (!Number.isFinite(rawDur) || rawDur <= 0) {
+      return this._directElementMode && this._expectedDurationSec > 0
+        ? this._expectedDurationSec
+        : 0;
+    }
+    if (this.isSafariDoubledDuration(rawDur)) {
+      return this._expectedDurationSec;
+    }
+    return rawDur;
+  }
+
+  private maybeCompleteIosSilentTail(deck: DeckInstance, cur: number, rawDur: number): boolean {
+    if (!this._directElementMode || !this._isUsingElement || !deck.isPlaying) return false;
+    if (deck.isResetting || !deck.expectedSrc) return false;
+    if (this._crossfadeTriggered || this._isCrossfading) return false;
+    if (this._syntheticEndedDeckGen === deck.loadGen) return true;
+    if (!this.isSafariDoubledDuration(rawDur)) return false;
+
+    // Wait a small 0.6s grace margin past the real YouTube track length so reverb/fade tails finish cleanly,
+    // then advance instead of letting Safari tick silently through the bogus 2nd half (T -> 2T).
+    if (cur < this._expectedDurationSec + 0.6) return false;
+
+    this._syntheticEndedDeckGen = deck.loadGen;
+    deck.isPlaying = false;
+    this.clearDeckStallTimer(deck);
+    try {
+      deck.audio.pause();
+    } catch {}
+    this._isPlaying = false;
+    this.syncPlaybackTicker();
+    this._onEnded?.();
+    return true;
+  }
+
   private emitDeckDurationIfKnown(audio: HTMLAudioElement | null | undefined) {
     if (!audio) return;
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      this._onDurationChange?.(Math.round(audio.duration));
+    const rawDur = audio.duration;
+    if (Number.isFinite(rawDur) && rawDur > 0) {
+      if (this.isSafariDoubledDuration(rawDur)) {
+        return;
+      }
+      this._onDurationChange?.(Math.round(rawDur));
     }
   }
 
@@ -1175,6 +1249,7 @@ class AudioEngine {
   ): number {
     this.cancelDeckAsyncWork(deck);
     const nextGen = ++deck.loadGen;
+    this._syntheticEndedDeckGen = -1;
     deck.isResetting = false;
     deck.handledFailureGen = -1;
     const prevUrl = deck.streamUrl;
@@ -2709,6 +2784,8 @@ class AudioEngine {
     this._stallRecoverAttempts = 0;
     this._isRecoveringStall = false;
     this._lastPausedAt = 0;
+    this._expectedDurationSec = 0;
+    this._syntheticEndedDeckGen = -1;
     this._lastProbedStatusForReq = null;
     this._baseStreamUrl = null;
     this.cancelActiveTransition(true);
@@ -3191,7 +3268,9 @@ class AudioEngine {
   get duration() {
     if (this._isUsingElement) {
       const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
-      return activeDeck?.audio ? activeDeck.audio.duration || 0 : 0;
+      return activeDeck?.audio
+        ? this.resolveEffectiveElementDuration(activeDeck.audio.duration || 0)
+        : 0;
     }
     return this._currentBuffer ? this._currentBuffer.duration : 0;
   }

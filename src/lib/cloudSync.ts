@@ -387,13 +387,29 @@ function mergeLocalAndCloud(
     if (liked && !isLegacyDemoTrackId(id)) mergedLiked[id] = true;
   }
 
-  // 2. Merge Saved Online Tracks (deduplicated, without waveform)
+  // 2. Merge Saved Online Tracks (deduplicated, without waveform; guard against ~2x iOS Safari duration corruption)
   const tracksMap = new Map<string, Omit<StoredOnlineTrack, 'waveform'>>();
   for (const t of cloud.savedOnlineTracks || []) {
     if (t?.id && !isLegacyDemoTrack(t)) tracksMap.set(t.id, t);
   }
   for (const t of local.savedOnlineTracks || []) {
-    if (t?.id && !isLegacyDemoTrack(t)) tracksMap.set(t.id, t);
+    if (!t?.id || isLegacyDemoTrack(t)) continue;
+    const prev = tracksMap.get(t.id);
+    if (prev) {
+      const prevDur = typeof prev.duration === 'number' && Number.isFinite(prev.duration) ? prev.duration : 0;
+      const localDur = typeof t.duration === 'number' && Number.isFinite(t.duration) ? t.duration : 0;
+      let mergedDuration = localDur > 0 ? localDur : prevDur;
+      if (prevDur >= 20 && localDur > prevDur * 1.35) {
+        // Local iOS device carries an inflated (~2x) duration; preserve clean cloud duration
+        mergedDuration = prevDur;
+      } else if (localDur >= 20 && prevDur > localDur * 1.35) {
+        // Cloud was previously poisoned with ~2x duration; heal using clean shorter local duration
+        mergedDuration = localDur;
+      }
+      tracksMap.set(t.id, { ...t, duration: mergedDuration });
+    } else {
+      tracksMap.set(t.id, t);
+    }
   }
   const mergedTracks = stripWaveforms(Array.from(tracksMap.values()));
 

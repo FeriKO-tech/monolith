@@ -1016,6 +1016,44 @@ export function isIosCompatibleAudio(
   );
 }
 
+export function isHeAacStreamUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  return /[?&]itag=139(?:&|$)/i.test(rawUrl);
+}
+
+export function extractYtStreamItagAndClen(rawUrl?: string | null): {
+  itag: string | null;
+  clen: string | null;
+} {
+  if (!rawUrl) return { itag: null, clen: null };
+  try {
+    const parsed = new URL(rawUrl);
+    const itag = parsed.searchParams.get('itag')?.trim() || null;
+    const clen = parsed.searchParams.get('clen')?.trim() || null;
+    return { itag, clen };
+  } catch {
+    const itagMatch = rawUrl.match(/[?&]itag=(\d+)/i);
+    const clenMatch = rawUrl.match(/[?&]clen=(\d+)/i);
+    return {
+      itag: itagMatch ? itagMatch[1] : null,
+      clen: clenMatch ? clenMatch[1] : null,
+    };
+  }
+}
+
+export function isByteIdenticalFastStartUrl(
+  primaryUrl?: string | null,
+  fastStartUrl?: string | null
+): boolean {
+  if (!primaryUrl || !fastStartUrl) return false;
+  const primaryMeta = extractYtStreamItagAndClen(primaryUrl);
+  const fastMeta = extractYtStreamItagAndClen(fastStartUrl);
+  if (!primaryMeta.itag || !primaryMeta.clen || !fastMeta.itag || !fastMeta.clen) {
+    return false;
+  }
+  return primaryMeta.itag === fastMeta.itag && primaryMeta.clen === fastMeta.clen;
+}
+
 export function getCachedYtStream(
   videoId: string,
   quality: YtStreamQuality = 'high',
@@ -1029,7 +1067,7 @@ export function getCachedYtStream(
   if (!entry && preferMp4) {
     const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
     const shared = cache.get(sharedKey);
-    if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext)) {
+    if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext) && !isHeAacStreamUrl(shared.url)) {
       entry = shared;
       resolvedKey = sharedKey;
     }
@@ -2501,6 +2539,8 @@ async function pickAndDecipherAudioFormat(
   };
 
   // 1. Prefer widely compatible non-SABR audio containers (strictly mp4 only when preferMp4 is set for iOS/Safari)
+  // On iOS/Safari, never let chooseFormat(quality='bestefficiency') select HE-AAC itag 139 (mp4a.40.5, 22kHz),
+  // which causes 2x duration inflation in AppleCoreMedia; prefer AAC-LC itag 140 (mp4a.40.2, 44.1kHz).
   const preferredContainers = options?.preferMp4
     ? (['mp4'] as const)
     : (['mp4', 'webm', 'any'] as const);
@@ -2508,10 +2548,16 @@ async function pickAndDecipherAudioFormat(
     try {
       const candidate = info.chooseFormat({
         type: 'audio',
-        quality: targetQuality,
+        quality: options?.preferMp4 ? 'best' : targetQuality,
         format: preferredFmt,
       });
       if (candidate?.is_type_otf) continue;
+      if (
+        options?.preferMp4 &&
+        (candidate?.itag === 139 || (candidate?.mime_type || '').toLowerCase().includes('mp4a.40.5'))
+      ) {
+        continue;
+      }
       const hit = await tryFormat(candidate);
       if (hit) return { hit, sawEnhancedExcept, sawBadNParam, sawSabr };
       if (sawBadNParam) {
@@ -2565,10 +2611,9 @@ async function pickAndDecipherAudioFormat(
 
   const nonOtf = compatibleAudio.filter((f) => !f.is_type_otf);
   const pool = nonOtf.length > 0 ? nonOtf : compatibleAudio;
+  // For iOS/Safari (preferMp4), strictly prioritize standard AAC-LC 44.1kHz (itag 140 / 141) over HE-AAC 139
   const preferredItags = options?.preferMp4
-    ? quality === 'low'
-      ? [139, 140, 141]
-      : [140, 141, 139]
+    ? [140, 141, 139]
     : quality === 'low'
     ? [249, 250, 139, 140, 251]
     : [140, 251, 250, 249];
@@ -2578,6 +2623,12 @@ async function pickAndDecipherAudioFormat(
     const aOrig = a.is_dubbed ? 1 : 0;
     const bOrig = b.is_dubbed ? 1 : 0;
     if (aOrig !== bOrig) return aOrig - bOrig;
+
+    if (options?.preferMp4) {
+      const aHeAac = a.itag === 139 || (a.mime_type || '').toLowerCase().includes('mp4a.40.5') ? 1 : 0;
+      const bHeAac = b.itag === 139 || (b.mime_type || '').toLowerCase().includes('mp4a.40.5') ? 1 : 0;
+      if (aHeAac !== bHeAac) return aHeAac - bHeAac;
+    }
 
     const aPref = preferredItags.indexOf(a.itag);
     const bPref = preferredItags.indexOf(b.itag);
@@ -3498,10 +3549,10 @@ async function resolveViaYtDlp(
   if (signal?.aborted) {
     return { stream: null, unavailable: false };
   }
+  // For iOS/Safari (preferMp4), strictly prioritize standard AAC-LC 44.1kHz itag 140 (mp4a.40.2)
+  // even when quality === 'low', avoiding HE-AAC itag 139 (mp4a.40.5) unless 140 is unavailable.
   const formatSelector = preferMp4
-    ? quality === 'low'
-      ? 'bestaudio[ext=m4a][abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8]/139/140'
-      : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8]/140/139'
+    ? '140/bestaudio[ext=m4a][acodec^=mp4a.40.2][protocol^=http][protocol!*=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8]/141/139'
     : quality === 'low'
       ? 'worstaudio[abr>=48][protocol^=http][protocol!*=m3u8]/bestaudio[abr<=80][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio'
       : 'bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8]/bestaudio[ext=webm][protocol^=http][protocol!*=m3u8]/bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio';
@@ -3569,7 +3620,11 @@ async function resolveViaYtDlp(
     if (!finalUrl || getInvalidAudioStreamUrlReason(finalUrl)) return null;
     const cleanFast = rawFastStartUrl?.trim();
     const fastStartUrl =
-      cleanFast && !getInvalidAudioStreamUrlReason(cleanFast) ? cleanFast : undefined;
+      cleanFast &&
+      !getInvalidAudioStreamUrlReason(cleanFast) &&
+      isByteIdenticalFastStartUrl(finalUrl, cleanFast)
+        ? cleanFast
+        : undefined;
     const { mimeType, ext } = inferMimeAndExt(undefined, extRaw);
     if (preferMp4 && !isIosCompatibleAudio(mimeType, ext)) {
       console.warn(
@@ -3809,7 +3864,7 @@ async function resolveDirectYtStream(
     if (!cached && preferMp4) {
       const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
       const shared = cache.get(sharedKey);
-      if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext)) {
+      if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext) && !isHeAacStreamUrl(shared.url)) {
         cached = shared;
         resolvedCacheKey = sharedKey;
       }
