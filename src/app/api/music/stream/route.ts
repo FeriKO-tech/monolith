@@ -46,6 +46,13 @@ import {
 } from '@/lib/yt-stream-resolver';
 import { getYtProxyUrl, ytFetch } from '@/lib/ytProxy';
 import { detectLeadingMp4MoovEnd, normalizeLeadingYoutubeMp4Chunk } from '@/lib/mp4IosFix';
+import {
+  findBestSoundCloudMatch,
+  invalidateSoundCloudStream,
+  isValidSoundCloudTrackId,
+  resolveSoundCloudStream,
+  type ResolvedSoundCloudStream,
+} from '@/lib/soundcloud';
 
 class VideoUnavailableError extends Error {
   readonly videoId: string;
@@ -72,6 +79,504 @@ try {
   }
 } catch (e) {
   console.warn('[YT CACHE] Could not initialize cache directory:', e);
+}
+
+const SC_CACHE_DIR = path.join(os.tmpdir(), 'monolith-sc-cache');
+const MAX_SC_DISK_CACHE_FILES = 15;
+const MAX_SC_DISK_CACHE_BYTES = 120 * 1024 * 1024; // 120 MB hard cap for HLS->MP3 iOS/Range cache
+const MAX_SC_HLS_ASSEMBLE_BYTES = 45 * 1024 * 1024; // 45 MB single track guard
+const SC_DESKTOP_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+try {
+  if (!fs.existsSync(SC_CACHE_DIR)) {
+    fs.mkdirSync(SC_CACHE_DIR, { recursive: true });
+  }
+} catch (e) {
+  console.warn('[SC CACHE] Could not initialize cache directory:', e);
+}
+
+const scHlsAssembleJobs = new Map<string, Promise<string>>();
+const ytToScFallbackCache = new Map<string, { scTrackId: string; expiresAt: number }>();
+const YT_TO_SC_FALLBACK_TTL_MS = 30 * 60 * 1000;
+const YT_TO_SC_FALLBACK_MAX = 200;
+
+function getCachedYoutubeToScFallback(ytId: string): string | null {
+  const entry = ytToScFallbackCache.get(ytId);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    ytToScFallbackCache.delete(ytId);
+    return null;
+  }
+  ytToScFallbackCache.delete(ytId);
+  ytToScFallbackCache.set(ytId, entry);
+  return entry.scTrackId;
+}
+
+function setCachedYoutubeToScFallback(ytId: string, scTrackId: string): void {
+  if (ytToScFallbackCache.has(ytId)) {
+    ytToScFallbackCache.delete(ytId);
+  }
+  while (ytToScFallbackCache.size >= YT_TO_SC_FALLBACK_MAX) {
+    const oldest = ytToScFallbackCache.keys().next().value;
+    if (!oldest) break;
+    ytToScFallbackCache.delete(oldest);
+  }
+  ytToScFallbackCache.set(ytId, {
+    scTrackId,
+    expiresAt: Date.now() + YT_TO_SC_FALLBACK_TTL_MS,
+  });
+}
+
+function cleanOldScCacheFiles(): void {
+  try {
+    const files = fs.readdirSync(SC_CACHE_DIR);
+    if (files.length === 0) return;
+    const stats = files
+      .filter((name) => name.endsWith('.mp3'))
+      .map((name) => {
+        const fullPath = path.join(SC_CACHE_DIR, name);
+        try {
+          const st = fs.statSync(fullPath);
+          if (!st.isFile()) return null;
+          return { fullPath, mtime: st.mtimeMs, size: st.size };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean) as { fullPath: string; mtime: number; size: number }[];
+
+    let totalBytes = stats.reduce((sum, f) => sum + f.size, 0);
+    if (stats.length <= MAX_SC_DISK_CACHE_FILES && totalBytes <= MAX_SC_DISK_CACHE_BYTES) {
+      return;
+    }
+    stats.sort((a, b) => a.mtime - b.mtime);
+    let remaining = stats.length;
+    for (const f of stats) {
+      if (remaining <= MAX_SC_DISK_CACHE_FILES && totalBytes <= MAX_SC_DISK_CACHE_BYTES) break;
+      try {
+        fs.unlinkSync(f.fullPath);
+        remaining -= 1;
+        totalBytes -= f.size;
+      } catch {}
+    }
+  } catch {}
+}
+
+function findCachedScFile(scTrackId: string): string | null {
+  const target = path.join(SC_CACHE_DIR, `${scTrackId}.mp3`);
+  if (!fs.existsSync(target)) return null;
+  try {
+    const st = fs.statSync(target);
+    if (st.size > 1024) {
+      const now = new Date();
+      fs.utimesSync(target, now, now);
+      return target;
+    }
+  } catch {}
+  return null;
+}
+
+function parseHlsMediaSegments(m3u8Text: string, playlistUrl: string): string[] {
+  const segments: string[] = [];
+  for (const rawLine of m3u8Text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    try {
+      const resolved = new URL(line, playlistUrl).toString();
+      const safe = isSafePublicHttpsUrl(resolved);
+      if (safe) {
+        segments.push(safe.toString());
+      }
+    } catch {}
+  }
+  return segments;
+}
+
+async function fetchSoundCloudHlsSegments(
+  m3u8Url: string,
+  signal: AbortSignal
+): Promise<string[] | null> {
+  const safePlaylist = isSafePublicHttpsUrl(m3u8Url);
+  if (!safePlaylist) return null;
+  const res = await fetch(safePlaylist.toString(), {
+    headers: { 'User-Agent': SC_DESKTOP_UA, Accept: '*/*' },
+    redirect: 'follow',
+    signal,
+  });
+  if (!res.ok) {
+    try {
+      await res.body?.cancel();
+    } catch {}
+    return null;
+  }
+  const text = await res.text();
+  const segments = parseHlsMediaSegments(text, safePlaylist.toString());
+  return segments.length > 0 ? segments : null;
+}
+
+async function assembleSoundCloudHlsToDisk(
+  scTrackId: string,
+  segments: string[]
+): Promise<string> {
+  const existing = findCachedScFile(scTrackId);
+  if (existing) return existing;
+
+  const inflight = scHlsAssembleJobs.get(scTrackId);
+  if (inflight) return inflight;
+
+  let job: Promise<string> | undefined;
+  job = (async (): Promise<string> => {
+    const finalPath = path.join(SC_CACHE_DIR, `${scTrackId}.mp3`);
+    const tmpPath = path.join(SC_CACHE_DIR, `${scTrackId}.${Date.now()}.tmp`);
+    const outStream = fs.createWriteStream(tmpPath);
+    let totalBytes = 0;
+
+    try {
+      for (const segUrl of segments) {
+        let segBuf: Buffer | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetch(segUrl, {
+              headers: { 'User-Agent': SC_DESKTOP_UA, Accept: '*/*' },
+              signal: AbortSignal.timeout(12_000),
+            });
+            if (!res.ok) {
+              try {
+                await res.body?.cancel();
+              } catch {}
+              if (attempt === 0) {
+                await sleepAbortable(250);
+                continue;
+              }
+              throw new Error(`HLS segment status ${res.status}`);
+            }
+            const ab = await res.arrayBuffer();
+            segBuf = Buffer.from(ab);
+            break;
+          } catch (err) {
+            if (attempt === 0) {
+              await sleepAbortable(250);
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!segBuf || segBuf.byteLength === 0) continue;
+        totalBytes += segBuf.byteLength;
+        if (totalBytes > MAX_SC_HLS_ASSEMBLE_BYTES) {
+          throw new Error('SoundCloud HLS track exceeds 45 MB limit');
+        }
+        if (!outStream.write(segBuf)) {
+          await new Promise<void>((resolve, reject) => {
+            outStream.once('drain', resolve);
+            outStream.once('error', reject);
+          });
+        }
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        outStream.end(() => resolve());
+        outStream.once('error', reject);
+      });
+
+      if (totalBytes < 1024) {
+        throw new Error('Assembled SoundCloud HLS payload too small');
+      }
+
+      fs.renameSync(tmpPath, finalPath);
+      cleanOldScCacheFiles();
+      return finalPath;
+    } catch (err) {
+      try {
+        outStream.destroy();
+      } catch {}
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {}
+      throw err;
+    } finally {
+      if (job && scHlsAssembleJobs.get(scTrackId) === job) {
+        scHlsAssembleJobs.delete(scTrackId);
+      }
+    }
+  })();
+
+  scHlsAssembleJobs.set(scTrackId, job);
+  return job;
+}
+
+function buildSoundCloudHlsStreamingResponse(
+  segments: string[],
+  mimeType: string,
+  durationSec: number,
+  corsHeaders: Record<string, string>,
+  signal: AbortSignal,
+  extraHeaders?: Record<string, string>
+): Response {
+  const streamAbort = new AbortController();
+  let segIndex = 0;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let cancelled = false;
+  let abortAttached = false;
+
+  const cancelReader = () => {
+    const r = activeReader;
+    activeReader = null;
+    if (r) r.cancel().catch(() => {});
+  };
+
+  const cleanupAbort = () => {
+    if (abortAttached) {
+      signal.removeEventListener('abort', onAbort);
+      abortAttached = false;
+    }
+  };
+
+  const onAbort = () => {
+    cleanupAbort();
+    cancelReader();
+    if (!streamAbort.signal.aborted) {
+      streamAbort.abort(signal.reason);
+    }
+  };
+
+  if (!signal.aborted) {
+    signal.addEventListener('abort', onAbort, { once: true });
+    abortAttached = true;
+  } else {
+    streamAbort.abort(signal.reason);
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (true) {
+          if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+            cleanupAbort();
+            cancelReader();
+            if (!cancelled) controller.error(new Error('Client aborted SoundCloud HLS stream'));
+            return;
+          }
+
+          if (activeReader) {
+            const { done, value } = await activeReader.read();
+            if (!done) {
+              if (value && value.byteLength > 0) {
+                controller.enqueue(value);
+                return;
+              }
+              continue;
+            }
+            activeReader = null;
+          }
+
+          if (segIndex >= segments.length) {
+            cleanupAbort();
+            controller.close();
+            return;
+          }
+
+          const segUrl = segments[segIndex++];
+          let segRes: Response | null = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const candidate = await fetch(segUrl, {
+                headers: { 'User-Agent': SC_DESKTOP_UA, Accept: '*/*' },
+                signal: streamAbort.signal,
+              });
+              if (candidate.ok && candidate.body) {
+                segRes = candidate;
+                break;
+              }
+              candidate.body?.cancel().catch(() => {});
+              if (attempt === 0) {
+                await sleepAbortable(250, streamAbort.signal);
+              }
+            } catch (err) {
+              if (streamAbort.signal.aborted || attempt === 1) throw err;
+              await sleepAbortable(250, streamAbort.signal);
+            }
+          }
+
+          if (!segRes?.body) {
+            cleanupAbort();
+            controller.error(new Error(`Failed to fetch SoundCloud HLS segment ${segIndex}`));
+            return;
+          }
+
+          activeReader = segRes.body.getReader();
+        }
+      } catch (err) {
+        cleanupAbort();
+        cancelReader();
+        if (!cancelled) {
+          controller.error(err);
+        }
+      }
+    },
+    cancel(reason) {
+      cancelled = true;
+      cleanupAbort();
+      const r = activeReader;
+      activeReader = null;
+      if (!streamAbort.signal.aborted) {
+        streamAbort.abort(reason);
+      }
+      return r ? r.cancel(reason).catch(() => {}) : Promise.resolve();
+    },
+  });
+
+  const headers = new Headers(corsHeaders);
+  headers.set('Content-Type', mimeType || 'audio/mpeg');
+  headers.set('Content-Encoding', 'identity');
+  headers.set('Cache-Control', 'public, max-age=3600, no-transform');
+  if (durationSec > 0) {
+    headers.set('X-Track-Duration', String(durationSec));
+  }
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
+  return new Response(stream, { status: 200, headers });
+}
+
+async function serveSoundCloudTrackStream(
+  scTrackId: string,
+  req: NextRequest,
+  corsHeaders: Record<string, string>,
+  options: {
+    clientRange: string | null;
+    isDownload: boolean;
+    preferMp4: boolean;
+    extraHeaders?: Record<string, string>;
+  }
+): Promise<Response | null> {
+  const applyExtraHeaders = (res: Response): Response => {
+    if (!options.extraHeaders) return res;
+    for (const [k, v] of Object.entries(options.extraHeaders)) {
+      res.headers.set(k, v);
+    }
+    return res;
+  };
+
+  // Serve directly from compact HLS->MP3 disk cache if already assembled
+  const cachedDiskMp3 = findCachedScFile(scTrackId);
+  if (cachedDiskMp3) {
+    const fileRes = await streamFile(cachedDiskMp3, req);
+    return applyExtraHeaders(fileRes);
+  }
+
+  let resolved: ResolvedSoundCloudStream | null = await resolveSoundCloudStream(scTrackId, {
+    signal: req.signal,
+  });
+  if (!resolved) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (req.signal.aborted) return new Response(null, { status: 499, headers: corsHeaders });
+    const safeUrl = isSafePublicHttpsUrl(resolved.url);
+    if (!safeUrl) return null;
+
+    if (resolved.protocol === 'progressive') {
+      const fetchHeaders: HeadersInit = {
+        'User-Agent': SC_DESKTOP_UA,
+        Accept: '*/*',
+        'Accept-Encoding': 'identity',
+      };
+      if (options.clientRange && !options.isDownload) {
+        fetchHeaders['Range'] = options.clientRange;
+      }
+
+      const upstreamRes = await fetch(safeUrl.toString(), {
+        headers: fetchHeaders,
+        redirect: 'follow',
+        signal: req.signal,
+      });
+
+      if ((upstreamRes.status === 403 || upstreamRes.status === 404) && attempt === 0) {
+        try {
+          await upstreamRes.body?.cancel();
+        } catch {}
+        invalidateSoundCloudStream(scTrackId);
+        resolved = await resolveSoundCloudStream(scTrackId, {
+          signal: req.signal,
+          bypassCache: true,
+        });
+        if (!resolved) return null;
+        continue;
+      }
+
+      const prepared = await prepareValidatedAudioProxyResponse(
+        upstreamRes,
+        resolved.mimeType || 'audio/mpeg',
+        corsHeaders,
+        { requestedRange: options.isDownload ? null : options.clientRange }
+      );
+      if ('response' in prepared) {
+        if (resolved.durationSec > 0 && !prepared.response.headers.has('X-Track-Duration')) {
+          prepared.response.headers.set('X-Track-Duration', String(resolved.durationSec));
+        }
+        return applyExtraHeaders(prepared.response);
+      }
+
+      if (attempt === 0 && resolved.cached) {
+        invalidateSoundCloudStream(scTrackId);
+        resolved = await resolveSoundCloudStream(scTrackId, {
+          signal: req.signal,
+          bypassCache: true,
+        });
+        if (!resolved) return null;
+        continue;
+      }
+      return null;
+    }
+
+    // HLS SoundCloud track (usually audio/mpeg MP3 segments)
+    const segments = await fetchSoundCloudHlsSegments(safeUrl.toString(), req.signal);
+    if (!segments) {
+      if (attempt === 0 && resolved.cached) {
+        invalidateSoundCloudStream(scTrackId);
+        resolved = await resolveSoundCloudStream(scTrackId, {
+          signal: req.signal,
+          bypassCache: true,
+        });
+        if (!resolved) return null;
+        continue;
+      }
+      return null;
+    }
+
+    const isMp3Hls = resolved.mimeType.includes('mpeg') || resolved.mimeType.includes('mp3');
+    // For iOS/Safari or Range-seeking playback on HLS MP3, assemble compact MP3 into bounded
+    // /tmp/monolith-sc-cache (15 files / 120 MB LRU, zero ffmpeg) so 206 Range seeking works natively!
+    if (isMp3Hls && !options.isDownload && (options.preferMp4 || Boolean(options.clientRange))) {
+      try {
+        const assembledPath = await assembleSoundCloudHlsToDisk(scTrackId, segments);
+        const fileRes = await streamFile(assembledPath, req);
+        if (resolved.durationSec > 0) {
+          fileRes.headers.set('X-Track-Duration', String(resolved.durationSec));
+        }
+        return applyExtraHeaders(fileRes);
+      } catch (assembleErr) {
+        if (req.signal.aborted) {
+          return new Response(null, { status: 499, headers: corsHeaders });
+        }
+        console.warn(`[SC HLS ASSEMBLE FALLBACK ${scTrackId}]`, assembleErr);
+      }
+    }
+
+    // Stream HLS segments directly (zero RAM buffering, zero ffmpeg)
+    return buildSoundCloudHlsStreamingResponse(
+      segments,
+      resolved.mimeType || 'audio/mpeg',
+      resolved.durationSec,
+      corsHeaders,
+      req.signal,
+      options.extraHeaders
+    );
+  }
+
+  return null;
 }
 
 interface SharedDownloadJob {
@@ -1502,9 +2007,19 @@ export async function HEAD(req: NextRequest) {
     return new Response(null, { status: recentFailure.status, headers });
   }
 
+  if (provider === 'soundcloud') {
+    if (!isValidSoundCloudTrackId(id)) {
+      return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+    }
+    return new Response(null, { status: 200, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+  }
+
   if (provider === 'youtube') {
     if (!isValidYtVideoId(id)) {
       return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+    }
+    if (getCachedYoutubeToScFallback(id)) {
+      return new Response(null, { status: 200, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
     }
     const effectiveId = getMirrorVideoId(id) || id;
     if (isYtVideoUnavailable(id) || isYtVideoUnavailable(effectiveId)) {
@@ -1652,6 +2167,28 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // 1.5 SOUNDCLOUD NATIVE STREAM (Progressive MP3 + Zero-FFmpeg HLS MP3)
+    if (provider === 'soundcloud') {
+      if (!isValidSoundCloudTrackId(id)) {
+        return corsJson({ error: 'Invalid SoundCloud track ID' }, { status: 400 }, req);
+      }
+      const preferMp4 = isIosOrSafariRequest(req, searchParams);
+      const scRes = await serveSoundCloudTrackStream(id, req, corsHeaders, {
+        clientRange,
+        isDownload,
+        preferMp4,
+      });
+      if (scRes) {
+        return scRes;
+      }
+      recordRecentStreamFailure(req, provider, id, 502);
+      return corsJson(
+        { error: 'SoundCloud audio stream unavailable', code: 'SOUNDCLOUD_UNAVAILABLE' },
+        { status: 502 },
+        req
+      );
+    }
+
     // 2. YOUTUBE STREAM
     if (provider === 'youtube') {
       if (!isValidYtVideoId(id)) {
@@ -1659,6 +2196,52 @@ export async function GET(req: NextRequest) {
       }
 
       const preferMp4 = isIosOrSafariRequest(req, searchParams);
+
+      // Fast path: if this dead YouTube track was recently mapped to a verified SoundCloud fallback,
+      // serve subsequent Range chunks & seeks from SoundCloud in 0ms without re-hitting YouTube.
+      const mappedScId = getCachedYoutubeToScFallback(id);
+      if (mappedScId) {
+        const mappedRes = await serveSoundCloudTrackStream(mappedScId, req, corsHeaders, {
+          clientRange,
+          isDownload,
+          preferMp4,
+          extraHeaders: { 'X-Stream-Fallback': 'soundcloud' },
+        });
+        if (mappedRes) {
+          return mappedRes;
+        }
+        ytToScFallbackCache.delete(id);
+      }
+
+      const tryYoutubeSoundCloudFallback = async (): Promise<Response | null> => {
+        if (req.signal.aborted || (!title && !artist)) return null;
+        try {
+          const match = await findBestSoundCloudMatch(title || '', artist || '', 0, {
+            timeoutMs: 3500,
+            signal: req.signal,
+            minScore: 48,
+          });
+          if (!match) return null;
+          setCachedYoutubeToScFallback(id, match.track.scTrackId);
+          console.info(
+            `[YT->SC FALLBACK] Recovered dead YouTube ${id} via SoundCloud ${match.track.scTrackId} (score=${match.score})`
+          );
+          return await serveSoundCloudTrackStream(match.track.scTrackId, req, corsHeaders, {
+            clientRange,
+            isDownload,
+            preferMp4,
+            extraHeaders: { 'X-Stream-Fallback': 'soundcloud' },
+          });
+        } catch {
+          return null;
+        }
+      };
+
+      const unavailableWithSoundCloudFallback = async (): Promise<Response> => {
+        const scRecovered = await tryYoutubeSoundCloudFallback();
+        if (scRecovered) return scRecovered;
+        return unavailableResponse();
+      };
 
       const downloadWithMirrorFallback = async (
         initialTargetId: string,
@@ -1743,7 +2326,7 @@ export async function GET(req: NextRequest) {
             return liveStreamResponse();
           }
           if (resolvedForDl?.unavailable) {
-            return unavailableResponse();
+            return await unavailableWithSoundCloudFallback();
           }
           if (resolvedForDl?.timedOut) {
             return timeoutResponse();
@@ -1914,7 +2497,7 @@ export async function GET(req: NextRequest) {
         return liveStreamResponse();
       }
       if (resolved?.unavailable) {
-        return unavailableResponse();
+        return await unavailableWithSoundCloudFallback();
       }
       if (resolved?.timedOut) {
         // Do NOT fall through to Step C disk download when yt-dlp already timed out
@@ -2272,7 +2855,7 @@ export async function GET(req: NextRequest) {
       }
       invalidateYtStream(effectiveId);
       if (isYtVideoUnavailable(effectiveId)) {
-        return unavailableResponse();
+        return await unavailableWithSoundCloudFallback();
       }
       if (await checkYtVideoIsLive(effectiveId)) {
         return liveStreamResponse();
@@ -2289,6 +2872,10 @@ export async function GET(req: NextRequest) {
           !isVideoUnavailableErr(diskErr)
         ) {
           recordCookieAuthDegradation(pendingCookieAlertReason);
+        }
+        if (!req.signal.aborted && !isYtDlpAbortError(diskErr)) {
+          const scRecovered = await tryYoutubeSoundCloudFallback();
+          if (scRecovered) return scRecovered;
         }
         throw diskErr;
       }

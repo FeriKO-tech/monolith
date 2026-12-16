@@ -18,7 +18,8 @@ export interface SocialTrackSnapshot {
   coverUrl?: string;
   coverFallbacks?: string[];
   streamUrl: string;
-  source?: 'audius' | 'youtube' | 'demo' | 'local';
+  source?: 'audius' | 'youtube' | 'soundcloud' | 'spotify' | 'demo' | 'local';
+  externalUrl?: string;
   bitrate?: string;
   sampleRate?: string;
 }
@@ -88,18 +89,29 @@ export function toSocialTrackSnapshot(track: TrackItem): SocialTrackSnapshot | n
     coverUrl: track.coverUrl,
     coverFallbacks: track.coverFallbacks,
     streamUrl: track.streamUrl,
-    source: track.source || (track.id.startsWith('yt-') ? 'youtube' : track.id.startsWith('audius-') ? 'audius' : 'youtube'),
+    source:
+      track.source ||
+      (track.id.startsWith('yt-')
+        ? 'youtube'
+        : track.id.startsWith('sc-')
+        ? 'soundcloud'
+        : track.id.startsWith('audius-')
+        ? 'audius'
+        : 'youtube'),
+    externalUrl: track.externalUrl,
     bitrate: track.bitrate,
     sampleRate: track.sampleRate,
   });
 }
 
 export function hydrateSocialTrack(snap: SocialTrackSnapshot): TrackItem {
-  const rawId = snap.id.replace(/^(yt-|audius-)/, '');
+  const rawId = snap.id.replace(/^(yt-|audius-|sc-)/, '');
   const source =
     snap.source ||
     (snap.id.startsWith('yt-')
       ? 'youtube'
+      : snap.id.startsWith('sc-')
+      ? 'soundcloud'
       : snap.id.startsWith('audius-')
       ? 'audius'
       : 'youtube');
@@ -131,7 +143,14 @@ export function hydrateSocialTrack(snap: SocialTrackSnapshot): TrackItem {
       snap.streamUrl ||
       `/api/music/stream?provider=${source}&id=${encodeURIComponent(rawId)}`,
     source,
-    bitrate: snap.bitrate || (source === 'audius' ? '320 kbps' : '256 kbps'),
+    ...(snap.externalUrl ? { externalUrl: snap.externalUrl } : {}),
+    bitrate:
+      snap.bitrate ||
+      (source === 'audius'
+        ? '320 kbps'
+        : source === 'soundcloud'
+        ? '128-256 kbps SC'
+        : '256 kbps'),
     sampleRate: snap.sampleRate || '48.0 kHz',
   };
 }

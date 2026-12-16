@@ -137,6 +137,8 @@ export interface Dictionary {
     liveSuggestions: string;
     recentSearches: string;
     tabYoutube: string;
+    tabSoundcloud: string;
+    tabSpotify: string;
     tabForYou: string;
     tabTrending: string;
     tabAll: string;
@@ -160,6 +162,7 @@ export interface Dictionary {
     noResultsFor: string;
     nodeOfflineHint: string;
     awaitingYoutube: string;
+    awaitingSoundcloud: string;
     calibratingWave: string;
     recommendActive: string;
     artistsMatching: string;
@@ -176,6 +179,8 @@ export interface Dictionary {
     titleTrending: string;
     titleAudius: string;
     titleYoutube: string;
+    titleSoundcloud: string;
+    titleSpotify: string;
     titleAll: string;
     backToMyWave: string;
     mixDiscoveryTitle: string;
@@ -465,6 +470,7 @@ export interface Dictionary {
     defaultNewPlaylistName: string;
     defaultUntitledPlaylist: string;
     externalMatchedDesc: string;
+    externalMatchedBreakdown: string;
     importedFromSpotifyPrefix: string;
     importedFromSoundcloudPrefix: string;
     importedFromTextCsvPrefix: string;

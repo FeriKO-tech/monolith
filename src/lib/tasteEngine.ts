@@ -28,7 +28,7 @@ export interface PulseTrackStat {
   title: string;
   artist: string;
   coverUrl?: string;
-  source?: 'audius' | 'youtube' | 'local';
+  source?: 'audius' | 'youtube' | 'soundcloud' | 'local';
   streamUrl?: string;
   duration?: number;
   plays: number;
@@ -336,7 +336,10 @@ export function normalizeTasteProfile(raw: unknown): TasteProfile {
           artist: typeof e.artist === 'string' ? e.artist : 'Unknown Artist',
           coverUrl: typeof e.coverUrl === 'string' ? e.coverUrl : undefined,
           source:
-            e.source === 'youtube' || e.source === 'audius' || e.source === 'local'
+            e.source === 'youtube' ||
+            e.source === 'soundcloud' ||
+            e.source === 'audius' ||
+            e.source === 'local'
               ? e.source
               : undefined,
           streamUrl: typeof e.streamUrl === 'string' ? e.streamUrl : undefined,
@@ -1234,10 +1237,15 @@ export function recordPulsePlayStart(track: {
   updateDailyStreak(ps, nowDate);
 
   const validSource =
-    track.source === 'youtube' || track.source === 'audius' || track.source === 'local'
+    track.source === 'youtube' ||
+    track.source === 'soundcloud' ||
+    track.source === 'audius' ||
+    track.source === 'local'
       ? track.source
       : track.id.startsWith('yt-')
       ? 'youtube'
+      : track.id.startsWith('sc-')
+      ? 'soundcloud'
       : track.id.startsWith('audius-')
       ? 'audius'
       : undefined;
@@ -1299,10 +1307,15 @@ export function recordListenTimeChunk(
   updateDailyStreak(ps, nowDate);
 
   const validSource =
-    track.source === 'youtube' || track.source === 'audius' || track.source === 'local'
+    track.source === 'youtube' ||
+    track.source === 'soundcloud' ||
+    track.source === 'audius' ||
+    track.source === 'local'
       ? track.source
       : track.id.startsWith('yt-')
       ? 'youtube'
+      : track.id.startsWith('sc-')
+      ? 'soundcloud'
       : track.id.startsWith('audius-')
       ? 'audius'
       : undefined;

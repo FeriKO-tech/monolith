@@ -49,7 +49,8 @@ export interface StoredOnlineTrack {
   coverFallbacks?: string[];
   waveform?: number[];
   streamUrl?: string;
-  source?: 'audius' | 'youtube' | 'demo' | 'local';
+  source?: 'audius' | 'youtube' | 'soundcloud' | 'spotify' | 'demo' | 'local';
+  externalUrl?: string;
   bitrate?: string;
   sampleRate?: string;
   savedAt: number;

@@ -263,7 +263,9 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 <span>{t('entity.startInfiniteRadio')}</span>
               </button>
 
-              {(track.source === 'audius' || track.source === 'youtube') && (
+              {(track.source === 'audius' ||
+                track.source === 'youtube' ||
+                track.source === 'soundcloud') && (
                 <button
                   type="button"
                   onClick={() => {

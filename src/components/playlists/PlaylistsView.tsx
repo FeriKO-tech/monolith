@@ -48,7 +48,7 @@ import {
 import { searchAudiusDirect } from '@/lib/directProviders';
 import {
   buildSpotifySearchQueries,
-  pickBestYouTubeMatch,
+  pickBestTrackMatch,
   SpotifyImportPreviewData,
   SpotifyTrackPreviewItem,
 } from '@/lib/spotifyMatch';
@@ -241,6 +241,8 @@ export const PlaylistsView: React.FC = () => {
     loaded: number;
     totalTracks?: number;
     matched: number;
+    matchedYoutube: number;
+    matchedSoundcloud: number;
     unmatched: SpotifyTrackPreviewItem[];
   } | null>(null);
   const [showUnmatchedTracks, setShowUnmatchedTracks] = useState(false);
@@ -718,23 +720,33 @@ export const PlaylistsView: React.FC = () => {
     externalAbortRef.current?.abort();
   };
 
-  const searchYouTubeMatchTwoStage = async (
+  const searchCrossProviderMatch = async (
     st: SpotifyTrackPreviewItem,
     signal: AbortSignal
   ): Promise<TrackItem | null> => {
+    if (st.nativeTrack) {
+      return st.nativeTrack;
+    }
+
     const { primary, fallback } = buildSpotifySearchQueries(st);
 
-    const runQuery = async (query: string, relaxed: boolean): Promise<TrackItem | null> => {
+    const runQuery = async (
+      query: string,
+      provider: 'youtube' | 'soundcloud',
+      relaxed: boolean
+    ): Promise<TrackItem | null> => {
       if (signal.aborted || !query) return null;
       try {
         const res = await fetch(
-          resolveApiUrl(`/api/music/search?q=${encodeURIComponent(query)}&source=youtube`),
+          resolveApiUrl(
+            `/api/music/search?q=${encodeURIComponent(query)}&source=${provider}`
+          ),
           { signal }
         );
         if (!res.ok) return null;
         const data = await res.json().catch(() => ({}));
         const candidates: TrackItem[] = Array.isArray(data?.tracks) ? data.tracks : [];
-        return pickBestYouTubeMatch(st, candidates, { relaxed });
+        return pickBestTrackMatch(st, candidates, { provider, relaxed });
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') {
           throw err;
@@ -743,12 +755,32 @@ export const PlaylistsView: React.FC = () => {
       }
     };
 
-    const stage1Hit = await runQuery(primary, false);
-    if (stage1Hit) return stage1Hit;
+    // Stage 1: YouTube (strict primary -> relaxed fallback)
+    const ytStage1 = await runQuery(primary, 'youtube', false);
+    if (ytStage1) return ytStage1;
 
     if (fallback && !signal.aborted) {
-      const stage2Hit = await runQuery(fallback, true);
-      if (stage2Hit) return stage2Hit;
+      const ytStage2 = await runQuery(fallback, 'youtube', true);
+      if (ytStage2) return ytStage2;
+    }
+
+    // Stage 2: Native SoundCloud fallback (skip for SoundCloud Go+ SNIP tracks that need full YT versions)
+    if (!st.needsYoutubeMatch && !signal.aborted) {
+      const scStage1 = await runQuery(primary, 'soundcloud', false);
+      if (scStage1) {
+        return !scStage1.coverUrl && st.coverUrl
+          ? { ...scStage1, coverUrl: st.coverUrl }
+          : scStage1;
+      }
+
+      if (fallback && !signal.aborted) {
+        const scStage2 = await runQuery(fallback, 'soundcloud', true);
+        if (scStage2) {
+          return !scStage2.coverUrl && st.coverUrl
+            ? { ...scStage2, coverUrl: st.coverUrl }
+            : scStage2;
+        }
+      }
     }
 
     return null;
@@ -781,42 +813,78 @@ export const PlaylistsView: React.FC = () => {
     setShowUnmatchedTracks(false);
 
     const total = opts.tracks.length;
-    setExternalMatchProgress({ done: 0, total, matched: 0 });
+    const resolvedSlots: Array<TrackItem | null> = new Array(total).fill(null);
+    const pendingIndices: number[] = [];
+    let resolvedDone = 0;
+    let resolvedMatched = 0;
 
-    const matched: TrackItem[] = [];
-    const unmatched: SpotifyTrackPreviewItem[] = [];
-    const seenTrackIds = new Set<string>();
+    // Fast-path: accept ready-to-play native SoundCloud tracks immediately without re-searching
+    for (let idx = 0; idx < total; idx++) {
+      const st = opts.tracks[idx];
+      if (st?.nativeTrack) {
+        resolvedSlots[idx] = st.nativeTrack;
+        resolvedDone += 1;
+        resolvedMatched += 1;
+      } else {
+        pendingIndices.push(idx);
+      }
+    }
+
+    setExternalMatchProgress({ done: resolvedDone, total, matched: resolvedMatched });
+
     const BATCH_SIZE = 3;
 
     try {
-      for (let i = 0; i < total; i += BATCH_SIZE) {
+      for (let i = 0; i < pendingIndices.length; i += BATCH_SIZE) {
         if (controller.signal.aborted) break;
-        const batch = opts.tracks.slice(i, i + BATCH_SIZE);
+        const batchIndices = pendingIndices.slice(i, i + BATCH_SIZE);
 
         const batchHits = await Promise.all(
-          batch.map(async (st) => {
-            if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
-            const hit = await searchYouTubeMatchTwoStage(st, controller.signal);
-            return { st, hit };
+          batchIndices.map(async (origIdx) => {
+            const st = opts.tracks[origIdx];
+            if (controller.signal.aborted) return { origIdx, hit: null as TrackItem | null };
+            const hit = await searchCrossProviderMatch(st, controller.signal);
+            return { origIdx, hit };
           })
         );
 
-        for (const { st, hit } of batchHits) {
+        for (const { origIdx, hit } of batchHits) {
+          resolvedDone += 1;
           if (hit) {
-            if (!seenTrackIds.has(hit.id)) {
-              seenTrackIds.add(hit.id);
-              matched.push(hit);
-            }
-          } else {
-            unmatched.push(st);
+            resolvedSlots[origIdx] = hit;
+            resolvedMatched += 1;
           }
         }
 
         setExternalMatchProgress({
-          done: Math.min(total, i + batch.length),
+          done: Math.min(total, resolvedDone),
           total,
-          matched: matched.length,
+          matched: resolvedMatched,
         });
+      }
+
+      const matched: TrackItem[] = [];
+      const unmatched: SpotifyTrackPreviewItem[] = [];
+      const seenTrackIds = new Set<string>();
+      let matchedYoutube = 0;
+      let matchedSoundcloud = 0;
+
+      for (let idx = 0; idx < total; idx++) {
+        const hit = resolvedSlots[idx];
+        const st = opts.tracks[idx];
+        if (hit) {
+          if (!seenTrackIds.has(hit.id)) {
+            seenTrackIds.add(hit.id);
+            matched.push(hit);
+            if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
+              matchedSoundcloud += 1;
+            } else {
+              matchedYoutube += 1;
+            }
+          }
+        } else if (st) {
+          unmatched.push(st);
+        }
       }
 
       if (controller.signal.aborted) {
@@ -853,6 +921,8 @@ export const PlaylistsView: React.FC = () => {
         loaded: total,
         totalTracks: opts.totalTracks,
         matched: matched.length,
+        matchedYoutube,
+        matchedSoundcloud,
         unmatched,
       });
     } catch (err) {
@@ -892,6 +962,8 @@ export const PlaylistsView: React.FC = () => {
     const targets = [...externalImportSummary.unmatched];
     const stillUnmatched: SpotifyTrackPreviewItem[] = [];
     let addedCount = 0;
+    let addedYoutube = 0;
+    let addedSoundcloud = 0;
     const BATCH_SIZE = 3;
 
     try {
@@ -902,7 +974,7 @@ export const PlaylistsView: React.FC = () => {
           batch.map(async (st) => {
             if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
             try {
-              const hit = await searchYouTubeMatchTwoStage(st, controller.signal);
+              const hit = await searchCrossProviderMatch(st, controller.signal);
               return { st, hit };
             } catch {
               return { st, hit: null as TrackItem | null };
@@ -915,6 +987,11 @@ export const PlaylistsView: React.FC = () => {
             const appended = addTrackToPlaylist(externalImportSummary.playlistId, hit);
             if (appended) {
               addedCount += 1;
+              if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
+                addedSoundcloud += 1;
+              } else {
+                addedYoutube += 1;
+              }
             }
           } else {
             stillUnmatched.push(st);
@@ -927,6 +1004,8 @@ export const PlaylistsView: React.FC = () => {
           ? {
               ...prev,
               matched: prev.matched + addedCount,
+              matchedYoutube: prev.matchedYoutube + addedYoutube,
+              matchedSoundcloud: prev.matchedSoundcloud + addedSoundcloud,
               unmatched: stillUnmatched,
             }
           : null
@@ -2464,6 +2543,14 @@ export const PlaylistsView: React.FC = () => {
                               </div>
                             </div>
                           </div>
+                          {externalImportSummary.matchedSoundcloud > 0 && (
+                            <div className="pt-1 text-[11px] font-mono text-white/65">
+                              {t('playlists.externalMatchedBreakdown', {
+                                yt: externalImportSummary.matchedYoutube,
+                                sc: externalImportSummary.matchedSoundcloud,
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         {externalImportSummary.unmatched.length > 0 && (
@@ -2992,11 +3079,23 @@ export const PlaylistsView: React.FC = () => {
                                   </div>
                                 </div>
                               </div>
-                              {st.durationSec > 0 && (
-                                <span className="font-mono text-[10px] text-white/40 shrink-0">
-                                  {formatTime(st.durationSec)}
-                                </span>
-                              )}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {'nativeTrack' in st && st.nativeTrack && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[9px] font-bold text-[var(--accent)]">
+                                    SC
+                                  </span>
+                                )}
+                                {'needsYoutubeMatch' in st && st.needsYoutubeMatch && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/15 font-mono text-[9px] text-white/55">
+                                    YT
+                                  </span>
+                                )}
+                                {st.durationSec > 0 && (
+                                  <span className="font-mono text-[10px] text-white/40">
+                                    {formatTime(st.durationSec)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           ))}
                         </div>

@@ -18,7 +18,7 @@ export interface AudioEngineState {
 
 export type VisualizerMode = 'wave' | 'bars' | 'particles' | 'mesh' | 'monolith3d';
 export type DSPPreset = 'original' | 'slowed-reverb' | 'sped-up' | 'bass-boosted' | '8d-spatial' | 'custom';
-export type StreamSourceType = 'YT STREAM' | 'OFFLINE VAULT' | 'LOCAL FILE' | 'AUDIUS';
+export type StreamSourceType = 'YT STREAM' | 'SOUNDCLOUD' | 'OFFLINE VAULT' | 'LOCAL FILE' | 'AUDIUS';
 export const MAX_WAV_CLIP_SECONDS = 90;
 
 export interface StreamTelemetrySnapshot {

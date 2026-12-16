@@ -604,6 +604,8 @@ export const ShareCardModal: React.FC = () => {
         const srcBadge =
           track.source === 'youtube'
             ? 'YT STREAM'
+            : track.source === 'soundcloud'
+            ? 'SOUNDCLOUD'
             : track.source === 'audius'
             ? 'AUDIUS'
             : 'ECHOLITH VAULT';

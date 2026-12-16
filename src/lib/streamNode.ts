@@ -1126,6 +1126,11 @@ export function resolveStreamUrl(
       if (isIOS() && !sp.has('compat')) {
         sp.set('compat', 'ios');
       }
+    } else if (provider === 'soundcloud' && basePath.includes('/api/music/stream')) {
+      // Request iOS-compatible seekable MP3 mode for HLS SoundCloud tracks
+      if (isIOS() && !sp.has('compat')) {
+        sp.set('compat', 'ios');
+      }
     }
 
     const nextQuery = sp.toString();
@@ -1161,6 +1166,8 @@ export interface SoundCloudTrackPreviewItem {
   artist: string;
   durationSec: number;
   coverUrl?: string;
+  nativeTrack?: TrackItem;
+  needsYoutubeMatch?: boolean;
 }
 
 export interface SoundCloudImportPreviewData {
@@ -1234,6 +1241,10 @@ const clientSuggestCache = new Map<string, ClientCacheEntry<string[]>>();
 const MAX_CLIENT_VIDEO_CLIP_CACHE = 150;
 const CLIENT_VIDEO_CLIP_TTL_MS = 60 * 60 * 1000; // 1 hour per session
 const clientVideoClipCache = new Map<string, ClientCacheEntry<string | null>>();
+
+const MAX_CLIENT_CATALOG_RESOLVE_CACHE = 120;
+const CLIENT_CATALOG_RESOLVE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const clientCatalogResolveCache = new Map<string, ClientCacheEntry<TrackItem>>();
 
 function readLruEntry<T>(
   map: Map<string, ClientCacheEntry<T>>,
@@ -1561,6 +1572,71 @@ export async function fetchOfficialVideoClip(
     };
   } catch {
     return { videoId: null, matched: false, cached: false };
+  } finally {
+    combined.cleanup();
+  }
+}
+
+/**
+ * Resolves a catalog-only track (e.g. Spotify/Deezer/iTunes metadata entry)
+ * into a playable audio track via `/api/music/resolve-track` using the cascade:
+ * YouTube Music -> YouTube UGC -> SoundCloud Native -> Audius.
+ */
+export async function resolveCatalogTrackOnNode(
+  track: Pick<TrackItem, 'id' | 'title' | 'artist' | 'duration' | 'coverUrl' | 'album' | 'externalUrl'>,
+  signal?: AbortSignal,
+  timeoutMs = 8500
+): Promise<TrackItem | null> {
+  const title = (track.title || '').trim();
+  const artist = (track.artist || '').trim();
+  if (!title && !artist) return null;
+
+  const cacheKey = `${track.id || ''}::${artist.toLowerCase()}::${title.toLowerCase()}`;
+  const cached = readLruEntry(clientCatalogResolveCache, cacheKey, CLIENT_CATALOG_RESOLVE_TTL_MS);
+  if (cached) return cached;
+
+  if (!isLocalOrigin() && nodeState.status === 'checking') {
+    await awaitStreamNodeResolution(4000);
+  }
+  if (signal?.aborted) return null;
+
+  const knownBase = getKnownStreamNodeBaseUrl();
+  if (!isLocalOrigin() && !knownBase) return null;
+
+  const combined = createCombinedTimeoutSignal(signal, timeoutMs);
+  try {
+    const res = await fetch(resolveApiUrl('/api/music/resolve-track'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title,
+        artist,
+        duration: typeof track.duration === 'number' && track.duration > 0 ? Math.round(track.duration) : 0,
+        coverUrl: track.coverUrl,
+        album: track.album,
+        externalUrl: track.externalUrl,
+      }),
+      signal: combined.signal,
+    });
+
+    if (!res.ok) return null;
+    markStreamNodeOnline(knownBase);
+
+    const data = await res.json().catch(() => null);
+    const resolvedTrack = data?.track as TrackItem | undefined;
+    if (!resolvedTrack || !resolvedTrack.streamUrl) return null;
+
+    writeLruEntry(
+      clientCatalogResolveCache,
+      cacheKey,
+      resolvedTrack,
+      MAX_CLIENT_CATALOG_RESOLVE_CACHE
+    );
+    return resolvedTrack;
+  } catch {
+    return null;
   } finally {
     combined.cleanup();
   }

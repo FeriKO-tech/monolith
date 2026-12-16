@@ -399,7 +399,13 @@ export const DockPlayer: React.FC = () => {
               />
               {currentTrack.source && (
                 <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.08] text-white/70 border border-white/[0.1] shrink-0">
-                  {currentTrack.source === 'youtube' ? 'YT' : currentTrack.source}
+                  {currentTrack.source === 'youtube'
+                    ? 'YT'
+                    : currentTrack.source === 'soundcloud'
+                    ? 'SC'
+                    : currentTrack.source === 'spotify'
+                    ? 'CATALOG'
+                    : currentTrack.source}
                 </span>
               )}
               {isOffline && (

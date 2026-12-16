@@ -16,6 +16,18 @@ import {
 } from '@/lib/musicContentFilter';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import { getCachedEntry, getCachedOrCoalesce, setCachedEntry } from '@/lib/serverCache';
+import {
+  extractSoundCloudUrl,
+  resolveSoundCloudUrl,
+  searchSoundCloudTracks,
+} from '@/lib/soundcloud';
+import {
+  extractSpotifyTrackId,
+  fetchSpotifyTrackMetadata,
+  resolveCatalogTrackAudio,
+  searchSpotifyCatalog,
+} from '@/lib/spotifyCatalog';
+import { mergeMultiProviderSearchTracks } from '@/lib/trackMatchScore';
 
 interface AudiusTrack {
   id: string;
@@ -44,11 +56,14 @@ interface SearchResponsePayload {
   provider: string;
 }
 
-const SEARCH_CACHE_VERSION = 'v2';
+const SEARCH_CACHE_VERSION = 'v3';
 const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const TRACKS_TIMEOUT_MS = 3200;
 const ENTITY_TIMEOUT_MS = 2200;
 const AUDIUS_TIMEOUT_MS = 2200;
+const SOUNDCLOUD_ALL_TIMEOUT_MS = 2500;
+const SOUNDCLOUD_ONLY_TIMEOUT_MS = 2800;
+const SPOTIFY_CATALOG_TIMEOUT_MS = 2200;
 
 const MUSIC_HINT_WORD_RE =
   /(?:^|[^\p{L}\p{N}])(?:audio|song|songs|music|remix|official|lyrics|lyric|track|песня|трек|музыка|клип|аудио)(?=$|[^\p{L}\p{N}])/iu;
@@ -344,9 +359,11 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const query = searchParams.get('q')?.trim() || '';
-  const source = (searchParams.get('provider') || searchParams.get('source') || 'all')
+  const catalogParam = (searchParams.get('catalog') || '').trim().toLowerCase();
+  const rawSource = (searchParams.get('provider') || searchParams.get('source') || 'all')
     .trim()
     .toLowerCase();
+  const source = catalogParam === 'spotify' ? 'spotify' : rawSource;
   const filter = (searchParams.get('filter') || searchParams.get('type') || 'all')
     .trim()
     .toLowerCase();
@@ -360,12 +377,17 @@ export async function GET(req: NextRequest) {
     debugHeader = 'init=0,music=0,video=0,fallback=0'
   ) => {
     const elapsedMs = Math.max(0, Math.round(performance.now() - reqStartedAt));
-    // provider=youtube must return strictly YouTube tracks (cached `all` slices may contain Audius items)
+    // Strictly scope provider-specific slices when pulling from shared cache
     const providerScopedPayload =
       source === 'youtube' && Array.isArray(payload.tracks)
         ? (() => {
             const ytOnly = payload.tracks.filter((t) => t?.source === 'youtube');
             return { ...payload, tracks: ytOnly, count: ytOnly.length };
+          })()
+        : source === 'soundcloud' && Array.isArray(payload.tracks)
+        ? (() => {
+            const scOnly = payload.tracks.filter((t) => t?.source === 'soundcloud');
+            return { ...payload, tracks: scOnly, count: scOnly.length };
           })()
         : payload;
     const enrichedPayload =
@@ -418,6 +440,108 @@ export async function GET(req: NextRequest) {
     'search',
     cacheKey,
     async () => {
+      // Universal URL Resolver: direct SoundCloud or Spotify Track links pasted into search
+      const directSoundCloudUrl = extractSoundCloudUrl(query);
+      if (directSoundCloudUrl) {
+        const scResolved = await resolveSoundCloudUrl(directSoundCloudUrl, {
+          timeoutMs: 3500,
+          signal: req.signal,
+        });
+        let resolvedTracks: any[] = scResolved?.tracks || [];
+        // If a pasted single SoundCloud URL is a Go+ SNIP preview, auto-resolve full audio via cascade
+        if (resolvedTracks.length === 0 && scResolved?.snipTracks?.[0]) {
+          const snip = scResolved.snipTracks[0];
+          const full = await resolveCatalogTrackAudio(
+            {
+              title: snip.title,
+              artist: snip.artist,
+              durationSec: snip.durationSec,
+              coverUrl: snip.coverUrl,
+            },
+            { signal: req.signal }
+          );
+          if (full) resolvedTracks = [full];
+        }
+        jobDebug = `url=soundcloud,count=${resolvedTracks.length}`;
+        return {
+          tracks: resolvedTracks,
+          artists: [],
+          playlists: [],
+          count: resolvedTracks.length,
+          query,
+          provider: 'soundcloud',
+        };
+      }
+
+      const directSpotifyTrackId = extractSpotifyTrackId(query);
+      if (directSpotifyTrackId) {
+        const meta = await fetchSpotifyTrackMetadata(directSpotifyTrackId, {
+          timeoutMs: 2500,
+          signal: req.signal,
+        });
+        let resolvedTracks: any[] = [];
+        if (meta) {
+          const audioTrack = await resolveCatalogTrackAudio(
+            {
+              title: meta.title,
+              artist: meta.artist,
+              durationSec: meta.durationSec,
+              coverUrl: meta.coverUrl,
+              album: meta.album,
+            },
+            { signal: req.signal }
+          );
+          if (audioTrack) resolvedTracks = [audioTrack];
+        }
+        jobDebug = `url=spotify,count=${resolvedTracks.length}`;
+        return {
+          tracks: resolvedTracks,
+          artists: [],
+          playlists: [],
+          count: resolvedTracks.length,
+          query,
+          provider: resolvedTracks[0]?.source || 'spotify',
+        };
+      }
+
+      // Dedicated Spotify / Deezer Official Catalog Search mode
+      if (source === 'spotify') {
+        const catalogQuery = query || 'top hits';
+        const catalogTracks = await searchSpotifyCatalog(catalogQuery, {
+          limit: 15,
+          timeoutMs: SPOTIFY_CATALOG_TIMEOUT_MS,
+          signal: req.signal,
+        });
+        jobDebug = `catalog=spotify,count=${catalogTracks.length}`;
+        return {
+          tracks: catalogTracks,
+          artists: [],
+          playlists: [],
+          count: catalogTracks.length,
+          query,
+          provider: 'spotify',
+        };
+      }
+
+      // Dedicated Native SoundCloud Search mode
+      if (source === 'soundcloud') {
+        const scQuery = query || 'phonk dark electronic';
+        const scTracks = await searchSoundCloudTracks(scQuery, {
+          limit: 20,
+          timeoutMs: SOUNDCLOUD_ONLY_TIMEOUT_MS,
+          signal: req.signal,
+        });
+        jobDebug = `sc=${scTracks.length}`;
+        return {
+          tracks: scTracks,
+          artists: [],
+          playlists: [],
+          count: scTracks.length,
+          query,
+          provider: 'soundcloud',
+        };
+      }
+
       const directVideoId = extractDirectYoutubeUrlVideoId(query);
       const isDirectYoutubeUrl = Boolean(directVideoId) && source !== 'audius';
       const needTracks = filter === 'all' || filter === 'tracks';
@@ -427,6 +551,7 @@ export async function GET(req: NextRequest) {
         (source === 'all' || source === 'audius' || source === 'trending');
       const needYtTracks =
         isDirectYoutubeUrl || (needTracks && (source === 'all' || source === 'youtube'));
+      const needSoundCloud = !isDirectYoutubeUrl && needTracks && source === 'all';
       const needArtists =
         !isDirectYoutubeUrl &&
         (filter === 'all' || filter === 'artists') &&
@@ -454,6 +579,18 @@ export async function GET(req: NextRequest) {
           )
         : Promise.resolve([]);
 
+      const soundCloudTask: Promise<any[]> = needSoundCloud
+        ? raceWithTimeout(
+            searchSoundCloudTracks(query || DEFAULT_YT_QUERY, {
+              limit: 10,
+              timeoutMs: SOUNDCLOUD_ALL_TIMEOUT_MS,
+              signal: req.signal,
+            }),
+            SOUNDCLOUD_ALL_TIMEOUT_MS + 100,
+            []
+          )
+        : Promise.resolve([]);
+
       const emptyYtResult = {
         tracks: [] as any[],
         artists: [] as ArtistSummary[],
@@ -470,19 +607,32 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(emptyYtResult);
 
-      // Parallel execution across Audius and strict YouTube Music FIRST search
-      const [audiusSettled, ytSettled] = await Promise.allSettled([audiusTask, ytFastTask]);
+      // Parallel execution across YouTube Music, SoundCloud Native, and Audius
+      const [audiusSettled, scSettled, ytSettled] = await Promise.allSettled([
+        audiusTask,
+        soundCloudTask,
+        ytFastTask,
+      ]);
 
       const audiusTracks = audiusSettled.status === 'fulfilled' ? audiusSettled.value : [];
+      const scTracks = scSettled.status === 'fulfilled' ? scSettled.value : [];
       const ytFastResult = ytSettled.status === 'fulfilled' ? ytSettled.value : emptyYtResult;
 
       const ytTracks = needYtTracks ? ytFastResult.tracks : [];
-      jobDebug = `init=${ytFastResult.debug.initMs},music=${ytFastResult.debug.musicMs},video=${ytFastResult.debug.videoMs},fallback=${ytFastResult.debug.fallbackMs}`;
+      jobDebug = `init=${ytFastResult.debug.initMs},music=${ytFastResult.debug.musicMs},video=${ytFastResult.debug.videoMs},fallback=${ytFastResult.debug.fallbackMs},sc=${scTracks.length}`;
 
       const tracks =
         source === 'youtube' || isDirectYoutubeUrl
           ? ytTracks.filter((t) => t?.source === 'youtube')
-          : [...audiusTracks, ...ytTracks];
+          : source === 'audius' || source === 'trending'
+          ? audiusTracks
+          : mergeMultiProviderSearchTracks({
+              query,
+              youtubeTracks: ytTracks,
+              soundcloudTracks: scTracks,
+              audiusTracks,
+              maxTotal: 36,
+            });
       return {
         tracks,
         artists: needArtists ? ytFastResult.artists : [],

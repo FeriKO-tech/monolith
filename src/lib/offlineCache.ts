@@ -50,6 +50,7 @@ type OfflineMetaSnapshot = {
   coverFallbacks?: string[];
   streamUrl?: string;
   source?: TrackItem['source'];
+  externalUrl?: string;
   bitrate?: string;
   sampleRate?: string;
   savedAt: number;
@@ -121,6 +122,7 @@ function saveOfflineTrackMeta(
     coverFallbacks: track.coverFallbacks,
     streamUrl: track.streamUrl,
     source: track.source,
+    ...(track.externalUrl ? { externalUrl: track.externalUrl } : {}),
     bitrate: track.bitrate,
     sampleRate: track.sampleRate,
     savedAt: prev?.savedAt || now,

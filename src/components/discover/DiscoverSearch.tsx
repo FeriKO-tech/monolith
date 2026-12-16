@@ -28,6 +28,7 @@ import {
   Quote,
   AlertTriangle,
   Server,
+  Cloud,
 } from 'lucide-react';
 import {
   useMonolithStore,
@@ -41,6 +42,7 @@ import {
 } from '@/lib/lyricsProvider';
 import {
   buildSpotifySearchQueries,
+  pickBestTrackMatch,
   pickBestYouTubeMatch,
 } from '@/lib/spotifyMatch';
 import { formatTime } from '@/lib/utils';
@@ -72,8 +74,24 @@ import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
 import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
 
-export type ProviderTab = 'foryou' | 'trending' | 'all' | 'youtube' | 'audius' | 'vault';
+export type ProviderTab =
+  | 'foryou'
+  | 'trending'
+  | 'all'
+  | 'youtube'
+  | 'soundcloud'
+  | 'spotify'
+  | 'audius'
+  | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
+
+function isDirectExternalMusicUrl(query: string): boolean {
+  const q = query.trim();
+  if (!q) return false;
+  return /(?:https?:\/\/)?(?:(?:www\.|m\.|on\.)?soundcloud\.com\/|open\.spotify\.com\/track\/|spotify:track:|(?:www\.|m\.|music\.)?youtube\.com\/watch|youtu\.be\/)/i.test(
+    q
+  );
+}
 
 const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const EMPTY_DISCOVER_TRACKS: TrackItem[] = [];
@@ -441,8 +459,21 @@ export const DiscoverSearch: React.FC = () => {
               pickBestYouTubeMatch(preview, primaryRes.tracks, { relaxed: true }) ||
               primaryRes.tracks[0];
           }
+          if (!best) {
+            const scRes = await searchMusicWithCache({
+              query: queries.primary,
+              provider: 'soundcloud',
+              filter: 'tracks',
+              timeoutMs: 6500,
+            });
+            best =
+              pickBestTrackMatch(preview, scRes.tracks, {
+                provider: 'soundcloud',
+                relaxed: true,
+              }) || null;
+          }
         } catch {
-          // Fall through to Audius direct if YouTube node failed
+          // Fall through to Audius direct if stream node failed
         }
       }
 
@@ -510,7 +541,9 @@ export const DiscoverSearch: React.FC = () => {
     }
 
     const providerParam =
-      activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+      isDirectExternalMusicUrl(clean) || activeTab === 'foryou' || activeTab === 'trending'
+        ? 'all'
+        : activeTab;
     const nextKey = `${clean.toLowerCase()}::${providerParam}::${streamNodeUrl}`;
 
     // Never abort an identical in-flight search (mobile keyboard submit often races right after debounce)
@@ -848,7 +881,11 @@ export const DiscoverSearch: React.FC = () => {
     let isCancelled = false;
 
     const providerParam =
-      activeTab === 'foryou' || activeTab === 'trending' ? 'all' : activeTab;
+      isDirectExternalMusicUrl(debouncedQuery) ||
+      activeTab === 'foryou' ||
+      activeTab === 'trending'
+        ? 'all'
+        : activeTab;
     const reqKey =
       activeTab !== 'vault' && debouncedQuery.length > 0
         ? `${debouncedQuery.toLowerCase()}::${providerParam}::${streamNodeUrl}`
@@ -1120,11 +1157,13 @@ export const DiscoverSearch: React.FC = () => {
         return;
       }
 
-      // Browse feeds: trending / audius / youtube / all
+      // Browse feeds: trending / audius / youtube / soundcloud / spotify / all
       if (
         activeTab === 'trending' ||
         activeTab === 'audius' ||
         activeTab === 'youtube' ||
+        activeTab === 'soundcloud' ||
+        activeTab === 'spotify' ||
         activeTab === 'all'
       ) {
         if (!bypassCache && canTryNode) {
@@ -1205,9 +1244,11 @@ export const DiscoverSearch: React.FC = () => {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'youtube', label: t('discover.tabYoutube'), icon: TrendingUp },
+    { id: 'soundcloud', label: t('discover.tabSoundcloud'), icon: Cloud },
+    { id: 'spotify', label: t('discover.tabSpotify'), icon: Compass },
+    { id: 'all', label: t('discover.tabAll'), icon: Radio },
     { id: 'foryou', label: t('discover.tabForYou'), icon: Sparkles },
     { id: 'trending', label: t('discover.tabTrending'), icon: Flame },
-    { id: 'all', label: t('discover.tabAll'), icon: Radio },
     { id: 'audius', label: t('discover.tabAudius'), icon: Disc3 },
     { id: 'vault', label: t('discover.tabVault'), icon: HardDrive },
   ];
@@ -1269,6 +1310,10 @@ export const DiscoverSearch: React.FC = () => {
       tableTitle = t('discover.titleAudius');
     } else if (activeTab === 'youtube') {
       tableTitle = t('discover.titleYoutube');
+    } else if (activeTab === 'soundcloud') {
+      tableTitle = t('discover.titleSoundcloud');
+    } else if (activeTab === 'spotify') {
+      tableTitle = t('discover.titleSpotify');
     } else if (activeTab === 'all') {
       tableTitle = t('discover.titleAll');
     }
@@ -1786,10 +1831,15 @@ export const DiscoverSearch: React.FC = () => {
                 {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
                 {hasSearched && debouncedQuery
                   ? t('discover.noResultsFor', { query: debouncedQuery })
-                  : activeTab === 'youtube' && streamNodeStatus === 'offline'
+                  : (activeTab === 'youtube' ||
+                      activeTab === 'soundcloud' ||
+                      activeTab === 'spotify') &&
+                    streamNodeStatus === 'offline'
                   ? t('discover.nodeOfflineHint')
                   : activeTab === 'youtube'
                   ? t('discover.awaitingYoutube')
+                  : activeTab === 'soundcloud' || activeTab === 'spotify'
+                  ? t('discover.awaitingSoundcloud')
                   : t('discover.calibratingWave')}
               </span>
             )}

@@ -5,6 +5,7 @@ import { corsJson, enforceCors } from './cors';
 
 export const RATE_LIMITS = {
   search: 45,
+  resolveTrack: 45,
   suggest: 45,
   artist: 30,
   album: 30,

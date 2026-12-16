@@ -225,6 +225,8 @@ export const Sidebar: React.FC = () => {
       engineTel.sourceType === 'LOCAL FILE' ||
       Boolean(currentTrack.isLocal || currentTrack.source === 'local');
     const isYoutube = currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-');
+    const isSoundcloud =
+      currentTrack.source === 'soundcloud' || currentTrack.id.startsWith('sc-');
 
     const sourceLabel = isOfflineCached
       ? t('sidebar.offlineVaultSource')
@@ -232,6 +234,8 @@ export const Sidebar: React.FC = () => {
       ? t('sidebar.localAudioSource')
       : engineTel.sourceType === 'AUDIUS' || currentTrack.source === 'audius'
       ? 'AUDIUS'
+      : engineTel.sourceType === 'SOUNDCLOUD' || isSoundcloud
+      ? 'SOUNDCLOUD'
       : isYoutube || engineTel.sourceType === 'YT STREAM'
       ? 'YT STREAM'
       : 'WEB STREAM';
@@ -268,6 +272,8 @@ export const Sidebar: React.FC = () => {
       detailLabel = parts.join(' • ');
     } else if (isYoutube) {
       detailLabel = srLabel ? `OPUS / AAC • ${srLabel}` : 'OPUS / AAC • STREAM';
+    } else if (isSoundcloud) {
+      detailLabel = srLabel ? `MP3 SC • ${srLabel}` : 'MP3 SC • STREAM';
     } else if (currentTrack.source === 'audius') {
       detailLabel = srLabel ? `MP3 320 • ${srLabel}` : 'MP3 320 • STREAM';
     } else if (srLabel) {

@@ -30,7 +30,7 @@ export interface SharedPlaylistSnapshot {
     genre: string;
     duration: number;
     coverUrl?: string;
-    source?: 'audius' | 'youtube' | 'local';
+    source?: 'audius' | 'youtube' | 'soundcloud' | 'local';
     streamUrl?: string;
   }[];
 }
@@ -72,10 +72,16 @@ export function hydrateSnapshotTracks(snapshot: SharedPlaylistSnapshot): TrackIt
   return (snapshot.tracks || [])
     .filter((t) => Boolean(t?.id && t?.title))
     .map((t) => {
-      const rawId = t.id.replace(/^(yt-|audius-)/, '');
+      const rawId = t.id.replace(/^(yt-|audius-|sc-)/, '');
       const inferredSource =
         t.source ||
-        (t.id.startsWith('yt-') ? 'youtube' : t.id.startsWith('audius-') ? 'audius' : 'youtube');
+        (t.id.startsWith('yt-')
+          ? 'youtube'
+          : t.id.startsWith('sc-')
+          ? 'soundcloud'
+          : t.id.startsWith('audius-')
+          ? 'audius'
+          : 'youtube');
       const coverUrl =
         t.coverUrl ||
         (inferredSource === 'youtube'
@@ -106,7 +112,12 @@ export function hydrateSnapshotTracks(snapshot: SharedPlaylistSnapshot): TrackIt
           t.streamUrl ||
           `/api/music/stream?provider=${inferredSource}&id=${encodeURIComponent(rawId)}`,
         source: inferredSource,
-        bitrate: inferredSource === 'audius' ? '320 kbps' : '256 kbps',
+        bitrate:
+          inferredSource === 'audius'
+            ? '320 kbps'
+            : inferredSource === 'soundcloud'
+            ? '128-256 kbps SC'
+            : '256 kbps',
         sampleRate: '48.0 kHz',
       };
     });
@@ -162,7 +173,12 @@ export async function createPlaylistShareLink(playlist: {
       genre: t.genre,
       duration: t.duration,
       coverUrl: t.coverUrl,
-      source: t.source === 'audius' || t.source === 'youtube' ? t.source : 'youtube',
+      source:
+        t.source === 'audius' || t.source === 'youtube' || t.source === 'soundcloud'
+          ? t.source
+          : t.id.startsWith('sc-')
+          ? 'soundcloud'
+          : 'youtube',
       streamUrl: t.streamUrl,
     })),
   };

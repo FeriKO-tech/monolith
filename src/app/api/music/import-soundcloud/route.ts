@@ -8,12 +8,18 @@ import {
   REQUEST_BODY_LIMITS,
 } from '@/lib/requestGuard';
 import { isYtDlpBusyError, runYtDlp } from '@/lib/ytdlp';
+import {
+  resolveSoundCloudUrl,
+  type SoundCloudNormalizedTrack,
+} from '@/lib/soundcloud';
 
 export interface SoundCloudTrackEntry {
   title: string;
   artist: string;
   durationSec: number;
   coverUrl?: string;
+  nativeTrack?: SoundCloudNormalizedTrack;
+  needsYoutubeMatch?: boolean;
 }
 
 const MAX_SOUNDCLOUD_TRACKS = 100;
@@ -225,6 +231,73 @@ export async function POST(req: NextRequest) {
       { status: 400 },
       req
     );
+  }
+
+  // Fast path: resolve SoundCloud playlists/tracks natively via lightweight HTTP API
+  // without consuming the yt-dlp semaphore. Playable tracks include ready-to-play `nativeTrack`,
+  // while Go+ 30s preview (SNIP) tracks are flagged with `needsYoutubeMatch: true` so the client
+  // matches full-length versions on YouTube instead of playing 30s previews.
+  try {
+    const nativeResolved = await resolveSoundCloudUrl(normalizedUrl, {
+      timeoutMs: 7000,
+      signal: req.signal,
+    });
+
+    if (
+      nativeResolved &&
+      (nativeResolved.tracks.length > 0 || nativeResolved.snipTracks.length > 0)
+    ) {
+      const combinedTracks: SoundCloudTrackEntry[] = [];
+
+      for (const item of nativeResolved.tracks) {
+        if (combinedTracks.length >= MAX_SOUNDCLOUD_TRACKS) break;
+        combinedTracks.push({
+          title: item.title,
+          artist: item.artist,
+          durationSec: item.duration,
+          ...(item.coverUrl ? { coverUrl: item.coverUrl } : {}),
+          nativeTrack: item,
+        });
+      }
+
+      for (const snip of nativeResolved.snipTracks) {
+        if (combinedTracks.length >= MAX_SOUNDCLOUD_TRACKS) break;
+        combinedTracks.push({
+          title: snip.title,
+          artist: snip.artist,
+          durationSec: snip.durationSec,
+          ...(snip.coverUrl ? { coverUrl: snip.coverUrl } : {}),
+          needsYoutubeMatch: true,
+        });
+      }
+
+      if (combinedTracks.length > 0) {
+        const coverUrl =
+          nativeResolved.coverUrl || combinedTracks.find((t) => t.coverUrl)?.coverUrl;
+        return corsJson(
+          {
+            ok: true,
+            source: 'soundcloud',
+            resolvedVia: 'native',
+            title: nativeResolved.title || 'SoundCloud Playlist',
+            ...(coverUrl ? { coverUrl } : {}),
+            totalTracks: combinedTracks.length,
+            nativeCount: nativeResolved.tracks.length,
+            snipCount: nativeResolved.snipTracks.length,
+            tracks: combinedTracks,
+          },
+          {
+            status: 200,
+            headers: {
+              'Cache-Control': 'no-store',
+            },
+          },
+          req
+        );
+      }
+    }
+  } catch {
+    // Fall through to yt-dlp fallback for profile URLs or non-standard SoundCloud pages
   }
 
   try {

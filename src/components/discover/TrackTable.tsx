@@ -515,6 +515,10 @@ const TrackRow = React.memo<TrackRowProps>(
                   ? 'AUDIUS'
                   : track.source === 'youtube'
                   ? 'YT'
+                  : track.source === 'soundcloud'
+                  ? 'SC'
+                  : track.source === 'spotify'
+                  ? 'CATALOG'
                   : track.isLocal || track.source === 'local'
                   ? 'LOCAL'
                   : 'STREAM'}
@@ -682,7 +686,9 @@ const TrackRow = React.memo<TrackRowProps>(
           )}
 
           {/* Save to Vault */}
-          {(track.source === 'audius' || track.source === 'youtube') && (
+          {(track.source === 'audius' ||
+            track.source === 'youtube' ||
+            track.source === 'soundcloud') && (
             <button
               type="button"
               onClick={(e) => {
