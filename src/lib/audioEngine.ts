@@ -276,6 +276,13 @@ class AudioEngine {
             // Never pause playback or resume/touch AudioContext on iOS background/foreground switches
             if (this._isPlaying) {
               this.syncPlaybackTicker();
+              if (!document.hidden && this.deckA?.isPlaying && this.deckA.audio) {
+                this.maybeCompleteIosSilentTail(
+                  this.deckA,
+                  this.deckA.audio.currentTime || 0,
+                  this.deckA.audio.duration || 0
+                );
+              }
             }
           });
         }
@@ -1056,7 +1063,8 @@ class AudioEngine {
     const expected = this._expectedDurationSec;
     if (expected < 20 || !Number.isFinite(rawDur) || rawDur <= expected) return false;
     const ratio = rawDur / expected;
-    return ratio >= 1.85 && ratio <= 2.15;
+    // Catch YouTube DASH fMP4 doubling even when video & track metadata differ slightly (e.g. 2:39 vs 2:51 -> 5:43 = 2.155x)
+    return ratio >= 1.65 && ratio <= 2.35;
   }
 
   private resolveEffectiveElementDuration(rawDur: number): number {
@@ -1367,7 +1375,7 @@ class AudioEngine {
       deck.isResetting ||
       !deck.expectedSrc ||
       this._isRecoveringStall ||
-      this._stallRecoverAttempts >= 1
+      this._stallRecoverAttempts >= 2
     ) {
       return;
     }
@@ -1385,7 +1393,7 @@ class AudioEngine {
 
     const anchorTime = deck.audio.currentTime;
     const expectedReqId = this._playRequestId;
-    const stallTimeoutMs = deck.audio.readyState === 0 ? 40_000 : 15_000;
+    const stallTimeoutMs = deck.audio.readyState === 0 ? 15_000 : 10_000;
     deck.stallTimer = setTimeout(() => {
       deck.stallTimer = null;
       if (
@@ -1631,11 +1639,16 @@ class AudioEngine {
 
     const expiredAfterPause =
       this._lastPausedAt > 0 && Date.now() - this._lastPausedAt > 4000;
+    const isActiveLoadAttempt =
+      capturedReqId === this._playRequestId &&
+      capturedDeckGen === deck.loadGen &&
+      !deck.isResetting &&
+      Boolean(deck.expectedSrc);
     const canRecover = Boolean(
       sourceUrl &&
         this.buildCacheBustedUrl(sourceUrl) &&
-        this._stallRecoverAttempts < 1 &&
-        (this._isPlaying || expiredAfterPause)
+        this._stallRecoverAttempts < 2 &&
+        (this._isPlaying || isActiveLoadAttempt || expiredAfterPause)
     );
 
     if (canRecover && !this._isRecoveringStall) {
@@ -1734,7 +1747,7 @@ class AudioEngine {
       return;
     }
     const sourceUrl = this._baseStreamUrl || deck.expectedSrc || deck.streamUrl;
-    if (!sourceUrl || this._stallRecoverAttempts >= 1) {
+    if (!sourceUrl || this._stallRecoverAttempts >= 2) {
       this.clearDeckElementSource(deck);
       this._isPlaying = false;
       this.syncPlaybackTicker();
@@ -1747,7 +1760,10 @@ class AudioEngine {
     this._onBufferingChange?.(true);
 
     try {
-      while (this._stallRecoverAttempts < 1) {
+      while (this._stallRecoverAttempts < 2) {
+        if (this._stallRecoverAttempts > 0) {
+          await new Promise<void>((r) => setTimeout(r, 900));
+        }
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           this.clearDeckElementSource(deck);
           this._isPlaying = false;
@@ -1793,7 +1809,7 @@ class AudioEngine {
           };
           const onReady = () => finish(true);
           const onErr = () => finish(false);
-          const timer = setTimeout(() => finish(false), 45_000);
+          const timer = setTimeout(() => finish(false), 18_000);
 
           deck.audio.addEventListener('canplay', onReady, { once: true });
           deck.audio.addEventListener('loadedmetadata', onReady, { once: true });

@@ -45,6 +45,7 @@ import {
   rotateStickyCookieSlot,
 } from '@/lib/yt-stream-resolver';
 import { getYtProxyUrl, ytFetch } from '@/lib/ytProxy';
+import { detectLeadingMp4MoovEnd, normalizeLeadingYoutubeMp4Chunk } from '@/lib/mp4IosFix';
 
 class VideoUnavailableError extends Error {
   readonly videoId: string;
@@ -734,8 +735,15 @@ async function tryChunkedFullAudioResponse(
   }
 
   const totalSize = parsedRange.total;
+  let leadingChunk = initialChunk;
+  if (leadingChunk.byteLength < totalSize) {
+    leadingChunk = await bufferLeadingMp4MoovIfNeeded(leadingChunk, firstReader);
+  }
+  const mp4Norm = normalizeLeadingYoutubeMp4Chunk(leadingChunk, preferMp4);
   const firstBytes =
-    initialChunk.byteLength > totalSize ? initialChunk.subarray(0, totalSize) : initialChunk;
+    mp4Norm.chunk.byteLength > totalSize
+      ? mp4Norm.chunk.subarray(0, totalSize)
+      : mp4Norm.chunk;
 
   const streamAbort = new AbortController();
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = firstReader;
@@ -953,6 +961,10 @@ async function tryChunkedFullAudioResponse(
   responseHeaders.set('Content-Type', finalContentType);
   responseHeaders.set('Content-Encoding', 'identity');
   responseHeaders.set('Content-Length', totalSize.toString());
+  responseHeaders.set('X-Audio-Bytes', totalSize.toString());
+  if (mp4Norm.durationSec && mp4Norm.durationSec > 0) {
+    responseHeaders.set('X-Track-Duration', mp4Norm.durationSec.toString());
+  }
   mergeVaryRange(responseHeaders, preferMp4);
 
   return {
@@ -1059,6 +1071,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
   const headers = new Headers(corsHeaders);
   headers.set('Accept-Ranges', 'bytes');
   headers.set('Content-Length', fileSize.toString());
+  headers.set('X-Audio-Bytes', fileSize.toString());
   headers.set('Content-Type', contentType);
   headers.set('Content-Encoding', 'identity');
   headers.set('Cache-Control', 'public, max-age=86400, no-transform');
@@ -1146,6 +1159,53 @@ async function readExactPrefixBytes(
     filled += take;
   }
   return out.slice(0, filled);
+}
+
+async function bufferLeadingMp4MoovIfNeeded(
+  initialChunk: Uint8Array,
+  reader: ReadableStreamDefaultReader<Uint8Array>
+): Promise<Uint8Array> {
+  let buffered = initialChunk;
+  if (buffered.byteLength < 64) {
+    const parts: Uint8Array[] = [buffered];
+    let total = buffered.byteLength;
+    while (total < 64) {
+      const next = await readFirstNonEmptyChunkWithTimeout(reader, FIRST_CHUNK_READ_TIMEOUT_MS);
+      if (!next || next === 'timeout') break;
+      parts.push(next);
+      total += next.byteLength;
+    }
+    if (parts.length > 1) {
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) {
+        merged.set(p, off);
+        off += p.byteLength;
+      }
+      buffered = merged;
+    }
+  }
+
+  const moovEnd = detectLeadingMp4MoovEnd(buffered);
+  if (!moovEnd || buffered.byteLength >= moovEnd) {
+    return buffered;
+  }
+
+  const parts: Uint8Array[] = [buffered];
+  let total = buffered.byteLength;
+  while (total < moovEnd) {
+    const next = await readFirstNonEmptyChunkWithTimeout(reader, FIRST_CHUNK_READ_TIMEOUT_MS);
+    if (!next || next === 'timeout') break;
+    parts.push(next);
+    total += next.byteLength;
+  }
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    merged.set(p, off);
+    off += p.byteLength;
+  }
+  return merged;
 }
 
 async function prepareValidatedAudioProxyResponse(
@@ -1286,7 +1346,22 @@ async function prepareValidatedAudioProxyResponse(
     }
   }
 
-  const initialChunk = firstChunk;
+  const contentRangeHeader = upstreamRes.headers.get('content-range');
+  const parsedRangeHeader = parseContentRangeHeader(contentRangeHeader);
+  const startsAtByteZero =
+    upstreamRes.status === 200 ||
+    (parsedRangeHeader !== null && parsedRangeHeader.start === 0) ||
+    Boolean(options?.requestedRange && /^bytes\s*=\s*0\s*-/i.test(options.requestedRange.trim()));
+
+  let initialChunk = firstChunk;
+  let extractedTrackDurationSec: number | null = null;
+  if (startsAtByteZero && finalContentType.includes('mp4')) {
+    initialChunk = await bufferLeadingMp4MoovIfNeeded(initialChunk, reader);
+    const mp4Norm = normalizeLeadingYoutubeMp4Chunk(initialChunk, Boolean(options?.preferMp4));
+    initialChunk = mp4Norm.chunk;
+    extractedTrackDurationSec = mp4Norm.durationSec;
+  }
+
   const validatedStream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(initialChunk);
@@ -1322,11 +1397,19 @@ async function prepareValidatedAudioProxyResponse(
   const upstreamEncoding = upstreamRes.headers.get('content-encoding')?.trim().toLowerCase();
   if (!upstreamEncoding || upstreamEncoding === 'identity') {
     responseHeaders.set('Content-Encoding', 'identity');
-    if (contentLengthHeader) responseHeaders.set('Content-Length', contentLengthHeader);
+    if (contentLengthHeader) {
+      responseHeaders.set('Content-Length', contentLengthHeader);
+      if (upstreamRes.status === 200) {
+        responseHeaders.set('X-Audio-Bytes', contentLengthHeader);
+      }
+    }
   }
 
-  const contentRange = upstreamRes.headers.get('content-range');
-  if (contentRange) responseHeaders.set('Content-Range', contentRange);
+  if (extractedTrackDurationSec && extractedTrackDurationSec > 0) {
+    responseHeaders.set('X-Track-Duration', extractedTrackDurationSec.toString());
+  }
+
+  if (contentRangeHeader) responseHeaders.set('Content-Range', contentRangeHeader);
 
   return {
     response: new Response(validatedStream, {

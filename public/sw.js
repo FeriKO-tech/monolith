@@ -4,6 +4,7 @@ const CACHE_NAME = 'monolith-shell-v16';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 4500;
+const CACHED_NAV_TIMEOUT_MS = 1400;
 
 const CORE_ASSETS = [
   '/',
@@ -233,7 +234,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. HTML Navigation: Network-First with 4500ms timeout & guaranteed cached shell fallback
+  // 1. HTML Navigation: Fast network race (1.4s when cached shell exists, 4.5s on cold visit)
+  // with guaranteed instant cached shell fallback + background cache refresh so iOS PWA never hangs on flaky LTE.
   // Normalize cache key strictly to url.pathname so deep links (/?jam=..., /?track=..., /?invite=...) never pollute cache or overwrite '/'
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
     const navCacheKey = url.pathname || '/';
@@ -246,47 +248,78 @@ self.addEventListener('fetch', (event) => {
     } catch {
       networkReq = req;
     }
+
+    const persistFreshNavResponse = (res) => {
+      if (!res || res.status !== 200) return;
+      const copyForPath = res.clone();
+      const copyForIndex = navCacheKey === '/' ? res.clone() : null;
+      const copyForHtmlScan = res.clone();
+      event.waitUntil(
+        caches
+          .open(CACHE_NAME)
+          .then(async (cache) => {
+            const puts = [cache.put(navCacheKey, copyForPath)];
+            if (copyForIndex) {
+              puts.push(cache.put('/index.html', copyForIndex));
+            }
+            await Promise.allSettled(puts);
+            try {
+              const htmlText = await copyForHtmlScan.text();
+              await warmShellAssetsFromHtml(cache, htmlText);
+            } catch {}
+          })
+          .catch(() => {})
+      );
+    };
+
     event.respondWith(
-      fetchWithTimeout(networkReq, NAV_TIMEOUT_MS)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copyForPath = res.clone();
-            const copyForIndex = navCacheKey === '/' ? res.clone() : null;
-            const copyForHtmlScan = res.clone();
-            event.waitUntil(
-              caches
-                .open(CACHE_NAME)
-                .then(async (cache) => {
-                  const puts = [cache.put(navCacheKey, copyForPath)];
-                  if (copyForIndex) {
-                    puts.push(cache.put('/index.html', copyForIndex));
-                  }
-                  await Promise.allSettled(puts);
-                  try {
-                    const htmlText = await copyForHtmlScan.text();
-                    await warmShellAssetsFromHtml(cache, htmlText);
-                  } catch {}
-                })
-                .catch(() => {})
-            );
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cachedShell =
+          (await cache.match(navCacheKey)) ||
+          (await cache.match('/')) ||
+          (await cache.match('/index.html')) ||
+          (await caches.match('/')) ||
+          (await caches.match('/index.html'));
+
+        if (cachedShell) {
+          // Race network briefly (1.4s) so fresh deploys load fast on Wi-Fi, while slow LTE opens immediately from cache
+          const networkPromise = fetch(networkReq)
+            .then((res) => {
+              if (res && res.status === 200) {
+                persistFreshNavResponse(res);
+                return res;
+              }
+              return null;
+            })
+            .catch(() => null);
+
+          let timerId = null;
+          const timeoutPromise = new Promise((resolve) => {
+            timerId = setTimeout(() => resolve(null), CACHED_NAV_TIMEOUT_MS);
+          });
+
+          const winner = await Promise.race([networkPromise, timeoutPromise]);
+          if (timerId !== null) clearTimeout(timerId);
+          if (winner) {
+            return winner;
           }
+          // Let the slower network refresh finish in background to keep shell fresh for next open
+          event.waitUntil(networkPromise.catch(() => {}));
+          return cachedShell;
+        }
+
+        try {
+          const res = await fetchWithTimeout(networkReq, NAV_TIMEOUT_MS);
+          persistFreshNavResponse(res);
           return res;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const exact = await cache.match(navCacheKey);
-          if (exact) return exact;
-          const rootShell = await cache.match('/');
-          if (rootShell) return rootShell;
-          const indexHtml = await cache.match('/index.html');
-          if (indexHtml) return indexHtml;
-          const anyFallback = (await caches.match('/')) || (await caches.match('/index.html'));
-          if (anyFallback) return anyFallback;
+        } catch {
           return new Response(OFFLINE_FALLBACK_HTML, {
             status: 200,
             headers: { 'Content-Type': 'text/html; charset=utf-8' },
           });
-        })
+        }
+      })()
     );
     return;
   }

@@ -158,6 +158,8 @@ import {
   resolveApiUrl,
   resolveStreamUrl,
   isLocalOrigin,
+  hasReachableStreamNodeCandidate,
+  markStreamNodeOnline,
   cancelPendingYoutubePrefetch,
   prefetchYoutubeTrackNow,
   shouldSkipBackgroundPrefetch,
@@ -1026,7 +1028,13 @@ function hydrateTrackWithCachedBpm<
   const nextBpm = resolveVerifiedTrackBpm(track);
   const cachedDuration = getCachedDuration(track.id);
   const nextDuration =
-    (!track.duration || track.duration <= 0) && cachedDuration ? cachedDuration : track.duration;
+    (!track.duration || track.duration <= 0) && cachedDuration
+      ? cachedDuration
+      : cachedDuration &&
+        cachedDuration >= 20 &&
+        isLikelyDoubledDurationPair(cachedDuration, track.duration)
+      ? cachedDuration
+      : track.duration;
   const rawCover = track.coverUrl;
   const upgradedCover = rawCover ? upgradeSafeBaseCoverUrl(rawCover, 'lg') : rawCover;
   const coverChanged = Boolean(upgradedCover && rawCover && upgradedCover !== rawCover);
@@ -1327,7 +1335,7 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
     artist: track.artist,
   });
   const isYoutube = track.source === 'youtube' || track.id.startsWith('yt-');
-  if (!downloadUrl || (isYoutube && !isLocalOrigin() && state.streamNodeStatus === 'offline')) {
+  if (!downloadUrl || (isYoutube && !isLocalOrigin() && !hasReachableStreamNodeCandidate())) {
     return;
   }
 
@@ -1339,6 +1347,9 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
     await cacheTrackOfflineBinary(track, downloadUrl, undefined, controller.signal, {
       sourceType: 'auto',
     });
+    if (isYoutube && !isLocalOrigin()) {
+      markStreamNodeOnline();
+    }
     await useMonolithStore.getState().refreshOfflineStatus();
   } catch {
     // Background auto-cache fails silently without disturbing active playback UI
@@ -2612,7 +2623,7 @@ function isLikelyDoubledDurationPair(shorterDur: number, longerDur: number): boo
   if (!Number.isFinite(shorterDur) || !Number.isFinite(longerDur)) return false;
   if (shorterDur < 20 || longerDur <= shorterDur) return false;
   const ratio = longerDur / shorterDur;
-  return ratio >= 1.85 && ratio <= 2.15;
+  return ratio >= 1.65 && ratio <= 2.35;
 }
 
 function resolveAuthoritativeExpectedDuration(
@@ -3183,7 +3194,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           artist: activeTrack.artist,
         });
         const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
-        if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && !hasReachableStreamNodeCandidate())) {
           if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
           audioEngine.stop();
           set({
@@ -3217,6 +3228,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           audioEngine.setBpmDetectionActive(shouldDetectTrackBpm(activeTrack), true);
           await audioEngine.playURL(resolvedUrl, false);
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+          if (isYoutubeTrack && !isLocalOrigin()) {
+            markStreamNodeOnline();
+          }
           applyStreamStartSeek();
           set({
             isBuffering: false,
@@ -3466,7 +3480,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           artist: activeTrack.artist,
         });
         const isYoutubeTrack = activeTrack.source === 'youtube' || activeTrack.id.startsWith('yt-');
-        if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && get().streamNodeStatus === 'offline')) {
+        if (!resolvedUrl || (isYoutubeTrack && !isLocalOrigin() && !hasReachableStreamNodeCandidate())) {
           if (pendingJamBroadcastTrackId === activeTrack.id) pendingJamBroadcastTrackId = null;
           audioEngine.stop();
           set({
@@ -3504,6 +3518,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             nextBpm: activeTrack.bpm,
           });
           if (reqId !== playbackRequestToken || !audioEngine.isPlaying) return;
+          if (isYoutubeTrack && !isLocalOrigin()) {
+            markStreamNodeOnline();
+          }
           set({
             isBuffering: false,
             activeAudioMeta: {
@@ -3723,9 +3740,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         lastListenTickAt = now;
         lastTrackAudioTime = time;
 
-        // Count listen time ONLY when audio is actually advancing (ignore stalled 0:00 buffering & large seeks)
-        if (audioDelta > 0.01 && Math.abs(audioDelta) <= 10 && wallDelta > 0) {
-          const delta = Math.min(wallDelta, 10);
+        // Count listen time when audio is actually advancing (ignore stalled 0:00 buffering & manual seeks),
+        // while allowing throttled iOS background timeupdate ticks (up to 60s when audioDelta matches wallDelta).
+        const rate = Math.max(0.25, Math.min(4, get().playbackRate || 1));
+        const expectedAudioDelta = wallDelta * rate;
+        const isNormalTick = audioDelta > 0.01 && audioDelta <= 10 && wallDelta > 0;
+        const isBackgroundIosTick =
+          audioDelta > 10 &&
+          audioDelta <= 60 &&
+          wallDelta > 5 &&
+          Math.abs(audioDelta - expectedAudioDelta) <= Math.max(3.5, expectedAudioDelta * 0.25);
+        if (isNormalTick || isBackgroundIosTick) {
+          const delta = Math.min(wallDelta, 60);
           activeListenSeconds += delta;
           pendingPulseListenSeconds += delta;
         }
@@ -3752,9 +3778,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         scheduleCloudSync();
       }
 
+      // Start background auto-cache early (at ~6s of real playback) so tracks finish caching
+      // into IndexedDB (~1-2s via 512KB chunked download) BEFORE iOS locks the screen,
+      // guaranteeing 0ms instant replay of recent tracks on mobile PWA.
       if (
         !hasTriggeredAutoCacheForSession &&
-        activeListenSeconds > 25 &&
+        (activeListenSeconds >= 6 || (hasRecordedPlayStart && time >= 8)) &&
         get().autoCacheEnabled &&
         get().audioQuality !== 'saver' &&
         currentTrack.streamUrl &&
@@ -4736,7 +4765,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   setLibraryFilterTab: (tab) => set({ libraryFilterTab: tab }),
 
   downloadTrackOffline: async (track, externalSignal) => {
-    const { offlineTrackIds, autoOfflineIds, downloadingTrackIds, streamNodeStatus } = get();
+    const { offlineTrackIds, autoOfflineIds, downloadingTrackIds } = get();
     if (offlineTrackIds.includes(track.id)) return true;
 
     // Instant promote to 'pinned' when already cached by auto-cache (zero server download)
@@ -4759,12 +4788,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
 
     const downloadUrl = resolveStreamUrl(track.streamUrl, {
-    download: true,
-    title: track.title,
-    artist: track.artist,
-  });
+      download: true,
+      title: track.title,
+      artist: track.artist,
+    });
     const isYoutubeTrack = track.source === 'youtube' || track.id.startsWith('yt-');
-    if (!downloadUrl || (isYoutubeTrack && !isLocalOrigin() && streamNodeStatus === 'offline')) {
+    if (!downloadUrl || (isYoutubeTrack && !isLocalOrigin() && !hasReachableStreamNodeCandidate())) {
       get().setPlaybackError(t(get().locale, 'player.nodeOfflineError'));
       return false;
     }

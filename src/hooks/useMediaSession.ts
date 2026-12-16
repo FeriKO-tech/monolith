@@ -149,12 +149,15 @@ export function useMediaSession() {
 
       const engineDur = audioEngine.duration;
       const trackDur = track.duration;
+      const validEngineDur = Number.isFinite(engineDur) && engineDur > 0 ? engineDur : 0;
+      const validTrackDur = Number.isFinite(trackDur) && trackDur > 0 ? trackDur : 0;
+      // Never let an inflated (~2x) iOS AVFoundation element duration override clean YouTube metadata on Lock Screen
       const duration =
-        Number.isFinite(engineDur) && engineDur > 0
-          ? engineDur
-          : Number.isFinite(trackDur) && trackDur > 0
-          ? trackDur
-          : 0;
+        validTrackDur >= 20 && validEngineDur > validTrackDur * 1.55
+          ? validTrackDur
+          : validEngineDur > 0
+          ? validEngineDur
+          : validTrackDur;
 
       if (!Number.isFinite(duration) || duration <= 0) return;
 

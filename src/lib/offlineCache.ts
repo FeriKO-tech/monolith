@@ -302,10 +302,17 @@ export async function downloadTrackOffline(
       throw new Error(`HTTP ${res.status}`);
     }
 
-    const rawContentLength = res.headers.get('content-length');
+    const rawContentLength =
+      res.headers.get('content-length') || res.headers.get('x-audio-bytes');
     const parsedContentLength = rawContentLength ? Number.parseInt(rawContentLength, 10) : 0;
     const contentLength =
       Number.isFinite(parsedContentLength) && parsedContentLength > 0 ? parsedContentLength : 0;
+    const rawHeaderDur = res.headers.get('x-track-duration');
+    const parsedHeaderDur = rawHeaderDur ? Number.parseInt(rawHeaderDur, 10) : 0;
+    const headerDurationSec =
+      Number.isFinite(parsedHeaderDur) && parsedHeaderDur >= 10 && parsedHeaderDur <= 14400
+        ? parsedHeaderDur
+        : 0;
     const mimeType = res.headers.get('content-type') || 'audio/mp4';
 
     onProgress?.(0.05);
@@ -366,9 +373,17 @@ export async function downloadTrackOffline(
       throw new Error('Invalid or empty audio payload');
     }
 
+    const trackForMeta =
+      headerDurationSec > 0 &&
+      (!track.duration ||
+        track.duration <= 0 ||
+        track.duration > headerDurationSec * 1.55)
+        ? { ...track, duration: headerDurationSec }
+        : track;
+
     onProgress?.(0.98);
     await saveOfflineAudio(track.id, blob);
-    saveOfflineTrackMeta(track, {
+    saveOfflineTrackMeta(trackForMeta, {
       sourceType,
       lastPlayedAt: Date.now(),
       sizeBytes: blob.size,
