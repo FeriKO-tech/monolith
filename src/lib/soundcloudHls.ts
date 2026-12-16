@@ -1,0 +1,304 @@
+// ECHOLITH - Pure RFC 8216 HLS (.m3u8) Parser & Audio Container Sniffer for SoundCloud
+
+export interface HlsByteRange {
+  length: number;
+  offset: number;
+}
+
+export interface HlsMediaSegment {
+  url: string;
+  byteRange?: HlsByteRange;
+  durationSec?: number;
+}
+
+export interface HlsMasterVariant {
+  url: string;
+  bandwidth: number;
+  codecs?: string;
+}
+
+export type ParsedHlsPlaylist =
+  | {
+      kind: 'master';
+      variants: HlsMasterVariant[];
+    }
+  | {
+      kind: 'media';
+      initSegment: HlsMediaSegment | null;
+      segments: HlsMediaSegment[];
+    };
+
+export type DetectedAudioContainer = 'fmp4' | 'mpegts' | 'adts' | 'mp3' | 'ogg' | 'unknown';
+
+export type HlsUrlValidator = (candidateUrl: string) => string | null;
+
+function defaultHttpsValidator(candidateUrl: string): string | null {
+  try {
+    const parsed = new URL(candidateUrl);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse RFC 8216 attribute list like:
+ *   URI="init.mp4",BYTERANGE="720@0"
+ *   BANDWIDTH=160000,CODECS="mp4a.40.2"
+ */
+export function parseHlsAttributeList(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const str = (raw || '').trim();
+  let i = 0;
+
+  while (i < str.length) {
+    while (i < str.length && (str[i] === ',' || str[i] === ' ' || str[i] === '\t')) {
+      i++;
+    }
+    if (i >= str.length) break;
+
+    const eqIdx = str.indexOf('=', i);
+    if (eqIdx === -1) break;
+    const key = str.slice(i, eqIdx).trim().toUpperCase();
+    i = eqIdx + 1;
+
+    let value = '';
+    if (str[i] === '"') {
+      i++;
+      const start = i;
+      while (i < str.length && str[i] !== '"') {
+        i++;
+      }
+      value = str.slice(start, i);
+      if (str[i] === '"') i++;
+    } else {
+      const start = i;
+      while (i < str.length && str[i] !== ',') {
+        i++;
+      }
+      value = str.slice(start, i).trim();
+    }
+
+    if (key) {
+      attrs[key] = value;
+    }
+  }
+
+  return attrs;
+}
+
+/**
+ * Parse an HLS BYTERANGE specification (`<length>[@<offset>]`).
+ * If `@<offset>` is omitted, continues immediately at `prevEndOffset`.
+ */
+export function parseHlsByteRange(
+  rawSpec: string | undefined,
+  prevEndOffset = 0
+): HlsByteRange | null {
+  if (!rawSpec) return null;
+  const cleaned = rawSpec.trim().replace(/^"|"$/g, '');
+  const match = cleaned.match(/^(\d+)(?:@(\d+))?$/);
+  if (!match) return null;
+
+  const length = Number.parseInt(match[1], 10);
+  const offset = match[2] !== undefined ? Number.parseInt(match[2], 10) : prevEndOffset;
+  if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(offset) || offset < 0) {
+    return null;
+  }
+  return { length, offset };
+}
+
+export function formatHlsByteRangeHeader(range: HlsByteRange): string {
+  const end = range.offset + range.length - 1;
+  return `bytes=${range.offset}-${end}`;
+}
+
+function resolveValidatedHlsUrl(
+  rawLine: string,
+  playlistUrl: string,
+  validateUrl: HlsUrlValidator
+): string | null {
+  try {
+    const resolved = new URL(rawLine.trim(), playlistUrl).toString();
+    return validateUrl(resolved);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Full RFC 8216 parser supporting:
+ * - Master playlists (`#EXT-X-STREAM-INF`) with bandwidth/codec preference sorting
+ * - Media playlists with `#EXT-X-MAP:URI="..."` (and optional `BYTERANGE`)
+ * - Media segments (`#EXTINF`) with optional `#EXT-X-BYTERANGE` and relative URL resolution
+ */
+export function parseHlsPlaylist(
+  m3u8Text: string,
+  playlistUrl: string,
+  validateUrl: HlsUrlValidator = defaultHttpsValidator
+): ParsedHlsPlaylist {
+  const lines = (m3u8Text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const isMaster = lines.some((l) => l.startsWith('#EXT-X-STREAM-INF:'));
+
+  if (isMaster) {
+    const variants: HlsMasterVariant[] = [];
+    let pendingAttrs: Record<string, string> | null = null;
+
+    for (const line of lines) {
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        pendingAttrs = parseHlsAttributeList(line.slice('#EXT-X-STREAM-INF:'.length));
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+
+      if (pendingAttrs) {
+        const url = resolveValidatedHlsUrl(line, playlistUrl, validateUrl);
+        if (url) {
+          const bw = Number.parseInt(
+            pendingAttrs['AVERAGE-BANDWIDTH'] || pendingAttrs['BANDWIDTH'] || '0',
+            10
+          );
+          variants.push({
+            url,
+            bandwidth: Number.isFinite(bw) && bw > 0 ? bw : 0,
+            ...(pendingAttrs['CODECS'] ? { codecs: pendingAttrs['CODECS'] } : {}),
+          });
+        }
+        pendingAttrs = null;
+      }
+    }
+
+    // Prefer audio-friendly MP4A / highest bandwidth variant first
+    variants.sort((a, b) => {
+      const aMp4a = (a.codecs || '').toLowerCase().includes('mp4a') ? 1 : 0;
+      const bMp4a = (b.codecs || '').toLowerCase().includes('mp4a') ? 1 : 0;
+      if (bMp4a !== aMp4a) return bMp4a - aMp4a;
+      return b.bandwidth - a.bandwidth;
+    });
+
+    return { kind: 'master', variants };
+  }
+
+  let initSegment: HlsMediaSegment | null = null;
+  const segments: HlsMediaSegment[] = [];
+  let pendingByteRange: HlsByteRange | null = null;
+  let pendingDuration: number | undefined;
+  let lastByteEnd = 0;
+
+  for (const line of lines) {
+    if (line.startsWith('#EXT-X-MAP:')) {
+      const attrs = parseHlsAttributeList(line.slice('#EXT-X-MAP:'.length));
+      if (attrs['URI']) {
+        const mapUrl = resolveValidatedHlsUrl(attrs['URI'], playlistUrl, validateUrl);
+        if (mapUrl) {
+          const mapRange = parseHlsByteRange(attrs['BYTERANGE'], 0);
+          initSegment = {
+            url: mapUrl,
+            ...(mapRange ? { byteRange: mapRange } : {}),
+          };
+        }
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXTINF:')) {
+      const durPart = line.slice('#EXTINF:'.length).split(',')[0]?.trim();
+      const parsedDur = durPart ? Number.parseFloat(durPart) : NaN;
+      pendingDuration = Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : undefined;
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      const spec = line.slice('#EXT-X-BYTERANGE:'.length).trim();
+      pendingByteRange = parseHlsByteRange(spec, lastByteEnd);
+      continue;
+    }
+
+    if (line.startsWith('#')) {
+      continue;
+    }
+
+    const segUrl = resolveValidatedHlsUrl(line, playlistUrl, validateUrl);
+    if (segUrl) {
+      segments.push({
+        url: segUrl,
+        ...(pendingByteRange ? { byteRange: pendingByteRange } : {}),
+        ...(pendingDuration !== undefined ? { durationSec: pendingDuration } : {}),
+      });
+      lastByteEnd = pendingByteRange
+        ? pendingByteRange.offset + pendingByteRange.length
+        : 0;
+    }
+    pendingByteRange = null;
+    pendingDuration = undefined;
+  }
+
+  return {
+    kind: 'media',
+    initSegment,
+    segments,
+  };
+}
+
+/**
+ * Sniff container format from leading stream bytes to pick the exact zero-CPU `-c copy` remux mode.
+ */
+export function detectAudioStreamContainer(
+  headBytes: Uint8Array,
+  hasInitMap = false
+): DetectedAudioContainer {
+  if (!headBytes || headBytes.byteLength < 4) {
+    return hasInitMap ? 'fmp4' : 'unknown';
+  }
+
+  const b0 = headBytes[0];
+  const b1 = headBytes[1];
+  const b2 = headBytes[2];
+  const b3 = headBytes[3];
+
+  // ISO-BMFF / fMP4: box type at bytes 4..7 is 'ftyp', 'styp', 'moov', or 'moof'
+  if (headBytes.byteLength >= 8) {
+    const boxType = String.fromCharCode(
+      headBytes[4],
+      headBytes[5],
+      headBytes[6],
+      headBytes[7]
+    );
+    if (boxType === 'ftyp' || boxType === 'styp' || boxType === 'moov' || boxType === 'moof') {
+      return 'fmp4';
+    }
+  }
+
+  if (hasInitMap) {
+    return 'fmp4';
+  }
+
+  // Ogg container ('OggS')
+  if (b0 === 0x4f && b1 === 0x67 && b2 === 0x67 && b3 === 0x53) {
+    return 'ogg';
+  }
+
+  // MPEG-TS sync byte 0x47 (verified at offset 188 if enough bytes exist)
+  if (b0 === 0x47 && (headBytes.byteLength < 189 || headBytes[188] === 0x47)) {
+    return 'mpegts';
+  }
+
+  // Raw ADTS AAC frame header (0xFF 0xF1 or 0xFF 0xF9: sync 12 bits + layer == 00)
+  if (b0 === 0xff && (b1 & 0xf6) === 0xf0) {
+    return 'adts';
+  }
+
+  // ID3 tag or MPEG audio Layer I/II/III frame sync (layer bits != 00)
+  if (
+    (b0 === 0x49 && b1 === 0x44 && b2 === 0x33) ||
+    (b0 === 0xff && (b1 & 0xe0) === 0xe0 && (b1 & 0x06) !== 0x00)
+  ) {
+    return 'mp3';
+  }
+
+  return 'unknown';
+}
