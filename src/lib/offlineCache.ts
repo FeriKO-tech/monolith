@@ -255,8 +255,11 @@ export function revokeActiveOfflineAudioUrl(trackId?: string): void {
   activeObjectUrlMap.clear();
 }
 
+const DEFAULT_OFFLINE_DOWNLOAD_TIMEOUT_MS = 120_000;
+
 /**
  * Download an audio stream with real progress reporting and store the binary Blob in IndexedDB.
+ * Works identically in Guest Mode (!authUser) with zero Firestore calls.
  * If already cached as 'auto' and requested as 'pinned', promotes immediately without re-fetching.
  */
 export async function downloadTrackOffline(
@@ -284,67 +287,104 @@ export async function downloadTrackOffline(
     throw new Error('Missing stream URL');
   }
 
-  onProgress?.(0.02);
-  const res = await fetch(streamUrl, { signal });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
+  // Only create an internal fallback timeout when the caller did not supply an AbortSignal
+  // so cold upstream resolves (~8s) + slow mobile networks are never cut off prematurely.
+  const fallbackController = signal ? null : new AbortController();
+  const fallbackTimer = fallbackController
+    ? setTimeout(() => fallbackController.abort(), DEFAULT_OFFLINE_DOWNLOAD_TIMEOUT_MS)
+    : null;
+  const effectiveSignal = signal || fallbackController?.signal;
 
-  const contentLength = Number(res.headers.get('content-length') || 0);
-  const mimeType = res.headers.get('content-type') || 'audio/mp4';
+  try {
+    onProgress?.(0.02);
+    const res = await fetch(streamUrl, { signal: effectiveSignal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
 
-  let blob: Blob;
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    let lastProgressAt = 0;
-    let lastRatio = 0.02;
+    const rawContentLength = res.headers.get('content-length');
+    const parsedContentLength = rawContentLength ? Number.parseInt(rawContentLength, 10) : 0;
+    const contentLength =
+      Number.isFinite(parsedContentLength) && parsedContentLength > 0 ? parsedContentLength : 0;
+    const mimeType = res.headers.get('content-type') || 'audio/mp4';
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        received += value.byteLength;
-        lastRatio =
-          contentLength > 0
-            ? Math.min(0.95, received / contentLength)
-            : Math.min(0.9, 0.08 + received / (5 * 1024 * 1024));
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (now - lastProgressAt >= 200) {
-          lastProgressAt = now;
-          onProgress?.(lastRatio);
+    onProgress?.(0.05);
+
+    let blob: Blob;
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      let lastProgressAt = 0;
+      let lastRatio = 0.05;
+      let readCompleted = false;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            readCompleted = true;
+            break;
+          }
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            received += value.byteLength;
+            lastRatio =
+              contentLength > 0
+                ? Math.max(0.05, Math.min(0.96, received / contentLength))
+                : Math.min(0.9, 0.08 + received / (5 * 1024 * 1024));
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (now - lastProgressAt >= 100) {
+              lastProgressAt = now;
+              onProgress?.(lastRatio);
+            }
+          }
         }
+      } finally {
+        if (!readCompleted) {
+          reader.cancel().catch(() => {});
+        }
+      }
+
+      if (contentLength > 0 && received < Math.floor(contentLength * 0.98)) {
+        throw new Error(`Incomplete audio download (${received}/${contentLength} bytes)`);
+      }
+
+      if (received > 0) {
+        onProgress?.(Math.max(lastRatio, 0.96));
+      }
+
+      blob = new Blob(chunks as BlobPart[], { type: mimeType });
+    } else {
+      blob = await res.blob();
+      if (contentLength > 0 && blob.size < Math.floor(contentLength * 0.98)) {
+        throw new Error(`Incomplete audio download (${blob.size}/${contentLength} bytes)`);
       }
     }
 
-    if (received > 0) {
-      onProgress?.(lastRatio);
+    if (!blob || blob.size < 1024) {
+      throw new Error('Invalid or empty audio payload');
     }
 
-    blob = new Blob(chunks as BlobPart[], { type: mimeType });
-  } else {
-    blob = await res.blob();
+    onProgress?.(0.98);
+    await saveOfflineAudio(track.id, blob);
+    saveOfflineTrackMeta(track, {
+      sourceType,
+      lastPlayedAt: Date.now(),
+      sizeBytes: blob.size,
+    });
+
+    if (sourceType === 'auto') {
+      await enforceAutoCacheQuota();
+    }
+
+    onProgress?.(1);
+    return blob;
+  } finally {
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+    }
   }
-
-  if (!blob || blob.size < 1024) {
-    throw new Error('Invalid or empty audio payload');
-  }
-
-  await saveOfflineAudio(track.id, blob);
-  saveOfflineTrackMeta(track, {
-    sourceType,
-    lastPlayedAt: Date.now(),
-    sizeBytes: blob.size,
-  });
-
-  if (sourceType === 'auto') {
-    await enforceAutoCacheQuota();
-  }
-
-  onProgress?.(1);
-  return blob;
 }
 
 /**

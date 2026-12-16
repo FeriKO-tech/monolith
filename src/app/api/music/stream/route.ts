@@ -405,8 +405,27 @@ function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): voi
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
 const MAX_UPSTREAM_RANGE_CHUNK_BYTES = 524_288; // 512 KB max chunk (1 MB gets HTTP 403 on WEB_CREATOR)
 const FAST_START_MAX_END_BYTES = 1_048_576; // 1 MB (~64s AAC 128 kbps) served via WEB_CREATOR in <= 512 KB chunks
-const FULL_STREAM_CHUNK_BYTES = MAX_UPSTREAM_RANGE_CHUNK_BYTES; // 512 KB sequential chunks for 200 OK fallback
+const FULL_STREAM_CHUNK_BYTES = MAX_UPSTREAM_RANGE_CHUNK_BYTES; // 512 KB sequential chunks for full 200 OK downloads
+const CHUNK_TRANSIENT_RETRY_DELAY_MS = 250;
 const MAX_CHUNKED_FULL_STREAM_BYTES = 100 * 1024 * 1024; // 100 MB safety guard
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /**
  * Clamp open-ended (`bytes=<start>-`) or oversized (`> 512 KB`) client Range headers
@@ -465,28 +484,148 @@ function parseContentRangeHeader(
 
 /**
  * Stream a complete `200 OK` audio file by sequentially fetching closed 512 KB byte ranges
- * (`bytes=0-524287`, `bytes=524288-1048575`, ...) with zero full-file RAM buffering.
- * Used when `googlevideo.com` rejects an un-ranged full `GET` with `HTTP 403`.
+ * (`bytes=0-524287`, `bytes=524288-1048575`, ...) with zero full-file RAM buffering and
+ * exact `Content-Length` from the initial `Content-Range`. Avoids YouTube's ~20 KB/s
+ * un-ranged `200 OK` throttling and handles fresh TVHTML5 activation windows + transient chunk retries.
  */
 async function tryChunkedFullAudioResponse(
   stream: ResolvedYtStream,
   corsHeaders: Record<string, string>,
   signal: AbortSignal,
   preferMp4 = false
-): Promise<{ response: Response } | { is403: boolean; invalidReason: string }> {
-  const firstRange = `bytes=0-${FULL_STREAM_CHUNK_BYTES - 1}`;
-  const firstRes = await ytFetch(
+): Promise<
+  | { response: Response }
+  | { is403: boolean; canFallbackUnranged: boolean; invalidReason: string }
+> {
+  if (signal.aborted) {
+    return {
+      is403: false,
+      canFallbackUnranged: false,
+      invalidReason: 'Client aborted before chunked stream',
+    };
+  }
+
+  const resolvedAt = stream.resolvedAt ?? 0;
+  const primaryUrlMeta = extractYtStreamItagAndClen(stream.url);
+  const expectedPrimaryClen = primaryUrlMeta.clen
+    ? Number.parseInt(primaryUrlMeta.clen, 10)
+    : NaN;
+  const hasExpectedPrimaryClen =
+    Number.isSafeInteger(expectedPrimaryClen) && expectedPrimaryClen > 0;
+  const fastStartStrictlyMatchesPrimary = isByteIdenticalFastStartUrl(
     stream.url,
-    {
-      method: 'GET',
-      headers: buildYtUpstreamRequestHeaders(stream.headers, firstRange),
-      redirect: 'follow',
-      signal,
-    },
-    { useProxy: Boolean(stream.viaProxy) }
+    stream.fastStartUrl
   );
 
-  // If upstream directly served a full 200 OK payload, validate & return as-is
+  const canUseFastStartForRange = (rangeStart: number, rangeEnd: number): boolean => {
+    if (!fastStartStrictlyMatchesPrimary || !stream.fastStartUrl) return false;
+    if (stream.source !== 'yt-dlp') return false;
+    if (resolvedAt > 0 && Date.now() - resolvedAt >= 4_200) return false;
+    return rangeStart >= 0 && rangeEnd >= rangeStart && rangeEnd < FAST_START_MAX_END_BYTES;
+  };
+
+  const fetchPrimaryRangeWithActivationRetry = async (
+    rangeStr: string,
+    fetchSignal: AbortSignal
+  ): Promise<Response> => {
+    const maxActivationRetries =
+      stream.source === 'yt-dlp' && resolvedAt > 0 && Date.now() - resolvedAt < 6500 ? 3 : 0;
+
+    for (let activationAttempt = 0; ; activationAttempt++) {
+      const res = await ytFetch(
+        stream.url,
+        {
+          method: 'GET',
+          headers: buildYtUpstreamRequestHeaders(stream.headers, rangeStr),
+          redirect: 'follow',
+          signal: fetchSignal,
+        },
+        { useProxy: Boolean(stream.viaProxy) }
+      );
+
+      // Fresh TVHTML5 URLs take ~3.0-3.7s to activate on googlevideo edge nodes.
+      const isFreshActivation403 =
+        res.status === 403 && activationAttempt < maxActivationRetries && !fetchSignal.aborted;
+
+      if (!isFreshActivation403) {
+        return res;
+      }
+
+      const ageMs = Date.now() - resolvedAt;
+      const waitMs =
+        activationAttempt === 0
+          ? Math.max(450, 3650 - ageMs)
+          : activationAttempt === 1
+            ? 700
+            : 950;
+      if (ageMs + waitMs > 7200) {
+        return res;
+      }
+
+      res.body?.cancel().catch(() => {});
+      await sleepAbortable(waitMs, fetchSignal);
+    }
+  };
+
+  const fetchRangeChunk = async (
+    chunkStart: number,
+    chunkEnd: number,
+    expectedTotal: number | null,
+    fetchSignal: AbortSignal
+  ): Promise<Response> => {
+    const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
+
+    if (canUseFastStartForRange(chunkStart, chunkEnd) && stream.fastStartUrl) {
+      try {
+        const fastRes = await ytFetch(
+          stream.fastStartUrl,
+          {
+            method: 'GET',
+            headers: buildYtUpstreamRequestHeaders(stream.headers, rangeStr),
+            redirect: 'follow',
+            signal: fetchSignal,
+          },
+          { useProxy: Boolean(stream.viaProxy) }
+        );
+        const fastParsedRange = parseContentRangeHeader(fastRes.headers.get('content-range'));
+        const fastRawMime = fastRes.headers.get('content-type');
+        const fastNormMime = fastRawMime?.split(';')[0].trim().toLowerCase();
+        const fastMimeOk =
+          isAcceptedAudioContentType(fastRawMime) &&
+          (!preferMp4 ||
+            !fastNormMime ||
+            fastNormMime === 'application/octet-stream' ||
+            isIosCompatibleAudio(fastNormMime, null));
+        const fastRangeOk = Boolean(
+          fastRes.status === 206 &&
+            fastRes.body &&
+            fastParsedRange &&
+            fastParsedRange.start === chunkStart &&
+            fastParsedRange.total <= MAX_CHUNKED_FULL_STREAM_BYTES &&
+            (expectedTotal === null || fastParsedRange.total === expectedTotal)
+        );
+        if (fastMimeOk && fastRangeOk) {
+          return fastRes;
+        }
+        fastRes.body?.cancel().catch(() => {});
+      } catch (fastErr) {
+        if (fetchSignal.aborted) {
+          throw fastErr;
+        }
+      }
+    }
+
+    return await fetchPrimaryRangeWithActivationRetry(rangeStr, fetchSignal);
+  };
+
+  const firstRes = await fetchRangeChunk(
+    0,
+    FULL_STREAM_CHUNK_BYTES - 1,
+    hasExpectedPrimaryClen ? expectedPrimaryClen : null,
+    signal
+  );
+
+  // If upstream ignored Range and served a full 200 OK payload directly, validate & return as-is
   if (firstRes.status === 200) {
     const preparedFull = await prepareValidatedAudioProxyResponse(
       firstRes,
@@ -499,15 +638,18 @@ async function tryChunkedFullAudioResponse(
     }
     return {
       is403: /\b403\b/.test(preparedFull.invalidReason),
+      canFallbackUnranged: false,
       invalidReason: preparedFull.invalidReason,
     };
   }
 
   if (firstRes.status !== 206) {
     firstRes.body?.cancel().catch(() => {});
+    const is403 = firstRes.status === 403;
     return {
-      is403: firstRes.status === 403,
-      invalidReason: `Chunked fallback upstream status ${firstRes.status}`,
+      is403,
+      canFallbackUnranged: !is403,
+      invalidReason: `Chunked stream upstream status ${firstRes.status}`,
     };
   }
 
@@ -516,7 +658,8 @@ async function tryChunkedFullAudioResponse(
     firstRes.body?.cancel().catch(() => {});
     return {
       is403: false,
-      invalidReason: `Chunked fallback unsupported Content-Type: ${rawContentType || 'missing'}`,
+      canFallbackUnranged: false,
+      invalidReason: `Chunked stream unsupported Content-Type: ${rawContentType || 'missing'}`,
     };
   }
   const normalizedChunkMime = rawContentType?.split(';')[0].trim().toLowerCase();
@@ -529,7 +672,8 @@ async function tryChunkedFullAudioResponse(
     firstRes.body?.cancel().catch(() => {});
     return {
       is403: false,
-      invalidReason: `Chunked fallback incompatible iOS Content-Type: ${normalizedChunkMime}`,
+      canFallbackUnranged: false,
+      invalidReason: `Chunked stream incompatible iOS Content-Type: ${normalizedChunkMime}`,
     };
   }
 
@@ -538,12 +682,17 @@ async function tryChunkedFullAudioResponse(
     firstRes.body?.cancel().catch(() => {});
     return {
       is403: false,
-      invalidReason: `Chunked fallback invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
+      canFallbackUnranged: true,
+      invalidReason: `Chunked stream invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
     };
   }
 
   if (!firstRes.body) {
-    return { is403: false, invalidReason: 'Chunked fallback response has no body stream' };
+    return {
+      is403: false,
+      canFallbackUnranged: true,
+      invalidReason: 'Chunked stream response has no body stream',
+    };
   }
 
   const firstReader = firstRes.body.getReader();
@@ -556,54 +705,111 @@ async function tryChunkedFullAudioResponse(
   } catch (readErr) {
     firstReader.cancel().catch(() => {});
     const detail = readErr instanceof Error ? readErr.message : String(readErr || 'read error');
-    return { is403: false, invalidReason: `Chunked fallback first-chunk failed: ${detail}` };
+    return {
+      is403: false,
+      canFallbackUnranged: false,
+      invalidReason: `Chunked stream first-chunk failed: ${detail}`,
+    };
   }
 
   if (initialChunk === 'timeout' || !initialChunk || initialChunk.byteLength === 0) {
     firstReader.cancel().catch(() => {});
     return {
       is403: false,
+      canFallbackUnranged: false,
       invalidReason:
         initialChunk === 'timeout'
-          ? `Chunked fallback first-chunk timed out`
-          : 'Chunked fallback returned 0-byte audio stream',
+          ? `Chunked stream first-chunk timed out`
+          : 'Chunked stream returned 0-byte audio stream',
     };
   }
 
   if (looksLikeTextOrMarkupPayload(initialChunk)) {
     firstReader.cancel().catch(() => {});
-    return { is403: false, invalidReason: 'Chunked fallback returned non-audio payload' };
+    return {
+      is403: false,
+      canFallbackUnranged: false,
+      invalidReason: 'Chunked stream returned non-audio payload',
+    };
   }
 
   const totalSize = parsedRange.total;
   const firstBytes =
     initialChunk.byteLength > totalSize ? initialChunk.subarray(0, totalSize) : initialChunk;
 
+  const streamAbort = new AbortController();
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = firstReader;
   let bytesEmitted = 0;
   let currentChunkStart = 0;
-  let emptyRetries = 0;
+  let retryOffset = -1;
+  let retryAttemptsAtOffset = 0;
   let cancelled = false;
+  let abortListenerAttached = false;
+
+  const cancelActiveReader = () => {
+    const r = activeReader;
+    activeReader = null;
+    if (r) {
+      r.cancel().catch(() => {});
+    }
+  };
+
+  const cleanupAbortListener = () => {
+    if (abortListenerAttached) {
+      signal.removeEventListener('abort', onExternalAbort);
+      abortListenerAttached = false;
+    }
+  };
+
+  const onExternalAbort = () => {
+    cleanupAbortListener();
+    cancelActiveReader();
+    if (!streamAbort.signal.aborted) {
+      streamAbort.abort(signal.reason);
+    }
+  };
+
+  if (signal.aborted) {
+    cancelActiveReader();
+    return {
+      is403: false,
+      canFallbackUnranged: false,
+      invalidReason: 'Client aborted chunked stream',
+    };
+  }
+  signal.addEventListener('abort', onExternalAbort, { once: true });
+  abortListenerAttached = true;
 
   const chunkedStream = new ReadableStream<Uint8Array>({
     start(controller) {
       bytesEmitted += firstBytes.byteLength;
       controller.enqueue(firstBytes);
       if (bytesEmitted >= totalSize) {
-        activeReader?.cancel().catch(() => {});
-        activeReader = null;
+        cleanupAbortListener();
+        cancelActiveReader();
         controller.close();
       }
     },
     async pull(controller) {
+      const canRetryCurrentOffset = (): boolean => {
+        if (cancelled || signal.aborted || streamAbort.signal.aborted) return false;
+        if (retryOffset !== bytesEmitted) {
+          retryOffset = bytesEmitted;
+          retryAttemptsAtOffset = 0;
+        }
+        return retryAttemptsAtOffset < 1;
+      };
+
+      const waitBeforeRetry = async (): Promise<void> => {
+        retryAttemptsAtOffset += 1;
+        await sleepAbortable(CHUNK_TRANSIENT_RETRY_DELAY_MS, streamAbort.signal);
+      };
+
       try {
         while (true) {
-          if (cancelled || signal.aborted) {
-            if (activeReader) {
-              const r = activeReader;
-              activeReader = null;
-              await r.cancel().catch(() => {});
-            }
+          if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+            cleanupAbortListener();
+            cancelActiveReader();
             if (!cancelled) {
               controller.error(new Error('Client aborted chunked stream'));
             }
@@ -611,41 +817,57 @@ async function tryChunkedFullAudioResponse(
           }
 
           if (bytesEmitted >= totalSize) {
-            if (activeReader) {
-              const r = activeReader;
-              activeReader = null;
-              await r.cancel().catch(() => {});
-            }
+            cleanupAbortListener();
+            cancelActiveReader();
             controller.close();
             return;
           }
 
           if (activeReader) {
-            const { done, value } = await activeReader.read();
-            if (!done) {
+            let readResult: ReadableStreamReadResult<Uint8Array>;
+            try {
+              readResult = await activeReader.read();
+            } catch (readErr) {
+              cancelActiveReader();
+              if (canRetryCurrentOffset()) {
+                await waitBeforeRetry();
+                continue;
+              }
+              throw readErr;
+            }
+
+            if (!readResult.done) {
+              const value = readResult.value;
               if (value && value.byteLength > 0) {
                 const remaining = totalSize - bytesEmitted;
                 const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
                 bytesEmitted += slice.byteLength;
-                emptyRetries = 0;
+                if (retryOffset !== -1 && bytesEmitted > retryOffset) {
+                  retryOffset = -1;
+                  retryAttemptsAtOffset = 0;
+                }
                 controller.enqueue(slice);
                 return;
               }
               continue;
             }
+
             activeReader = null;
             if (bytesEmitted >= totalSize) {
+              cleanupAbortListener();
               controller.close();
               return;
             }
             if (bytesEmitted === currentChunkStart) {
-              emptyRetries += 1;
-              if (emptyRetries > 1) {
-                controller.error(
-                  new Error(`Chunked upstream returned empty chunk at offset ${bytesEmitted}`)
-                );
-                return;
+              if (canRetryCurrentOffset()) {
+                await waitBeforeRetry();
+                continue;
               }
+              cleanupAbortListener();
+              controller.error(
+                new Error(`Chunked upstream returned empty chunk at offset ${bytesEmitted}`)
+              );
+              return;
             }
           }
 
@@ -654,19 +876,24 @@ async function tryChunkedFullAudioResponse(
           const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
           currentChunkStart = chunkStart;
 
-          const nextRes = await ytFetch(
-            stream.url,
-            {
-              method: 'GET',
-              headers: buildYtUpstreamRequestHeaders(stream.headers, rangeStr),
-              redirect: 'follow',
-              signal,
-            },
-            { useProxy: Boolean(stream.viaProxy) }
-          );
+          let nextRes: Response;
+          try {
+            nextRes = await fetchRangeChunk(chunkStart, chunkEnd, totalSize, streamAbort.signal);
+          } catch (fetchErr) {
+            if (canRetryCurrentOffset()) {
+              await waitBeforeRetry();
+              continue;
+            }
+            throw fetchErr;
+          }
 
           if (nextRes.status !== 206 || !nextRes.body) {
             nextRes.body?.cancel().catch(() => {});
+            if (canRetryCurrentOffset()) {
+              await waitBeforeRetry();
+              continue;
+            }
+            cleanupAbortListener();
             controller.error(
               new Error(`Chunked upstream failed for ${rangeStr}: status ${nextRes.status}`)
             );
@@ -674,11 +901,19 @@ async function tryChunkedFullAudioResponse(
           }
 
           const nextRangeMeta = parseContentRangeHeader(nextRes.headers.get('content-range'));
-          if (nextRangeMeta && nextRangeMeta.start !== chunkStart) {
+          if (
+            nextRangeMeta &&
+            (nextRangeMeta.start !== chunkStart || nextRangeMeta.total !== totalSize)
+          ) {
             nextRes.body.cancel().catch(() => {});
+            if (canRetryCurrentOffset()) {
+              await waitBeforeRetry();
+              continue;
+            }
+            cleanupAbortListener();
             controller.error(
               new Error(
-                `Chunked upstream misaligned Content-Range: expected start ${chunkStart}, got ${nextRangeMeta.start}`
+                `Chunked upstream misaligned Content-Range: expected ${chunkStart}/${totalSize}, got ${nextRangeMeta.start}/${nextRangeMeta.total}`
               )
             );
             return;
@@ -687,11 +922,8 @@ async function tryChunkedFullAudioResponse(
           activeReader = nextRes.body.getReader();
         }
       } catch (err) {
-        if (activeReader) {
-          const r = activeReader;
-          activeReader = null;
-          await r.cancel().catch(() => {});
-        }
+        cleanupAbortListener();
+        cancelActiveReader();
         if (!cancelled) {
           controller.error(err);
         }
@@ -699,8 +931,12 @@ async function tryChunkedFullAudioResponse(
     },
     cancel(reason) {
       cancelled = true;
+      cleanupAbortListener();
       const r = activeReader;
       activeReader = null;
+      if (!streamAbort.signal.aborted) {
+        streamAbort.abort(reason);
+      }
       return r ? r.cancel(reason).catch(() => {}) : Promise.resolve();
     },
   });
@@ -717,7 +953,7 @@ async function tryChunkedFullAudioResponse(
   responseHeaders.set('Content-Type', finalContentType);
   responseHeaders.set('Content-Encoding', 'identity');
   responseHeaders.set('Content-Length', totalSize.toString());
-  mergeVaryRange(responseHeaders);
+  mergeVaryRange(responseHeaders, preferMp4);
 
   return {
     response: new Response(chunkedStream, {
@@ -1439,41 +1675,46 @@ export async function GET(req: NextRequest) {
           stream: ResolvedYtStream,
           targetId: string
         ): Promise<{ response: Response } | { is403: boolean }> => {
-          const upstreamRes = await ytFetch(
-            stream.url,
-            {
-              method: 'GET',
-              headers: buildYtUpstreamRequestHeaders(stream.headers),
-              redirect: 'follow',
-              signal: req.signal,
-            },
-            { useProxy: Boolean(stream.viaProxy) }
-          );
-          const prepared = await prepareValidatedAudioProxyResponse(
-            upstreamRes,
-            stream.mimeType || 'audio/mp4',
+          // Always stream YouTube full downloads via sequential closed 512 KB Range chunks FIRST
+          // to bypass YouTube's ~20 KB/s un-ranged 200 OK throttling and provide exact Content-Length.
+          const chunked = await tryChunkedFullAudioResponse(
+            stream,
             corsHeaders,
-            { preferMp4 }
+            req.signal,
+            preferMp4
           );
-          if ('response' in prepared && prepared.response.status === 200) {
-            return { response: prepared.response };
+          if ('response' in chunked) {
+            return { response: chunked.response };
           }
-          if ('response' in prepared) {
-            prepared.response.body?.cancel().catch(() => {});
-            return { is403: false };
-          }
-          if (/\b403\b/.test(prepared.invalidReason)) {
-            // Direct un-ranged GET got 403 -> stream full 200 OK file via sequential closed 1 MB chunks
-            const chunked = await tryChunkedFullAudioResponse(
-              stream,
-              corsHeaders,
-              req.signal,
-              preferMp4
+
+          // Fallback to normal un-ranged GET ONLY if upstream did not support valid 206 on chunk 0
+          if (chunked.canFallbackUnranged && !req.signal.aborted) {
+            const upstreamRes = await ytFetch(
+              stream.url,
+              {
+                method: 'GET',
+                headers: buildYtUpstreamRequestHeaders(stream.headers),
+                redirect: 'follow',
+                signal: req.signal,
+              },
+              { useProxy: Boolean(stream.viaProxy) }
             );
-            if ('response' in chunked) {
-              return { response: chunked.response };
+            const prepared = await prepareValidatedAudioProxyResponse(
+              upstreamRes,
+              stream.mimeType || 'audio/mp4',
+              corsHeaders,
+              { preferMp4 }
+            );
+            if ('response' in prepared && prepared.response.status === 200) {
+              return { response: prepared.response };
             }
-            if (stream.source === 'innertube' && chunked.is403 && stream.cached !== true) {
+            if ('response' in prepared) {
+              prepared.response.body?.cancel().catch(() => {});
+              invalidateYtStream(targetId);
+              return { is403: false };
+            }
+            const unranged403 = /\b403\b/.test(prepared.invalidReason);
+            if (stream.source === 'innertube' && unranged403 && stream.cached !== true) {
               markYtVideoInnertube403(targetId, stream.usedCookies === true);
               if (targetId !== id) {
                 markYtVideoInnertube403(id, false);
@@ -1482,10 +1723,19 @@ export async function GET(req: NextRequest) {
               invalidateYtStream(targetId);
               if (targetId !== id) invalidateYtStream(id);
             }
-            return { is403: chunked.is403 };
+            return { is403: unranged403 };
           }
-          invalidateYtStream(targetId);
-          return { is403: false };
+
+          if (stream.source === 'innertube' && chunked.is403 && stream.cached !== true) {
+            markYtVideoInnertube403(targetId, stream.usedCookies === true);
+            if (targetId !== id) {
+              markYtVideoInnertube403(id, false);
+            }
+          } else {
+            invalidateYtStream(targetId);
+            if (targetId !== id) invalidateYtStream(id);
+          }
+          return { is403: chunked.is403 };
         };
 
         if (directForDownload?.url && !req.signal.aborted) {
@@ -1494,10 +1744,9 @@ export async function GET(req: NextRequest) {
             if ('response' in firstDl) {
               return firstDl.response;
             }
-            // If a cached Layer 2 URL returned 403 (e.g. expired), refresh ONCE via Layer 2 before disk yt-dlp
+            // If a cached URL returned 403 (e.g. expired yt-dlp or Innertube URL), refresh ONCE before disk yt-dlp
             if (
               firstDl.is403 &&
-              directForDownload.source === 'innertube' &&
               directForDownload.cached === true &&
               !req.signal.aborted
             ) {
@@ -1515,6 +1764,33 @@ export async function GET(req: NextRequest) {
               if (refreshedDl?.url) {
                 effectiveId = refreshedDl.mirrorId || effectiveId;
                 const retryDl = await tryServeFullDownloadStream(refreshedDl, effectiveId);
+                if ('response' in retryDl) {
+                  return retryDl.response;
+                }
+              }
+            } else if (
+              firstDl.is403 &&
+              directForDownload.source === 'innertube' &&
+              directForDownload.cached !== true &&
+              !req.signal.aborted
+            ) {
+              const fallbackDl = await resolveYtStream(effectiveId, {
+                title,
+                artist,
+                quality,
+                signal: req.signal,
+                bypassCache: true,
+                skipInnertube: true,
+                forceYtDlp: true,
+                skipAnonymous: true,
+                preferMp4,
+              });
+              if (fallbackDl?.isLive) return liveStreamResponse();
+              if (fallbackDl?.unavailable) return unavailableResponse();
+              if (fallbackDl?.timedOut) return timeoutResponse();
+              if (fallbackDl?.url) {
+                effectiveId = fallbackDl.mirrorId || effectiveId;
+                const retryDl = await tryServeFullDownloadStream(fallbackDl, effectiveId);
                 if ('response' in retryDl) {
                   return retryDl.response;
                 }
@@ -1581,24 +1857,43 @@ export async function GET(req: NextRequest) {
           // (User-Agent, Accept, Accept-Language, Accept-Encoding: identity, Origin, Referer + Range).
           const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, upstreamRange);
 
-          const sleepAbortable = (ms: number, signal?: AbortSignal): Promise<void> =>
-            new Promise((resolve, reject) => {
-              if (signal?.aborted) {
-                reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-                return;
-              }
-              const timer = setTimeout(() => {
-                signal?.removeEventListener('abort', onAbort);
-                resolve();
-              }, ms);
-              const onAbort = () => {
-                clearTimeout(timer);
-                reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
-              };
-              signal?.addEventListener('abort', onAbort, { once: true });
-            });
-
           try {
+            // Any un-ranged YouTube GET (!upstreamRange) immediately uses sequential closed 512 KB chunks
+            // to bypass YouTube's ~20 KB/s un-ranged 200 OK throttling and expose exact Content-Length.
+            if (!upstreamRange && !req.signal.aborted) {
+              const chunked = await tryChunkedFullAudioResponse(
+                stream,
+                corsHeaders,
+                req.signal,
+                preferMp4
+              );
+              if ('response' in chunked) {
+                return { response: chunked.response };
+              }
+              if (!chunked.canFallbackUnranged) {
+                const invalidReason = chunked.invalidReason;
+                const is403 = chunked.is403;
+                console.warn(
+                  `[YT STREAM] Rejected chunked full stream for ${targetId} (source=${stream.source}, cached=${Boolean(stream.cached)}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${invalidReason}`
+                );
+                if (stream.usedCookies === true && is403) {
+                  pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${invalidReason}`;
+                }
+                if (is403 && stream.source === 'innertube' && stream.cached !== true) {
+                  markYtVideoInnertube403(targetId, stream.usedCookies === true);
+                  if (targetId !== id) {
+                    markYtVideoInnertube403(id, false);
+                  }
+                } else {
+                  invalidateYtStream(targetId);
+                  if (targetId !== id) {
+                    invalidateYtStream(id);
+                  }
+                }
+                return { is403 };
+              }
+            }
+
             let failedPrepared: Exclude<
               Awaited<ReturnType<typeof prepareValidatedAudioProxyResponse>>,
               { response: Response }
@@ -1747,21 +2042,6 @@ export async function GET(req: NextRequest) {
 
             let invalidReason = prepared.invalidReason;
             let is403 = /\b403\b/.test(invalidReason);
-
-            // Un-ranged GET returning 403: serve full 200 OK file by sequentially streaming closed 1 MB chunks
-            if (is403 && !upstreamRange && !req.signal.aborted) {
-              const chunked = await tryChunkedFullAudioResponse(
-              stream,
-              corsHeaders,
-              req.signal,
-              preferMp4
-            );
-              if ('response' in chunked) {
-                return { response: chunked.response };
-              }
-              invalidReason = chunked.invalidReason;
-              is403 = chunked.is403;
-            }
 
             const rangeLabel =
               clientRange && clientRange !== upstreamRange
