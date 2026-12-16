@@ -862,7 +862,7 @@ export const MonolitikGuideModal: React.FC = () => {
               window.dispatchEvent(new CustomEvent('monolith-open-connect-modal'));
             }
           } else {
-            s.setAuthModalOpen(true);
+            s.promptAuthForAction('auth.guestPromptConnect');
           }
           break;
       }

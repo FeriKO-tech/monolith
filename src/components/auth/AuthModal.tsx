@@ -255,6 +255,11 @@ export const AuthModal: React.FC = () => {
               </div>
             ) : (
               <>
+                {/* Honest Local-First Notice */}
+                <p className="px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] text-[11px] font-mono text-white/65 leading-relaxed">
+                  {t('auth.localFirstNotice')}
+                </p>
+
                 {/* Pending Invite Link Banner */}
                 {pendingInviteCode && (
                   <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/12 border border-[var(--border-active)] flex items-start justify-between gap-2 text-xs">

@@ -57,7 +57,7 @@ export const JamModal: React.FC = () => {
     rejoinLastJamRoom,
     dismissRejoinJam,
     authUser,
-    setAuthModalOpen,
+    promptAuthForAction,
     currentTrack,
     startJamSession,
     joinJamRoom,
@@ -85,7 +85,7 @@ export const JamModal: React.FC = () => {
       rejoinLastJamRoom: s.rejoinLastJamRoom,
       dismissRejoinJam: s.dismissRejoinJam,
       authUser: s.authUser,
-      setAuthModalOpen: s.setAuthModalOpen,
+      promptAuthForAction: s.promptAuthForAction,
       currentTrack: s.currentTrack,
       startJamSession: s.startJamSession,
       joinJamRoom: s.joinJamRoom,
@@ -493,7 +493,7 @@ export const JamModal: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setAuthModalOpen(true)}
+                  onClick={() => promptAuthForAction('auth.guestPromptJam')}
                   className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] shrink-0"
                 >
                   <Cloud className="w-3.5 h-3.5" />

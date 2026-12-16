@@ -43,8 +43,11 @@ import {
   isLegacyDemoTrack,
   isLegacyDemoTrackId,
   clearAccountSessionStorage,
+  flushPendingStorageNow,
   getLastSignedInUid,
   setLastSignedInUid,
+  markGuestMigrationPending,
+  hasGuestMigrationPending,
   getOrCreateDeviceId,
   getDeviceLabel,
   PersistedPlaybackSession,
@@ -5323,27 +5326,22 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   /* ========================================================================= */
 
   createPlaylist: (name, fromLiked = false) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
-      return '';
-    }
-    const { library, likedIds, playlists } = get();
+    const { library, likedIds, playlists, authUser } = get();
     const tracks = fromLiked ? library.filter((t) => likedIds[t.id]) : [];
     const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newPl: Playlist = { id: newId, name: name.trim() || 'Untitled Playlist', tracks };
     const updated = [...playlists, newPl];
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
+    if (!authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
     return newId;
   },
 
   addImportedPlaylist: (name, tracks, meta) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
-      return '';
-    }
-    const { playlists, library } = get();
+    const { playlists, library, authUser } = get();
     const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newPl: Playlist = {
       id: newId,
@@ -5387,6 +5385,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       savedAt: Date.now(),
     }));
     saveOnlineTracksToStorage([...toSave, ...currentSaved]);
+    if (!authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
     return newId;
   },
@@ -5403,6 +5404,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
   },
 
@@ -5431,10 +5435,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   addTrackToPlaylist: (playlistId, track, forceDuplicate = false) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
-      return false;
-    }
     const targetPlaylist = get().playlists.find((pl) => pl.id === playlistId);
     if (!targetPlaylist) return false;
     if (!forceDuplicate && targetPlaylist.tracks.some((t) => t.id === track.id)) {
@@ -5442,7 +5442,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       return false;
     }
 
-    // Ensure online track is preserved in Saved Online Tracks for cross-device cloud sync
+    // Ensure online track is preserved in Saved Online Tracks for local persistence and cloud sync
     if (track.streamUrl && !get().isOnlineTrackSaved(track.id)) {
       get().saveOnlineTrackToLibrary(track);
     }
@@ -5457,6 +5457,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       forYouSignalsSinceFetch: get().forYouSignalsSinceFetch + 1,
     });
     savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
     return true;
   },
@@ -5606,10 +5609,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   toggleFollowArtist: (artist) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptFollow'));
-      return false;
-    }
     const cleanName = (artist?.name || '').trim();
     if (!cleanName) return false;
     const key = cleanName.toLowerCase();
@@ -5631,6 +5630,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     set({ followedArtists: next });
     saveFollowedArtistsToStorage(next);
+    if (!get().authUser && !exists) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
     return !exists;
   },
@@ -5722,10 +5724,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   saveQueueAsPlaylist: (name) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptPlaylist'));
-      return;
-    }
     const queue = get().queue;
     queue.forEach((t) => {
       if (t.streamUrl && !get().isOnlineTrackSaved(t.id)) {
@@ -5736,6 +5734,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const updated = [...get().playlists, newPl];
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
   },
 
@@ -5807,6 +5808,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         savedAt: Date.now(),
       };
       saveOnlineTracksToStorage([storedItem, ...savedList.filter((s) => s.id !== track.id)]);
+      if (!get().authUser) {
+        markGuestMigrationPending();
+      }
       scheduleCloudSync();
     }
   },
@@ -5908,10 +5912,6 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   toggleLike: (id, trackMeta) => {
-    if (!get().authUser) {
-      get().promptAuthForAction(t(get().locale, 'auth.guestPromptLike'));
-      return;
-    }
     const state = get();
     const next = { ...state.likedIds, [id]: !state.likedIds[id] };
 
@@ -5925,6 +5925,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         state.playlists.flatMap((pl) => pl.tracks).find((t) => t.id === id);
 
       if (resolvedTrack) {
+        if (resolvedTrack.streamUrl && !get().isOnlineTrackSaved(resolvedTrack.id)) {
+          get().saveOnlineTrackToLibrary(resolvedTrack);
+        }
         recordLike(resolvedTrack);
         if (state.autoCacheLikesWifi && resolvedTrack.streamUrl) {
           enqueueWifiLikeAutoCache(resolvedTrack);
@@ -5937,6 +5940,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         forYouSignalsSinceFetch: nextSignals,
         ...(nextSignals >= 1 ? { forYouStale: true } : {}),
       });
+      if (!state.authUser) {
+        markGuestMigrationPending();
+      }
     } else {
       set({ likedIds: next });
     }
@@ -6172,6 +6178,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
     }
 
+    // Hydrate local playlists synchronously before auth listeners so guest/redirect merges never see empty playlists
+    get().rebuildPlaylistsFromLibrary();
+
     // 1. Hydrate liked IDs, followed artists & friends
     const liked = loadLikedFromStorage();
     if (Object.keys(liked).length > 0) {
@@ -6359,7 +6368,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         getHealthyAudiusHost().catch(() => {});
         const signedUid = get().authUser?.uid;
         if (signedUid) {
-          startCloudSync(signedUid);
+          startCloudSync(signedUid, {
+            expectGuestMigration: hasGuestMigrationPending(),
+            onGuestMigrationSynced: () => {
+              get().showPlaylistToast(t(get().locale, 'auth.guestMergedToast'));
+            },
+          });
           subscribeUserCollabPlaylists(
             signedUid,
             (docs) => set({ collabPlaylists: docs, collabError: null }),
@@ -6409,16 +6423,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       registerCloudSyncHooks({
         collectLocalState: (): CloudProfileData => {
           const s = get();
+          const sourcePlaylists =
+            s.playlists.length > 0
+              ? s.playlists.map((pl) => ({
+                  id: pl.id,
+                  name: pl.name,
+                  ...(pl.description ? { description: pl.description } : {}),
+                  ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+                  ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+                  trackIds: pl.tracks.map((t) => t.id),
+                }))
+              : loadPlaylistsFromStorage().map((pl) => ({
+                  id: pl.id,
+                  name: pl.name,
+                  ...(pl.description ? { description: pl.description } : {}),
+                  ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+                  ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+                  trackIds: pl.trackIds || [],
+                }));
           return {
             likedIds: s.likedIds,
-            playlists: s.playlists.map((pl) => ({
-              id: pl.id,
-              name: pl.name,
-              ...(pl.description ? { description: pl.description } : {}),
-              ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-              ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-              trackIds: pl.tracks.map((t) => t.id),
-            })),
+            playlists: sourcePlaylists,
             savedOnlineTracks: loadOnlineTracksFromStorage().map(({ waveform, ...rest }) => rest),
             customDspPresets: s.customDSPPresets,
             followedArtists: s.followedArtists,
@@ -6490,6 +6515,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           }
 
           savePlaylistsToStorage(rebuiltPlaylists);
+          flushPendingStorageNow();
 
           const cloudDislikedSet = new Set(
             Array.isArray(cloudData.tasteProfile?.dislikedIds)
@@ -6613,6 +6639,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           remoteTargetDeviceId: null,
           hiddenSystemPlaylistIds: [],
           library: s.library.filter((t) => t.isLocal || t.source === 'local'),
+          history: [],
           customDSPPresets: [],
           dspPreset: 'original',
           eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -6683,6 +6710,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         }) => {
           if (get().authUser?.uid === user.uid) return;
           const previousUid = get().authUser?.uid || getLastSignedInUid();
+          const wasGuestSession = !previousUid;
+
+          flushPendingStorageNow();
+
           // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
           if (previousUid && previousUid !== user.uid) {
             stopCloudSync();
@@ -6690,6 +6721,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           } else {
             resetConnectPermissionState();
           }
+
+          const preSignIn = get();
+          const hasLocalGuestData =
+            hasGuestMigrationPending() ||
+            Object.values(preSignIn.likedIds).some(Boolean) ||
+            preSignIn.playlists.length > 0 ||
+            loadPlaylistsFromStorage().length > 0 ||
+            preSignIn.followedArtists.length > 0 ||
+            loadOnlineTracksFromStorage().length > 0 ||
+            preSignIn.customDSPPresets.length > 0;
+          const expectGuestMigration = wasGuestSession && hasLocalGuestData;
+
           setLastSignedInUid(user.uid);
           set({
             authUser: {
@@ -6704,7 +6747,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           });
           const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
           if (onlineNow) {
-            startCloudSync(user.uid);
+            startCloudSync(user.uid, {
+              expectGuestMigration,
+              onGuestMigrationSynced: () => {
+                get().showPlaylistToast(t(get().locale, 'auth.guestMergedToast'));
+              },
+            });
             void get().loadSupportConfig();
             subscribeUserCollabPlaylists(
               user.uid,
@@ -7021,6 +7069,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const updated = [...customDSPPresets, newPreset];
     set({ customDSPPresets: updated, dspPreset: 'custom' });
     saveCustomDSPPresetsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
     scheduleCloudSync();
   },
 
@@ -7215,7 +7266,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   startJamSession: async () => {
     const { authUser, currentTrack, isPlaying, currentTime, queue } = get();
     if (!authUser) {
-      set({ isAuthModalOpen: true, jamError: 'Sign in first to host an ECHOLITH Jam session.' });
+      const msg = t(get().locale, 'auth.guestPromptJam');
+      set({
+        isAuthModalOpen: true,
+        authPromptReason: msg,
+        jamError: msg,
+      });
       return;
     }
 
@@ -7252,12 +7308,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const normalizedCode = normalizeJamRoomCode(roomCode) || roomCode.trim();
     const { authUser } = get();
     if (!authUser) {
+      const msg = t(get().locale, 'auth.guestPromptJam');
       writePendingSessionKey(PENDING_JAM_SESSION_KEY, normalizedCode);
       set({
         pendingJamRoomId: normalizedCode,
         isJamModalOpen: true,
         isAuthModalOpen: true,
-        jamError: 'Sign in first to join this ECHOLITH Jam room.',
+        authPromptReason: msg,
+        jamError: msg,
       });
       return;
     }
@@ -7471,9 +7529,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   makePlaylistCollaborative: async (playlistId) => {
     const { authUser, playlists, collabPlaylists } = get();
     if (!authUser) {
+      const msg = t(get().locale, 'auth.guestPromptCollab');
       set({
         isAuthModalOpen: true,
-        collabError: 'Sign in first to share a Collaborative Playlist.',
+        authPromptReason: msg,
+        collabError: msg,
       });
       return null;
     }
@@ -7517,9 +7577,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { authUser, incomingCollabPlaylist } = get();
     if (!incomingCollabPlaylist) return;
     if (!authUser) {
+      const msg = t(get().locale, 'auth.guestPromptCollab');
       set({
         isAuthModalOpen: true,
-        collabError: 'Sign in first to join this collaborative playlist.',
+        authPromptReason: msg,
+        collabError: msg,
       });
       return;
     }
@@ -7544,7 +7606,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   addTrackToCollab: async (collabId, track) => {
     const { authUser, collabPlaylists } = get();
     if (!authUser) {
-      set({ isAuthModalOpen: true });
+      get().promptAuthForAction(t(get().locale, 'auth.guestPromptCollab'));
       return false;
     }
     const targetDoc = collabPlaylists.find((c) => c.id === collabId);

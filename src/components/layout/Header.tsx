@@ -515,15 +515,16 @@ export const Header: React.FC = () => {
             <span className="hidden lg:inline">{t('header.dspFx')}</span>
           </button>
 
-          {/* Desktop Guest Sign In button (only when not signed in) */}
+          {/* Desktop Guest Local Status / Sign In pill (only when not signed in) */}
           {!authUser && (
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-opacity shadow-[var(--glow-shadow)] whitespace-nowrap shrink-0"
+              title={t('sidebar.signInSyncTooltip')}
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/80 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-[11px] transition-colors whitespace-nowrap shrink-0"
             >
-              <Cloud className="w-3.5 h-3.5 shrink-0" />
-              <span>{t('auth.signInTab')}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/85 shrink-0" />
+              <span>{t('header.localSignIn')}</span>
             </button>
           )}
 
@@ -679,10 +680,10 @@ export const Header: React.FC = () => {
                             closeMobileMenu();
                             setAuthModalOpen(true);
                           }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs flex items-center justify-center gap-2 shadow-[var(--glow-shadow)] active:scale-[0.98] transition-transform"
+                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-[var(--border-subtle)] text-white/85 font-mono text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition-all"
                         >
-                          <Cloud className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{t('sidebar.signInSync')}</span>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('header.localSignIn')}</span>
                         </button>
                       )}
 

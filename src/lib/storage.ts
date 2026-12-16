@@ -401,7 +401,31 @@ const TASTE_PROFILE_KEY = 'monolith_taste_profile';
 const FOLLOWED_ARTISTS_KEY = 'monolith_followed_artists';
 const FRIEND_UIDS_KEY = 'monolith_friend_uids';
 const LAST_UID_KEY = 'monolith_last_auth_uid';
+const GUEST_MIGRATION_KEY = 'monolith_guest_migration_pending';
 const DEMO_CLEANUP_VERSION_KEY = 'monolith_demo_cleanup_v2';
+
+export function markGuestMigrationPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GUEST_MIGRATION_KEY, '1');
+  } catch {}
+}
+
+export function hasGuestMigrationPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(GUEST_MIGRATION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function clearGuestMigrationPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(GUEST_MIGRATION_KEY);
+  } catch {}
+}
 
 export function getLastSignedInUid(): string | null {
   if (typeof window === 'undefined') return null;
@@ -458,6 +482,7 @@ export function clearAccountSessionStorage(): void {
       flushPendingStorageNow();
     }
     localStorage.removeItem(LAST_UID_KEY);
+    localStorage.removeItem(GUEST_MIGRATION_KEY);
   } catch {}
 }
 

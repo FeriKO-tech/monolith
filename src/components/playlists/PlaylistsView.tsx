@@ -101,7 +101,7 @@ export const PlaylistsView: React.FC = () => {
     incomingSharedPlaylist,
     setIncomingSharedPlaylist,
     authUser,
-    setAuthModalOpen,
+    promptAuthForAction,
     currentTrack,
     streamNodeStatus,
     collabPlaylists,
@@ -144,7 +144,7 @@ export const PlaylistsView: React.FC = () => {
       incomingSharedPlaylist: s.incomingSharedPlaylist,
       setIncomingSharedPlaylist: s.setIncomingSharedPlaylist,
       authUser: s.authUser,
-      setAuthModalOpen: s.setAuthModalOpen,
+      promptAuthForAction: s.promptAuthForAction,
       currentTrack: s.currentTrack,
       streamNodeStatus: s.streamNodeStatus,
       collabPlaylists: s.collabPlaylists,
@@ -1198,7 +1198,7 @@ export const PlaylistsView: React.FC = () => {
                 {!authUser ? (
                   <button
                     type="button"
-                    onClick={() => setAuthModalOpen(true)}
+                    onClick={() => promptAuthForAction('auth.guestPromptCollab')}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
                   >
                     <Cloud className="w-3.5 h-3.5" />

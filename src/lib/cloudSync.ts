@@ -29,6 +29,7 @@ import {
   saveFollowedArtistsToStorage,
   loadFriendUidsFromStorage,
   saveFriendUidsToStorage,
+  clearGuestMigrationPending,
   isLegacyDemoTrack,
   isLegacyDemoTrackId,
 } from './storage';
@@ -134,6 +135,8 @@ let isApplyingRemote = false;
 let lastSyncedProfileFingerprint: string | null = null;
 let lastSyncedUid: string | null = null;
 let lastSyncedPlaybackFingerprint: string | null = null;
+let pendingGuestMigration = false;
+let guestMigrationSyncedCallback: (() => void) | null = null;
 
 export function setCloudSyncStatusListener(cb: (status: CloudSyncStatus) => void) {
   statusListener = cb;
@@ -413,43 +416,77 @@ function mergeLocalAndCloud(
   }
   const mergedTracks = stripWaveforms(Array.from(tracksMap.values()));
 
-  // 3. Merge Playlists by ID cleanly preserving custom metadata (description, coverUrl) and order
+  // 3. Merge Playlists by ID, normalized name, or identical non-empty track composition
+  const normalizePlaylistNameKey = (name?: string) =>
+    (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const buildTrackCompositionKey = (ids: string[]) => {
+    const unique = Array.from(new Set(ids)).sort();
+    return unique.length > 0 ? unique.join('|') : '';
+  };
+
   const playlistMap = new Map<string, CloudPlaylistRef>();
+  const playlistIdByName = new Map<string, string>();
+  const playlistIdByComposition = new Map<string, string>();
+
+  const registerPlaylistIndexes = (ref: CloudPlaylistRef) => {
+    const nameKey = normalizePlaylistNameKey(ref.name);
+    if (nameKey && !playlistIdByName.has(nameKey)) {
+      playlistIdByName.set(nameKey, ref.id);
+    }
+    const compKey = buildTrackCompositionKey(ref.trackIds);
+    if (compKey && !playlistIdByComposition.has(compKey)) {
+      playlistIdByComposition.set(compKey, ref.id);
+    }
+  };
+
   for (const pl of cloud.playlists || []) {
     if (pl?.id) {
-      playlistMap.set(pl.id, {
+      const ref: CloudPlaylistRef = {
         id: pl.id,
         name: pl.name,
         ...(pl.description ? { description: pl.description } : {}),
         ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
         ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
         trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
-      });
+      };
+      playlistMap.set(pl.id, ref);
+      registerPlaylistIndexes(ref);
     }
   }
   for (const pl of local.playlists || []) {
     if (pl?.id) {
       const cleanLocalIds = (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id));
-      const existing = playlistMap.get(pl.id);
+      const localNameKey = normalizePlaylistNameKey(pl.name);
+      const localCompKey = buildTrackCompositionKey(cleanLocalIds);
+      const matchedId =
+        (playlistMap.has(pl.id) ? pl.id : undefined) ||
+        (localNameKey ? playlistIdByName.get(localNameKey) : undefined) ||
+        (localCompKey ? playlistIdByComposition.get(localCompKey) : undefined);
+      const existing = matchedId ? playlistMap.get(matchedId) : undefined;
       if (existing) {
         const mergedIds = [...existing.trackIds];
         cleanLocalIds.forEach((id) => {
           if (!mergedIds.includes(id)) mergedIds.push(id);
         });
         existing.trackIds = mergedIds;
-        if (pl.name) existing.name = pl.name;
-        if (pl.description !== undefined) existing.description = pl.description;
-        if (pl.coverUrl !== undefined) existing.coverUrl = pl.coverUrl;
-        if (pl.collabPlaylistId !== undefined) existing.collabPlaylistId = pl.collabPlaylistId;
+        if (pl.id === existing.id && pl.name) existing.name = pl.name;
+        if (pl.description && !existing.description) existing.description = pl.description;
+        if (pl.coverUrl && !existing.coverUrl) existing.coverUrl = pl.coverUrl;
+        if (pl.collabPlaylistId && !existing.collabPlaylistId) {
+          existing.collabPlaylistId = pl.collabPlaylistId;
+        }
+        registerPlaylistIndexes(existing);
       } else {
-        playlistMap.set(pl.id, {
+        const created: CloudPlaylistRef = {
           id: pl.id,
           name: pl.name,
           ...(pl.description ? { description: pl.description } : {}),
           ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
           ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
           trackIds: cleanLocalIds,
-        });
+        };
+        playlistMap.set(pl.id, created);
+        registerPlaylistIndexes(created);
       }
     }
   }
@@ -466,27 +503,35 @@ function mergeLocalAndCloud(
   // 5. Merge Taste Profile
   const mergedTaste = mergeTasteProfiles(cloud.tasteProfile, local.tasteProfile);
 
-  // 5b. Merge Followed Artists (deduped by normalized name)
+  // 5b. Merge Followed Artists (deduped by artist ID or normalized name)
   const followedMap = new Map<string, FollowedArtist>();
+  const followedKeyById = new Map<string, string>();
   const upsertFollowed = (a?: FollowedArtist) => {
     if (!a?.name) return;
-    const key = a.name.trim().toLowerCase();
-    if (!key) return;
-    const prev = followedMap.get(key);
+    const cleanName = a.name.trim();
+    const nameKey = cleanName.toLowerCase();
+    if (!nameKey) return;
+    const cleanId = typeof a.id === 'string' && a.id.trim() ? a.id.trim() : undefined;
+    const targetKey = (cleanId && followedKeyById.get(cleanId)) || nameKey;
+    const prev = followedMap.get(targetKey);
     if (!prev) {
-      followedMap.set(key, {
-        ...(a.id ? { id: a.id } : {}),
-        name: a.name.trim(),
+      const nextEntry: FollowedArtist = {
+        ...(cleanId ? { id: cleanId } : {}),
+        name: cleanName,
         ...(a.thumbnail ? { thumbnail: a.thumbnail } : {}),
         followedAt: Number.isFinite(Number(a.followedAt)) ? Number(a.followedAt) : Date.now(),
-      });
+      };
+      followedMap.set(targetKey, nextEntry);
+      if (cleanId) followedKeyById.set(cleanId, targetKey);
     } else {
-      followedMap.set(key, {
-        id: prev.id || a.id,
+      const mergedId = prev.id || cleanId;
+      followedMap.set(targetKey, {
+        ...(mergedId ? { id: mergedId } : {}),
         name: prev.name,
-        thumbnail: prev.thumbnail || a.thumbnail,
+        ...(prev.thumbnail || a.thumbnail ? { thumbnail: prev.thumbnail || a.thumbnail } : {}),
         followedAt: Math.max(prev.followedAt || 0, Number(a.followedAt) || 0),
       });
+      if (mergedId) followedKeyById.set(mergedId, targetKey);
     }
   };
   (cloud.followedArtists || []).forEach(upsertFollowed);
@@ -645,14 +690,14 @@ async function writeProfileToFirestore(
   uid: string,
   payload: CloudProfileData,
   forceWrite = false
-): Promise<void> {
-  if (!db) return;
+): Promise<boolean> {
+  if (!db) return false;
   const canonical = buildCanonicalProfileSnapshot(payload);
   const fingerprint = JSON.stringify(canonical);
 
   if (!forceWrite && lastSyncedUid === uid && lastSyncedProfileFingerprint === fingerprint) {
     emitStatus('synced');
-    return;
+    return true;
   }
 
   emitStatus('syncing');
@@ -670,9 +715,11 @@ async function writeProfileToFirestore(
     lastSyncedUid = uid;
     lastSyncedProfileFingerprint = fingerprint;
     emitStatus('synced');
+    return true;
   } catch (err) {
     console.warn('[CLOUD SYNC] Firestore write error:', err);
     emitStatus('error');
+    return false;
   }
 }
 
@@ -725,7 +772,23 @@ function bindFirestoreNetworkListeners() {
   });
 }
 
-export function startCloudSync(uid: string): void {
+function hasMeaningfulLocalLibraryData(data: CloudProfileData): boolean {
+  return (
+    Object.values(data.likedIds || {}).some(Boolean) ||
+    (data.playlists?.length || 0) > 0 ||
+    (data.followedArtists?.length || 0) > 0 ||
+    (data.savedOnlineTracks?.length || 0) > 0 ||
+    (data.customDspPresets?.length || 0) > 0
+  );
+}
+
+export function startCloudSync(
+  uid: string,
+  options?: {
+    expectGuestMigration?: boolean;
+    onGuestMigrationSynced?: () => void;
+  }
+): void {
   if (!isFirebaseConfigured || !db) return;
   bindFirestoreNetworkListeners();
   if (activeUid === uid && unsubscribeSnapshot) return;
@@ -733,7 +796,20 @@ export function startCloudSync(uid: string): void {
   stopCloudSync();
   activeUid = uid;
   hasCompletedInitialMerge = false;
+  pendingGuestMigration = Boolean(options?.expectGuestMigration);
+  guestMigrationSyncedCallback = options?.onGuestMigrationSynced || null;
   emitStatus('syncing');
+
+  const finishGuestMigrationIfNeeded = (localState: CloudProfileData) => {
+    const shouldNotify = pendingGuestMigration && hasMeaningfulLocalLibraryData(localState);
+    const cb = guestMigrationSyncedCallback;
+    pendingGuestMigration = false;
+    guestMigrationSyncedCallback = null;
+    clearGuestMigrationPending();
+    if (shouldNotify) {
+      cb?.();
+    }
+  };
 
   const profileRef = doc(db, 'users', uid, 'profile', 'main');
 
@@ -744,7 +820,8 @@ export function startCloudSync(uid: string): void {
 
       if (!snapshot.exists()) {
         hasCompletedInitialMerge = true;
-        await writeProfileToFirestore(uid, localState);
+        const wrote = await writeProfileToFirestore(uid, localState);
+        if (wrote) finishGuestMigrationIfNeeded(localState);
         return;
       }
 
@@ -779,9 +856,11 @@ export function startCloudSync(uid: string): void {
           lastSyncedUid = uid;
           lastSyncedProfileFingerprint = mergedFingerprint;
           emitStatus('synced');
+          finishGuestMigrationIfNeeded(localState);
           return;
         }
-        await writeProfileToFirestore(uid, merged, true);
+        const wrote = await writeProfileToFirestore(uid, merged, true);
+        if (wrote) finishGuestMigrationIfNeeded(localState);
         return;
       }
 
@@ -909,6 +988,8 @@ export function stopCloudSync(): void {
   }
   activeUid = null;
   hasCompletedInitialMerge = false;
+  pendingGuestMigration = false;
+  guestMigrationSyncedCallback = null;
   lastSyncedUid = null;
   lastSyncedProfileFingerprint = null;
   lastSyncedPlaybackFingerprint = null;

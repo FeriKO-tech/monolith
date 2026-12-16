@@ -61,6 +61,7 @@ export interface Dictionary {
     cloudSyncing: string;
     signInSync: string;
     signInSyncTooltip: string;
+    localSignIn: string;
     signOut: string;
     telemetry: string;
     idle: string;
@@ -94,6 +95,7 @@ export interface Dictionary {
     openPulse: string;
     pulseLabel: string;
     signIn: string;
+    localSignIn: string;
     cloudLabel: string;
     syncLabel: string;
     dspFx: string;
@@ -694,6 +696,7 @@ export interface Dictionary {
   auth: {
     vaultTitle: string;
     vaultSubtitle: string;
+    localFirstNotice: string;
     localOnlyTitle: string;
     localOnlyDesc: string;
     inviteReady: string;
@@ -724,6 +727,9 @@ export interface Dictionary {
     guestPromptFollow: string;
     guestPromptSocial: string;
     guestPromptJam: string;
+    guestPromptCollab: string;
+    guestPromptConnect: string;
+    guestMergedToast: string;
     continueAsGuest: string;
   };
   update: {

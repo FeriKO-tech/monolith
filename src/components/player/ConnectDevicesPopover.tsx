@@ -147,7 +147,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
 
   const handleOpenClick = () => {
     if (!authUser) {
-      promptAuthForAction('auth.guestPromptDefault');
+      promptAuthForAction('auth.guestPromptConnect');
       return;
     }
     setOpen((v) => !v);

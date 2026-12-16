@@ -770,13 +770,14 @@ export const Sidebar: React.FC = () => {
                           setProfileMenuOpen(false);
                           setAuthModalOpen(true);
                         }}
-                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 transition-opacity"
+                        title={t('sidebar.signInSyncTooltip')}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white font-mono text-[11px] transition-colors"
                       >
                         <span className="flex items-center gap-2 truncate">
-                          <Cloud className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{t('sidebar.signInSync')}</span>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('sidebar.localSignIn')}</span>
                         </span>
-                        <LogIn className="w-3.5 h-3.5 shrink-0" />
+                        <LogIn className="w-3.5 h-3.5 text-white/55 shrink-0" />
                       </button>
                     </>
                   )
@@ -892,13 +893,14 @@ export const Sidebar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
-                className="flex-1 min-w-0 flex items-center justify-between px-3 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs hover:opacity-90 active:scale-[0.98] transition-opacity shadow-[var(--glow-shadow)]"
+                title={t('sidebar.signInSyncTooltip')}
+                className="flex-1 min-w-0 flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white font-mono text-[11px] active:scale-[0.98] transition-colors"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{t('sidebar.signInSync')}</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                  <span className="truncate">{t('sidebar.localSignIn')}</span>
                 </span>
-                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                <LogIn className="w-3.5 h-3.5 text-white/55 shrink-0" />
               </button>
 
               <button

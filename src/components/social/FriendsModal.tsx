@@ -48,7 +48,7 @@ export const FriendsModal: React.FC = () => {
     activeFriendUid,
     openFriendProfile,
     authUser,
-    setAuthModalOpen,
+    promptAuthForAction,
     friendUids,
     incomingFriendRequests,
     pendingFriendCode,
@@ -68,7 +68,7 @@ export const FriendsModal: React.FC = () => {
       activeFriendUid: s.activeFriendUid,
       openFriendProfile: s.openFriendProfile,
       authUser: s.authUser,
-      setAuthModalOpen: s.setAuthModalOpen,
+      promptAuthForAction: s.promptAuthForAction,
       friendUids: s.friendUids,
       incomingFriendRequests: s.incomingFriendRequests,
       pendingFriendCode: s.pendingFriendCode,
@@ -217,7 +217,7 @@ export const FriendsModal: React.FC = () => {
     if (!trimmed || isLookingUp) return;
     if (!authUser) {
       setFriendsModalOpen(false);
-      setAuthModalOpen(true);
+      promptAuthForAction('auth.guestPromptSocial');
       return;
     }
     setIsLookingUp(true);
@@ -550,7 +550,7 @@ export const FriendsModal: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setFriendsModalOpen(false);
-                        setAuthModalOpen(true);
+                        promptAuthForAction('auth.guestPromptSocial');
                       }}
                       className="px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shrink-0"
                     >
