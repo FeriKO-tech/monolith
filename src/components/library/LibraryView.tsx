@@ -315,7 +315,14 @@ export const LibraryView: React.FC = () => {
             {followedArtists.map((artist) => (
               <div
                 key={artist.name.toLowerCase()}
-                onClick={() => openArtistPage({ id: artist.id, name: artist.name })}
+                onClick={() =>
+                  openArtistPage({
+                    id: artist.id,
+                    name: artist.name,
+                    source: artist.source === 'soundcloud' ? 'soundcloud' : 'auto',
+                    artistUrl: artist.artistUrl,
+                  })
+                }
                 className="group relative flex flex-col items-center gap-3 p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-all"
               >
                 <CoverArt

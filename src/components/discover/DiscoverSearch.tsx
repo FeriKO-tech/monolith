@@ -5,9 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
   Radio,
-  TrendingUp,
   Flame,
-  Disc3,
   HardDrive,
   X,
   Loader2,
@@ -28,7 +26,6 @@ import {
   Quote,
   AlertTriangle,
   Server,
-  Cloud,
 } from 'lucide-react';
 import {
   useMonolithStore,
@@ -74,24 +71,8 @@ import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
 import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
 
-export type ProviderTab =
-  | 'foryou'
-  | 'trending'
-  | 'all'
-  | 'youtube'
-  | 'soundcloud'
-  | 'spotify'
-  | 'audius'
-  | 'vault';
+export type ProviderTab = 'foryou' | 'trending' | 'all' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
-
-function isDirectExternalMusicUrl(query: string): boolean {
-  const q = query.trim();
-  if (!q) return false;
-  return /(?:https?:\/\/)?(?:(?:www\.|m\.|on\.)?soundcloud\.com\/|open\.spotify\.com\/track\/|spotify:track:|(?:www\.|m\.|music\.)?youtube\.com\/watch|youtu\.be\/)/i.test(
-    q
-  );
-}
 
 const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const EMPTY_DISCOVER_TRACKS: TrackItem[] = [];
@@ -191,6 +172,7 @@ export const DiscoverSearch: React.FC = () => {
     setForYouFeed,
     setDiscoverFeedTracks,
     openArtistPage,
+    openAlbumPage,
     playTrack,
     setAutoRadio,
     addImportedPlaylist,
@@ -208,6 +190,7 @@ export const DiscoverSearch: React.FC = () => {
       setForYouFeed: s.setForYouFeed,
       setDiscoverFeedTracks: s.setDiscoverFeedTracks,
       openArtistPage: s.openArtistPage,
+      openAlbumPage: s.openAlbumPage,
       playTrack: s.playTrack,
       setAutoRadio: s.setAutoRadio,
       addImportedPlaylist: s.addImportedPlaylist,
@@ -215,7 +198,7 @@ export const DiscoverSearch: React.FC = () => {
     }))
   );
 
-  const [activeTab, setActiveTab] = useState<ProviderTab>('youtube');
+  const [activeTab, setActiveTab] = useState<ProviderTab>('foryou');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
@@ -540,10 +523,12 @@ export const DiscoverSearch: React.FC = () => {
       return;
     }
 
-    const providerParam =
-      isDirectExternalMusicUrl(clean) || activeTab === 'foryou' || activeTab === 'trending'
-        ? 'all'
-        : activeTab;
+    // Auto-activate unified Search/All tab when submitting a query or pasting any music link
+    if (activeTab !== 'all') {
+      setActiveTab('all');
+    }
+
+    const providerParam = 'all';
     const nextKey = `${clean.toLowerCase()}::${providerParam}::${streamNodeUrl}`;
 
     // Never abort an identical in-flight search (mobile keyboard submit often races right after debounce)
@@ -880,12 +865,7 @@ export const DiscoverSearch: React.FC = () => {
     searchAbortRef.current = controller;
     let isCancelled = false;
 
-    const providerParam =
-      isDirectExternalMusicUrl(debouncedQuery) ||
-      activeTab === 'foryou' ||
-      activeTab === 'trending'
-        ? 'all'
-        : activeTab;
+    const providerParam = 'all';
     const reqKey =
       activeTab !== 'vault' && debouncedQuery.length > 0
         ? `${debouncedQuery.toLowerCase()}::${providerParam}::${streamNodeUrl}`
@@ -981,7 +961,7 @@ export const DiscoverSearch: React.FC = () => {
               setSearchArtists([]);
               setSearchPlaylists([]);
               setLoadError(false);
-              setAudiusFallbackActive(activeTab !== 'audius');
+              setAudiusFallbackActive(true);
             }
           } catch (fallbackErr) {
             if (isAbort(fallbackErr)) return;
@@ -1157,15 +1137,8 @@ export const DiscoverSearch: React.FC = () => {
         return;
       }
 
-      // Browse feeds: trending / audius / youtube / soundcloud / spotify / all
-      if (
-        activeTab === 'trending' ||
-        activeTab === 'audius' ||
-        activeTab === 'youtube' ||
-        activeTab === 'soundcloud' ||
-        activeTab === 'spotify' ||
-        activeTab === 'all'
-      ) {
+      // Browse feeds: trending / all
+      if (activeTab === 'trending' || activeTab === 'all') {
         if (!bypassCache && canTryNode) {
           const cached = getCachedClientSearch('', activeTab);
           if (cached) {
@@ -1206,7 +1179,7 @@ export const DiscoverSearch: React.FC = () => {
             if (!isCancelled && !controller.signal.aborted) {
               setOnlineResults(direct);
               setLoadError(direct.length === 0);
-              setAudiusFallbackActive(activeTab !== 'audius' && direct.length > 0);
+              setAudiusFallbackActive(direct.length > 0);
               if (activeTab === 'trending') setHasSearched(false);
             }
           } catch {
@@ -1243,13 +1216,9 @@ export const DiscoverSearch: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'youtube', label: t('discover.tabYoutube'), icon: TrendingUp },
-    { id: 'soundcloud', label: t('discover.tabSoundcloud'), icon: Cloud },
-    { id: 'spotify', label: t('discover.tabSpotify'), icon: Compass },
-    { id: 'all', label: t('discover.tabAll'), icon: Radio },
     { id: 'foryou', label: t('discover.tabForYou'), icon: Sparkles },
     { id: 'trending', label: t('discover.tabTrending'), icon: Flame },
-    { id: 'audius', label: t('discover.tabAudius'), icon: Disc3 },
+    { id: 'all', label: t('discover.tabSearchAll'), icon: Radio },
     { id: 'vault', label: t('discover.tabVault'), icon: HardDrive },
   ];
 
@@ -1306,14 +1275,6 @@ export const DiscoverSearch: React.FC = () => {
       tableTitle = t('discover.titlePersonalizedWave');
     } else if (activeTab === 'trending') {
       tableTitle = t('discover.titleTrending');
-    } else if (activeTab === 'audius') {
-      tableTitle = t('discover.titleAudius');
-    } else if (activeTab === 'youtube') {
-      tableTitle = t('discover.titleYoutube');
-    } else if (activeTab === 'soundcloud') {
-      tableTitle = t('discover.titleSoundcloud');
-    } else if (activeTab === 'spotify') {
-      tableTitle = t('discover.titleSpotify');
     } else if (activeTab === 'all') {
       tableTitle = t('discover.titleAll');
     }
@@ -1431,11 +1392,27 @@ export const DiscoverSearch: React.FC = () => {
                 }}
                 onCompositionEnd={(e) => {
                   isComposingRef.current = false;
-                  setSearchQuery(e.currentTarget.value);
+                  const val = e.currentTarget.value;
+                  setSearchQuery(val);
+                  if (
+                    !lyricSearchMode &&
+                    val.trim().length > 0 &&
+                    (activeTab === 'foryou' || activeTab === 'trending')
+                  ) {
+                    setActiveTab('all');
+                  }
                   setIsDropdownOpen(true);
                 }}
                 onChange={(e) => {
-                  setSearchQuery(e.target.value);
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  if (
+                    !lyricSearchMode &&
+                    val.trim().length > 0 &&
+                    (activeTab === 'foryou' || activeTab === 'trending')
+                  ) {
+                    setActiveTab('all');
+                  }
                   setIsDropdownOpen(true);
                 }}
                 onKeyDown={handleInputKeyDown}
@@ -1831,15 +1808,8 @@ export const DiscoverSearch: React.FC = () => {
                 {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
                 {hasSearched && debouncedQuery
                   ? t('discover.noResultsFor', { query: debouncedQuery })
-                  : (activeTab === 'youtube' ||
-                      activeTab === 'soundcloud' ||
-                      activeTab === 'spotify') &&
-                    streamNodeStatus === 'offline'
+                  : activeTab === 'all' && streamNodeStatus === 'offline'
                   ? t('discover.nodeOfflineHint')
-                  : activeTab === 'youtube'
-                  ? t('discover.awaitingYoutube')
-                  : activeTab === 'soundcloud' || activeTab === 'spotify'
-                  ? t('discover.awaitingSoundcloud')
                   : t('discover.calibratingWave')}
               </span>
             )}
@@ -1953,7 +1923,14 @@ export const DiscoverSearch: React.FC = () => {
                 <button
                   key={artist.id}
                   type="button"
-                  onClick={() => openArtistPage({ id: artist.id, name: artist.name })}
+                  onClick={() =>
+                    openArtistPage({
+                      id: artist.id,
+                      name: artist.name,
+                      source: artist.source === 'soundcloud' ? 'soundcloud' : 'auto',
+                      artistUrl: artist.artistUrl,
+                    })
+                  }
                   className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 text-left ${
                     resultFilter === 'artists' ? '' : 'shrink-0 w-60'
                   }`}
@@ -1966,8 +1943,15 @@ export const DiscoverSearch: React.FC = () => {
                     alt={artist.name}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
-                      {artist.name}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                        {artist.name}
+                      </span>
+                      {artist.source === 'soundcloud' && (
+                        <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                          SC
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
                       {artist.subscribers || t('discover.artistPage')}
@@ -2008,7 +1992,13 @@ export const DiscoverSearch: React.FC = () => {
                 return (
                   <div
                     key={pl.id}
-                    onClick={() => handlePlaylistAction(pl, false)}
+                    onClick={() => {
+                      if (pl.source === 'soundcloud' || pl.id.startsWith('sc-pl-')) {
+                        openAlbumPage(pl.id);
+                      } else {
+                        void handlePlaylistAction(pl, false);
+                      }
+                    }}
                     className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 cursor-pointer ${
                       resultFilter === 'playlists' ? '' : 'shrink-0 w-72'
                     }`}
@@ -2021,8 +2011,15 @@ export const DiscoverSearch: React.FC = () => {
                       alt={pl.title}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
-                        {pl.title}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                          {pl.title}
+                        </span>
+                        {pl.source === 'soundcloud' && (
+                          <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                            SC
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
                         {[pl.author, pl.itemCount].filter(Boolean).join(' • ') || t('common.playlist')}
@@ -2113,7 +2110,6 @@ export const DiscoverSearch: React.FC = () => {
       {!lyricSearchMode &&
         !isOnlineLoading &&
         activeTab !== 'vault' &&
-        activeTab !== 'audius' &&
         audiusFallbackActive && (
           <div
             role="status"

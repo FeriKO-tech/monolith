@@ -7,12 +7,15 @@ import {
   Play,
   Shuffle,
   Disc3,
+  ListMusic,
   Users,
   Loader2,
   AlertTriangle,
   RefreshCw,
   UserPlus,
   UserCheck,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import {
@@ -35,6 +38,10 @@ interface ArtistAlbumItem {
   year?: string;
   type?: string;
   coverUrl?: string;
+  subtitle?: string;
+  source?: 'youtube' | 'soundcloud';
+  permalinkUrl?: string;
+  trackCount?: number;
 }
 
 interface RelatedArtistItem {
@@ -42,17 +49,28 @@ interface RelatedArtistItem {
   name: string;
   subscribers?: string;
   avatarUrl?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  artistUrl?: string;
+  scUserId?: string;
 }
 
 interface ArtistProfileData {
   id: string;
+  scUserId?: string;
   name: string;
   description?: string;
   avatarUrl?: string;
   bannerUrl?: string;
   subscribers?: string;
+  followersCount?: number;
+  trackCount?: number;
+  verified?: boolean;
+  permalinkUrl?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
   topTracks: TrackItem[];
+  allTracks?: TrackItem[];
   albums: ArtistAlbumItem[];
+  playlists?: ArtistAlbumItem[];
   relatedArtists: RelatedArtistItem[];
 }
 
@@ -92,21 +110,25 @@ export const ArtistView: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandBio, setExpandBio] = useState(false);
+  const [showAllTracks, setShowAllTracks] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    if (!artistTarget?.id && !artistTarget?.name) return;
+    if (!artistTarget?.id && !artistTarget?.name && !artistTarget?.artistUrl) return;
 
     let cancelled = false;
     setIsLoading(true);
     setError(null);
     setExpandBio(false);
+    setShowAllTracks(false);
 
     async function loadArtist() {
       try {
         const params = new URLSearchParams();
         if (artistTarget?.id) params.set('id', artistTarget.id);
         if (artistTarget?.name) params.set('name', artistTarget.name);
+        if (artistTarget?.source) params.set('source', artistTarget.source);
+        if (artistTarget?.artistUrl) params.set('artistUrl', artistTarget.artistUrl);
 
         const res = await fetch(resolveApiUrl(`/api/music/artist?${params.toString()}`));
         if (!res.ok) {
@@ -132,10 +154,15 @@ export const ArtistView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [artistTarget?.id, artistTarget?.name, retryCount]);
+  }, [
+    artistTarget?.id,
+    artistTarget?.name,
+    artistTarget?.source,
+    artistTarget?.artistUrl,
+    retryCount,
+  ]);
 
-  const syncedTopTracks = useMemo(() => {
-    const rawTracks = profile?.topTracks || [];
+  const syncTrackList = (rawTracks: TrackItem[]): TrackItem[] => {
     if (rawTracks.length === 0) return rawTracks;
     const libraryMap = new Map(library.map((tr) => [tr.id, tr]));
     return rawTracks.map((track) => {
@@ -180,7 +207,31 @@ export const ArtistView: React.FC = () => {
         bpm: nextBpm,
       };
     });
+  };
+
+  const syncedTopTracks = useMemo(
+    () => syncTrackList(profile?.topTracks || []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      profile?.topTracks,
+      currentTrack?.id,
+      currentTrack?.duration,
+      currentTrack?.bpm,
+      library,
+      trackMetaById,
+      trackMetaRevision,
+    ]
+  );
+
+  const syncedAllTracks = useMemo(() => {
+    const raw =
+      profile?.allTracks && profile.allTracks.length > 0
+        ? profile.allTracks
+        : profile?.topTracks || [];
+    return syncTrackList(raw);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    profile?.allTracks,
     profile?.topTracks,
     currentTrack?.id,
     currentTrack?.duration,
@@ -190,14 +241,22 @@ export const ArtistView: React.FC = () => {
     trackMetaRevision,
   ]);
 
+  const canExpandTracks = syncedAllTracks.length > 10;
+  const displayedArtistTracks = useMemo(() => {
+    if (!canExpandTracks) return syncedAllTracks;
+    return showAllTracks ? syncedAllTracks : syncedTopTracks.slice(0, 10);
+  }, [canExpandTracks, showAllTracks, syncedAllTracks, syncedTopTracks]);
+
   const handlePlayTopTracks = () => {
-    if (!syncedTopTracks.length) return;
-    playTrack(syncedTopTracks[0], 0, syncedTopTracks);
+    const queue = showAllTracks ? syncedAllTracks : syncedTopTracks;
+    if (!queue.length) return;
+    playTrack(queue[0], 0, queue);
   };
 
   const handleShuffleArtistRadio = () => {
-    if (!syncedTopTracks.length) return;
-    const shuffled = [...syncedTopTracks];
+    const pool = syncedAllTracks.length > 0 ? syncedAllTracks : syncedTopTracks;
+    if (!pool.length) return;
+    const shuffled = [...pool];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -287,8 +346,17 @@ export const ArtistView: React.FC = () => {
               </div>
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
-                <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
-                  {t('entity.verifiedArtistTag')}
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                    {profile.source === 'soundcloud'
+                      ? t('entity.soundcloudArtistTag')
+                      : t('entity.verifiedArtistTag')}
+                  </span>
+                  {(profile.source === 'soundcloud' || profile.source === 'merged') && (
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[9px] font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
+                      {profile.source === 'merged' ? 'YT + SC' : 'SC'}
+                    </span>
+                  )}
                 </div>
                 <h2 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
                   {profile.name}
@@ -377,6 +445,8 @@ export const ArtistView: React.FC = () => {
                             id: profile.id,
                             name: profile.name,
                             thumbnail: profile.avatarUrl,
+                            source: profile.source,
+                            artistUrl: profile.permalinkUrl,
                           })
                         }
                         className={`flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] border text-xs font-mono font-bold transition-all ${
@@ -404,12 +474,41 @@ export const ArtistView: React.FC = () => {
             </div>
           </div>
 
-          {/* Top Tracks */}
-          {syncedTopTracks.length > 0 && (
-            <TrackTable
-              tracks={syncedTopTracks}
-              title={t('entity.topTracksTitle', { name: profile.name })}
-            />
+          {/* Top / All Tracks */}
+          {displayedArtistTracks.length > 0 && (
+            <div className="space-y-2.5">
+              <TrackTable
+                tracks={displayedArtistTracks}
+                title={
+                  showAllTracks
+                    ? t('entity.allTracksTitle', { name: profile.name })
+                    : t('entity.topTracksTitle', { name: profile.name })
+                }
+              />
+              {canExpandTracks && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTracks((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white/80 hover:text-white transition-all"
+                  >
+                    {showAllTracks ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>{t('entity.showTopTracksBtn')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>
+                          {t('entity.showAllTracksBtn', { count: syncedAllTracks.length })}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Albums & Singles Shelf */}
@@ -430,7 +529,7 @@ export const ArtistView: React.FC = () => {
                     onClick={() => openAlbumPage(album.id)}
                     className="group text-left p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex flex-col gap-2.5"
                   >
-                    <div className="w-full aspect-square flex items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-black/50">
+                    <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-black/50">
                       <CoverArt
                         seed={album.title.length * 19}
                         coverUrl={album.coverUrl}
@@ -439,13 +538,69 @@ export const ArtistView: React.FC = () => {
                         className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                         alt={album.title}
                       />
+                      {album.source === 'soundcloud' && (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[8px] font-mono uppercase bg-black/75 border border-white/15 text-white/80">
+                          SC
+                        </span>
+                      )}
                     </div>
                     <div className="min-w-0 w-full">
                       <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                         {album.title}
                       </div>
                       <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
-                        {[album.year, album.type].filter(Boolean).join(' • ') || t('entity.releaseFallback')}
+                        {album.subtitle ||
+                          [album.year, album.type].filter(Boolean).join(' • ') ||
+                          t('entity.releaseFallback')}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Playlists & Sets Shelf (SoundCloud sets / artist playlists) */}
+          {Array.isArray(profile.playlists) && profile.playlists.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 px-1">
+                <ListMusic className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="font-display text-sm font-bold tracking-wide text-white uppercase">
+                  {t('entity.playlistsSetsTitle')}
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {profile.playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => openAlbumPage(pl.id)}
+                    className="group text-left p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex flex-col gap-2.5"
+                  >
+                    <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-black/50">
+                      <CoverArt
+                        seed={pl.title.length * 29}
+                        coverUrl={pl.coverUrl}
+                        size={160}
+                        quality="md"
+                        className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                        alt={pl.title}
+                      />
+                      {pl.source === 'soundcloud' && (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[8px] font-mono uppercase bg-black/75 border border-white/15 text-white/80">
+                          SC
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 w-full">
+                      <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                        {pl.title}
+                      </div>
+                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                        {pl.subtitle ||
+                          [pl.year, pl.type].filter(Boolean).join(' • ') ||
+                          t('common.playlist')}
                       </div>
                     </div>
                   </button>
@@ -469,7 +624,14 @@ export const ArtistView: React.FC = () => {
                   <button
                     key={rel.id}
                     type="button"
-                    onClick={() => openArtistPage({ id: rel.id, name: rel.name })}
+                    onClick={() =>
+                      openArtistPage({
+                        id: rel.id,
+                        name: rel.name,
+                        source: rel.source === 'soundcloud' ? 'soundcloud' : 'auto',
+                        artistUrl: rel.artistUrl,
+                      })
+                    }
                     className="group shrink-0 w-36 p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all flex flex-col items-center text-center gap-2"
                   >
                     <CoverArt
@@ -480,8 +642,15 @@ export const ArtistView: React.FC = () => {
                       alt={rel.name}
                     />
                     <div className="w-full min-w-0">
-                      <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)]">
-                        {rel.name}
+                      <div className="flex items-center justify-center gap-1 min-w-0">
+                        <span className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)]">
+                          {rel.name}
+                        </span>
+                        {rel.source === 'soundcloud' && (
+                          <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                            SC
+                          </span>
+                        )}
                       </div>
                       {rel.subscribers && (
                         <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">

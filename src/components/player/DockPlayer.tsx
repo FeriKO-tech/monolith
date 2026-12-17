@@ -30,7 +30,7 @@ import {
   PictureInPicture2,
 } from 'lucide-react';
 import audioEngine from '@/lib/audioEngine';
-import { useMonolithStore } from '@/lib/store';
+import { useMonolithStore, buildArtistNavTargetForTrack } from '@/lib/store';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { isDesktopApp } from '@/lib/platform';
 import { triggerHaptic } from '@/lib/haptics';
@@ -392,7 +392,9 @@ export const DockPlayer: React.FC = () => {
             <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
               <ArtistLinks
                 artist={currentTrack.artist}
-                onOpenArtist={(name) => openArtistPage({ name })}
+                onOpenArtist={(name) =>
+                  openArtistPage(buildArtistNavTargetForTrack(currentTrack, name))
+                }
                 titlePrefix={t('nav.artistProfile')}
                 className="min-w-0 text-xs text-white/60 truncate text-left"
                 buttonClassName="hover:text-white hover:underline transition-colors"
@@ -804,7 +806,9 @@ export const DockPlayer: React.FC = () => {
             <div className="flex items-center gap-1.5 text-[11px] text-white/55 min-w-0">
               <ArtistLinks
                 artist={currentTrack.artist}
-                onOpenArtist={(name) => openArtistPage({ name })}
+                onOpenArtist={(name) =>
+                  openArtistPage(buildArtistNavTargetForTrack(currentTrack, name))
+                }
                 stopPropagation
                 titlePrefix={t('nav.artistProfile')}
                 className="truncate text-left min-w-0"

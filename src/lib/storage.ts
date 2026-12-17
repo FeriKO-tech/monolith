@@ -38,6 +38,8 @@ export interface StoredOnlineTrack {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
   album: string;
   genre: string;
   bpm: number;
@@ -80,6 +82,8 @@ export interface FollowedArtist {
   id?: string;
   name: string;
   thumbnail?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  artistUrl?: string;
   followedAt: number;
 }
 

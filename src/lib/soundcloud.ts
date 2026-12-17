@@ -17,6 +17,10 @@ const META_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
 const META_CACHE_MAX = 400;
 const URL_RESOLVE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const URL_RESOLVE_CACHE_MAX = 150;
+const ARTIST_PROFILE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const ARTIST_PROFILE_CACHE_MAX = 100;
+const PLAYLIST_DETAIL_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const PLAYLIST_DETAIL_CACHE_MAX = 100;
 
 const MIN_TRACK_DURATION_MS = 20_000; // 20s
 const MAX_TRACK_DURATION_MS = 5_400_000; // 90m
@@ -45,6 +49,29 @@ export interface SoundCloudTranscoding {
   };
 }
 
+export interface RawSoundCloudUser {
+  id?: number | string;
+  kind?: string;
+  username?: string;
+  full_name?: string;
+  permalink?: string;
+  permalink_url?: string;
+  avatar_url?: string | null;
+  visuals?: {
+    visuals?: Array<{ visual_url?: string }>;
+  } | null;
+  description?: string | null;
+  followers_count?: number;
+  track_count?: number;
+  playlist_count?: number;
+  verified?: boolean;
+  badges?: {
+    pro?: boolean;
+    pro_unlimited?: boolean;
+    verified?: boolean;
+  };
+}
+
 export interface RawSoundCloudTrack {
   id?: number | string;
   kind?: string;
@@ -59,10 +86,9 @@ export interface RawSoundCloudTrack {
   monetization_model?: string;
   track_authorization?: string;
   tag_list?: string;
-  user?: {
-    username?: string;
-    avatar_url?: string | null;
-  };
+  playback_count?: number;
+  likes_count?: number;
+  user?: RawSoundCloudUser;
   publisher_metadata?: {
     artist?: string;
     album_title?: string;
@@ -72,11 +98,31 @@ export interface RawSoundCloudTrack {
   };
 }
 
+export interface RawSoundCloudPlaylist {
+  id?: number | string;
+  kind?: string;
+  title?: string;
+  permalink?: string;
+  permalink_url?: string;
+  artwork_url?: string | null;
+  is_album?: boolean;
+  set_type?: string;
+  track_count?: number;
+  created_at?: string;
+  release_date?: string | null;
+  display_date?: string | null;
+  description?: string | null;
+  user?: RawSoundCloudUser;
+  tracks?: RawSoundCloudTrack[];
+}
+
 export interface SoundCloudNormalizedTrack {
   id: string;
   scTrackId: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
   album: string;
   genre: string;
   bpm: number;
@@ -92,6 +138,86 @@ export interface SoundCloudNormalizedTrack {
   bitrate: string;
   sampleRate: string;
   externalUrl?: string;
+  playbackCount?: number;
+}
+
+export interface SoundCloudUserSummary {
+  id: string;
+  scUserId: string;
+  name: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  subscribers?: string;
+  followersCount: number;
+  trackCount: number;
+  verified: boolean;
+  permalinkUrl?: string;
+  source: 'soundcloud';
+}
+
+export interface SoundCloudPlaylistSummary {
+  id: string;
+  scPlaylistId: string;
+  title: string;
+  author: string;
+  authorId?: string;
+  authorUrl?: string;
+  coverUrl?: string;
+  itemCount?: string;
+  trackCount: number;
+  year?: string;
+  isAlbum: boolean;
+  setType?: string;
+  permalinkUrl?: string;
+  source: 'soundcloud';
+}
+
+export interface SoundCloudReleaseCard {
+  id: string;
+  title: string;
+  year?: string;
+  coverUrl?: string;
+  subtitle?: string;
+  source: 'soundcloud';
+  permalinkUrl?: string;
+  trackCount?: number;
+}
+
+export interface SoundCloudArtistProfile {
+  id: string;
+  scUserId: string;
+  name: string;
+  description?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  subscribers?: string;
+  followersCount: number;
+  trackCount: number;
+  verified: boolean;
+  permalinkUrl?: string;
+  source: 'soundcloud';
+  topTracks: SoundCloudNormalizedTrack[];
+  allTracks: SoundCloudNormalizedTrack[];
+  albums: SoundCloudReleaseCard[];
+  playlists: SoundCloudReleaseCard[];
+  relatedArtists: SoundCloudUserSummary[];
+}
+
+export interface SoundCloudPlaylistDetail {
+  id: string;
+  scPlaylistId: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  year?: string;
+  subtitle?: string;
+  coverUrl?: string;
+  permalinkUrl?: string;
+  isAlbum: boolean;
+  source: 'soundcloud';
+  tracks: SoundCloudNormalizedTrack[];
+  snipTracks: SoundCloudSnipEntry[];
 }
 
 export interface SoundCloudSnipEntry {
@@ -143,6 +269,8 @@ interface SoundCloudGlobalState {
   streamCache: Map<string, LruItem<ResolvedSoundCloudStream>>;
   metaCache: Map<string, LruItem<SoundCloudCachedMeta>>;
   resolveUrlCache: Map<string, LruItem<SoundCloudResolvedResource>>;
+  artistProfileCache: Map<string, LruItem<SoundCloudArtistProfile>>;
+  playlistDetailCache: Map<string, LruItem<SoundCloudPlaylistDetail>>;
 }
 
 const globalScStore = globalThis as typeof globalThis & {
@@ -161,9 +289,14 @@ function getScState(): SoundCloudGlobalState {
       streamCache: new Map(),
       metaCache: new Map(),
       resolveUrlCache: new Map(),
+      artistProfileCache: new Map(),
+      playlistDetailCache: new Map(),
     };
   }
-  return globalScStore.__monolithSoundCloud;
+  const state = globalScStore.__monolithSoundCloud;
+  if (!state.artistProfileCache) state.artistProfileCache = new Map();
+  if (!state.playlistDetailCache) state.playlistDetailCache = new Map();
+  return state;
 }
 
 function lruGet<T>(map: Map<string, LruItem<T>>, key: string): T | null {
@@ -451,6 +584,7 @@ export function normalizeSoundCloudTrack(raw: RawSoundCloudTrack): SoundCloudNor
   const username = cleanText(raw.user?.username);
   let artist = publisherArtist || username || 'SoundCloud Artist';
   let title = cleanSoundCloudTitle(rawTitle, artist);
+  let overriddenFromSplit = false;
 
   // If no publisher artist and title has "Artist - Track", split cleanly when uploader looks like a repost/label channel
   if (!publisherArtist && title === rawTitle) {
@@ -461,9 +595,39 @@ export function normalizeSoundCloudTrack(raw: RawSoundCloudTrack): SoundCloudNor
       if (left && right && !/^(?:prod\.?|feat\.?|ft\.?)/i.test(right)) {
         artist = left;
         title = right;
+        overriddenFromSplit = true;
       }
     }
   }
+
+  const rawUserId =
+    raw.user?.id !== undefined && raw.user?.id !== null ? String(raw.user.id).trim() : '';
+  const validUserId = /^\d{3,16}$/.test(rawUserId) ? rawUserId : '';
+  const rawUserPermalink =
+    typeof raw.user?.permalink_url === 'string' && raw.user.permalink_url.startsWith('https://')
+      ? raw.user.permalink_url
+      : undefined;
+  const uploaderMatchesArtist =
+    Boolean(validUserId) &&
+    (!overriddenFromSplit
+      ? !publisherArtist ||
+        !username ||
+        isStrictSoundCloudArtistNameMatch(
+          publisherArtist,
+          username,
+          raw.user?.permalink || rawUserPermalink
+        )
+      : isStrictSoundCloudArtistNameMatch(
+          artist,
+          username,
+          raw.user?.permalink || rawUserPermalink
+        ));
+  const artistId = uploaderMatchesArtist ? `sc-user-${validUserId}` : undefined;
+  const artistUrl = uploaderMatchesArtist ? rawUserPermalink : undefined;
+  const playbackCount =
+    typeof raw.playback_count === 'number' && Number.isFinite(raw.playback_count) && raw.playback_count > 0
+      ? Math.round(raw.playback_count)
+      : undefined;
 
   const durationMs = Number(raw.full_duration || raw.duration || 0);
   const duration = Math.max(1, Math.round(durationMs / 1000));
@@ -492,6 +656,8 @@ export function normalizeSoundCloudTrack(raw: RawSoundCloudTrack): SoundCloudNor
     scTrackId: idStr,
     title,
     artist,
+    ...(artistId ? { artistId } : {}),
+    ...(artistUrl ? { artistUrl } : {}),
     album,
     genre,
     bpm: 0,
@@ -507,6 +673,7 @@ export function normalizeSoundCloudTrack(raw: RawSoundCloudTrack): SoundCloudNor
     bitrate: '128-256 kbps SC',
     sampleRate: '44.1 kHz',
     ...(externalUrl ? { externalUrl } : {}),
+    ...(playbackCount ? { playbackCount } : {}),
   };
 }
 
@@ -1014,7 +1181,8 @@ export async function resolveSoundCloudUrl(
     const rawItems = resolved.tracks.slice(0, 100);
     const stubIds: string[] = [];
     for (const item of rawItems) {
-      if (!item?.title && item?.id !== undefined) {
+      const hasMedia = Array.isArray(item?.media?.transcodings) && item.media.transcodings.length > 0;
+      if ((!item?.title || !hasMedia) && item?.id !== undefined) {
         stubIds.push(String(item.id));
       }
     }
@@ -1022,7 +1190,7 @@ export async function resolveSoundCloudUrl(
     const hydratedById = new Map<string, RawSoundCloudTrack>();
     if (stubIds.length > 0) {
       const fetched = await fetchSoundCloudTracksByIds(stubIds, {
-        timeoutMs: 4000,
+        timeoutMs: 3000,
         signal: options?.signal,
       });
       for (const item of fetched) {
@@ -1032,20 +1200,7 @@ export async function resolveSoundCloudUrl(
       }
     }
 
-    const tracks: SoundCloudNormalizedTrack[] = [];
-    const snipTracks: SoundCloudSnipEntry[] = [];
-    for (const item of rawItems) {
-      const idStr = item?.id !== undefined ? String(item.id) : '';
-      const fullRaw = item?.title ? item : hydratedById.get(idStr);
-      if (!fullRaw) continue;
-      const normalized = normalizeSoundCloudTrack(fullRaw);
-      if (normalized) {
-        tracks.push(normalized);
-      } else {
-        const snip = toSnipEntry(fullRaw);
-        if (snip) snipTracks.push(snip);
-      }
-    }
+    const { tracks, snipTracks } = hydrateSoundCloudPlaylistTracks(rawItems, hydratedById);
 
     if (tracks.length === 0 && snipTracks.length === 0) return null;
 
@@ -1242,4 +1397,796 @@ export async function findBestSoundCloudMatch(
     }
   );
   return best;
+}
+
+const SC_GENERIC_ARTIST_RE =
+  /^(?:soundcloud\s*artist|youtube\s*(?:audio|artist|music)?|unknown(?:\s*artist)?|various\s*artists?|audius\s*creator|release)$/i;
+
+const SC_OFFICIAL_SUFFIXES = [
+  'official',
+  'music',
+  'records',
+  'beats',
+  'sound',
+  'sounds',
+  'archive',
+  'tv',
+  'vevo',
+];
+
+function formatCompactCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '0';
+  if (count >= 1_000_000) {
+    const val = (count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1);
+    return `${val.replace(/\.0$/, '')}M`;
+  }
+  if (count >= 1_000) {
+    const val = (count / 1_000).toFixed(count >= 100_000 ? 0 : 1);
+    return `${val.replace(/\.0$/, '')}K`;
+  }
+  return String(Math.round(count));
+}
+
+function normalizeScArtistCompare(raw: string): string {
+  return (raw || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/\s*vevo$/i, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeScArtistSlug(raw: string): string {
+  return normalizeScArtistCompare(raw).replace(/\s+/g, '');
+}
+
+function extractPermalinkSlug(permalinkOrUrl?: string | null): string {
+  if (!permalinkOrUrl || typeof permalinkOrUrl !== 'string') return '';
+  const trimmed = permalinkOrUrl.trim();
+  if (!trimmed) return '';
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const u = new URL(trimmed);
+      const firstSeg = u.pathname.split('/').filter(Boolean)[0] || '';
+      return normalizeScArtistSlug(decodeURIComponent(firstSeg));
+    }
+  } catch {
+    // fallback to plain text slug normalization
+  }
+  return normalizeScArtistSlug(trimmed);
+}
+
+/**
+ * Strict SoundCloud artist name matcher (normalizes yo -> e, punctuation, and case).
+ * Prevents blindly accepting candidates[0] when searching SoundCloud users by artist name.
+ */
+export function isStrictSoundCloudArtistNameMatch(
+  requestedName: string,
+  candidateName?: string | null,
+  candidatePermalink?: string | null
+): boolean {
+  const cleanReq = cleanText(requestedName);
+  if (!cleanReq || SC_GENERIC_ARTIST_RE.test(cleanReq)) return false;
+
+  const reqNorm = normalizeScArtistCompare(cleanReq);
+  const reqSlug = normalizeScArtistSlug(cleanReq);
+  if (!reqNorm || !reqSlug) return false;
+
+  const candNorm = normalizeScArtistCompare(candidateName || '');
+  const candSlug = normalizeScArtistSlug(candidateName || '');
+  const permSlug = extractPermalinkSlug(candidatePermalink);
+
+  if (candNorm && reqNorm === candNorm) return true;
+  if (reqSlug.length >= 2 && candSlug && reqSlug === candSlug) return true;
+  if (reqSlug.length >= 3 && permSlug && reqSlug === permSlug) return true;
+
+  if (candNorm) {
+    for (const suffix of SC_OFFICIAL_SUFFIXES) {
+      if (candNorm === `${reqNorm} ${suffix}`) return true;
+      if (reqSlug.length >= 3 && candSlug === `${reqSlug}${suffix}`) return true;
+    }
+  }
+  if (reqSlug.length >= 3 && permSlug) {
+    for (const suffix of SC_OFFICIAL_SUFFIXES) {
+      if (permSlug === `${reqSlug}${suffix}`) return true;
+    }
+  }
+
+  return false;
+}
+
+export function classifySoundCloudSetKind(
+  raw: Pick<RawSoundCloudPlaylist, 'is_album' | 'set_type'> | null | undefined
+): 'album' | 'playlist' {
+  if (!raw) return 'playlist';
+  if (raw.is_album === true) return 'album';
+  const setType = typeof raw.set_type === 'string' ? raw.set_type.trim().toLowerCase() : '';
+  if (setType === 'album' || setType === 'ep' || setType === 'single' || setType === 'compilation') {
+    return 'album';
+  }
+  return 'playlist';
+}
+
+/**
+ * Pure helper hydrating SoundCloud playlist track arrays where items after #5 may be ID-only stubs.
+ */
+export function hydrateSoundCloudPlaylistTracks(
+  rawItems: RawSoundCloudTrack[],
+  hydratedById: Map<string, RawSoundCloudTrack>
+): { tracks: SoundCloudNormalizedTrack[]; snipTracks: SoundCloudSnipEntry[] } {
+  const tracks: SoundCloudNormalizedTrack[] = [];
+  const snipTracks: SoundCloudSnipEntry[] = [];
+  const seenTrackIds = new Set<string>();
+
+  for (const item of rawItems) {
+    if (!item || typeof item !== 'object') continue;
+    const idStr = item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
+    const hasFullMedia =
+      Boolean(item.title) &&
+      Array.isArray(item.media?.transcodings) &&
+      item.media.transcodings.length > 0;
+    const fullRaw = hasFullMedia ? item : idStr ? hydratedById.get(idStr) || item : item;
+    if (!fullRaw) continue;
+
+    const normalized = normalizeSoundCloudTrack(fullRaw);
+    if (normalized) {
+      if (!seenTrackIds.has(normalized.id)) {
+        seenTrackIds.add(normalized.id);
+        tracks.push(normalized);
+      }
+    } else {
+      const snip = toSnipEntry(fullRaw);
+      if (snip && (!snip.scTrackId || !seenTrackIds.has(`snip-${snip.scTrackId}`))) {
+        if (snip.scTrackId) seenTrackIds.add(`snip-${snip.scTrackId}`);
+        snipTracks.push(snip);
+      }
+    }
+  }
+
+  return { tracks, snipTracks };
+}
+
+export function parseSoundCloudNumericId(
+  raw: string | undefined | null,
+  prefix: 'sc-user-' | 'sc-pl-'
+): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith(prefix)) {
+    const rest = trimmed.slice(prefix.length).trim();
+    return /^\d{3,16}$/.test(rest) ? rest : null;
+  }
+  return /^\d{3,16}$/.test(trimmed) ? trimmed : null;
+}
+
+function extractScYear(raw: {
+  release_date?: string | null;
+  display_date?: string | null;
+  created_at?: string | null;
+}): string | undefined {
+  const src = raw.release_date || raw.display_date || raw.created_at || '';
+  const m = String(src).match(/\b(19\d{2}|20\d{2})\b/);
+  return m?.[1];
+}
+
+function normalizeSoundCloudUserSummary(raw: RawSoundCloudUser): SoundCloudUserSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const uid = raw.id !== undefined && raw.id !== null ? String(raw.id).trim() : '';
+  if (!/^\d{3,16}$/.test(uid)) return null;
+  const name = cleanText(raw.username) || cleanText(raw.full_name);
+  if (!name) return null;
+
+  const followersCount =
+    typeof raw.followers_count === 'number' && Number.isFinite(raw.followers_count)
+      ? Math.max(0, Math.round(raw.followers_count))
+      : 0;
+  const trackCount =
+    typeof raw.track_count === 'number' && Number.isFinite(raw.track_count)
+      ? Math.max(0, Math.round(raw.track_count))
+      : 0;
+  const verified = Boolean(raw.verified || raw.badges?.verified);
+  const avatarUrl = upgradeSoundCloudArtworkUrl(raw.avatar_url);
+  const rawBanner = raw.visuals?.visuals?.[0]?.visual_url;
+  const bannerUrl =
+    typeof rawBanner === 'string' && rawBanner.startsWith('http')
+      ? rawBanner.replace(/^http:\/\//i, 'https://')
+      : undefined;
+  const permalinkUrl =
+    typeof raw.permalink_url === 'string' && raw.permalink_url.startsWith('https://')
+      ? raw.permalink_url
+      : undefined;
+
+  const subscribers =
+    followersCount > 0
+      ? `${formatCompactCount(followersCount)} followers`
+      : trackCount > 0
+      ? `${trackCount} tracks`
+      : undefined;
+
+  return {
+    id: `sc-user-${uid}`,
+    scUserId: uid,
+    name,
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(bannerUrl ? { bannerUrl } : {}),
+    ...(subscribers ? { subscribers } : {}),
+    followersCount,
+    trackCount,
+    verified,
+    ...(permalinkUrl ? { permalinkUrl } : {}),
+    source: 'soundcloud',
+  };
+}
+
+function normalizeSoundCloudPlaylistSummary(
+  raw: RawSoundCloudPlaylist
+): SoundCloudPlaylistSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const pid = raw.id !== undefined && raw.id !== null ? String(raw.id).trim() : '';
+  if (!/^\d{3,16}$/.test(pid)) return null;
+  const title = cleanText(raw.title);
+  if (!title) return null;
+
+  const trackCount =
+    typeof raw.track_count === 'number' && Number.isFinite(raw.track_count)
+      ? Math.max(0, Math.round(raw.track_count))
+      : Array.isArray(raw.tracks)
+      ? raw.tracks.length
+      : 0;
+  if (trackCount <= 0) return null;
+
+  const author = cleanText(raw.user?.username) || cleanText(raw.user?.full_name) || 'SoundCloud';
+  const rawAuthorId =
+    raw.user?.id !== undefined && raw.user?.id !== null ? String(raw.user.id).trim() : '';
+  const authorId = /^\d{3,16}$/.test(rawAuthorId) ? `sc-user-${rawAuthorId}` : undefined;
+  const authorUrl =
+    typeof raw.user?.permalink_url === 'string' && raw.user.permalink_url.startsWith('https://')
+      ? raw.user.permalink_url
+      : undefined;
+  const firstTrackArt = Array.isArray(raw.tracks)
+    ? raw.tracks.find((t) => typeof t?.artwork_url === 'string' && t.artwork_url)?.artwork_url
+    : undefined;
+  const coverUrl =
+    upgradeSoundCloudArtworkUrl(raw.artwork_url) ||
+    upgradeSoundCloudArtworkUrl(firstTrackArt) ||
+    upgradeSoundCloudArtworkUrl(raw.user?.avatar_url);
+  const permalinkUrl =
+    typeof raw.permalink_url === 'string' && raw.permalink_url.startsWith('https://')
+      ? raw.permalink_url
+      : undefined;
+  const year = extractScYear(raw);
+  const isAlbum = classifySoundCloudSetKind(raw) === 'album';
+  const setType = cleanText(raw.set_type) || undefined;
+
+  return {
+    id: `sc-pl-${pid}`,
+    scPlaylistId: pid,
+    title,
+    author,
+    ...(authorId ? { authorId } : {}),
+    ...(authorUrl ? { authorUrl } : {}),
+    ...(coverUrl ? { coverUrl } : {}),
+    itemCount: `${trackCount} tracks`,
+    trackCount,
+    ...(year ? { year } : {}),
+    isAlbum,
+    ...(setType ? { setType } : {}),
+    ...(permalinkUrl ? { permalinkUrl } : {}),
+    source: 'soundcloud',
+  };
+}
+
+function toSoundCloudReleaseCard(raw: RawSoundCloudPlaylist): SoundCloudReleaseCard | null {
+  const summary = normalizeSoundCloudPlaylistSummary(raw);
+  if (!summary) return null;
+  const kindLabel = summary.isAlbum
+    ? summary.setType && summary.setType.toLowerCase() === 'ep'
+      ? 'EP'
+      : 'Album'
+    : 'Playlist';
+  const subtitleParts = [kindLabel, summary.year, `${summary.trackCount} tracks`].filter(Boolean);
+  return {
+    id: summary.id,
+    title: summary.title,
+    ...(summary.year ? { year: summary.year } : {}),
+    ...(summary.coverUrl ? { coverUrl: summary.coverUrl } : {}),
+    subtitle: subtitleParts.join(' · '),
+    source: 'soundcloud',
+    ...(summary.permalinkUrl ? { permalinkUrl: summary.permalinkUrl } : {}),
+    trackCount: summary.trackCount,
+  };
+}
+
+/**
+ * Search SoundCloud artist/user profiles (lightweight HTTP fetch, <= 2200ms).
+ */
+export async function searchSoundCloudUsers(
+  query: string,
+  options?: { limit?: number; timeoutMs?: number; signal?: AbortSignal }
+): Promise<SoundCloudUserSummary[]> {
+  const cleanQuery = cleanText(query);
+  if (!cleanQuery) return [];
+  const limit = Math.max(1, Math.min(10, options?.limit ?? 6));
+  const timeoutMs = Math.min(3000, Math.max(500, options?.timeoutMs ?? 2200));
+
+  const data = await scApiFetchJson<{ collection?: RawSoundCloudUser[] }>(
+    (clientId) =>
+      `${SC_API_BASE}/search/users?q=${encodeURIComponent(cleanQuery)}&client_id=${encodeURIComponent(
+        clientId
+      )}&limit=${Math.min(12, limit + 4)}&linked_partitioning=1`,
+    { timeoutMs, signal: options?.signal }
+  );
+
+  const collection = Array.isArray(data?.collection) ? data.collection : [];
+  const out: SoundCloudUserSummary[] = [];
+  const seen = new Set<string>();
+  for (const raw of collection) {
+    const user = normalizeSoundCloudUserSummary(raw);
+    if (!user || seen.has(user.id)) continue;
+    if (user.trackCount <= 0 && user.followersCount < 5) continue;
+    seen.add(user.id);
+    out.push(user);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * Search SoundCloud playlists & sets (lightweight HTTP fetch, <= 2200ms).
+ */
+export async function searchSoundCloudPlaylists(
+  query: string,
+  options?: { limit?: number; timeoutMs?: number; signal?: AbortSignal }
+): Promise<SoundCloudPlaylistSummary[]> {
+  const cleanQuery = cleanText(query);
+  if (!cleanQuery) return [];
+  const limit = Math.max(1, Math.min(10, options?.limit ?? 6));
+  const timeoutMs = Math.min(3000, Math.max(500, options?.timeoutMs ?? 2200));
+
+  const data = await scApiFetchJson<{ collection?: RawSoundCloudPlaylist[] }>(
+    (clientId) =>
+      `${SC_API_BASE}/search/playlists?q=${encodeURIComponent(cleanQuery)}&client_id=${encodeURIComponent(
+        clientId
+      )}&limit=${Math.min(12, limit + 4)}&linked_partitioning=1`,
+    { timeoutMs, signal: options?.signal }
+  );
+
+  const collection = Array.isArray(data?.collection) ? data.collection : [];
+  const out: SoundCloudPlaylistSummary[] = [];
+  const seen = new Set<string>();
+  for (const raw of collection) {
+    const pl = normalizeSoundCloudPlaylistSummary(raw);
+    if (!pl || seen.has(pl.id)) continue;
+    seen.add(pl.id);
+    out.push(pl);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * Fetch a full SoundCloud artist profile (header, top tracks, all tracks, albums/EPs,
+ * playlists/sets, and related artists) via parallel SoundCloud v2 HTTP calls (zero yt-dlp).
+ */
+export async function fetchSoundCloudArtistProfile(params: {
+  scUserId?: string;
+  permalinkUrl?: string;
+  name?: string;
+  signal?: AbortSignal;
+}): Promise<SoundCloudArtistProfile | null> {
+  const state = getScState();
+  const numericId = parseSoundCloudNumericId(params.scUserId, 'sc-user-');
+  const validUrl = params.permalinkUrl ? extractSoundCloudUrl(params.permalinkUrl) : null;
+  const cleanName = cleanText(params.name);
+
+  const cacheKeys: string[] = [];
+  if (numericId) cacheKeys.push(`id:${numericId}`);
+  if (validUrl) cacheKeys.push(`url:${validUrl.toLowerCase()}`);
+  if (cleanName) cacheKeys.push(`name:${normalizeScArtistCompare(cleanName)}`);
+
+  for (const key of cacheKeys) {
+    const hit = lruGet(state.artistProfileCache, key);
+    if (hit) return hit;
+  }
+
+  let rawUser: RawSoundCloudUser | null = null;
+
+  if (numericId) {
+    rawUser = await scApiFetchJson<RawSoundCloudUser>(
+      (clientId) =>
+        `${SC_API_BASE}/users/${encodeURIComponent(numericId)}?client_id=${encodeURIComponent(
+          clientId
+        )}`,
+      { timeoutMs: 2800, signal: params.signal }
+    );
+  } else if (validUrl) {
+    const expanded = await expandSoundCloudShortUrl(validUrl, {
+      timeoutMs: 2500,
+      signal: params.signal,
+    });
+    if (expanded) {
+      const resolved = await scApiFetchJson<RawSoundCloudUser>(
+        (clientId) =>
+          `${SC_API_BASE}/resolve?url=${encodeURIComponent(expanded)}&client_id=${encodeURIComponent(
+            clientId
+          )}`,
+        { timeoutMs: 2800, signal: params.signal }
+      );
+      if (resolved && resolved.kind === 'user') {
+        rawUser = resolved;
+      }
+    }
+  }
+
+  if (!rawUser && cleanName) {
+    const searchRes = await scApiFetchJson<{ collection?: RawSoundCloudUser[] }>(
+      (clientId) =>
+        `${SC_API_BASE}/search/users?q=${encodeURIComponent(cleanName)}&client_id=${encodeURIComponent(
+          clientId
+        )}&limit=8&linked_partitioning=1`,
+      { timeoutMs: 2500, signal: params.signal }
+    );
+    const candidates = Array.isArray(searchRes?.collection) ? searchRes.collection : [];
+    const strictMatches = candidates.filter((u) =>
+      isStrictSoundCloudArtistNameMatch(cleanName, u?.username, u?.permalink || u?.permalink_url)
+    );
+    if (strictMatches.length > 0) {
+      strictMatches.sort((a, b) => {
+        const aScore =
+          (a.verified || a.badges?.verified ? 1_000_000 : 0) +
+          (Number(a.followers_count) || 0) +
+          (Number(a.track_count) || 0) * 10;
+        const bScore =
+          (b.verified || b.badges?.verified ? 1_000_000 : 0) +
+          (Number(b.followers_count) || 0) +
+          (Number(b.track_count) || 0) * 10;
+        return bScore - aScore;
+      });
+      rawUser = strictMatches[0];
+    }
+  }
+
+  const userSummary = rawUser ? normalizeSoundCloudUserSummary(rawUser) : null;
+  if (!userSummary) return null;
+
+  const uid = userSummary.scUserId;
+  const cachedByUid = lruGet(state.artistProfileCache, `id:${uid}`);
+  if (cachedByUid) {
+    for (const key of cacheKeys) {
+      lruSet(state.artistProfileCache, key, cachedByUid, ARTIST_PROFILE_CACHE_TTL_MS, ARTIST_PROFILE_CACHE_MAX);
+    }
+    return cachedByUid;
+  }
+
+  const [tracksRes, topTracksRes, playlistsRes, relatedRes] = await Promise.allSettled([
+    scApiFetchJson<{ collection?: RawSoundCloudTrack[] }>(
+      (clientId) =>
+        `${SC_API_BASE}/users/${uid}/tracks?client_id=${encodeURIComponent(
+          clientId
+        )}&limit=40&linked_partitioning=1`,
+      { timeoutMs: 2800, signal: params.signal }
+    ),
+    scApiFetchJson<{ collection?: RawSoundCloudTrack[] }>(
+      (clientId) =>
+        `${SC_API_BASE}/users/${uid}/toptracks?client_id=${encodeURIComponent(
+          clientId
+        )}&limit=20&linked_partitioning=1`,
+      { timeoutMs: 2800, signal: params.signal }
+    ),
+    scApiFetchJson<{ collection?: RawSoundCloudPlaylist[] }>(
+      (clientId) =>
+        `${SC_API_BASE}/users/${uid}/playlists?client_id=${encodeURIComponent(
+          clientId
+        )}&limit=25&linked_partitioning=1`,
+      { timeoutMs: 2800, signal: params.signal }
+    ),
+    scApiFetchJson<{ collection?: RawSoundCloudUser[] }>(
+      (clientId) =>
+        `${SC_API_BASE}/users/${uid}/relatedartists?client_id=${encodeURIComponent(
+          clientId
+        )}&limit=10&linked_partitioning=1`,
+      { timeoutMs: 2500, signal: params.signal }
+    ),
+  ]);
+
+  const rawAllTracks =
+    tracksRes.status === 'fulfilled' && Array.isArray(tracksRes.value?.collection)
+      ? tracksRes.value.collection
+      : [];
+  const rawTopTracks =
+    topTracksRes.status === 'fulfilled' && Array.isArray(topTracksRes.value?.collection)
+      ? topTracksRes.value.collection
+      : [];
+  let rawSets =
+    playlistsRes.status === 'fulfilled' && Array.isArray(playlistsRes.value?.collection)
+      ? playlistsRes.value.collection
+      : [];
+  const rawRelated =
+    relatedRes.status === 'fulfilled' && Array.isArray(relatedRes.value?.collection)
+      ? relatedRes.value.collection
+      : [];
+
+  // Fallback when /users/:id/playlists returns empty: check split /albums and /playlists_without_albums
+  if (rawSets.length === 0 && !params.signal?.aborted) {
+    const [albumsFallback, plFallback] = await Promise.allSettled([
+      scApiFetchJson<{ collection?: RawSoundCloudPlaylist[] }>(
+        (clientId) =>
+          `${SC_API_BASE}/users/${uid}/albums?client_id=${encodeURIComponent(
+            clientId
+          )}&limit=15&linked_partitioning=1`,
+        { timeoutMs: 2000, signal: params.signal }
+      ),
+      scApiFetchJson<{ collection?: RawSoundCloudPlaylist[] }>(
+        (clientId) =>
+          `${SC_API_BASE}/users/${uid}/playlists_without_albums?client_id=${encodeURIComponent(
+            clientId
+          )}&limit=15&linked_partitioning=1`,
+        { timeoutMs: 2000, signal: params.signal }
+      ),
+    ]);
+    const extraAlbums =
+      albumsFallback.status === 'fulfilled' && Array.isArray(albumsFallback.value?.collection)
+        ? albumsFallback.value.collection.map((a) => ({ ...a, is_album: true }))
+        : [];
+    const extraPlaylists =
+      plFallback.status === 'fulfilled' && Array.isArray(plFallback.value?.collection)
+        ? plFallback.value.collection
+        : [];
+    rawSets = [...extraAlbums, ...extraPlaylists];
+  }
+
+  const normalizeList = (items: RawSoundCloudTrack[], maxCount: number): SoundCloudNormalizedTrack[] => {
+    const out: SoundCloudNormalizedTrack[] = [];
+    const seen = new Set<string>();
+    for (const raw of items) {
+      const norm = normalizeSoundCloudTrack(raw);
+      if (!norm || seen.has(norm.id)) continue;
+      // Ensure artist profile tracks carry this verified artistId & artistUrl when artist matches
+      const enriched: SoundCloudNormalizedTrack = {
+        ...norm,
+        artistId: norm.artistId || userSummary.id,
+        artistUrl: norm.artistUrl || userSummary.permalinkUrl,
+      };
+      seen.add(enriched.id);
+      out.push(enriched);
+      if (out.length >= maxCount) break;
+    }
+    return out;
+  };
+
+  const recentTracks = normalizeList(rawAllTracks, 40);
+  const explicitTop = normalizeList(rawTopTracks, 20);
+
+  const topTracks =
+    explicitTop.length > 0
+      ? explicitTop
+      : [...recentTracks]
+          .sort((a, b) => (b.playbackCount || 0) - (a.playbackCount || 0))
+          .slice(0, 15);
+
+  // Merge allTracks keeping top tracks first then remaining recent tracks (up to 40)
+  const allTracksMap = new Map<string, SoundCloudNormalizedTrack>();
+  for (const t of topTracks) allTracksMap.set(t.id, t);
+  for (const t of recentTracks) {
+    if (!allTracksMap.has(t.id)) allTracksMap.set(t.id, t);
+  }
+  const allTracks = Array.from(allTracksMap.values()).slice(0, 40);
+
+  const albums: SoundCloudReleaseCard[] = [];
+  const playlists: SoundCloudReleaseCard[] = [];
+  const seenSets = new Set<string>();
+  for (const rawSet of rawSets) {
+    const card = toSoundCloudReleaseCard(rawSet);
+    if (!card || seenSets.has(card.id)) continue;
+    seenSets.add(card.id);
+    if (classifySoundCloudSetKind(rawSet) === 'album') {
+      albums.push(card);
+    } else {
+      playlists.push(card);
+    }
+  }
+
+  const relatedArtists: SoundCloudUserSummary[] = [];
+  const seenRel = new Set<string>([userSummary.id]);
+  for (const rel of rawRelated) {
+    const normRel = normalizeSoundCloudUserSummary(rel);
+    if (!normRel || seenRel.has(normRel.id)) continue;
+    seenRel.add(normRel.id);
+    relatedArtists.push(normRel);
+    if (relatedArtists.length >= 10) break;
+  }
+
+  const description = cleanText(rawUser?.description || '').slice(0, 500) || undefined;
+  const profile: SoundCloudArtistProfile = {
+    id: userSummary.id,
+    scUserId: userSummary.scUserId,
+    name: userSummary.name,
+    ...(description ? { description } : {}),
+    ...(userSummary.avatarUrl ? { avatarUrl: userSummary.avatarUrl } : {}),
+    ...(userSummary.bannerUrl ? { bannerUrl: userSummary.bannerUrl } : {}),
+    ...(userSummary.subscribers ? { subscribers: userSummary.subscribers } : {}),
+    followersCount: userSummary.followersCount,
+    trackCount: userSummary.trackCount,
+    verified: userSummary.verified,
+    ...(userSummary.permalinkUrl ? { permalinkUrl: userSummary.permalinkUrl } : {}),
+    source: 'soundcloud',
+    topTracks,
+    allTracks,
+    albums: albums.slice(0, 20),
+    playlists: playlists.slice(0, 20),
+    relatedArtists,
+  };
+
+  lruSet(
+    state.artistProfileCache,
+    `id:${uid}`,
+    profile,
+    ARTIST_PROFILE_CACHE_TTL_MS,
+    ARTIST_PROFILE_CACHE_MAX
+  );
+  for (const key of cacheKeys) {
+    lruSet(
+      state.artistProfileCache,
+      key,
+      profile,
+      ARTIST_PROFILE_CACHE_TTL_MS,
+      ARTIST_PROFILE_CACHE_MAX
+    );
+  }
+  return profile;
+}
+
+/**
+ * Fetch a full SoundCloud playlist / album / set by `sc-pl-<id>`, numeric ID, or SoundCloud URL.
+ * Hydrates stub tracks beyond #5 via `/tracks?ids=...` in batches of 50 (zero yt-dlp).
+ */
+export async function fetchSoundCloudPlaylistByIdOrUrl(
+  idOrUrl: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<SoundCloudPlaylistDetail | null> {
+  const input = (idOrUrl || '').trim();
+  if (!input) return null;
+
+  const state = getScState();
+  const numericId = parseSoundCloudNumericId(input, 'sc-pl-');
+  const scUrl = !numericId ? extractSoundCloudUrl(input) : null;
+  if (!numericId && !scUrl) return null;
+
+  const cacheKey = numericId ? `id:${numericId}` : `url:${scUrl!.toLowerCase()}`;
+  const cached = lruGet(state.playlistDetailCache, cacheKey);
+  if (cached) return cached;
+
+  const timeoutMs = Math.min(3500, Math.max(800, options?.timeoutMs ?? 3000));
+  let rawPlaylist: RawSoundCloudPlaylist | null = null;
+
+  if (numericId) {
+    rawPlaylist = await scApiFetchJson<RawSoundCloudPlaylist>(
+      (clientId) =>
+        `${SC_API_BASE}/playlists/${encodeURIComponent(numericId)}?representation=full&client_id=${encodeURIComponent(
+          clientId
+        )}`,
+      { timeoutMs, signal: options?.signal }
+    );
+  } else if (scUrl) {
+    const expanded = await expandSoundCloudShortUrl(scUrl, {
+      timeoutMs: 2500,
+      signal: options?.signal,
+    });
+    if (expanded) {
+      const resolved = await scApiFetchJson<RawSoundCloudPlaylist>(
+        (clientId) =>
+          `${SC_API_BASE}/resolve?url=${encodeURIComponent(expanded)}&client_id=${encodeURIComponent(
+            clientId
+          )}`,
+        { timeoutMs, signal: options?.signal }
+      );
+      if (resolved && resolved.kind === 'playlist') {
+        rawPlaylist = resolved;
+      }
+    }
+  }
+
+  if (!rawPlaylist || !Array.isArray(rawPlaylist.tracks)) return null;
+
+  const pid =
+    rawPlaylist.id !== undefined && rawPlaylist.id !== null
+      ? String(rawPlaylist.id).trim()
+      : numericId || '';
+  if (!/^\d{3,16}$/.test(pid)) return null;
+
+  const rawItems = rawPlaylist.tracks.slice(0, 100);
+  const stubIds: string[] = [];
+  for (const item of rawItems) {
+    const hasMedia =
+      Boolean(item?.title) &&
+      Array.isArray(item?.media?.transcodings) &&
+      item.media.transcodings.length > 0;
+    if (!hasMedia && item?.id !== undefined) {
+      stubIds.push(String(item.id));
+    }
+  }
+
+  const hydratedById = new Map<string, RawSoundCloudTrack>();
+  if (stubIds.length > 0) {
+    const fetched = await fetchSoundCloudTracksByIds(stubIds, {
+      timeoutMs: 3000,
+      signal: options?.signal,
+    });
+    for (const item of fetched) {
+      if (item?.id !== undefined) {
+        hydratedById.set(String(item.id), item);
+      }
+    }
+  }
+
+  const { tracks, snipTracks } = hydrateSoundCloudPlaylistTracks(rawItems, hydratedById);
+  if (tracks.length === 0 && snipTracks.length === 0) return null;
+
+  const artist =
+    cleanText(rawPlaylist.user?.username) ||
+    cleanText(rawPlaylist.user?.full_name) ||
+    tracks[0]?.artist ||
+    'SoundCloud';
+  const rawAuthorId =
+    rawPlaylist.user?.id !== undefined && rawPlaylist.user?.id !== null
+      ? String(rawPlaylist.user.id).trim()
+      : '';
+  const artistId = /^\d{3,16}$/.test(rawAuthorId) ? `sc-user-${rawAuthorId}` : undefined;
+  const artistUrl =
+    typeof rawPlaylist.user?.permalink_url === 'string' &&
+    rawPlaylist.user.permalink_url.startsWith('https://')
+      ? rawPlaylist.user.permalink_url
+      : undefined;
+  const coverUrl =
+    upgradeSoundCloudArtworkUrl(rawPlaylist.artwork_url) ||
+    tracks.find((t) => t.coverUrl)?.coverUrl ||
+    snipTracks.find((t) => t.coverUrl)?.coverUrl ||
+    upgradeSoundCloudArtworkUrl(rawPlaylist.user?.avatar_url);
+  const permalinkUrl =
+    typeof rawPlaylist.permalink_url === 'string' && rawPlaylist.permalink_url.startsWith('https://')
+      ? rawPlaylist.permalink_url
+      : scUrl || undefined;
+  const year = extractScYear(rawPlaylist);
+  const isAlbum = classifySoundCloudSetKind(rawPlaylist) === 'album';
+  const subtitleParts = [
+    isAlbum ? 'Album' : 'Playlist',
+    year,
+    `${tracks.length} tracks`,
+  ].filter(Boolean);
+
+  const detail: SoundCloudPlaylistDetail = {
+    id: `sc-pl-${pid}`,
+    scPlaylistId: pid,
+    title: cleanText(rawPlaylist.title) || 'SoundCloud Playlist',
+    artist,
+    ...(artistId ? { artistId } : {}),
+    ...(artistUrl ? { artistUrl } : {}),
+    ...(year ? { year } : {}),
+    subtitle: subtitleParts.join(' · '),
+    ...(coverUrl ? { coverUrl } : {}),
+    ...(permalinkUrl ? { permalinkUrl } : {}),
+    isAlbum,
+    source: 'soundcloud',
+    tracks,
+    snipTracks,
+  };
+
+  lruSet(
+    state.playlistDetailCache,
+    `id:${pid}`,
+    detail,
+    PLAYLIST_DETAIL_CACHE_TTL_MS,
+    PLAYLIST_DETAIL_CACHE_MAX
+  );
+  lruSet(
+    state.playlistDetailCache,
+    cacheKey,
+    detail,
+    PLAYLIST_DETAIL_CACHE_TTL_MS,
+    PLAYLIST_DETAIL_CACHE_MAX
+  );
+  return detail;
 }

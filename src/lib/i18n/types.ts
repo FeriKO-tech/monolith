@@ -142,6 +142,7 @@ export interface Dictionary {
     tabForYou: string;
     tabTrending: string;
     tabAll: string;
+    tabSearchAll: string;
     tabAudius: string;
     tabVault: string;
     filterLabel: string;
@@ -1292,6 +1293,7 @@ export interface Dictionary {
     albumLoadError: string;
     retryBtn: string;
     albumReleaseTag: string;
+    playlistSetTag: string;
     playAlbumBtn: string;
     savedToPlaylists: string;
     saveAsPlaylist: string;
@@ -1301,12 +1303,17 @@ export interface Dictionary {
     artistUnavailableTitle: string;
     artistLoadError: string;
     verifiedArtistTag: string;
+    soundcloudArtistTag: string;
     showLessBtn: string;
     readBioBtn: string;
     playTopTracksBtn: string;
     shuffleArtistRadioBtn: string;
     topTracksTitle: string;
+    allTracksTitle: string;
+    showAllTracksBtn: string;
+    showTopTracksBtn: string;
     albumsSinglesTitle: string;
+    playlistsSetsTitle: string;
     releaseFallback: string;
     fansAlsoListenTitle: string;
     closeTrackMenuAria: string;

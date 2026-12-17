@@ -29,9 +29,14 @@ interface AlbumDetailData {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
   year?: string;
   subtitle?: string;
   coverUrl?: string;
+  source?: 'youtube' | 'soundcloud';
+  isPlaylist?: boolean;
+  permalinkUrl?: string;
   tracks: TrackItem[];
 }
 
@@ -241,8 +246,15 @@ export const AlbumView: React.FC = () => {
               />
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
-                <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
-                  {t('entity.albumReleaseTag')}
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                    {album.isPlaylist ? t('entity.playlistSetTag') : t('entity.albumReleaseTag')}
+                  </span>
+                  {album.source === 'soundcloud' && (
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[9px] font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
+                      SC
+                    </span>
+                  )}
                 </div>
                 <h2 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-white line-clamp-2">
                   {album.title}
@@ -250,7 +262,17 @@ export const AlbumView: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs font-mono text-white/70">
                   <ArtistLinks
                     artist={album.artist}
-                    onOpenArtist={(name) => openArtistPage({ name })}
+                    onOpenArtist={(name) => {
+                      const samePrimary =
+                        name.trim().toLowerCase() === (album.artist || '').trim().toLowerCase();
+                      openArtistPage({
+                        id: samePrimary ? album.artistId : undefined,
+                        name,
+                        source:
+                          samePrimary && album.source === 'soundcloud' ? 'soundcloud' : 'auto',
+                        artistUrl: samePrimary ? album.artistUrl : undefined,
+                      });
+                    }}
                     className="text-white font-semibold"
                     buttonClassName="hover:text-[var(--accent)] hover:underline transition-colors"
                   />
@@ -272,7 +294,9 @@ export const AlbumView: React.FC = () => {
                     className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{t('entity.playAlbumBtn')}</span>
+                    <span>
+                      {album.isPlaylist ? t('discover.playPlaylist') : t('entity.playAlbumBtn')}
+                    </span>
                   </button>
 
                   <button

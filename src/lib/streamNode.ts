@@ -1309,14 +1309,24 @@ export interface SearchArtistItem {
   name: string;
   subscribers?: string;
   avatarUrl?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  artistUrl?: string;
+  scUserId?: string;
 }
 
 export interface SearchPlaylistItem {
   id: string;
   title: string;
   author?: string;
+  authorId?: string;
+  authorUrl?: string;
   itemCount?: string;
   coverUrl?: string;
+  source?: 'youtube' | 'soundcloud';
+  permalinkUrl?: string;
+  trackCount?: number;
+  year?: string;
+  isAlbum?: boolean;
 }
 
 export interface CachedSearchPayload {

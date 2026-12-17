@@ -54,7 +54,9 @@ const UNDESIRABLE_MODIFIERS = [
 
 export function normalizeTextForMatch(raw: string): string {
   return (raw || '')
+    .normalize('NFKC')
     .toLowerCase()
+    .replace(/ё/g, 'е')
     .replace(
       /[\(\[\{][^)\]}]*(?:official|video|audio|lyric|lyrics|visualizer|hd|4k|remaster(?:ed)?|explicit)[^)\]}]*[\)\]\}]/gi,
       ' '
@@ -294,86 +296,181 @@ export function pickBestTrackMatch<T extends MatchCandidateTrack>(
   return pickBestTrackMatchWithScore(target, candidates, options)?.track ?? null;
 }
 
+export type MergeProviderKind = 'youtube' | 'soundcloud' | 'catalog' | 'audius';
+
+const UNSOLICITED_PENALTY_MODS = new Set([
+  'slowed',
+  'spedup',
+  'reverb',
+  '8d',
+  'cover',
+  'instrumental',
+]);
+
+function scoreUnifiedQueryRelevance<T extends MatchCandidateTrack>(
+  queryNorm: string,
+  queryTokens: string[],
+  queryVersionMods: Set<string>,
+  track: T,
+  provider: MergeProviderKind,
+  providerIndex: number
+): number {
+  const titleNorm = normalizeTextForMatch(track.title);
+  const artistNorm = normalizeTextForMatch(track.artist);
+  const combinedNorm = `${artistNorm} ${titleNorm}`.trim();
+  const trackVersionSig = extractVersionSignature(track.title);
+  const trackMods = trackVersionSig ? trackVersionSig.split('+') : [];
+
+  let score = 0;
+
+  // 1. Exact & substring phrase matches against the user's query
+  if (queryNorm) {
+    if (titleNorm === queryNorm) score += 72;
+    else if (artistNorm === queryNorm) score += 52;
+    else if (titleNorm.includes(queryNorm)) score += 56;
+    else if (combinedNorm.includes(queryNorm)) score += 46;
+    else if (artistNorm && queryNorm.includes(artistNorm) && titleNorm && queryNorm.includes(titleNorm)) {
+      score += 64;
+    }
+  }
+
+  // 2. Token coverage across artist + title
+  if (queryTokens.length > 0) {
+    const matched = queryTokens.filter((tok) => combinedNorm.includes(tok)).length;
+    const ratio = matched / queryTokens.length;
+    score += Math.round(ratio * 60);
+    if (matched === queryTokens.length) {
+      score += 14;
+    }
+  }
+
+  // 3. Version modifier alignment: reward explicitly requested versions, gently lower unsolicited edits
+  for (const mod of trackMods) {
+    if (queryVersionMods.has(mod)) {
+      score += 24;
+    } else if (UNSOLICITED_PENALTY_MODS.has(mod)) {
+      score -= 14;
+    }
+  }
+
+  // 4. Preserve native provider ranking order for equally relevant hits
+  score += Math.max(0, 14 - providerIndex * 1.4);
+
+  // 5. Gentle tie-breaker favoring instant-streamable providers when relevance is equal
+  if (provider === 'youtube') {
+    score += 5;
+    if (/topic|vevo|official/i.test(track.artist)) score += 3;
+  } else if (provider === 'soundcloud') {
+    score += 4;
+  } else if (provider === 'catalog') {
+    score += 2;
+  }
+
+  return score;
+}
+
 /**
- * Smart multi-provider merge for `source=all`:
- * - Keeps YouTube relevance ordering intact when YouTube has >= 4 relevant tracks
- * - Injects unique SoundCloud tracks (never deduplicating remixes/slowed/unreleased/edits against originals)
- * - Promotes relevant SoundCloud tracks to the top when YouTube returned < 4 results (rare/unreleased/underground)
+ * Smart multi-provider merge for unified `source=all` search:
+ * - Deduplicates exact same (artist + title + version signature) across YouTube, SoundCloud, Official Catalog, and Audius
+ *   while strictly preserving distinct versions (remix, slowed, sped up, reverb, unreleased, leak, edit, prod., acoustic, live, cover, instrumental, 8d)
+ * - Ranks merged results by true relevance to the user's query so exact SoundCloud & Official Catalog tracks rise naturally
+ *   alongside YouTube hits instead of being buried at the bottom.
  */
 export function mergeMultiProviderSearchTracks<T extends MatchCandidateTrack>(opts: {
   query: string;
   youtubeTracks: T[];
   soundcloudTracks: T[];
+  catalogTracks?: T[];
   audiusTracks: T[];
   maxTotal?: number;
 }): T[] {
-  const { query, youtubeTracks, soundcloudTracks, audiusTracks, maxTotal = 36 } = opts;
+  const {
+    query,
+    youtubeTracks,
+    soundcloudTracks,
+    catalogTracks = [],
+    audiusTracks,
+    maxTotal = 40,
+  } = opts;
   const seenIds = new Set<string>();
   const seenKeys = new Set<string>();
 
-  const registerUnique = (list: T[]): T[] => {
-    const out: T[] = [];
-    for (const tr of list) {
+  interface RankedEntry {
+    track: T;
+    provider: MergeProviderKind;
+    providerIndex: number;
+    score: number;
+    order: number;
+  }
+
+  const queryNorm = normalizeTextForMatch(query);
+  const queryTokens = tokenizeForMatch(query);
+  const queryVersionSig = extractVersionSignature(query);
+  const queryVersionMods = new Set(queryVersionSig ? queryVersionSig.split('+') : []);
+
+  let seq = 0;
+  const registerUnique = (list: T[], provider: MergeProviderKind): RankedEntry[] => {
+    const out: RankedEntry[] = [];
+    for (let idx = 0; idx < list.length; idx++) {
+      const tr = list[idx];
       if (!tr?.id || seenIds.has(tr.id)) continue;
       const key = buildVersionAwareDedupeKey(tr.artist, tr.title);
       if (key && seenKeys.has(key)) continue;
       seenIds.add(tr.id);
       if (key) seenKeys.add(key);
-      out.push(tr);
+      out.push({
+        track: tr,
+        provider,
+        providerIndex: idx,
+        score: queryNorm
+          ? scoreUnifiedQueryRelevance(
+              queryNorm,
+              queryTokens,
+              queryVersionMods,
+              tr,
+              provider,
+              idx
+            )
+          : Math.max(0, 20 - idx),
+        order: seq++,
+      });
     }
     return out;
   };
 
-  const queryTokens = tokenizeForMatch(query);
-  const isRelevantToQuery = (tr: T): boolean => {
-    if (queryTokens.length === 0) return true;
-    const hay = normalizeTextForMatch(`${tr.artist} ${tr.title}`);
-    const hits = queryTokens.filter((tok) => hay.includes(tok)).length;
-    return hits >= Math.max(1, Math.ceil(queryTokens.length * 0.4));
-  };
+  // Dedupe priority: YouTube -> SoundCloud -> Official Catalog -> Audius
+  // (When identical song+version exists on both YT and Catalog/SC, keep the direct-streamable copy)
+  const ytEntries = registerUnique(youtubeTracks, 'youtube');
+  const scEntries = registerUnique(soundcloudTracks, 'soundcloud');
+  const catEntries = registerUnique(catalogTracks, 'catalog');
+  const audiusEntries = registerUnique(audiusTracks, 'audius');
 
-  const relevantYtCount = youtubeTracks.filter(isRelevantToQuery).length;
+  // Empty query (default discovery feed): keep clean interleaved showcase
+  if (!queryNorm) {
+    const merged: T[] = [];
+    const ytHead = ytEntries.slice(0, 4).map((e) => e.track);
+    const ytTail = ytEntries.slice(4).map((e) => e.track);
+    const scList = scEntries.map((e) => e.track);
+    const catList = catEntries.map((e) => e.track);
+    const audList = audiusEntries.map((e) => e.track);
+    merged.push(...ytHead);
 
-  // Rare / underground / unreleased track where YouTube returned < 4 relevant hits:
-  // keep relevant YouTube studio matches first (winning exact-original ties),
-  // then immediately promote unique relevant SoundCloud tracks ahead of unrelated YouTube noise!
-  if (query.trim().length > 0 && relevantYtCount < 4 && soundcloudTracks.length > 0) {
-    const relevantYt = youtubeTracks.filter(isRelevantToQuery);
-    const otherYt = youtubeTracks.filter((tr) => !isRelevantToQuery(tr));
-    const relevantSc = soundcloudTracks.filter(isRelevantToQuery);
-    const otherSc = soundcloudTracks.filter((tr) => !isRelevantToQuery(tr));
-    const ordered = [
-      ...registerUnique(relevantYt),
-      ...registerUnique(relevantSc),
-      ...registerUnique(otherYt),
-      ...registerUnique(otherSc),
-      ...registerUnique(audiusTracks),
-    ];
-    return ordered.slice(0, maxTotal);
+    let yi = 0;
+    let si = 0;
+    let ci = 0;
+    while (yi < ytTail.length || si < scList.length || ci < catList.length) {
+      if (si < scList.length) merged.push(scList[si++]);
+      if (yi < ytTail.length) merged.push(ytTail[yi++]);
+      if (ci < catList.length) merged.push(catList[ci++]);
+      if (yi < ytTail.length) merged.push(ytTail[yi++]);
+    }
+    merged.push(...audList);
+    return merged.slice(0, maxTotal);
   }
 
-  // Standard merge: preserve top YouTube order, weave unique SoundCloud hits cleanly, append Audius
-  const uniqueYt = registerUnique(youtubeTracks);
-  const uniqueSc = registerUnique(soundcloudTracks);
-  const uniqueAudius = registerUnique(audiusTracks);
+  // Active search query: rank all deduplicated cross-provider candidates by true query relevance
+  const allEntries = [...ytEntries, ...scEntries, ...catEntries, ...audiusEntries];
+  allEntries.sort((a, b) => b.score - a.score || a.order - b.order);
 
-  if (uniqueSc.length === 0) {
-    return [...uniqueYt, ...uniqueAudius].slice(0, maxTotal);
-  }
-
-  // Keep top 4 YouTube results intact, then interleave unique SoundCloud gems without drowning YouTube
-  const merged: T[] = [];
-  const ytHead = uniqueYt.slice(0, 4);
-  const ytTail = uniqueYt.slice(4);
-  merged.push(...ytHead);
-
-  let yi = 0;
-  let si = 0;
-  while (yi < ytTail.length || si < uniqueSc.length) {
-    if (si < uniqueSc.length) merged.push(uniqueSc[si++]);
-    if (yi < ytTail.length) merged.push(ytTail[yi++]);
-    if (yi < ytTail.length) merged.push(ytTail[yi++]);
-  }
-  merged.push(...uniqueAudius);
-  return merged.slice(0, maxTotal);
+  return allEntries.slice(0, maxTotal).map((e) => e.track);
 }

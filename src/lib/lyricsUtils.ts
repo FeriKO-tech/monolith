@@ -812,7 +812,9 @@ export function computeAutoFlowActiveIndex(
   syncOffsetSec: number
 ): number {
   if (!lines || lines.length === 0) return -1;
-  const effectiveTime = Math.max(0, timeSec + 0.15 + syncOffsetSec);
+  const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
+  const safeOffset = Number.isFinite(syncOffsetSec) ? syncOffsetSec : 0;
+  const effectiveTime = Math.max(0, safeTime + 0.15 + safeOffset);
   let activeLineIdx = -1;
   let firstSingableIdx = -1;
 
@@ -827,4 +829,78 @@ export function computeAutoFlowActiveIndex(
   }
 
   return activeLineIdx >= 0 ? activeLineIdx : firstSingableIdx;
+}
+
+/**
+ * Computes the target scrollTop placing an active lyric line near ~38-42% of container height,
+ * clamped safely to [0, scrollHeight - containerHeight].
+ */
+export function computeLyricsScrollTarget(params: {
+  containerHeight: number;
+  scrollHeight: number;
+  lineOffsetTop: number;
+  lineHeight: number;
+  anchorRatio?: number;
+}): number {
+  const { containerHeight, scrollHeight, lineOffsetTop, lineHeight, anchorRatio = 0.4 } = params;
+  if (
+    !Number.isFinite(containerHeight) ||
+    !Number.isFinite(scrollHeight) ||
+    !Number.isFinite(lineOffsetTop) ||
+    !Number.isFinite(lineHeight) ||
+    containerHeight <= 0
+  ) {
+    return 0;
+  }
+  const maxScroll = Math.max(0, scrollHeight - containerHeight);
+  if (maxScroll <= 0) return 0;
+  const clampedAnchor = Math.max(0.2, Math.min(0.65, anchorRatio));
+  const lineCenter = lineOffsetTop + Math.max(0, lineHeight) * 0.5;
+  const desired = lineCenter - containerHeight * clampedAnchor;
+  return Math.max(0, Math.min(maxScroll, desired));
+}
+
+/**
+ * Computes smooth 0..1 karaoke sweep progress for the active line given current time
+ * and [lineStartSec, lineEndSec]. Safe against NaN, zero, or inverted spans.
+ */
+export function computeActiveLineProgress(
+  nowSec: number,
+  lineStartSec: number,
+  lineEndSec: number
+): number {
+  if (!Number.isFinite(nowSec) || !Number.isFinite(lineStartSec)) return 0;
+  const span =
+    Number.isFinite(lineEndSec) && lineEndSec > lineStartSec + 0.12
+      ? lineEndSec - lineStartSec
+      : 3.2;
+  const elapsed = nowSec - lineStartSec;
+  if (elapsed <= 0) return 0;
+  if (elapsed >= span) return 1;
+  return Math.max(0, Math.min(1, elapsed / span));
+}
+
+/**
+ * Frame-rate-independent exponential damping step for 60-144Hz smooth scroll.
+ * Snaps cleanly when within 0.4px of target so the rAF loop terminates immediately.
+ */
+export function computeScrollDampingStep(
+  currentScrollTop: number,
+  targetScrollTop: number,
+  dtSec: number,
+  lambda = 7.5
+): { nextScrollTop: number; settled: boolean } {
+  if (!Number.isFinite(currentScrollTop) || !Number.isFinite(targetScrollTop)) {
+    return { nextScrollTop: 0, settled: true };
+  }
+  const delta = targetScrollTop - currentScrollTop;
+  if (Math.abs(delta) < 0.4) {
+    return { nextScrollTop: targetScrollTop, settled: true };
+  }
+  const safeDt = Number.isFinite(dtSec) ? Math.max(0.001, Math.min(0.1, dtSec)) : 0.016;
+  const factor = 1 - Math.exp(-safeDt * Math.max(1, lambda));
+  return {
+    nextScrollTop: currentScrollTop + delta * factor,
+    settled: false,
+  };
 }

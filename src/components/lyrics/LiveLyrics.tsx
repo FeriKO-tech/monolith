@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -24,7 +24,10 @@ import {
   AutoFlowAnchor,
   buildAutoFlowLines,
   cacheTrackLyricsSelection,
+  computeActiveLineProgress,
   computeAutoFlowActiveIndex,
+  computeLyricsScrollTarget,
+  computeScrollDampingStep,
   fetchTrackLyrics,
   isSectionHeaderLine,
   LyricsCandidate,
@@ -218,14 +221,107 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   };
 
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const activeLineTextRef = useRef<HTMLSpanElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollPausedRef = useRef<boolean>(false);
+  const scrollRafRef = useRef<number | null>(null);
+  const scrollTargetRef = useRef<number>(0);
+  const scrollLastTsRef = useRef<number>(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [enableBlurEffect, setEnableBlurEffect] = useState(true);
   const requestSeqRef = useRef<number>(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const candidateSeqRef = useRef<number>(0);
   const translateSeqRef = useRef<number>(0);
   const translateAbortRef = useRef<AbortController | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const lowCores = typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4;
+    const lowMemory = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 3;
+    const isWeakMobileGpu = isCoarsePointer && (lowCores || lowMemory);
+
+    const updatePrefs = () => {
+      const reduced = Boolean(mq?.matches);
+      setPrefersReducedMotion(reduced);
+      setEnableBlurEffect(!reduced && !isWeakMobileGpu);
+    };
+    updatePrefs();
+    mq?.addEventListener?.('change', updatePrefs);
+    return () => {
+      mq?.removeEventListener?.('change', updatePrefs);
+    };
+  }, []);
+
+  const stopScrollAnimation = useCallback(() => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+    scrollLastTsRef.current = 0;
+  }, []);
+
+  const animateScrollToActiveLine = useCallback(
+    (immediate = false) => {
+      const container = scrollContainerRef.current;
+      const lineEl = activeLineRef.current;
+      if (!container || !lineEl) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const lineRect = lineEl.getBoundingClientRect();
+      if (containerRect.height <= 0) return;
+
+      const lineOffsetTop = container.scrollTop + (lineRect.top - containerRect.top);
+      const target = computeLyricsScrollTarget({
+        containerHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+        lineOffsetTop,
+        lineHeight: lineRect.height,
+        anchorRatio: isTheaterMobile ? 0.42 : 0.38,
+      });
+
+      if (immediate || prefersReducedMotion) {
+        stopScrollAnimation();
+        container.scrollTop = target;
+        return;
+      }
+
+      scrollTargetRef.current = target;
+      if (scrollRafRef.current !== null) return;
+
+      const tick = (now: number) => {
+        if (scrollPausedRef.current || !scrollContainerRef.current) {
+          scrollRafRef.current = null;
+          scrollLastTsRef.current = 0;
+          return;
+        }
+        const dtSec = scrollLastTsRef.current ? (now - scrollLastTsRef.current) / 1000 : 0.016;
+        scrollLastTsRef.current = now;
+        const { nextScrollTop, settled } = computeScrollDampingStep(
+          scrollContainerRef.current.scrollTop,
+          scrollTargetRef.current,
+          dtSec,
+          7.5
+        );
+        scrollContainerRef.current.scrollTop = nextScrollTop;
+        if (settled) {
+          scrollRafRef.current = null;
+          scrollLastTsRef.current = 0;
+          return;
+        }
+        scrollRafRef.current = requestAnimationFrame(tick);
+      };
+
+      scrollLastTsRef.current = performance.now();
+      scrollRafRef.current = requestAnimationFrame(tick);
+    },
+    [isTheaterMobile, prefersReducedMotion, stopScrollAnimation]
+  );
 
   const cancelLyricsFetchInFlight = () => {
     if (fetchAbortRef.current) {
@@ -248,22 +344,27 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
       clearTimeout(manualPauseTimerRef.current);
       manualPauseTimerRef.current = null;
     }
+    scrollPausedRef.current = false;
     setIsAutoScrollPaused(false);
   };
 
   const pauseAutoScrollTemporarily = () => {
+    stopScrollAnimation();
+    scrollPausedRef.current = true;
     if (manualPauseTimerRef.current) {
       clearTimeout(manualPauseTimerRef.current);
     }
     setIsAutoScrollPaused(true);
     manualPauseTimerRef.current = setTimeout(() => {
       manualPauseTimerRef.current = null;
+      scrollPausedRef.current = false;
       setIsAutoScrollPaused(false);
-    }, 5000);
+    }, 3800);
   };
 
   useEffect(() => {
     return () => {
+      stopScrollAnimation();
       cancelLyricsFetchInFlight();
       if (manualPauseTimerRef.current) {
         clearTimeout(manualPauseTimerRef.current);
@@ -279,7 +380,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         translateAbortRef.current = null;
       }
     };
-  }, []);
+  }, [stopScrollAnimation]);
 
   const loadLyrics = async (opts?: {
     bypassCache?: boolean;
@@ -714,19 +815,59 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     syncOffsetSec,
   ]);
 
-  // Smooth auto-scroll on active line change (paused for 5s if user scrolled manually)
+  // Map singable AUTO-FLOW line indices to dense ordinal positions so stanza breaks don't skew visual depth
+  const autoFlowOrdinalByIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    let ord = 0;
+    for (const row of autoFlowLines) {
+      if (!row.isBlank && !row.isSectionHeader) {
+        map.set(row.index, ord++);
+      }
+    }
+    return map;
+  }, [autoFlowLines]);
+
+  const activeAutoFlowOrdinal =
+    approxPlainIndex >= 0 ? autoFlowOrdinalByIndex.get(approxPlainIndex) ?? -1 : -1;
+
+  // Compute current active line [startSec, endSec] window for smooth DOM-driven karaoke sweep
+  const activeLineWindow = useMemo<{ startSec: number; endSec: number; modeOffset: number } | null>(() => {
+    if (hasSynced && syncedLines && activeIndex >= 0 && syncedLines[activeIndex]) {
+      const startSec = syncedLines[activeIndex].time;
+      const nextTime = syncedLines[activeIndex + 1]?.time;
+      const fallbackEnd =
+        effectiveDuration > startSec + 0.5 ? Math.min(effectiveDuration, startSec + 6.5) : startSec + 4.0;
+      const endSec =
+        typeof nextTime === 'number' && nextTime > startSec + 0.15 ? nextTime : fallbackEnd;
+      return { startSec, endSec, modeOffset: 0.18 };
+    }
+    if (isAutoFlowActive && approxPlainIndex >= 0 && autoFlowLines.length > 0) {
+      const currPos = autoFlowLines.findIndex((l) => l.index === approxPlainIndex);
+      if (currPos >= 0) {
+        const startSec = autoFlowLines[currPos].estimatedTime;
+        const nextSingable = autoFlowLines
+          .slice(currPos + 1)
+          .find((l) => !l.isBlank && !l.isSectionHeader);
+        const fallbackEnd =
+          effectiveDuration > startSec + 0.5 ? Math.min(effectiveDuration, startSec + 5.5) : startSec + 3.6;
+        const endSec =
+          nextSingable && nextSingable.estimatedTime > startSec + 0.15
+            ? nextSingable.estimatedTime
+            : fallbackEnd;
+        return { startSec, endSec, modeOffset: 0.15 };
+      }
+    }
+    return null;
+  }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines, effectiveDuration]);
+
+  // Smooth exponential-damping rAF auto-scroll on active line change (paused for 3.8s on manual scroll)
   useEffect(() => {
     if (!isPanelActive || isAutoScrollPaused) return;
-    if (hasSynced && activeIndex >= 0) {
-      activeLineRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
+    if ((hasSynced && activeIndex >= 0) || (isAutoFlowActive && approxPlainIndex >= 0)) {
+      const rafId = requestAnimationFrame(() => {
+        animateScrollToActiveLine(false);
       });
-    } else if (isAutoFlowActive && approxPlainIndex >= 0) {
-      activeLineRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
+      return () => cancelAnimationFrame(rafId);
     }
   }, [
     isPanelActive,
@@ -735,12 +876,78 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     isAutoScrollPaused,
     hasSynced,
     isAutoFlowActive,
+    animateScrollToActiveLine,
   ]);
+
+  // Frame-smooth left-to-right karaoke fill via direct CSS custom property mutation (zero React setState per frame)
+  useEffect(() => {
+    if (!isPanelActive || !activeLineWindow || prefersReducedMotion) return;
+
+    let rafId: number | null = null;
+    const { startSec, endSec, modeOffset } = activeLineWindow;
+
+    const applyProgressOnce = () => {
+      const el = activeLineTextRef.current;
+      if (!el) return;
+      const nowTime = audioEngine.isPlaying
+        ? audioEngine.getCurrentTime()
+        : useMonolithStore.getState().currentTime;
+      const effectiveNow = nowTime + syncOffsetSec + modeOffset;
+      const progress = computeActiveLineProgress(effectiveNow, startSec, endSec);
+      const pct = Math.round(progress * 1000) / 10;
+      el.style.setProperty('--line-progress', `${pct}%`);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const loop = () => {
+      if (document.hidden || !isPlaying) {
+        rafId = null;
+        return;
+      }
+      applyProgressOnce();
+      rafId = requestAnimationFrame(loop);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        applyProgressOnce();
+        if (isPlaying && rafId === null) {
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+    };
+
+    applyProgressOnce();
+    if (isPlaying && !document.hidden) {
+      rafId = requestAnimationFrame(loop);
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
+      if (!state.isPlaying && state.currentTime !== prev.currentTime && !document.hidden) {
+        applyProgressOnce();
+      }
+    });
+
+    return () => {
+      stopLoop();
+      unsubSeek();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isPanelActive, isPlaying, activeLineWindow, syncOffsetSec, prefersReducedMotion]);
 
   const handleReturnToActive = () => {
     clearManualPause();
     requestAnimationFrame(() => {
-      activeLineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      animateScrollToActiveLine(false);
     });
   };
 
@@ -1428,8 +1635,8 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               ? 'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)'
               : 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
           }}
-          className={`flex-1 overflow-y-auto overscroll-contain select-none scroll-smooth ${
-            isTheaterMobile ? 'scrollbar-none px-2.5 sm:px-5 py-10' : 'px-4 py-8'
+          className={`flex-1 overflow-y-auto overscroll-contain select-none ${
+            isTheaterMobile ? 'scrollbar-none px-3 sm:px-5 py-12' : 'px-4 py-10'
           }`}
         >
           {isLoading ? (
@@ -1454,56 +1661,92 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               </div>
             </div>
           ) : hasSynced ? (
-            <div className="space-y-4 py-10">
+            <div className="space-y-3.5 py-14">
               {syncedLines!.map((line, idx) => {
                 const isActive = idx === activeIndex;
-                const isPast = activeIndex >= 0 && idx < activeIndex;
+                const hasActive = activeIndex >= 0;
+                const distance = hasActive ? Math.abs(idx - activeIndex) : 0;
+                const sign = !hasActive ? 0 : idx < activeIndex ? -1 : idx > activeIndex ? 1 : 0;
+                const scale =
+                  !hasActive || distance === 0
+                    ? 1
+                    : distance === 1
+                    ? 0.955
+                    : distance === 2
+                    ? 0.925
+                    : 0.9;
+                const opacity = !hasActive
+                  ? 0.72
+                  : distance === 0
+                  ? 1
+                  : distance === 1
+                  ? 0.52
+                  : distance === 2
+                  ? 0.3
+                  : 0.16;
+                const blurPx =
+                  !enableBlurEffect || !hasActive || distance === 0
+                    ? 0
+                    : distance === 1
+                    ? 0.45
+                    : distance === 2
+                    ? 1.0
+                    : 1.6;
+                const translateY = sign * 2;
+                const lineStyle: React.CSSProperties = {
+                  transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
+                  opacity,
+                  ...(isActive
+                    ? {
+                        filter: isTheaterMobile
+                          ? 'drop-shadow(0 2px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 14px rgba(var(--accent-rgb), 0.38))'
+                          : 'drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.32))',
+                      }
+                    : blurPx > 0
+                    ? { filter: `blur(${blurPx}px)` }
+                    : isTheaterMobile
+                    ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
+                    : {}),
+                };
                 return (
                   <button
                     key={`${line.time}-${idx}`}
                     ref={isActive ? activeLineRef : undefined}
                     type="button"
                     onClick={() => handleSeekToLine(line.time)}
-                    className={`block w-full font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
-                      isTheaterMobile ? 'text-center origin-center' : 'text-left origin-left'
-                    } ${
-                      isActive
-                        ? isTheaterMobile
-                          ? 'text-xl sm:text-2xl font-extrabold text-[var(--accent)] scale-[1.03]'
-                          : 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] bg-white/[0.04]'
-                        : isPast
-                        ? isTheaterMobile
-                          ? 'text-base font-semibold text-white/35 hover:text-white/80'
-                          : 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
-                        : isTheaterMobile
-                        ? 'text-base font-semibold text-white/55 hover:text-white/90'
-                        : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
-                    }`}
-                    style={
-                      isActive
-                        ? {
-                            textShadow: isTheaterMobile
-                              ? '0 2px 18px rgba(0, 0, 0, 0.9), 0 0 18px rgba(var(--accent-rgb), 0.45)'
-                              : '0 0 16px rgba(var(--accent-rgb), 0.35)',
-                          }
-                        : isTheaterMobile
-                        ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.85)' }
-                        : undefined
-                    }
+                    className={`lyrics-line block w-full font-display font-bold leading-snug cursor-pointer px-1 py-1.5 bg-transparent border-0 outline-none ${
+                      isTheaterMobile
+                        ? 'text-center origin-center text-xl sm:text-2xl'
+                        : 'text-left origin-left text-lg sm:text-xl'
+                    } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
+                    style={lineStyle}
                     title={t('lyrics.jumpToTooltip', {
                       time: `${Math.floor(line.time / 60)}:${String(
                         Math.floor(line.time % 60)
                       ).padStart(2, '0')}`,
                     })}
                   >
-                    <span className="block">{line.text || '♪'}</span>
+                    <span
+                      ref={isActive ? activeLineTextRef : undefined}
+                      className={`inline-block max-w-full ${isActive ? 'lyrics-active-fill' : ''}`}
+                      style={
+                        isActive
+                          ? ({
+                              '--lyrics-fill-active': 'var(--accent)',
+                              '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
+                            } as React.CSSProperties)
+                          : undefined
+                      }
+                    >
+                      {line.text || '♪'}
+                    </span>
                     {showTranslation &&
                       translatedLines?.[idx] &&
                       translatedLines[idx].trim().toLowerCase() !==
                         (line.text || '').trim().toLowerCase() && (
                         <span
-                          className={`block font-sans font-normal leading-snug mt-0.5 ${
-                            isActive ? 'text-xs sm:text-sm text-white/75' : 'text-xs text-white/40'
+                          className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
+                            isActive ? 'text-white/80' : 'text-white/55'
                           }`}
                         >
                           {translatedLines[idx]}
@@ -1514,7 +1757,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               })}
             </div>
           ) : plainLyrics && isAutoFlowActive ? (
-            <div className="space-y-3.5 py-10">
+            <div className="space-y-3.5 py-14">
               {autoFlowLines.map((line) => {
                 if (line.isBlank) {
                   return <div key={`af-gap-${line.index}`} className="h-2.5" />;
@@ -1523,7 +1766,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   return (
                     <div
                       key={`af-sec-${line.index}`}
-                      className={`pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                      className={`pt-3 pb-0.5 px-1 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
                         isTheaterMobile ? 'text-center' : ''
                       }`}
                     >
@@ -1532,49 +1775,92 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   );
                 }
                 const isActive = line.index === approxPlainIndex;
-                const isPast = approxPlainIndex >= 0 && line.index < approxPlainIndex;
+                const ord = autoFlowOrdinalByIndex.get(line.index) ?? -1;
+                const hasActive = activeAutoFlowOrdinal >= 0 && ord >= 0;
+                const distance = hasActive ? Math.abs(ord - activeAutoFlowOrdinal) : 0;
+                const sign = !hasActive
+                  ? 0
+                  : ord < activeAutoFlowOrdinal
+                  ? -1
+                  : ord > activeAutoFlowOrdinal
+                  ? 1
+                  : 0;
+                const scale =
+                  !hasActive || distance === 0
+                    ? 1
+                    : distance === 1
+                    ? 0.955
+                    : distance === 2
+                    ? 0.925
+                    : 0.9;
+                const opacity = !hasActive
+                  ? 0.72
+                  : distance === 0
+                  ? 1
+                  : distance === 1
+                  ? 0.52
+                  : distance === 2
+                  ? 0.3
+                  : 0.16;
+                const blurPx =
+                  !enableBlurEffect || !hasActive || distance === 0
+                    ? 0
+                    : distance === 1
+                    ? 0.45
+                    : distance === 2
+                    ? 1.0
+                    : 1.6;
+                const translateY = sign * 2;
+                const lineStyle: React.CSSProperties = {
+                  transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
+                  opacity,
+                  ...(isActive
+                    ? {
+                        filter: isTheaterMobile
+                          ? 'drop-shadow(0 2px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 14px rgba(var(--accent-rgb), 0.38))'
+                          : 'drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.32))',
+                      }
+                    : blurPx > 0
+                    ? { filter: `blur(${blurPx}px)` }
+                    : isTheaterMobile
+                    ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
+                    : {}),
+                };
                 return (
                   <button
                     key={`af-line-${line.index}`}
                     ref={isActive ? activeLineRef : undefined}
                     type="button"
                     onClick={() => handleTapToSyncAutoFlow(line.index)}
-                    className={`block w-full font-display leading-snug transition-[color,transform,background-color] duration-200 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 ${
-                      isTheaterMobile ? 'text-center origin-center' : 'text-left origin-left'
-                    } ${
-                      isActive
-                        ? isTheaterMobile
-                          ? 'text-xl sm:text-2xl font-extrabold text-[var(--accent)] scale-[1.03]'
-                          : 'text-lg sm:text-xl font-extrabold text-[var(--accent)] scale-[1.02] bg-white/[0.04]'
-                        : isPast
-                        ? isTheaterMobile
-                          ? 'text-base font-semibold text-white/35 hover:text-white/80'
-                          : 'text-sm sm:text-base font-semibold text-white/30 hover:text-white/80'
-                        : isTheaterMobile
-                        ? 'text-base font-semibold text-white/55 hover:text-white/90'
-                        : 'text-sm sm:text-base font-semibold text-white/45 hover:text-white/85'
-                    }`}
-                    style={
-                      isActive
-                        ? {
-                            textShadow: isTheaterMobile
-                              ? '0 2px 18px rgba(0, 0, 0, 0.9), 0 0 18px rgba(var(--accent-rgb), 0.45)'
-                              : '0 0 16px rgba(var(--accent-rgb), 0.35)',
-                          }
-                        : isTheaterMobile
-                        ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.85)' }
-                        : undefined
-                    }
+                    className={`lyrics-line block w-full font-display font-bold leading-snug cursor-pointer px-1 py-1.5 bg-transparent border-0 outline-none ${
+                      isTheaterMobile
+                        ? 'text-center origin-center text-xl sm:text-2xl'
+                        : 'text-left origin-left text-lg sm:text-xl'
+                    } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
+                    style={lineStyle}
                     title={t('lyrics.tapToSyncTooltip')}
                   >
-                    <span className="block">{line.text}</span>
+                    <span
+                      ref={isActive ? activeLineTextRef : undefined}
+                      className={`inline-block max-w-full ${isActive ? 'lyrics-active-fill' : ''}`}
+                      style={
+                        isActive
+                          ? ({
+                              '--lyrics-fill-active': 'var(--accent)',
+                              '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
+                            } as React.CSSProperties)
+                          : undefined
+                      }
+                    >
+                      {line.text}
+                    </span>
                     {showTranslation &&
                       translatedLines?.[line.index] &&
                       translatedLines[line.index].trim().toLowerCase() !==
                         line.text.trim().toLowerCase() && (
                         <span
-                          className={`block font-sans font-normal leading-snug mt-0.5 ${
-                            isActive ? 'text-xs sm:text-sm text-white/75' : 'text-xs text-white/40'
+                          className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
+                            isActive ? 'text-white/80' : 'text-white/55'
                           }`}
                         >
                           {translatedLines[line.index]}

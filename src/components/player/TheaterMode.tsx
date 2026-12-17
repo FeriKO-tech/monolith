@@ -37,7 +37,7 @@ import {
   Box,
   X,
 } from 'lucide-react';
-import { useMonolithStore } from '@/lib/store';
+import { useMonolithStore, buildArtistNavTargetForTrack } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { DISMISS_MOBILE_OVERLAY_EVENT, isMobileEdgeSupported } from '@/lib/platform';
 import { triggerHaptic } from '@/lib/haptics';
@@ -1093,7 +1093,7 @@ export const TheaterMode: React.FC = () => {
               <ArtistLinks
                 artist={currentTrack.artist}
                 onOpenArtist={(name) => {
-                  openArtistPage({ name });
+                  openArtistPage(buildArtistNavTargetForTrack(currentTrack, name));
                   setTheaterMode(false);
                 }}
                 titlePrefix={t('nav.artistProfile')}

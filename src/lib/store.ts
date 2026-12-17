@@ -258,6 +258,37 @@ export type Page =
 export interface ArtistNavTarget {
   id?: string;
   name?: string;
+  source?: 'auto' | 'youtube' | 'soundcloud';
+  artistUrl?: string;
+}
+
+export function buildArtistNavTargetForTrack(
+  track:
+    | {
+        artist?: string;
+        artistId?: string;
+        artistUrl?: string;
+        source?: string;
+      }
+    | null
+    | undefined,
+  clickedName: string
+): ArtistNavTarget {
+  const cleanClicked = (clickedName || '').trim();
+  if (!track) return { name: cleanClicked };
+  const primaryArtist = (track.artist || '').trim();
+  const sameAsPrimary =
+    Boolean(cleanClicked) &&
+    cleanClicked.toLowerCase() === primaryArtist.toLowerCase();
+  if (sameAsPrimary && (track.artistId || track.artistUrl || track.source === 'soundcloud')) {
+    return {
+      id: track.artistId || undefined,
+      name: cleanClicked || primaryArtist,
+      source: track.source === 'soundcloud' ? 'soundcloud' : 'auto',
+      artistUrl: track.artistUrl || undefined,
+    };
+  }
+  return { name: cleanClicked || primaryArtist, source: 'auto' };
 }
 
 interface EntityHistorySnapshot {
@@ -279,6 +310,8 @@ export interface TrackItem {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
   album: string;
   genre: string;
   bpm: number;
@@ -570,7 +603,13 @@ interface MonolithState {
   setAutoCacheLikesWifi: (enabled: boolean) => void;
   setTasteOnboardingDone: (done: boolean) => void;
   setShareActivityPublicly: (enabled: boolean) => void;
-  toggleFollowArtist: (artist: { id?: string; name: string; thumbnail?: string }) => boolean;
+  toggleFollowArtist: (artist: {
+    id?: string;
+    name: string;
+    thumbnail?: string;
+    source?: 'youtube' | 'soundcloud' | 'merged';
+    artistUrl?: string;
+  }) => boolean;
   addFriendUid: (uid: string) => void;
   removeFriendUid: (uid: string) => void;
   setIncomingFriendRequests: (requests: FriendRequestDoc[]) => void;
@@ -5917,6 +5956,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           ...(artist.id ? { id: artist.id } : {}),
           name: cleanName,
           ...(artist.thumbnail ? { thumbnail: artist.thumbnail } : {}),
+          ...(artist.source ? { source: artist.source } : {}),
+          ...(artist.artistUrl ? { artistUrl: artist.artistUrl } : {}),
           followedAt: Date.now(),
         },
         ...current,
@@ -7413,7 +7454,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   openArtistPage: (target) => {
     const cleanName = target.name?.trim();
     const cleanId = target.id?.trim();
-    if (!cleanName && !cleanId) return;
+    const cleanUrl = target.artistUrl?.trim();
+    if (!cleanName && !cleanId && !cleanUrl) return;
     set((s) => ({
       entityHistory: [
         ...s.entityHistory.slice(-19),
@@ -7427,6 +7469,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       artistTarget: {
         id: cleanId || undefined,
         name: cleanName || undefined,
+        source: target.source || undefined,
+        artistUrl: cleanUrl || undefined,
       },
     }));
   },

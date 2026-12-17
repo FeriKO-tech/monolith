@@ -5,6 +5,11 @@ import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
+import {
+  extractSoundCloudUrl,
+  fetchSoundCloudPlaylistByIdOrUrl,
+  parseSoundCloudNumericId,
+} from '@/lib/soundcloud';
 
 function cleanTitle(raw: string): string {
   return raw
@@ -43,6 +48,58 @@ export async function GET(req: NextRequest) {
 
   if (!rawInput) {
     return corsJson({ error: 'Missing playlist URL or list parameter' }, { status: 400 }, req);
+  }
+
+  // Native SoundCloud playlist / set fast path (lightweight HTTP fetch, zero yt-dlp)
+  const scNumericPlId = rawInput.startsWith('sc-pl-')
+    ? parseSoundCloudNumericId(rawInput, 'sc-pl-')
+    : null;
+  const scPlaylistUrl = !scNumericPlId ? extractSoundCloudUrl(rawInput) : null;
+  if (scNumericPlId || scPlaylistUrl) {
+    const scTarget = scNumericPlId ? `sc-pl-${scNumericPlId}` : scPlaylistUrl!;
+    const scCacheKey = `playlist:sc:${scTarget.toLowerCase()}`;
+    const { data: scResult, cacheStatus } = await getCachedOrCoalesce(
+      'entity',
+      scCacheKey,
+      async () => {
+        const detail = await fetchSoundCloudPlaylistByIdOrUrl(scTarget, {
+          timeoutMs: 3000,
+          signal: req.signal,
+        });
+        if (!detail) return null;
+        return {
+          playlistName: detail.title,
+          playlistId: detail.id,
+          trackCount: detail.tracks.length,
+          source: 'soundcloud' as const,
+          coverUrl: detail.coverUrl,
+          artist: detail.artist,
+          artistId: detail.artistId,
+          artistUrl: detail.artistUrl,
+          tracks: detail.tracks,
+        };
+      },
+      {
+        shouldCache: (res) => Boolean(res && Array.isArray(res.tracks) && res.tracks.length > 0),
+      }
+    );
+
+    if (!scResult) {
+      return corsJson({ error: 'SoundCloud playlist not found' }, { status: 404 }, req);
+    }
+
+    return corsJson(
+      {
+        ...scResult,
+        tracks: enrichTracksFromMetaCache(scResult.tracks || []),
+      },
+      {
+        headers: {
+          'X-Cache': cacheStatus,
+        },
+      },
+      req
+    );
   }
 
   let listId = rawInput;

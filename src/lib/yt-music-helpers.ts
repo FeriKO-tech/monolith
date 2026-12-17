@@ -62,6 +62,9 @@ export interface ArtistSummary {
   name: string;
   subscribers?: string;
   avatarUrl?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  artistUrl?: string;
+  scUserId?: string;
 }
 
 export interface AlbumSummary {
@@ -71,14 +74,25 @@ export interface AlbumSummary {
   year?: string;
   type?: string;
   coverUrl?: string;
+  source?: 'youtube' | 'soundcloud';
+  subtitle?: string;
+  permalinkUrl?: string;
+  trackCount?: number;
 }
 
 export interface PlaylistSummary {
   id: string;
   title: string;
   author?: string;
+  authorId?: string;
+  authorUrl?: string;
   itemCount?: string;
   coverUrl?: string;
+  source?: 'youtube' | 'soundcloud';
+  permalinkUrl?: string;
+  trackCount?: number;
+  year?: string;
+  isAlbum?: boolean;
 }
 
 export interface ArtistProfileResponse {
@@ -88,8 +102,16 @@ export interface ArtistProfileResponse {
   avatarUrl?: string;
   bannerUrl?: string;
   subscribers?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  scUserId?: string;
+  permalinkUrl?: string;
+  followersCount?: number;
+  trackCount?: number;
+  verified?: boolean;
   topTracks: NormalizedTrackItem[];
+  allTracks?: NormalizedTrackItem[];
   albums: AlbumSummary[];
+  playlists?: AlbumSummary[];
   relatedArtists: ArtistSummary[];
 }
 
@@ -97,9 +119,14 @@ export interface AlbumDetailResponse {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
   year?: string;
   subtitle?: string;
   coverUrl?: string;
+  source?: 'youtube' | 'soundcloud';
+  isPlaylist?: boolean;
+  permalinkUrl?: string;
   tracks: NormalizedTrackItem[];
 }
 

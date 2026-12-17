@@ -35,6 +35,7 @@ import {
   TrackItem,
   Playlist,
   startTracksMetadataSync,
+  buildArtistNavTargetForTrack,
 } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
@@ -230,7 +231,7 @@ interface TrackRowProps {
   removeRowTooltip?: string;
   t: ReturnType<typeof useTranslation>['t'];
   onPlay: (track: TrackItem, index: number) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, track?: TrackItem) => void;
   onToggleLike: (track: TrackItem, e: React.MouseEvent) => void;
   onToggleOffline: (track: TrackItem, isOffline: boolean) => void;
   onSaveOnline: (track: TrackItem) => void;
@@ -515,7 +516,7 @@ const TrackRow = React.memo<TrackRowProps>(
               <span className="hidden md:flex items-center min-w-0">
                 <ArtistLinks
                   artist={track.artist}
-                  onOpenArtist={onOpenArtist}
+                  onOpenArtist={(name) => onOpenArtist(name, track)}
                   stopPropagation
                   titlePrefix={t('nav.artistProfile')}
                   className={`text-[11px] truncate text-left ${
@@ -1310,7 +1311,8 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   );
 
   const handleOpenArtist = useCallback(
-    (artistName: string) => openArtistPage({ name: artistName }),
+    (artistName: string, track?: TrackItem) =>
+      openArtistPage(buildArtistNavTargetForTrack(track, artistName)),
     [openArtistPage]
   );
 
@@ -1791,7 +1793,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      handleOpenArtist(primaryArtist);
+                      handleOpenArtist(primaryArtist, ctxTrack);
                       setContextMenu(null);
                     }}
                     className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-white/85 hover:bg-white/[0.08] hover:text-white transition-colors"
