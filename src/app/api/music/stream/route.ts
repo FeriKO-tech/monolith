@@ -53,16 +53,19 @@ import {
   isValidSoundCloudTrackId,
   resolveSoundCloudStream,
   type ResolvedSoundCloudStream,
+  type SoundCloudNormalizedTrack,
 } from '@/lib/soundcloud';
 import {
   formatHlsByteRangeHeader,
+  sliceBufferForHttpRange,
   type HlsMediaSegment,
 } from '@/lib/soundcloudHls';
 import {
   assembleSoundCloudHlsToDisk,
   fetchSoundCloudHlsMedia,
-  findCachedScFile,
+  findOrAwaitCachedScFile,
   SC_DESKTOP_UA,
+  scCdnFetch,
 } from '@/lib/soundcloudHlsCache';
 
 class VideoUnavailableError extends Error {
@@ -206,7 +209,7 @@ function buildSoundCloudHlsStreamingResponse(
           let segRes: Response | null = null;
           for (let attempt = 0; attempt < 2; attempt++) {
             try {
-              const candidate = await fetch(seg.url, {
+              const candidate = await scCdnFetch(seg.url, {
                 headers: segHeaders,
                 signal: streamAbort.signal,
               });
@@ -267,6 +270,56 @@ function buildSoundCloudHlsStreamingResponse(
   return new Response(stream, { status: 200, headers });
 }
 
+function buildBufferAudioResponse(
+  buf: Buffer,
+  contentType: string,
+  clientRange: string | null,
+  isDownload: boolean,
+  corsHeaders: Record<string, string>,
+  durationSec: number,
+  extraHeaders?: Record<string, string>
+): Response {
+  const effectiveRange = isDownload ? null : clientRange;
+  const sliced = sliceBufferForHttpRange(buf, effectiveRange);
+
+  if (sliced.status === 416) {
+    const errHeaders = new Headers(corsHeaders);
+    errHeaders.set('Content-Range', sliced.contentRange || `bytes */${sliced.totalSize}`);
+    mergeVaryRange(errHeaders);
+    return new Response(null, { status: 416, headers: errHeaders });
+  }
+
+  const bodyBytes = sliced.body || buf;
+  const headers = new Headers(corsHeaders);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Content-Length', String(bodyBytes.byteLength));
+  headers.set('X-Audio-Bytes', String(sliced.totalSize));
+  headers.set('Content-Type', contentType || 'audio/mp4');
+  headers.set('Content-Encoding', 'identity');
+  headers.set('Cache-Control', 'public, max-age=86400, no-transform');
+  if (sliced.status === 206 && sliced.contentRange) {
+    headers.set('Content-Range', sliced.contentRange);
+  }
+  if (durationSec > 0) {
+    headers.set('X-Track-Duration', String(durationSec));
+  }
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
+  mergeVaryRange(headers);
+
+  // Copy only the requested slice when 206 so the full parent Buffer can be GC'd right after response
+  const responsePayload =
+    sliced.status === 206 ? Uint8Array.from(bodyBytes) : bodyBytes;
+
+  return new Response(responsePayload as unknown as BodyInit, {
+    status: sliced.status,
+    headers,
+  });
+}
+
 async function serveSoundCloudTrackStream(
   scTrackId: string,
   req: NextRequest,
@@ -290,8 +343,8 @@ async function serveSoundCloudTrackStream(
     return res;
   };
 
-  // Serve directly from compact HLS disk cache (.m4a / .mp3 / .ogg) if already assembled
-  const cachedDiskFile = findCachedScFile(scTrackId);
+  // Serve directly from compact HLS disk cache (.m4a / .mp3 / .ogg) if already assembled or finishing write
+  const cachedDiskFile = await findOrAwaitCachedScFile(scTrackId);
   if (cachedDiskFile) {
     const fileRes = await streamFile(cachedDiskFile, req);
     return applyExtraHeaders(fileRes, getCachedSoundCloudDurationSec(scTrackId));
@@ -317,7 +370,7 @@ async function serveSoundCloudTrackStream(
         fetchHeaders['Range'] = options.clientRange;
       }
 
-      const upstreamRes = await fetch(safeUrl.toString(), {
+      const upstreamRes = await scCdnFetch(safeUrl.toString(), {
         headers: fetchHeaders,
         redirect: 'follow',
         signal: req.signal,
@@ -389,11 +442,25 @@ async function serveSoundCloudTrackStream(
 
     if (shouldAssembleToDisk) {
       try {
-        const assembledPath = await assembleSoundCloudHlsToDisk(scTrackId, media, {
+        const assembled = await assembleSoundCloudHlsToDisk(scTrackId, media, {
           mimeType: resolved.mimeType,
+          preferMp4: options.preferMp4,
           signal: req.signal,
         });
-        const fileRes = await streamFile(assembledPath, req);
+        // Instant zero-I/O first-byte response directly from assembled memory Buffer
+        // while background atomic disk write persists to /tmp/monolith-sc-cache/ in parallel.
+        if (assembled.buffer) {
+          return buildBufferAudioResponse(
+            assembled.buffer,
+            assembled.contentType,
+            options.clientRange,
+            options.isDownload,
+            corsHeaders,
+            resolved.durationSec,
+            options.extraHeaders
+          );
+        }
+        const fileRes = await streamFile(assembled.filePath, req);
         return applyExtraHeaders(fileRes, resolved.durationSec);
       } catch (assembleErr) {
         if (req.signal.aborted) {
@@ -2061,15 +2128,20 @@ export async function GET(req: NextRequest) {
       }
 
       let scFallbackAttempted = false;
+      let speculativeScPromise: Promise<{ track: SoundCloudNormalizedTrack; score: number } | null> | null =
+        null;
+
       const tryYoutubeSoundCloudFallback = async (): Promise<Response | null> => {
         if (scFallbackAttempted || req.signal.aborted || (!title && !artist)) return null;
         scFallbackAttempted = true;
         try {
-          const match = await findBestSoundCloudMatch(title || '', artist || '', 0, {
-            timeoutMs: 3200,
-            signal: req.signal,
-            minScore: 48,
-          });
+          const match = speculativeScPromise
+            ? await speculativeScPromise
+            : await findBestSoundCloudMatch(title || '', artist || '', 0, {
+                timeoutMs: 3200,
+                signal: req.signal,
+                minScore: 48,
+              });
           if (!match) return null;
           const scRes = await serveSoundCloudTrackStream(match.track.scTrackId, req, corsHeaders, {
             clientRange,
@@ -2345,15 +2417,46 @@ export async function GET(req: NextRequest) {
       const upstreamRange = clampUpstreamRangeHeader(clientRange);
 
       // Step B: Direct Stream Proxy via Innertube / cached resolver + Smart Mirror Fallback
-      const resolved = await resolveYtStream(id, {
-        title,
-        artist,
-        quality,
-        signal: req.signal,
-        probeRange: upstreamRange,
-        preferMp4,
-        skipMirror: Boolean(title || artist),
-      });
+      // If YouTube hasn't answered after 2.5s and title+artist are known, launch a lightweight
+      // speculative SoundCloud search in the background (1 HTTP GET, 0 CPU, never blocks YouTube)
+      // so fallback saves ~1.5s if YouTube turns out unavailable.
+      const speculativeScAbort = new AbortController();
+      const onReqAbortSpeculative = () => speculativeScAbort.abort(req.signal.reason);
+      if (!req.signal.aborted) {
+        req.signal.addEventListener('abort', onReqAbortSpeculative, { once: true });
+      }
+      const speculativeTimer =
+        title && artist && !req.signal.aborted
+          ? setTimeout(() => {
+              if (req.signal.aborted || speculativeScAbort.signal.aborted) return;
+              speculativeScPromise = findBestSoundCloudMatch(title, artist, 0, {
+                timeoutMs: 3200,
+                signal: speculativeScAbort.signal,
+                minScore: 48,
+              }).catch(() => null);
+            }, 2500)
+          : null;
+
+      let resolved: Awaited<ReturnType<typeof resolveYtStream>>;
+      try {
+        resolved = await resolveYtStream(id, {
+          title,
+          artist,
+          quality,
+          signal: req.signal,
+          probeRange: upstreamRange,
+          preferMp4,
+          skipMirror: Boolean(title || artist),
+        });
+      } finally {
+        if (speculativeTimer) clearTimeout(speculativeTimer);
+        req.signal.removeEventListener('abort', onReqAbortSpeculative);
+      }
+
+      if (resolved?.url || resolved?.isLive) {
+        speculativeScAbort.abort();
+        speculativeScPromise = null;
+      }
       if (resolved?.isLive) {
         return liveStreamResponse();
       }
@@ -2361,6 +2464,7 @@ export async function GET(req: NextRequest) {
         return await unavailableWithSoundCloudFallback();
       }
       if (resolved?.timedOut) {
+        speculativeScAbort.abort();
         // Do NOT fall through to Step C disk download when yt-dlp already timed out
         return timeoutResponse();
       }

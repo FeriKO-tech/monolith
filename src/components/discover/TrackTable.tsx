@@ -53,7 +53,11 @@ import {
   resolveVerifiedTrackBpm,
 } from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
-import { prefetchTrackDebounced, prefetchTrackNow } from '@/lib/streamNode';
+import {
+  cancelPendingHoverPrefetch,
+  prefetchTrackDebounced,
+  prefetchTrackNow,
+} from '@/lib/streamNode';
 
 interface TrackTableProps {
   tracks: TrackItem[];
@@ -399,8 +403,11 @@ const TrackRow = React.memo<TrackRowProps>(
         }}
         onMouseEnter={() => {
           if (!isCurrent && !isOffline) {
-            prefetchTrackDebounced(track, 180);
+            prefetchTrackDebounced(track, 90);
           }
+        }}
+        onMouseLeave={() => {
+          cancelPendingHoverPrefetch();
         }}
         onPointerDown={(e) => {
           if (

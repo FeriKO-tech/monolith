@@ -10,7 +10,7 @@ import {
 import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
 import { isYtProxyEnabled } from '@/lib/ytProxy';
 import { isValidSoundCloudTrackId } from '@/lib/soundcloud';
-import { prewarmSoundCloudTrack } from '@/lib/soundcloudHlsCache';
+import { findCachedScFile, prewarmSoundCloudTrack } from '@/lib/soundcloudHlsCache';
 import { resolveCatalogTrackAudio } from '@/lib/spotifyCatalog';
 
 export async function OPTIONS(req: NextRequest) {
@@ -82,7 +82,8 @@ export async function GET(req: NextRequest) {
   const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
   const corsHeaders = getCorsHeaders(req);
 
-  // 1. SoundCloud Native Prefetch (warms CDN URL ~150ms + background HLS disk cache if active < 2)
+  // 1. SoundCloud Native Prefetch (instant X-Cache: HIT if already on disk,
+  // otherwise warms CDN URL + starts singleflight HLS disk assembly so user click attaches seamlessly)
   if (rawProvider === 'soundcloud') {
     const cleanScId = id.replace(/^sc-/, '');
     if (!isValidSoundCloudTrackId(cleanScId)) {
@@ -92,10 +93,23 @@ export async function GET(req: NextRequest) {
         req
       );
     }
+    if (findCachedScFile(cleanScId)) {
+      return corsJson(
+        {
+          ok: true,
+          source: 'soundcloud',
+          protocol: 'hls',
+          cached: true,
+        },
+        { status: 200, headers: { 'X-Cache': 'HIT' } },
+        req
+      );
+    }
     try {
       const warmed = await prewarmSoundCloudTrack(cleanScId, {
         signal: req.signal,
         allowHlsAssembly: true,
+        preferMp4,
       });
       if (!warmed.ok) {
         return new Response(null, { status: 204, headers: corsHeaders });
@@ -107,7 +121,10 @@ export async function GET(req: NextRequest) {
           protocol: warmed.protocol || 'hls',
           ...(warmed.cached ? { cached: true } : {}),
         },
-        { status: 200 },
+        {
+          status: 200,
+          headers: { 'X-Cache': warmed.diskHit ? 'HIT' : 'MISS' },
+        },
         req
       );
     } catch {

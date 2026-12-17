@@ -30,9 +30,123 @@ export type ParsedHlsPlaylist =
 
 export type DetectedAudioContainer = 'fmp4' | 'mpegts' | 'adts' | 'mp3' | 'ogg' | 'unknown';
 
-export const SC_HLS_DOWNLOAD_CONCURRENCY = 8;
+export const SC_HLS_DOWNLOAD_CONCURRENCY = 12;
 
 export type ScFfmpegOutputFormat = 'mp4' | 'mp3' | 'ogg';
+
+/**
+ * Only MPEG-TS and raw ADTS streams require ffmpeg `-c copy -bsf:a aac_adtstoasc` remuxing.
+ * fMP4 (`ftyp` / `#EXT-X-MAP`), MP3, and OGG are served with ZERO ffmpeg CPU overhead.
+ */
+export function shouldRunFfmpegRemuxForSoundCloudHls(
+  container: DetectedAudioContainer
+): boolean {
+  return container === 'mpegts' || container === 'adts';
+}
+
+export interface BufferHttpRangeResult {
+  status: 200 | 206 | 416;
+  body: Uint8Array | null;
+  start: number;
+  end: number;
+  totalSize: number;
+  contentRange?: string;
+}
+
+/**
+ * RFC 7233 single-range byte slicing directly over an in-memory Buffer
+ * so the first request responds immediately before background disk persistence completes.
+ */
+export function sliceBufferForHttpRange(
+  buf: Uint8Array,
+  rangeHeader: string | null | undefined
+): BufferHttpRangeResult {
+  const totalSize = buf.byteLength;
+  if (!rangeHeader || !rangeHeader.trim()) {
+    return {
+      status: 200,
+      body: buf,
+      start: 0,
+      end: Math.max(0, totalSize - 1),
+      totalSize,
+    };
+  }
+
+  const trimmed = rangeHeader.trim();
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match || totalSize <= 0) {
+    return {
+      status: 416,
+      body: null,
+      start: 0,
+      end: 0,
+      totalSize,
+      contentRange: `bytes */${totalSize}`,
+    };
+  }
+
+  const [, rawStart, rawEnd] = match;
+  let start = 0;
+  let end = totalSize - 1;
+
+  if (!rawStart && !rawEnd) {
+    return {
+      status: 416,
+      body: null,
+      start: 0,
+      end: 0,
+      totalSize,
+      contentRange: `bytes */${totalSize}`,
+    };
+  }
+
+  if (!rawStart && rawEnd) {
+    const suffixLen = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+      return {
+        status: 416,
+        body: null,
+        start: 0,
+        end: 0,
+        totalSize,
+        contentRange: `bytes */${totalSize}`,
+      };
+    }
+    start = Math.max(0, totalSize - suffixLen);
+    end = totalSize - 1;
+  } else {
+    start = Number.parseInt(rawStart, 10);
+    end = rawEnd ? Number.parseInt(rawEnd, 10) : totalSize - 1;
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      start >= totalSize ||
+      end < start
+    ) {
+      return {
+        status: 416,
+        body: null,
+        start: 0,
+        end: 0,
+        totalSize,
+        contentRange: `bytes */${totalSize}`,
+      };
+    }
+    end = Math.min(end, totalSize - 1);
+  }
+
+  // Use subarray() for zero-copy slicing; caller lets Buffer be GC'd after response completes
+  const sliced = buf.subarray(start, end + 1);
+  return {
+    status: 206,
+    body: sliced,
+    start,
+    end,
+    totalSize,
+    contentRange: `bytes ${start}-${end}/${totalSize}`,
+  };
+}
 
 /**
  * Build temp output filename with the real audio extension at the end (e.g. `12345.abc.tmp.m4a`)

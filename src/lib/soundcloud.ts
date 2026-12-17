@@ -138,6 +138,7 @@ interface SoundCloudGlobalState {
   clientIdExpiresAt: number;
   clientIdFromEnvFailed: boolean;
   clientIdInflight: Promise<string | null> | null;
+  clientIdWarmAttempted: boolean;
   lastClientIdRefreshAt: number;
   streamCache: Map<string, LruItem<ResolvedSoundCloudStream>>;
   metaCache: Map<string, LruItem<SoundCloudCachedMeta>>;
@@ -155,6 +156,7 @@ function getScState(): SoundCloudGlobalState {
       clientIdExpiresAt: 0,
       clientIdFromEnvFailed: false,
       clientIdInflight: null,
+      clientIdWarmAttempted: false,
       lastClientIdRefreshAt: 0,
       streamCache: new Map(),
       metaCache: new Map(),
@@ -693,6 +695,41 @@ export function invalidateSoundCloudClientId(): void {
   }
   state.clientId = null;
   state.clientIdExpiresAt = 0;
+}
+
+/**
+ * Non-blocking fire-and-forget background warmup for SoundCloud public client_id
+ * (singleflight, runs at most once per server lifecycle so the first SoundCloud request
+ * after deploy does not pay ~1.5s scraping soundcloud.com HTML/JS).
+ */
+export function warmSoundCloudClientIdOnce(): void {
+  if (typeof window !== 'undefined') return;
+  if (process.env.NEXT_PHASE === 'phase-production-build') return;
+
+  const state = getScState();
+  if (state.clientIdWarmAttempted) return;
+  if (state.clientId && Date.now() < state.clientIdExpiresAt) {
+    state.clientIdWarmAttempted = true;
+    return;
+  }
+  state.clientIdWarmAttempted = true;
+
+  const timer = setTimeout(() => {
+    void (async () => {
+      const start = Date.now();
+      try {
+        const id = await getSoundCloudClientId();
+        if (id) {
+          console.log(
+            `[SC RESOLVER] Client ID warmed in background in ${Date.now() - start}ms`
+          );
+        }
+      } catch {
+        // Silent background warmup failure; will retry lazily on first SoundCloud call
+      }
+    })();
+  }, 0);
+  timer.unref?.();
 }
 
 async function scApiFetchJsonDetailed<T>(

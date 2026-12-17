@@ -239,15 +239,19 @@ export function isYoutubePrefetched(idOrVideoId: string): boolean {
   return hasFreshPrefetchEntry(`yt:${cleanId}:${quality}${compatSuffix}`);
 }
 
-const DEFAULT_HOVER_PREFETCH_DELAY_MS = 180;
+const DEFAULT_HOVER_PREFETCH_DELAY_MS = 90;
 let pendingPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let activePrefetchController: AbortController | null = null;
 
-export function cancelPendingYoutubePrefetch(): void {
+export function cancelPendingHoverPrefetch(): void {
   if (pendingPrefetchTimer) {
     clearTimeout(pendingPrefetchTimer);
     pendingPrefetchTimer = null;
   }
+}
+
+export function cancelPendingYoutubePrefetch(): void {
+  cancelPendingHoverPrefetch();
   if (activePrefetchController) {
     activePrefetchController.abort();
     activePrefetchController = null;

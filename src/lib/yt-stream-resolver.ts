@@ -238,7 +238,7 @@ const ANON_LOGIN_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes pause after 2 conse
 const ANON_LOGIN_STREAK_THRESHOLD = 2;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const SHORT_UNAVAILABLE_TTL_MS = 5 * 60 * 1000; // 5 minutes for "No playable stream URL extracted"
+const SHORT_UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes for "No playable stream URL extracted"
 const INNERTUBE_403_SKIP_TTL_MS = 15 * 60 * 1000; // 15 minutes per-video skip after post-probe 403
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MIRROR_SEARCH_TIMEOUT_MS = 5000;
@@ -3829,7 +3829,7 @@ async function resolveViaYtDlp(
     }
     if (isNoPlayableStreamExtractionError(errMsg)) {
       console.warn(
-        `[YT RESOLVER] No playable stream extracted via yt-dlp for ${videoId}; marking short unavailable (5m):`,
+        `[YT RESOLVER] No playable stream extracted via yt-dlp for ${videoId}; marking unavailable (30m):`,
         errMsg
       );
       return {

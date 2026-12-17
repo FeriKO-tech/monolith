@@ -5,6 +5,7 @@ import { ensureBackupSchedulerStarted } from '@/lib/telegramBackup';
 import { warmLayer2ResolverOnce } from '@/lib/yt-stream-resolver';
 import { warmYtDlpDaemonOnce } from '@/lib/ytdlp';
 import { isYtProxyEnabled } from '@/lib/ytProxy';
+import { warmSoundCloudClientIdOnce } from '@/lib/soundcloud';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
   } else {
     void warmYtDlpDaemonOnce();
   }
+  void warmSoundCloudClientIdOnce();
 
   return corsJson(
     {
