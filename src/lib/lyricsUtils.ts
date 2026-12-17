@@ -16,9 +16,17 @@ export type LyricsSource =
   | 'genius'
   | 'custom';
 
+export interface SyncedLyricWord {
+  time: number;
+  endTime?: number;
+  text: string;
+}
+
 export interface SyncedLyricLine {
   time: number;
+  endTime?: number;
   text: string;
+  words?: SyncedLyricWord[];
 }
 
 export interface AutoFlowLyricLine {
@@ -52,6 +60,7 @@ export interface LyricsResult {
   synced?: boolean;
   lines?: SyncedLyricLine[];
   syncedLyrics: SyncedLyricLine[] | null;
+  syncedDurationSec?: number;
   plainLyrics: string | null;
   instrumental: boolean;
   resolvedArtist?: string;
@@ -413,12 +422,56 @@ export function normalizeTrackQuery(
   };
 }
 
+function parseLrcTimestampSeconds(minStr: string, secStr: string, fracRaw?: string): number {
+  const minutes = Number.parseInt(minStr, 10);
+  const seconds = Number.parseInt(secStr, 10);
+  const fracStr = fracRaw || '0';
+  const frac =
+    fracStr.length === 1
+      ? Number.parseInt(fracStr, 10) / 10
+      : fracStr.length === 2
+      ? Number.parseInt(fracStr, 10) / 100
+      : Number.parseInt(fracStr.slice(0, 3), 10) / 1000;
+  return minutes * 60 + seconds + (Number.isFinite(frac) ? frac : 0);
+}
+
+/**
+ * Full-featured LRC / Enhanced-LRC parser:
+ * - Parses and applies `[offset:±ms]` header shifts (per LRC spec: positive offset = earlier lyrics)
+ * - Preserves empty timestamp tags (`[00:35.20]`) as exact `endTime` on the preceding line
+ * - Parses Enhanced LRC word-level `<mm:ss.xx>` timestamps into `line.words` while stripping tags from `line.text`
+ */
 export function parseLrc(lrcText: string): SyncedLyricLine[] {
   if (!lrcText) return [];
   const lines = lrcText.split(/\r?\n/);
-  const result: SyncedLyricLine[] = [];
   const timeTagRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const wordTagRegex = /<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>/g;
+  const offsetTagRegex = /^\[offset\s*:\s*([+-]?\d+)\s*\]$/i;
   const metaTagRegex = /^\[(?:ti|ar|al|au|by|offset|re|ve|length):[^\]]*\]$/i;
+
+  let offsetSec = 0;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const offMatch = trimmed.match(offsetTagRegex);
+    if (offMatch?.[1]) {
+      const ms = Number.parseInt(offMatch[1], 10);
+      if (Number.isFinite(ms)) {
+        const clampedMs = Math.max(-15000, Math.min(15000, ms));
+        // LRC spec: positive [offset:+500] shifts timestamps 500ms earlier
+        offsetSec = -clampedMs / 1000;
+      }
+      break;
+    }
+  }
+
+  interface RawEvent {
+    time: number;
+    text: string;
+    isBlankEndMarker: boolean;
+    words?: SyncedLyricWord[];
+  }
+
+  const events: RawEvent[] = [];
 
   for (const rawLine of lines) {
     const trimmedRaw = rawLine.trim();
@@ -427,20 +480,89 @@ export function parseLrc(lrcText: string): SyncedLyricLine[] {
     const matches = Array.from(rawLine.matchAll(timeTagRegex));
     if (matches.length === 0) continue;
 
-    const cleanText = rawLine.replace(timeTagRegex, '').trim();
+    const afterLineTags = rawLine.replace(timeTagRegex, '').trim();
+
+    if (!afterLineTags) {
+      for (const m of matches) {
+        const rawSec = parseLrcTimestampSeconds(m[1], m[2], m[3]);
+        const shifted = Math.max(0, Math.round((rawSec + offsetSec) * 1000) / 1000);
+        events.push({ time: shifted, text: '', isBlankEndMarker: true });
+      }
+      continue;
+    }
+
+    // Check for Enhanced LRC inline word-level `<mm:ss.xx>` timestamps
+    const inlineMatches = Array.from(afterLineTags.matchAll(wordTagRegex));
+    let parsedWords: SyncedLyricWord[] | undefined;
+    const cleanText = afterLineTags.replace(wordTagRegex, '').replace(/\s+/g, ' ').trim();
     if (!cleanText) continue;
 
+    if (inlineMatches.length >= 2) {
+      const words: SyncedLyricWord[] = [];
+      for (let wi = 0; wi < inlineMatches.length; wi++) {
+        const cur = inlineMatches[wi];
+        const next = inlineMatches[wi + 1];
+        const segStartIdx = (cur.index ?? 0) + cur[0].length;
+        const segEndIdx = next?.index ?? afterLineTags.length;
+        const chunkText = afterLineTags.slice(segStartIdx, segEndIdx).replace(/\s+/g, ' ').trim();
+        const wTime = Math.max(
+          0,
+          Math.round((parseLrcTimestampSeconds(cur[1], cur[2], cur[3]) + offsetSec) * 1000) / 1000
+        );
+        if (chunkText) {
+          words.push({ time: wTime, text: chunkText });
+        } else if (words.length > 0 && words[words.length - 1].endTime === undefined) {
+          words[words.length - 1].endTime = wTime;
+        }
+      }
+      for (let wi = 0; wi < words.length; wi++) {
+        if (words[wi].endTime === undefined && words[wi + 1]) {
+          words[wi].endTime = words[wi + 1].time;
+        }
+      }
+      if (words.length >= 2) {
+        parsedWords = words;
+      }
+    }
+
     for (const m of matches) {
-      const minutes = Number.parseInt(m[1], 10);
-      const seconds = Number.parseInt(m[2], 10);
-      const fracRaw = m[3] || '0';
-      const frac = Number.parseInt(fracRaw.padEnd(3, '0').slice(0, 3), 10) / 1000;
-      const time = Math.round((minutes * 60 + seconds + frac) * 1000) / 1000;
-      result.push({ time, text: cleanText });
+      const rawSec = parseLrcTimestampSeconds(m[1], m[2], m[3]);
+      const shifted = Math.max(0, Math.round((rawSec + offsetSec) * 1000) / 1000);
+      events.push({
+        time: shifted,
+        text: cleanText,
+        isBlankEndMarker: false,
+        ...(parsedWords && matches.length === 1 ? { words: parsedWords } : {}),
+      });
     }
   }
 
-  return result.sort((a, b) => a.time - b.time);
+  events.sort((a, b) => a.time - b.time || (a.isBlankEndMarker ? -1 : 1));
+
+  const result: SyncedLyricLine[] = [];
+  for (const ev of events) {
+    if (ev.isBlankEndMarker) {
+      const prev = result[result.length - 1];
+      if (prev && prev.endTime === undefined && ev.time > prev.time + 0.15) {
+        prev.endTime = ev.time;
+      }
+      continue;
+    }
+    const line: SyncedLyricLine = {
+      time: ev.time,
+      text: ev.text,
+      ...(ev.words ? { words: ev.words } : {}),
+    };
+    if (ev.words && ev.words.length > 0) {
+      const lastWord = ev.words[ev.words.length - 1];
+      if (lastWord.endTime && lastWord.endTime > ev.time + 0.15) {
+        line.endTime = lastWord.endTime;
+      }
+    }
+    result.push(line);
+  }
+
+  return result;
 }
 
 export function isStrictArtistMatchForLyrics(
@@ -597,7 +719,7 @@ export function scoreLyricsCandidate(
     }
   }
 
-  // Duration matching (±15s sweet spot)
+  // Precision duration matching: exact-second match strongly outranks 3-5s drifted masters
   if (
     opts.targetDuration &&
     opts.targetDuration > 0 &&
@@ -605,11 +727,22 @@ export function scoreLyricsCandidate(
     item.duration > 0
   ) {
     const diff = Math.abs(item.duration - opts.targetDuration);
-    if (diff <= 4) score += 45;
-    else if (diff <= 10) score += 30;
-    else if (diff <= 15) score += 18;
-    else if (diff <= 25) score += 4;
-    else score -= Math.min(80, Math.round((diff - 20) * 2));
+    if (diff <= 1) score += 72;
+    else if (diff <= 2) score += 60;
+    else if (diff <= 3) score += 48;
+    else if (diff <= 5) score += 32;
+    else if (diff <= 8) score += 16;
+    else if (diff <= 14) score += 2;
+    else score -= Math.min(110, Math.round((diff - 12) * 3.5));
+  }
+
+  // Reward high-precision Enhanced LRC word-level timestamps & rich line density
+  if (hasSynced && typeof item?.syncedLyrics === 'string') {
+    if (/<\d{1,2}:\d{2}[.:]\d{1,3}>/.test(item.syncedLyrics)) {
+      score += 22;
+    }
+    const lineCount = item.syncedLyrics.split(/\r?\n/).length;
+    if (lineCount >= 14) score += 8;
   }
 
   return score;
@@ -864,6 +997,87 @@ export function computeLyricsScrollTarget(params: {
  * Computes smooth 0..1 karaoke sweep progress for the active line given current time
  * and [lineStartSec, lineEndSec]. Safe against NaN, zero, or inverted spans.
  */
+/**
+ * Computes the natural singing window `[startSec, sweepEndSec]` for a synced lyric line:
+ * - Honors explicit `line.endTime` (from YouTube Music cueRange or LRC blank end markers)
+ * - Caps long instrumental gaps (> 5.5s) to realistic vocal pacing so word highlights finish
+ *   when the singer actually finishes the line instead of crawling 5x too slow across a solo.
+ */
+export function computeSyncedLineSweepWindow(params: {
+  line: SyncedLyricLine;
+  nextLineTime?: number;
+  trackDurationSec?: number;
+}): { startSec: number; endSec: number } {
+  const { line, nextLineTime, trackDurationSec = 0 } = params;
+  const startSec = Number.isFinite(line.time) ? Math.max(0, line.time) : 0;
+
+  if (
+    typeof line.endTime === 'number' &&
+    Number.isFinite(line.endTime) &&
+    line.endTime > startSec + 0.18
+  ) {
+    const capped =
+      typeof nextLineTime === 'number' && nextLineTime > startSec + 0.18
+        ? Math.min(line.endTime, nextLineTime)
+        : line.endTime;
+    return { startSec, endSec: capped };
+  }
+
+  const words = (line.text || '').trim().split(/\s+/).filter(Boolean).length;
+  const chars = (line.text || '').trim().length;
+  const naturalVocalSec = Math.max(1.5, Math.min(7.5, words * 0.42 + chars * 0.048 + 0.45));
+
+  if (typeof nextLineTime === 'number' && Number.isFinite(nextLineTime) && nextLineTime > startSec + 0.15) {
+    const rawGap = nextLineTime - startSec;
+    if (rawGap > 5.5 && rawGap > naturalVocalSec * 1.4) {
+      return { startSec, endSec: startSec + Math.min(rawGap - 0.12, naturalVocalSec * 1.15) };
+    }
+    return { startSec, endSec: Math.max(startSec + 0.15, nextLineTime - 0.06) };
+  }
+
+  const fallbackEnd =
+    trackDurationSec > startSec + 0.5
+      ? Math.min(trackDurationSec, startSec + naturalVocalSec * 1.15)
+      : startSec + naturalVocalSec;
+  return { startSec, endSec: Math.max(startSec + 0.3, fallbackEnd) };
+}
+
+/**
+ * Computes exact 0..1 karaoke sweep progress along `segments` when Enhanced LRC `line.words`
+ * are present, falling back cleanly to `computeActiveLineProgress` for standard line-level LRC.
+ */
+export function computeKaraokeLineProgress(params: {
+  nowSec: number;
+  startSec: number;
+  endSec: number;
+  lineWords?: SyncedLyricWord[];
+  segments?: KaraokeWordSegment[];
+}): number {
+  const { nowSec, startSec, endSec, lineWords, segments } = params;
+  if (!Number.isFinite(nowSec)) return 0;
+
+  if (lineWords && lineWords.length >= 2 && segments && segments.length > 0) {
+    const wordSegs = segments.filter((s) => !s.isSpace);
+    if (wordSegs.length === lineWords.length) {
+      if (nowSec <= lineWords[0].time) return 0;
+      for (let i = 0; i < lineWords.length; i++) {
+        const w = lineWords[i];
+        const wEnd =
+          typeof w.endTime === 'number' && w.endTime > w.time + 0.04
+            ? w.endTime
+            : lineWords[i + 1]?.time ?? Math.max(w.time + 0.35, endSec);
+        if (nowSec < wEnd) {
+          const frac = Math.max(0, Math.min(1, (nowSec - w.time) / Math.max(0.04, wEnd - w.time)));
+          return Math.max(0, Math.min(1, wordSegs[i].start + wordSegs[i].span * frac));
+        }
+      }
+      return 1;
+    }
+  }
+
+  return computeActiveLineProgress(nowSec, startSec, endSec);
+}
+
 export function computeActiveLineProgress(
   nowSec: number,
   lineStartSec: number,

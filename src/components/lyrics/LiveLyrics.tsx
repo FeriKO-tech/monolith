@@ -25,10 +25,11 @@ import {
   buildAutoFlowLines,
   buildKaraokeWordSegments,
   cacheTrackLyricsSelection,
-  computeActiveLineProgress,
   computeAutoFlowActiveIndex,
+  computeKaraokeLineProgress,
   computeLyricsScrollTarget,
   computeScrollDampingStep,
+  computeSyncedLineSweepWindow,
   fetchTrackLyrics,
   isSectionHeaderLine,
   LyricsCandidate,
@@ -115,20 +116,38 @@ function writeStoredOffset(trackId: string, val: number): void {
 
 function computeSyncedActiveIndex(
   syncedLines: SyncedLyricLine[] | null,
-  timeSec: number,
-  syncOffsetSec: number
+  heardClockSec: number
 ): number {
   if (!syncedLines || syncedLines.length === 0) return -1;
-  const effectiveTime = Math.max(0, timeSec + 0.18 + syncOffsetSec);
+  const effectiveTime = Math.max(0, Number.isFinite(heardClockSec) ? heardClockSec : 0);
+  // Binary search for O(log n) 144Hz per-frame accuracy
+  let lo = 0;
+  let hi = syncedLines.length - 1;
   let found = -1;
-  for (let i = 0; i < syncedLines.length; i++) {
-    if (syncedLines[i].time <= effectiveTime) {
-      found = i;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (syncedLines[mid].time <= effectiveTime) {
+      found = mid;
+      lo = mid + 1;
     } else {
-      break;
+      hi = mid - 1;
     }
   }
   return found;
+}
+
+function getHeardLyricClockSec(syncOffsetSec: number, overrideAudioTime?: number): number {
+  const isLive = typeof overrideAudioTime !== 'number' && audioEngine.isPlaying;
+  const rawAudioTime =
+    typeof overrideAudioTime === 'number'
+      ? overrideAudioTime
+      : isLive
+      ? audioEngine.getPreciseCurrentTime()
+      : useMonolithStore.getState().currentTime;
+  const outputLatencySec = isLive ? audioEngine.getOutputLatencySec() : 0;
+  const rate = Math.max(0.5, Math.min(2.0, audioEngine.playbackRate || 1));
+  // Compensate real hardware output latency (WASAPI/Bluetooth) + crisp 90ms vocal read-ahead scaled by playbackRate
+  return Math.max(0, rawAudioTime - outputLatencySec + 0.09 * rate + syncOffsetSec);
 }
 
 function formatSourceTag(source?: LyricsSource): string {
@@ -227,6 +246,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   const lyricsListRef = useRef<HTMLDivElement | null>(null);
   const glowInitializedRef = useRef<boolean>(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const fetchedWithDurationRef = useRef<number>(0);
+  const syncedDurationSecRef = useRef<number | undefined>(undefined);
+  const durationResyncDoneRef = useRef<boolean>(false);
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollPausedRef = useRef<boolean>(false);
   const scrollRafRef = useRef<number | null>(null);
@@ -436,7 +458,16 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     setNotFound(false);
 
     try {
-      const result = await fetchTrackLyrics(currentTrack, {
+      const liveDur =
+        (currentTrack.duration && currentTrack.duration > 0 ? currentTrack.duration : 0) ||
+        (audioEngine.duration && Number.isFinite(audioEngine.duration) ? Math.round(audioEngine.duration) : 0);
+      fetchedWithDurationRef.current = liveDur;
+      const trackForQuery =
+        liveDur > 0 && currentTrack.duration !== liveDur
+          ? { ...currentTrack, duration: liveDur }
+          : currentTrack;
+
+      const result = await fetchTrackLyrics(trackForQuery, {
         bypassCache: opts?.bypassCache,
         customArtist: opts?.artistOverride,
         customTitle: opts?.titleOverride,
@@ -453,6 +484,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         setSyncedLines(null);
         setPlainLyrics(null);
         setLyricsSource(undefined);
+        syncedDurationSecRef.current = undefined;
         setInstrumental(false);
         setResolvedMeta(null);
         setAutoFlowAnchor(null);
@@ -461,6 +493,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         setSyncedLines(result.syncedLyrics);
         setPlainLyrics(result.plainLyrics);
         setLyricsSource(result.source);
+        syncedDurationSecRef.current = result.syncedDurationSec;
         setInstrumental(result.instrumental);
         setResolvedMeta({
           artist: result.resolvedArtist || currentTrack.artist,
@@ -493,6 +526,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     cancelLyricsFetchInFlight();
     cancelTranslationInFlight();
     loadedTrackIdRef.current = null;
+    fetchedWithDurationRef.current = 0;
+    syncedDurationSecRef.current = undefined;
+    durationResyncDoneRef.current = false;
     setIsLoading(false);
     setIsSearchingCandidates(false);
     setShowRefineForm(false);
@@ -734,90 +770,29 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     }
   };
 
-  // Active-line tracker: 0 work when lyrics panel is hidden/collapsed or tab is hidden;
-  // only updates React state when the highlighted line index actually changes.
+  // If lyrics were initially fetched while track duration was 0 (before audio metadata loaded)
+  // and the LRCLIB match differs from actual audio duration by > 3s, re-query once with exact duration
   useEffect(() => {
-    if (!isPanelActive) return;
-
-    if (!hasSynced && (!isAutoFlowActive || autoFlowLines.length === 0)) {
-      setActiveIndex(-1);
-      setApproxPlainIndex(-1);
+    if (
+      !isPanelActive ||
+      !currentTrack ||
+      isLoading ||
+      durationResyncDoneRef.current ||
+      fetchedWithDurationRef.current > 0 ||
+      effectiveDuration < 20 ||
+      lyricsSource === 'ytmusic'
+    ) {
       return;
     }
-
-    let timer: ReturnType<typeof setInterval> | null = null;
-
-    const syncLineIndex = (overrideTime?: number) => {
-      const nowTime =
-        typeof overrideTime === 'number'
-          ? overrideTime
-          : audioEngine.isPlaying
-          ? audioEngine.getCurrentTime()
-          : useMonolithStore.getState().currentTime;
-
-      if (hasSynced) {
-        const nextActive = computeSyncedActiveIndex(syncedLines, nowTime, syncOffsetSec);
-        setActiveIndex((prev) => (prev === nextActive ? prev : nextActive));
-        setApproxPlainIndex((prev) => (prev === -1 ? prev : -1));
-      } else if (isAutoFlowActive) {
-        const nextPlain = computeAutoFlowActiveIndex(autoFlowLines, nowTime, syncOffsetSec);
-        setApproxPlainIndex((prev) => (prev === nextPlain ? prev : nextPlain));
-        setActiveIndex((prev) => (prev === -1 ? prev : -1));
-      }
-    };
-
-    const stopTimer = () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-
-    const startTimer = () => {
-      if (!isPlaying || document.hidden || timer !== null) return;
-      syncLineIndex();
-      timer = setInterval(() => {
-        if (!document.hidden) {
-          syncLineIndex();
-        }
-      }, 150);
-    };
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        stopTimer();
-      } else if (isPlaying) {
-        startTimer();
-      } else {
-        syncLineIndex();
-      }
-    };
-
-    syncLineIndex();
-    startTimer();
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    // Sync immediately on manual seeks while paused (without subscribing whole component to currentTime)
-    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
-      if (!state.isPlaying && state.currentTime !== prev.currentTime && !document.hidden) {
-        syncLineIndex(state.currentTime);
-      }
-    });
-
-    return () => {
-      stopTimer();
-      unsubSeek();
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [
-    isPanelActive,
-    isPlaying,
-    hasSynced,
-    syncedLines,
-    isAutoFlowActive,
-    autoFlowLines,
-    syncOffsetSec,
-  ]);
+    const matchedDur = syncedDurationSecRef.current;
+    const needsDurationResync =
+      !hasSynced || (typeof matchedDur === 'number' && Math.abs(matchedDur - effectiveDuration) > 3);
+    if (needsDurationResync) {
+      durationResyncDoneRef.current = true;
+      void loadLyrics({ bypassCache: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPanelActive, currentTrack?.id, effectiveDuration, isLoading, hasSynced, lyricsSource]);
 
   // Map singable AUTO-FLOW line indices to dense ordinal positions so stanza breaks don't skew visual depth
   const autoFlowOrdinalByIndex = useMemo(() => {
@@ -834,16 +809,38 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   const activeAutoFlowOrdinal =
     approxPlainIndex >= 0 ? autoFlowOrdinalByIndex.get(approxPlainIndex) ?? -1 : -1;
 
-  // Compute current active line [startSec, endSec] window for smooth DOM-driven karaoke sweep
-  const activeLineWindow = useMemo<{ startSec: number; endSec: number; modeOffset: number } | null>(() => {
+  // Precompute sequential word segments for ONLY the active lyric line (zero reflow, sequential wrap)
+  const activeLineText = useMemo(() => {
     if (hasSynced && syncedLines && activeIndex >= 0 && syncedLines[activeIndex]) {
-      const startSec = syncedLines[activeIndex].time;
+      return syncedLines[activeIndex].text || '♪';
+    }
+    if (isAutoFlowActive && approxPlainIndex >= 0 && autoFlowLines.length > 0) {
+      const hit = autoFlowLines.find((l) => l.index === approxPlainIndex);
+      return hit?.text || '';
+    }
+    return '';
+  }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines]);
+
+  const activeWordSegments = useMemo(
+    () => buildKaraokeWordSegments(activeLineText),
+    [activeLineText]
+  );
+
+  // Compute natural vocal-paced [startSec, endSec] sweep window + optional word-level ELRC timings
+  const activeLineWindow = useMemo<{
+    startSec: number;
+    endSec: number;
+    words?: SyncedLyricLine['words'];
+  } | null>(() => {
+    if (hasSynced && syncedLines && activeIndex >= 0 && syncedLines[activeIndex]) {
+      const line = syncedLines[activeIndex];
       const nextTime = syncedLines[activeIndex + 1]?.time;
-      const fallbackEnd =
-        effectiveDuration > startSec + 0.5 ? Math.min(effectiveDuration, startSec + 6.5) : startSec + 4.0;
-      const endSec =
-        typeof nextTime === 'number' && nextTime > startSec + 0.15 ? nextTime : fallbackEnd;
-      return { startSec, endSec, modeOffset: 0.18 };
+      const win = computeSyncedLineSweepWindow({
+        line,
+        nextLineTime: nextTime,
+        trackDurationSec: effectiveDuration,
+      });
+      return { ...win, words: line.words };
     }
     if (isAutoFlowActive && approxPlainIndex >= 0 && autoFlowLines.length > 0) {
       const currPos = autoFlowLines.findIndex((l) => l.index === approxPlainIndex);
@@ -858,11 +855,147 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
           nextSingable && nextSingable.estimatedTime > startSec + 0.15
             ? nextSingable.estimatedTime
             : fallbackEnd;
-        return { startSec, endSec, modeOffset: 0.15 };
+        return { startSec, endSec };
       }
     }
     return null;
   }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines, effectiveDuration]);
+
+  // Refs read inside the single 60-144Hz rAF loop so the loop stays stable with zero React re-renders per frame
+  const activeIndexRef = useRef<number>(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const approxPlainIndexRef = useRef<number>(approxPlainIndex);
+  approxPlainIndexRef.current = approxPlainIndex;
+  const activeLineWindowRef = useRef(activeLineWindow);
+  activeLineWindowRef.current = activeLineWindow;
+  const activeWordSegmentsRef = useRef(activeWordSegments);
+  activeWordSegmentsRef.current = activeWordSegments;
+
+  // Unified 60-144Hz rAF lyrics clock: eliminates 150ms setInterval lag AND drives smooth per-word karaoke fill
+  // from the exact same hardware-latency-compensated interpolated audio clock (zero React setState per frame).
+  useEffect(() => {
+    if (!isPanelActive) return;
+
+    if (!hasSynced && (!isAutoFlowActive || autoFlowLines.length === 0)) {
+      setActiveIndex(-1);
+      setApproxPlainIndex(-1);
+      return;
+    }
+
+    let rafId: number | null = null;
+
+    const syncFrame = (overrideAudioTime?: number) => {
+      const heardClockSec = getHeardLyricClockSec(syncOffsetSec, overrideAudioTime);
+
+      if (hasSynced) {
+        const nextActive = computeSyncedActiveIndex(syncedLines, heardClockSec);
+        if (nextActive !== activeIndexRef.current) {
+          activeIndexRef.current = nextActive;
+          setActiveIndex(nextActive);
+        }
+        if (approxPlainIndexRef.current !== -1) {
+          approxPlainIndexRef.current = -1;
+          setApproxPlainIndex(-1);
+        }
+      } else if (isAutoFlowActive) {
+        // computeAutoFlowActiveIndex already adds +0.15 internally; subtract 0.15 so both modes share the exact heardClockSec
+        const nextPlain = computeAutoFlowActiveIndex(autoFlowLines, heardClockSec - 0.15, 0);
+        if (nextPlain !== approxPlainIndexRef.current) {
+          approxPlainIndexRef.current = nextPlain;
+          setApproxPlainIndex(nextPlain);
+        }
+        if (activeIndexRef.current !== -1) {
+          activeIndexRef.current = -1;
+          setActiveIndex(-1);
+        }
+      }
+
+      const win = activeLineWindowRef.current;
+      const el = activeLineTextRef.current;
+      if (win && el && !prefersReducedMotion) {
+        const progress = computeKaraokeLineProgress({
+          nowSec: heardClockSec,
+          startSec: win.startSec,
+          endSec: win.endSec,
+          lineWords: win.words,
+          segments: activeWordSegmentsRef.current,
+        });
+        el.style.setProperty('--p', progress.toFixed(4));
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const loop = () => {
+      if (document.hidden || !isPlaying) {
+        rafId = null;
+        return;
+      }
+      syncFrame();
+      rafId = requestAnimationFrame(loop);
+    };
+
+    const startLoop = () => {
+      if (!isPlaying || document.hidden || rafId !== null) return;
+      rafId = requestAnimationFrame(loop);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        syncFrame();
+        startLoop();
+      }
+    };
+
+    syncFrame();
+    startLoop();
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Sync immediately on manual seeks while paused
+    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
+      if (!state.isPlaying && state.currentTime !== prev.currentTime && !document.hidden) {
+        syncFrame(state.currentTime);
+      }
+    });
+
+    return () => {
+      stopLoop();
+      unsubSeek();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [
+    isPanelActive,
+    isPlaying,
+    hasSynced,
+    syncedLines,
+    isAutoFlowActive,
+    autoFlowLines,
+    syncOffsetSec,
+    prefersReducedMotion,
+  ]);
+
+  // Immediately paint the initial --p right after React commits a newly activated line
+  useEffect(() => {
+    if (!isPanelActive || !activeLineWindow || prefersReducedMotion) return;
+    const el = activeLineTextRef.current;
+    if (!el) return;
+    const heardClockSec = getHeardLyricClockSec(syncOffsetSec);
+    const progress = computeKaraokeLineProgress({
+      nowSec: heardClockSec,
+      startSec: activeLineWindow.startSec,
+      endSec: activeLineWindow.endSec,
+      lineWords: activeLineWindow.words,
+      segments: activeWordSegments,
+    });
+    el.style.setProperty('--p', progress.toFixed(4));
+  }, [isPanelActive, activeLineWindow, activeWordSegments, syncOffsetSec, prefersReducedMotion]);
 
   // Position & smoothly glide the translucent theme-tinted glow block behind the active line
   const syncActiveGlowBlock = useCallback(
@@ -929,23 +1062,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     };
   }, [isPanelActive, syncActiveGlowBlock, showTranslation, translatedLines]);
 
-  // Precompute sequential word segments for ONLY the active lyric line (zero reflow, sequential wrap)
-  const activeLineText = useMemo(() => {
-    if (hasSynced && syncedLines && activeIndex >= 0 && syncedLines[activeIndex]) {
-      return syncedLines[activeIndex].text || '♪';
-    }
-    if (isAutoFlowActive && approxPlainIndex >= 0 && autoFlowLines.length > 0) {
-      const hit = autoFlowLines.find((l) => l.index === approxPlainIndex);
-      return hit?.text || '';
-    }
-    return '';
-  }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines]);
-
-  const activeWordSegments = useMemo(
-    () => buildKaraokeWordSegments(activeLineText),
-    [activeLineText]
-  );
-
   // Smooth exponential-damping rAF auto-scroll on active line change (paused for 3.8s on manual scroll)
   useEffect(() => {
     if (!isPanelActive || isAutoScrollPaused) return;
@@ -965,70 +1081,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     animateScrollToActiveLine,
   ]);
 
-  // Frame-smooth sequential word karaoke fill via direct CSS custom property mutation (zero React setState per frame)
-  useEffect(() => {
-    if (!isPanelActive || !activeLineWindow || prefersReducedMotion) return;
-
-    let rafId: number | null = null;
-    const { startSec, endSec, modeOffset } = activeLineWindow;
-
-    const applyProgressOnce = () => {
-      const el = activeLineTextRef.current;
-      if (!el) return;
-      const nowTime = audioEngine.isPlaying
-        ? audioEngine.getCurrentTime()
-        : useMonolithStore.getState().currentTime;
-      const effectiveNow = nowTime + syncOffsetSec + modeOffset;
-      const progress = computeActiveLineProgress(effectiveNow, startSec, endSec);
-      el.style.setProperty('--p', progress.toFixed(4));
-    };
-
-    const stopLoop = () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-    };
-
-    const loop = () => {
-      if (document.hidden || !isPlaying) {
-        rafId = null;
-        return;
-      }
-      applyProgressOnce();
-      rafId = requestAnimationFrame(loop);
-    };
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        stopLoop();
-      } else {
-        applyProgressOnce();
-        if (isPlaying && rafId === null) {
-          rafId = requestAnimationFrame(loop);
-        }
-      }
-    };
-
-    applyProgressOnce();
-    if (isPlaying && !document.hidden) {
-      rafId = requestAnimationFrame(loop);
-    }
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    const unsubSeek = useMonolithStore.subscribe((state, prev) => {
-      if (!state.isPlaying && state.currentTime !== prev.currentTime && !document.hidden) {
-        applyProgressOnce();
-      }
-    });
-
-    return () => {
-      stopLoop();
-      unsubSeek();
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [isPanelActive, isPlaying, activeLineWindow, syncOffsetSec, prefersReducedMotion]);
-
   const handleReturnToActive = () => {
     clearManualPause();
     requestAnimationFrame(() => {
@@ -1041,7 +1093,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     const targetAudioTime = Math.max(0, time - syncOffsetSec);
     audioEngine.seek(targetAudioTime, currentTrack.buffer);
     setCurrentTime(targetAudioTime);
-    setActiveIndex(computeSyncedActiveIndex(syncedLines, targetAudioTime, syncOffsetSec));
+    setActiveIndex(
+      computeSyncedActiveIndex(syncedLines, getHeardLyricClockSec(syncOffsetSec, targetAudioTime))
+    );
     clearManualPause();
   };
 

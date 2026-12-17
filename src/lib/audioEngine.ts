@@ -150,6 +150,9 @@ class AudioEngine {
   private _bufferOffset = 0;
   private _anchorCtxTime = 0;
   private _pauseTime = 0;
+  private _clockAnchorAudioTime = 0;
+  private _clockAnchorPerfMs = 0;
+  private _clockAnchorDeckId: 'deckA' | 'deckB' | null = null;
   private _animFrameId: number | null = null;
   private _tickerIntervalId: ReturnType<typeof setInterval> | null = null;
   private _pauseFadeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3265,6 +3268,68 @@ class AudioEngine {
 
   getCurrentTime(): number {
     return this.currentTime;
+  }
+
+  /**
+   * Returns estimated Web Audio hardware output pipeline latency in seconds
+   * (baseLatency + outputLatency, clamped to [0, 0.35s]). Returns 0 on iOS direct mode.
+   */
+  getOutputLatencySec(): number {
+    if (!this.ctx || !this._isPlaying) return 0;
+    const base =
+      typeof this.ctx.baseLatency === 'number' && Number.isFinite(this.ctx.baseLatency)
+        ? this.ctx.baseLatency
+        : 0;
+    const out =
+      typeof (this.ctx as AudioContext & { outputLatency?: number }).outputLatency === 'number' &&
+      Number.isFinite((this.ctx as AudioContext & { outputLatency?: number }).outputLatency)
+        ? (this.ctx as AudioContext & { outputLatency?: number }).outputLatency!
+        : 0;
+    const total = base + out;
+    return Number.isFinite(total) && total > 0 ? Math.min(0.35, total) : 0;
+  }
+
+  /**
+   * High-precision 60-144Hz interpolated playback clock for lyrics & karaoke sync.
+   * Eliminates Chromium/WebKit HTMLAudioElement.currentTime 50-150ms quantization jumps
+   * while immediately snapping on seeks, deck switches, pauses, or buffer stalls.
+   */
+  getPreciseCurrentTime(): number {
+    if (!this._isUsingElement) {
+      return this.currentTime;
+    }
+    const activeDeck = this.activeDeckId === 'deckA' ? this.deckA : this.deckB;
+    const audio = activeDeck?.audio;
+    if (!audio) return 0;
+
+    const raw = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    if (!this._isPlaying || audio.paused || audio.readyState < 3) {
+      this._clockAnchorAudioTime = raw;
+      this._clockAnchorPerfMs = nowMs;
+      this._clockAnchorDeckId = this.activeDeckId;
+      return raw;
+    }
+
+    const rate = Math.max(0.25, Math.min(4, this._playbackRate || 1));
+
+    if (
+      this._clockAnchorDeckId !== this.activeDeckId ||
+      this._clockAnchorPerfMs <= 0 ||
+      raw !== this._clockAnchorAudioTime
+    ) {
+      this._clockAnchorAudioTime = raw;
+      this._clockAnchorPerfMs = nowMs;
+      this._clockAnchorDeckId = this.activeDeckId;
+      return raw;
+    }
+
+    const elapsedSec = Math.max(0, (nowMs - this._clockAnchorPerfMs) / 1000) * rate;
+    // Cap inter-tick interpolation at 260ms so audio stalls never run lyrics forward
+    const interp = this._clockAnchorAudioTime + Math.min(0.26, elapsedSec);
+    const maxDur = this.duration;
+    return maxDur > 0 ? Math.min(maxDur, interp) : interp;
   }
 
   // Getters

@@ -364,10 +364,10 @@ input[type="range"]::-moz-range-track {
 .lyrics-line {
   will-change: transform, opacity;
   transition:
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 480ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lyrics-line:hover {
@@ -375,7 +375,7 @@ input[type="range"]::-moz-range-track {
   filter: none !important;
 }
 
-/* Soft translucent theme-tinted ambient glow block gliding slowly behind the active lyric line */
+/* Soft translucent theme-tinted ambient glow block gliding smoothly behind the active lyric line */
 .lyrics-active-glow-pill {
   opacity: 0;
   transform: translate3d(0, 0, 0);
@@ -391,9 +391,9 @@ input[type="range"]::-moz-range-track {
     0 0 16px -2px rgba(var(--accent-rgb, 255, 255, 255), 0.14);
   will-change: transform, height, opacity;
   transition:
-    transform 720ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 660ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 560ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Sequential per-word karaoke fill (handles multi-line wrapped lyrics cleanly without lighting line 2 early) */

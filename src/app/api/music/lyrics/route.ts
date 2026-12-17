@@ -162,12 +162,16 @@ function buildResultFromLrclibItem(
       : null;
   const instrumental = Boolean(item?.instrumental);
   const synced = parsedSynced.length > 0;
+  const itemDuration = Number(item?.duration);
+  const syncedDurationSec =
+    Number.isFinite(itemDuration) && itemDuration > 0 ? Math.round(itemDuration) : undefined;
   return {
     success: Boolean(synced || plain || instrumental),
     source: 'lrclib',
     synced,
     lines: synced ? parsedSynced : undefined,
     syncedLyrics: synced ? parsedSynced : null,
+    ...(syncedDurationSec ? { syncedDurationSec } : {}),
     plainLyrics: plain,
     instrumental,
     resolvedArtist: item?.artistName || fallbackArtist,
@@ -248,7 +252,10 @@ async function resolveFromLrclib(params: {
       );
       if (exact && !exact.statusCode) {
         registerItems([exact], attempt, false);
-        if (hasSyncedWinner()) {
+        const exactDur = Number(exact?.duration) || 0;
+        const durationIsTight =
+          !duration || duration <= 0 || !exactDur || Math.abs(exactDur - duration) <= 2;
+        if (hasSyncedWinner() && durationIsTight) {
           const ranked = getRankedBest();
           const candidates = ranked.slice(0, 8).map((r, i) => toCandidate(r.item, i, 'lrclib'));
           return {
@@ -345,14 +352,21 @@ function extractYtMusicLyricsFromRaw(root: unknown): {
       return;
     }
 
-    // Check timed lyrics array (timedLyricsData / cueGroup)
+    // Check timed lyrics array (timedLyricsData / cueGroup) with both startTime & endTime!
     if (Array.isArray(node.timedLyricsData)) {
       for (const entry of node.timedLyricsData) {
         const lineText = String(entry?.lyricLine || '').trim();
         const startMs = Number(entry?.cueRange?.startTimeMilliseconds);
+        const endMs = Number(entry?.cueRange?.endTimeMilliseconds);
         if (lineText && Number.isFinite(startMs) && startMs >= 0) {
+          const startSec = Math.round((startMs / 1000) * 1000) / 1000;
+          const endSec =
+            Number.isFinite(endMs) && endMs > startMs + 150
+              ? Math.round((endMs / 1000) * 1000) / 1000
+              : undefined;
           synced.push({
-            time: Math.round((startMs / 1000) * 1000) / 1000,
+            time: startSec,
+            ...(endSec !== undefined ? { endTime: endSec } : {}),
             text: lineText,
           });
         }
@@ -792,38 +806,67 @@ async function resolveMusicLyricsCascade(params: {
   let bestPlain: LyricsResult | null = null;
   let allCandidates: LyricsCandidate[] = [];
 
-  // 1. LRCLIB smart multi-attempt cascade (reupload Artist - Track + bracket stripping)
-  const lrc = await resolveFromLrclib({
-    attempts,
-    fallbackArtist: artist,
-    fallbackTitle: title,
-    duration: params.duration,
-    album: params.album,
-  });
+  // 1 & 2 IN PARALLEL: LRCLIB + YouTube Music Official Timed Lyrics (for exact videoId alignment!)
+  const [lrcSettled, ytSettled] = await Promise.allSettled([
+    resolveFromLrclib({
+      attempts,
+      fallbackArtist: artist,
+      fallbackTitle: title,
+      duration: params.duration,
+      album: params.album,
+    }),
+    params.videoId
+      ? resolveFromYouTubeMusic(params.videoId, artist, title)
+      : Promise.resolve(null),
+  ]);
+
+  const lrc =
+    lrcSettled.status === 'fulfilled'
+      ? lrcSettled.value
+      : { best: null, candidates: [] as LyricsCandidate[] };
+  const ytRes = ytSettled.status === 'fulfilled' ? ytSettled.value : null;
   allCandidates = lrc.candidates;
+
+  const lrcHasWordSync = Boolean(
+    lrc.best?.synced &&
+      lrc.best.syncedLyrics?.some((l) => Array.isArray(l.words) && l.words.length >= 2)
+  );
+  const lrcDurationExact = Boolean(
+    params.duration &&
+      params.duration > 0 &&
+      lrc.best?.syncedDurationSec &&
+      Math.abs(lrc.best.syncedDurationSec - params.duration) <= 1
+  );
+
+  // Official YouTube Music timedLyricsData is synced directly to THIS exact videoId audio stream!
+  // Prefer it over LRCLIB unless LRCLIB has exact word-level ELRC AND matches duration within <= 1s.
+  if (ytRes?.synced && ytRes.syncedLyrics && ytRes.syncedLyrics.length >= 4 && !(lrcHasWordSync && lrcDurationExact)) {
+    return {
+      ...ytRes,
+      syncedDurationSec: params.duration,
+      candidates: allCandidates.length > 0 ? allCandidates : undefined,
+    };
+  }
+
   if (lrc.best?.synced) {
     return lrc.best;
   }
-  if (lrc.best?.success) {
-    bestPlain = lrc.best;
+
+  if (ytRes?.synced) {
+    return {
+      ...ytRes,
+      syncedDurationSec: params.duration,
+      candidates: allCandidates.length > 0 ? allCandidates : undefined,
+    };
   }
 
-  // 2. YouTube Music / Innertube (official timed or plain lyrics)
-  if (params.videoId) {
-    const ytRes = await resolveFromYouTubeMusic(params.videoId, artist, title);
-    if (ytRes?.synced) {
-      return {
-        ...ytRes,
-        candidates: allCandidates.length > 0 ? allCandidates : undefined,
-      };
-    }
-    if (ytRes?.success && ytRes.plainLyrics) {
-      // Official YouTube Music plain lyrics are generally clean & authoritative
-      bestPlain = {
-        ...ytRes,
-        candidates: allCandidates.length > 0 ? allCandidates : undefined,
-      };
-    }
+  if (ytRes?.success && ytRes.plainLyrics) {
+    bestPlain = {
+      ...ytRes,
+      candidates: allCandidates.length > 0 ? allCandidates : undefined,
+    };
+  } else if (lrc.best?.success) {
+    bestPlain = lrc.best;
   }
 
   // 3. Netease Cloud Music (strictly verified across prioritized attempts)
@@ -911,9 +954,9 @@ export async function GET(req: NextRequest) {
   }
 
   const normalized = normalizeTrackQuery(rawTitle, rawArtist);
-  const durBucket = duration ? Math.round(duration / 5) * 5 : 0;
+  const durBucket = duration ? Math.round(duration / 2) * 2 : 0;
   const cacheKey = [
-    'v2',
+    'v3',
     normalizeLyricsCompareText(normalized.artist),
     normalizeLyricsCompareText(normalized.trackArtist),
     normalizeLyricsCompareText(normalized.baseTitle || normalized.title),

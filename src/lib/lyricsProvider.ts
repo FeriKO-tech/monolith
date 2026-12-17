@@ -14,8 +14,10 @@ import {
   cleanTrackTitleForLyrics,
   computeActiveLineProgress,
   computeAutoFlowActiveIndex,
+  computeKaraokeLineProgress,
   computeLyricsScrollTarget,
   computeScrollDampingStep,
+  computeSyncedLineSweepWindow,
   extractEmbeddedArtistAndTitle,
   isSectionHeaderLine,
   isStrictArtistMatchForLyrics,
@@ -32,6 +34,7 @@ import {
   scoreLyricsCandidate,
   stripAnyBracketsForLyrics,
   SyncedLyricLine,
+  SyncedLyricWord,
 } from './lyricsUtils';
 import { splitCollabArtists } from './artistUtils';
 
@@ -45,6 +48,7 @@ export type {
   LyricsSource,
   NormalizedTrackLyricsQuery,
   SyncedLyricLine,
+  SyncedLyricWord,
 };
 
 export {
@@ -54,8 +58,10 @@ export {
   cleanTrackTitleForLyrics,
   computeActiveLineProgress,
   computeAutoFlowActiveIndex,
+  computeKaraokeLineProgress,
   computeLyricsScrollTarget,
   computeScrollDampingStep,
+  computeSyncedLineSweepWindow,
   extractEmbeddedArtistAndTitle,
   isSectionHeaderLine,
   isStrictArtistMatchForLyrics,
@@ -80,7 +86,7 @@ interface CachedLyricsEntry {
   cachedAt: number;
 }
 
-const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v4';
+const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v5';
 const NEGATIVE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const POSITIVE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_LYRICS_CACHE_ENTRIES = 120;
@@ -152,6 +158,7 @@ function setCachedLyrics(trackId: string, result: LyricsResult): void {
       synced: Boolean(syncedLines),
       lines: syncedLines || undefined,
       syncedLyrics: syncedLines,
+      syncedDurationSec: result.syncedDurationSec,
       plainLyrics: result.plainLyrics,
       instrumental: result.instrumental,
       resolvedArtist: result.resolvedArtist,
@@ -481,6 +488,10 @@ async function fetchFromServerLyricsApi(
       synced,
       lines: synced ? syncedLines : undefined,
       syncedLyrics: synced ? syncedLines : null,
+      syncedDurationSec:
+        typeof data.syncedDurationSec === 'number' && Number.isFinite(data.syncedDurationSec)
+          ? Math.round(data.syncedDurationSec)
+          : undefined,
       plainLyrics,
       instrumental,
       resolvedArtist: typeof data.resolvedArtist === 'string' ? data.resolvedArtist : params.artist,
