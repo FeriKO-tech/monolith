@@ -1925,7 +1925,7 @@ export const DiscoverSearch: React.FC = () => {
                   type="button"
                   onClick={() =>
                     openArtistPage({
-                      id: artist.id,
+                      id: artist.id.startsWith('artist-ref-') ? undefined : artist.id,
                       name: artist.name,
                       source: artist.source === 'soundcloud' ? 'soundcloud' : 'auto',
                       artistUrl: artist.artistUrl,

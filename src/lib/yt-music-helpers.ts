@@ -40,6 +40,8 @@ export interface NormalizedTrackItem {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistRefs?: Array<{ name: string; id?: string }>;
   album: string;
   genre: string;
   bpm: number;
@@ -435,24 +437,35 @@ function buildTrackFromYtItem(
     extractText(item?.flex_columns?.[0]?.title) ||
     'Unknown Track';
 
-  const artistFromArray = Array.isArray(item?.artists)
+  const rawArtistNodes: any[] = Array.isArray(item?.artists) && item.artists.length > 0
     ? item.artists
-        .map((a: any) => cleanArtistName(extractText(a?.name ?? a)))
-        .filter(Boolean)
-        .join(', ')
-    : '';
-  const artistFromAuthors = Array.isArray(item?.authors)
+    : Array.isArray(item?.authors) && item.authors.length > 0
     ? item.authors
-        .map((a: any) => cleanArtistName(extractText(a?.name ?? a)))
-        .filter(Boolean)
-        .join(', ')
-    : '';
+    : [];
+
+  const artistRefs: Array<{ name: string; id?: string }> = [];
+  for (const node of rawArtistNodes) {
+    const cleanName = cleanArtistName(extractText(node?.name ?? node));
+    if (!cleanName) continue;
+    const rawChanId =
+      (typeof node?.channel_id === 'string' && node.channel_id.trim()) ||
+      (typeof node?.endpoint?.payload?.browseId === 'string' &&
+        node.endpoint.payload.browseId.trim()) ||
+      (typeof node?.id === 'string' && node.id.trim()) ||
+      '';
+    const validChanId = /^(?:UC|FE)[A-Za-z0-9_-]{6,60}$/.test(rawChanId)
+      ? rawChanId
+      : undefined;
+    artistRefs.push({ name: cleanName, ...(validChanId ? { id: validChanId } : {}) });
+  }
+
+  const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
   const artist =
-    artistFromArray ||
-    artistFromAuthors ||
+    artistFromRefs ||
     cleanArtistName(extractText(item?.author?.name)) ||
     cleanArtistName(fallbackArtist) ||
     'YouTube Music';
+  const primaryArtistId = artistRefs.find((r) => r.id)?.id;
 
   const albumName =
     extractText(item?.album?.name) ||
@@ -479,6 +492,8 @@ function buildTrackFromYtItem(
     id: `yt-${videoId}`,
     title,
     artist,
+    ...(primaryArtistId ? { artistId: primaryArtistId } : {}),
+    ...(artistRefs.length > 0 ? { artistRefs } : {}),
     album: albumName,
     genre: 'YouTube Music',
     bpm: 0,

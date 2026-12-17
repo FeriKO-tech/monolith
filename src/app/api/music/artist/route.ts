@@ -17,6 +17,7 @@ import {
   SoundCloudArtistProfile,
 } from '@/lib/soundcloud';
 import { buildVersionAwareDedupeKey, normalizeTextForMatch } from '@/lib/trackMatchScore';
+import { isSyntheticArtistRefId } from '@/lib/searchEntityRanking';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -195,7 +196,8 @@ export async function GET(req: NextRequest) {
   if (blocked) return blocked;
 
   const { searchParams } = new URL(req.url);
-  const id = (searchParams.get('id') || searchParams.get('artistId') || '').trim();
+  const rawId = (searchParams.get('id') || searchParams.get('artistId') || '').trim();
+  const id = isSyntheticArtistRefId(rawId) ? '' : rawId;
   const name = searchParams.get('name')?.trim() || '';
   const rawSource = (searchParams.get('source') || 'auto').trim().toLowerCase();
   const source: 'auto' | 'youtube' | 'soundcloud' =

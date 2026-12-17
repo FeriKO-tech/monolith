@@ -884,6 +884,51 @@ export function computeActiveLineProgress(
  * Frame-rate-independent exponential damping step for 60-144Hz smooth scroll.
  * Snaps cleanly when within 0.4px of target so the rAF loop terminates immediately.
  */
+export interface KaraokeWordSegment {
+  text: string;
+  isSpace: boolean;
+  start: number;
+  span: number;
+}
+
+/**
+ * Splits an active lyric line into sequential word segments with normalized [start, span]
+ * fractions in [0..1] so multi-line wrapped lyrics sweep cleanly word-by-word from line 1
+ * to line 2 instead of lighting up wrapped lines simultaneously.
+ */
+export function buildKaraokeWordSegments(rawText: string): KaraokeWordSegment[] {
+  const text = rawText || '';
+  if (!text) return [];
+  const rawTokens = text.split(/(\s+)/).filter((tok) => tok.length > 0);
+  if (rawTokens.length === 0) return [];
+
+  const weights = rawTokens.map((tok) => {
+    if (/^\s+$/.test(tok)) return 0;
+    return Math.max(1, tok.length) + 0.65;
+  });
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  if (totalWeight <= 0) {
+    return [{ text, isSpace: false, start: 0, span: 1 }];
+  }
+
+  let cursor = 0;
+  return rawTokens.map((tok, idx) => {
+    const w = weights[idx];
+    if (w <= 0) {
+      return { text: tok, isSpace: true, start: cursor / totalWeight, span: 0.01 };
+    }
+    const start = cursor / totalWeight;
+    cursor += w;
+    const end = cursor / totalWeight;
+    return {
+      text: tok,
+      isSpace: false,
+      start: Math.round(start * 10000) / 10000,
+      span: Math.max(0.015, Math.round((end - start) * 10000) / 10000),
+    };
+  });
+}
+
 export function computeScrollDampingStep(
   currentScrollTop: number,
   targetScrollTop: number,

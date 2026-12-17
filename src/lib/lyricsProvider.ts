@@ -9,6 +9,7 @@ import {
   AutoFlowAnchor,
   AutoFlowLyricLine,
   buildAutoFlowLines,
+  buildKaraokeWordSegments,
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
   computeActiveLineProgress,
@@ -19,6 +20,7 @@ import {
   isSectionHeaderLine,
   isStrictArtistMatchForLyrics,
   isStrictTitleMatchForLyrics,
+  KaraokeWordSegment,
   LyricsCandidate,
   LyricsResult,
   LyricsSearchAttempt,
@@ -36,6 +38,7 @@ import { splitCollabArtists } from './artistUtils';
 export type {
   AutoFlowAnchor,
   AutoFlowLyricLine,
+  KaraokeWordSegment,
   LyricsCandidate,
   LyricsResult,
   LyricsSearchAttempt,
@@ -46,6 +49,7 @@ export type {
 
 export {
   buildAutoFlowLines,
+  buildKaraokeWordSegments,
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
   computeActiveLineProgress,

@@ -23,6 +23,7 @@ import audioEngine from '@/lib/audioEngine';
 import {
   AutoFlowAnchor,
   buildAutoFlowLines,
+  buildKaraokeWordSegments,
   cacheTrackLyricsSelection,
   computeActiveLineProgress,
   computeAutoFlowActiveIndex,
@@ -222,6 +223,9 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
 
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const activeLineTextRef = useRef<HTMLSpanElement | null>(null);
+  const activeGlowRef = useRef<HTMLDivElement | null>(null);
+  const lyricsListRef = useRef<HTMLDivElement | null>(null);
+  const glowInitializedRef = useRef<boolean>(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const manualPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollPausedRef = useRef<boolean>(false);
@@ -860,6 +864,88 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     return null;
   }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines, effectiveDuration]);
 
+  // Position & smoothly glide the translucent theme-tinted glow block behind the active line
+  const syncActiveGlowBlock = useCallback(
+    (snapImmediate = false) => {
+      const glowEl = activeGlowRef.current;
+      const lineEl = activeLineRef.current;
+      if (!glowEl) return;
+
+      const hasLine = Boolean(
+        lineEl && ((hasSynced && activeIndex >= 0) || (isAutoFlowActive && approxPlainIndex >= 0))
+      );
+      if (!hasLine || !lineEl) {
+        glowEl.style.opacity = '0';
+        return;
+      }
+
+      const top = lineEl.offsetTop;
+      const height = lineEl.offsetHeight;
+      if (height <= 0) return;
+
+      const shouldSnap = snapImmediate || prefersReducedMotion || !glowInitializedRef.current;
+      if (shouldSnap) {
+        const prevTransition = glowEl.style.transition;
+        glowEl.style.transition = 'none';
+        glowEl.style.transform = `translate3d(0, ${top}px, 0)`;
+        glowEl.style.height = `${height}px`;
+        // Flush layout once so subsequent line switches glide smoothly from this anchor
+        void glowEl.offsetHeight;
+        glowEl.style.transition = prevTransition;
+        glowEl.style.opacity = '1';
+        glowInitializedRef.current = true;
+        return;
+      }
+
+      glowEl.style.transform = `translate3d(0, ${top}px, 0)`;
+      glowEl.style.height = `${height}px`;
+      glowEl.style.opacity = '1';
+    },
+    [hasSynced, activeIndex, isAutoFlowActive, approxPlainIndex, prefersReducedMotion]
+  );
+
+  // Reset glow anchor cleanly when switching tracks or display mode
+  useEffect(() => {
+    glowInitializedRef.current = false;
+  }, [currentTrack?.id, hasSynced, isAutoFlowActive]);
+
+  // Glide glow block whenever active line, translation visibility, or container width changes
+  useEffect(() => {
+    if (!isPanelActive) return;
+    const rafId = requestAnimationFrame(() => {
+      syncActiveGlowBlock(false);
+    });
+    const listEl = lyricsListRef.current;
+    let observer: ResizeObserver | null = null;
+    if (listEl && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        syncActiveGlowBlock(true);
+      });
+      observer.observe(listEl);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [isPanelActive, syncActiveGlowBlock, showTranslation, translatedLines]);
+
+  // Precompute sequential word segments for ONLY the active lyric line (zero reflow, sequential wrap)
+  const activeLineText = useMemo(() => {
+    if (hasSynced && syncedLines && activeIndex >= 0 && syncedLines[activeIndex]) {
+      return syncedLines[activeIndex].text || '♪';
+    }
+    if (isAutoFlowActive && approxPlainIndex >= 0 && autoFlowLines.length > 0) {
+      const hit = autoFlowLines.find((l) => l.index === approxPlainIndex);
+      return hit?.text || '';
+    }
+    return '';
+  }, [hasSynced, syncedLines, activeIndex, isAutoFlowActive, approxPlainIndex, autoFlowLines]);
+
+  const activeWordSegments = useMemo(
+    () => buildKaraokeWordSegments(activeLineText),
+    [activeLineText]
+  );
+
   // Smooth exponential-damping rAF auto-scroll on active line change (paused for 3.8s on manual scroll)
   useEffect(() => {
     if (!isPanelActive || isAutoScrollPaused) return;
@@ -879,7 +965,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     animateScrollToActiveLine,
   ]);
 
-  // Frame-smooth left-to-right karaoke fill via direct CSS custom property mutation (zero React setState per frame)
+  // Frame-smooth sequential word karaoke fill via direct CSS custom property mutation (zero React setState per frame)
   useEffect(() => {
     if (!isPanelActive || !activeLineWindow || prefersReducedMotion) return;
 
@@ -894,8 +980,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         : useMonolithStore.getState().currentTime;
       const effectiveNow = nowTime + syncOffsetSec + modeOffset;
       const progress = computeActiveLineProgress(effectiveNow, startSec, endSec);
-      const pct = Math.round(progress * 1000) / 10;
-      el.style.setProperty('--line-progress', `${pct}%`);
+      el.style.setProperty('--p', progress.toFixed(4));
     };
 
     const stopLoop = () => {
@@ -1661,214 +1746,266 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               </div>
             </div>
           ) : hasSynced ? (
-            <div className="space-y-3.5 py-14">
-              {syncedLines!.map((line, idx) => {
-                const isActive = idx === activeIndex;
-                const hasActive = activeIndex >= 0;
-                const distance = hasActive ? Math.abs(idx - activeIndex) : 0;
-                const sign = !hasActive ? 0 : idx < activeIndex ? -1 : idx > activeIndex ? 1 : 0;
-                const scale =
-                  !hasActive || distance === 0
+            <div ref={lyricsListRef} className="relative py-14">
+              <div
+                ref={activeGlowRef}
+                aria-hidden="true"
+                className="lyrics-active-glow-pill pointer-events-none absolute left-0 right-0 top-0 z-0 rounded-2xl"
+              />
+              <div className="space-y-2.5">
+                {syncedLines!.map((line, idx) => {
+                  const isActive = idx === activeIndex;
+                  const hasActive = activeIndex >= 0;
+                  const distance = hasActive ? Math.abs(idx - activeIndex) : 0;
+                  const sign = !hasActive ? 0 : idx < activeIndex ? -1 : idx > activeIndex ? 1 : 0;
+                  const scale =
+                    !hasActive || distance === 0
+                      ? 1
+                      : distance === 1
+                      ? 0.955
+                      : distance === 2
+                      ? 0.925
+                      : 0.9;
+                  const opacity = !hasActive
+                    ? 0.72
+                    : distance === 0
                     ? 1
                     : distance === 1
-                    ? 0.955
+                    ? 0.52
                     : distance === 2
-                    ? 0.925
-                    : 0.9;
-                const opacity = !hasActive
-                  ? 0.72
-                  : distance === 0
-                  ? 1
-                  : distance === 1
-                  ? 0.52
-                  : distance === 2
-                  ? 0.3
-                  : 0.16;
-                const blurPx =
-                  !enableBlurEffect || !hasActive || distance === 0
-                    ? 0
-                    : distance === 1
-                    ? 0.45
-                    : distance === 2
-                    ? 1.0
-                    : 1.6;
-                const translateY = sign * 2;
-                const lineStyle: React.CSSProperties = {
-                  transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
-                  opacity,
-                  ...(isActive
-                    ? {
-                        filter: isTheaterMobile
-                          ? 'drop-shadow(0 2px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 14px rgba(var(--accent-rgb), 0.38))'
-                          : 'drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.32))',
-                      }
-                    : blurPx > 0
-                    ? { filter: `blur(${blurPx}px)` }
-                    : isTheaterMobile
-                    ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
-                    : {}),
-                };
-                return (
-                  <button
-                    key={`${line.time}-${idx}`}
-                    ref={isActive ? activeLineRef : undefined}
-                    type="button"
-                    onClick={() => handleSeekToLine(line.time)}
-                    className={`lyrics-line block w-full font-display font-bold leading-snug cursor-pointer px-1 py-1.5 bg-transparent border-0 outline-none ${
-                      isTheaterMobile
-                        ? 'text-center origin-center text-xl sm:text-2xl'
-                        : 'text-left origin-left text-lg sm:text-xl'
-                    } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
-                    style={lineStyle}
-                    title={t('lyrics.jumpToTooltip', {
-                      time: `${Math.floor(line.time / 60)}:${String(
-                        Math.floor(line.time % 60)
-                      ).padStart(2, '0')}`,
-                    })}
-                  >
-                    <span
-                      ref={isActive ? activeLineTextRef : undefined}
-                      className={`inline-block max-w-full ${isActive ? 'lyrics-active-fill' : ''}`}
-                      style={
-                        isActive
-                          ? ({
-                              '--lyrics-fill-active': 'var(--accent)',
-                              '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
-                            } as React.CSSProperties)
-                          : undefined
-                      }
+                    ? 0.3
+                    : 0.16;
+                  const blurPx =
+                    !enableBlurEffect || !hasActive || distance === 0
+                      ? 0
+                      : distance === 1
+                      ? 0.45
+                      : distance === 2
+                      ? 1.0
+                      : 1.6;
+                  const translateY = sign * 2;
+                  const lineStyle: React.CSSProperties = {
+                    transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
+                    opacity,
+                    ...(isActive
+                      ? {
+                          filter: isTheaterMobile
+                            ? 'drop-shadow(0 2px 12px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.3))'
+                            : 'drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.26))',
+                        }
+                      : blurPx > 0
+                      ? { filter: `blur(${blurPx}px)` }
+                      : isTheaterMobile
+                      ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
+                      : {}),
+                  };
+                  return (
+                    <button
+                      key={`${line.time}-${idx}`}
+                      ref={isActive ? activeLineRef : undefined}
+                      type="button"
+                      onClick={() => handleSeekToLine(line.time)}
+                      className={`lyrics-line relative z-10 block w-full font-display font-bold leading-snug cursor-pointer px-3.5 py-2.5 bg-transparent border-0 outline-none ${
+                        isTheaterMobile
+                          ? 'text-center origin-center text-xl sm:text-2xl'
+                          : 'text-left origin-left text-lg sm:text-xl'
+                      } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
+                      style={lineStyle}
+                      title={t('lyrics.jumpToTooltip', {
+                        time: `${Math.floor(line.time / 60)}:${String(
+                          Math.floor(line.time % 60)
+                        ).padStart(2, '0')}`,
+                      })}
                     >
-                      {line.text || '♪'}
-                    </span>
-                    {showTranslation &&
-                      translatedLines?.[idx] &&
-                      translatedLines[idx].trim().toLowerCase() !==
-                        (line.text || '').trim().toLowerCase() && (
-                        <span
-                          className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
-                            isActive ? 'text-white/80' : 'text-white/55'
-                          }`}
-                        >
-                          {translatedLines[idx]}
-                        </span>
-                      )}
-                  </button>
-                );
-              })}
+                      <span
+                        ref={isActive ? activeLineTextRef : undefined}
+                        className="block max-w-full"
+                        style={
+                          isActive
+                            ? ({
+                                '--lyrics-fill-active': 'var(--accent)',
+                                '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
+                              } as React.CSSProperties)
+                            : undefined
+                        }
+                      >
+                        {isActive && activeWordSegments.length > 0
+                          ? activeWordSegments.map((seg, wIdx) =>
+                              seg.isSpace ? (
+                                <React.Fragment key={`sp-${wIdx}`}>{seg.text}</React.Fragment>
+                              ) : (
+                                <span
+                                  key={`wd-${wIdx}`}
+                                  className="lyrics-karaoke-word"
+                                  style={
+                                    {
+                                      '--w-start': String(seg.start),
+                                      '--w-span': String(seg.span),
+                                    } as React.CSSProperties
+                                  }
+                                >
+                                  {seg.text}
+                                </span>
+                              )
+                            )
+                          : line.text || '♪'}
+                      </span>
+                      {showTranslation &&
+                        translatedLines?.[idx] &&
+                        translatedLines[idx].trim().toLowerCase() !==
+                          (line.text || '').trim().toLowerCase() && (
+                          <span
+                            className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
+                              isActive ? 'text-white/80' : 'text-white/55'
+                            }`}
+                          >
+                            {translatedLines[idx]}
+                          </span>
+                        )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : plainLyrics && isAutoFlowActive ? (
-            <div className="space-y-3.5 py-14">
-              {autoFlowLines.map((line) => {
-                if (line.isBlank) {
-                  return <div key={`af-gap-${line.index}`} className="h-2.5" />;
-                }
-                if (line.isSectionHeader) {
-                  return (
-                    <div
-                      key={`af-sec-${line.index}`}
-                      className={`pt-3 pb-0.5 px-1 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
-                        isTheaterMobile ? 'text-center' : ''
-                      }`}
-                    >
-                      {line.text}
-                    </div>
-                  );
-                }
-                const isActive = line.index === approxPlainIndex;
-                const ord = autoFlowOrdinalByIndex.get(line.index) ?? -1;
-                const hasActive = activeAutoFlowOrdinal >= 0 && ord >= 0;
-                const distance = hasActive ? Math.abs(ord - activeAutoFlowOrdinal) : 0;
-                const sign = !hasActive
-                  ? 0
-                  : ord < activeAutoFlowOrdinal
-                  ? -1
-                  : ord > activeAutoFlowOrdinal
-                  ? 1
-                  : 0;
-                const scale =
-                  !hasActive || distance === 0
+            <div ref={lyricsListRef} className="relative py-14">
+              <div
+                ref={activeGlowRef}
+                aria-hidden="true"
+                className="lyrics-active-glow-pill pointer-events-none absolute left-0 right-0 top-0 z-0 rounded-2xl"
+              />
+              <div className="space-y-2.5">
+                {autoFlowLines.map((line) => {
+                  if (line.isBlank) {
+                    return <div key={`af-gap-${line.index}`} className="h-2.5" />;
+                  }
+                  if (line.isSectionHeader) {
+                    return (
+                      <div
+                        key={`af-sec-${line.index}`}
+                        className={`relative z-10 pt-3 pb-0.5 px-3.5 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                          isTheaterMobile ? 'text-center' : ''
+                        }`}
+                      >
+                        {line.text}
+                      </div>
+                    );
+                  }
+                  const isActive = line.index === approxPlainIndex;
+                  const ord = autoFlowOrdinalByIndex.get(line.index) ?? -1;
+                  const hasActive = activeAutoFlowOrdinal >= 0 && ord >= 0;
+                  const distance = hasActive ? Math.abs(ord - activeAutoFlowOrdinal) : 0;
+                  const sign = !hasActive
+                    ? 0
+                    : ord < activeAutoFlowOrdinal
+                    ? -1
+                    : ord > activeAutoFlowOrdinal
+                    ? 1
+                    : 0;
+                  const scale =
+                    !hasActive || distance === 0
+                      ? 1
+                      : distance === 1
+                      ? 0.955
+                      : distance === 2
+                      ? 0.925
+                      : 0.9;
+                  const opacity = !hasActive
+                    ? 0.72
+                    : distance === 0
                     ? 1
                     : distance === 1
-                    ? 0.955
+                    ? 0.52
                     : distance === 2
-                    ? 0.925
-                    : 0.9;
-                const opacity = !hasActive
-                  ? 0.72
-                  : distance === 0
-                  ? 1
-                  : distance === 1
-                  ? 0.52
-                  : distance === 2
-                  ? 0.3
-                  : 0.16;
-                const blurPx =
-                  !enableBlurEffect || !hasActive || distance === 0
-                    ? 0
-                    : distance === 1
-                    ? 0.45
-                    : distance === 2
-                    ? 1.0
-                    : 1.6;
-                const translateY = sign * 2;
-                const lineStyle: React.CSSProperties = {
-                  transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
-                  opacity,
-                  ...(isActive
-                    ? {
-                        filter: isTheaterMobile
-                          ? 'drop-shadow(0 2px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 14px rgba(var(--accent-rgb), 0.38))'
-                          : 'drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.32))',
-                      }
-                    : blurPx > 0
-                    ? { filter: `blur(${blurPx}px)` }
-                    : isTheaterMobile
-                    ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
-                    : {}),
-                };
-                return (
-                  <button
-                    key={`af-line-${line.index}`}
-                    ref={isActive ? activeLineRef : undefined}
-                    type="button"
-                    onClick={() => handleTapToSyncAutoFlow(line.index)}
-                    className={`lyrics-line block w-full font-display font-bold leading-snug cursor-pointer px-1 py-1.5 bg-transparent border-0 outline-none ${
-                      isTheaterMobile
-                        ? 'text-center origin-center text-xl sm:text-2xl'
-                        : 'text-left origin-left text-lg sm:text-xl'
-                    } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
-                    style={lineStyle}
-                    title={t('lyrics.tapToSyncTooltip')}
-                  >
-                    <span
-                      ref={isActive ? activeLineTextRef : undefined}
-                      className={`inline-block max-w-full ${isActive ? 'lyrics-active-fill' : ''}`}
-                      style={
-                        isActive
-                          ? ({
-                              '--lyrics-fill-active': 'var(--accent)',
-                              '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
-                            } as React.CSSProperties)
-                          : undefined
-                      }
+                    ? 0.3
+                    : 0.16;
+                  const blurPx =
+                    !enableBlurEffect || !hasActive || distance === 0
+                      ? 0
+                      : distance === 1
+                      ? 0.45
+                      : distance === 2
+                      ? 1.0
+                      : 1.6;
+                  const translateY = sign * 2;
+                  const lineStyle: React.CSSProperties = {
+                    transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
+                    opacity,
+                    ...(isActive
+                      ? {
+                          filter: isTheaterMobile
+                            ? 'drop-shadow(0 2px 12px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.3))'
+                            : 'drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.26))',
+                        }
+                      : blurPx > 0
+                      ? { filter: `blur(${blurPx}px)` }
+                      : isTheaterMobile
+                      ? { filter: 'drop-shadow(0 1px 8px rgba(0, 0, 0, 0.75))' }
+                      : {}),
+                  };
+                  return (
+                    <button
+                      key={`af-line-${line.index}`}
+                      ref={isActive ? activeLineRef : undefined}
+                      type="button"
+                      onClick={() => handleTapToSyncAutoFlow(line.index)}
+                      className={`lyrics-line relative z-10 block w-full font-display font-bold leading-snug cursor-pointer px-3.5 py-2.5 bg-transparent border-0 outline-none ${
+                        isTheaterMobile
+                          ? 'text-center origin-center text-xl sm:text-2xl'
+                          : 'text-left origin-left text-lg sm:text-xl'
+                      } ${isActive ? 'text-[var(--accent)]' : 'text-white'}`}
+                      style={lineStyle}
+                      title={t('lyrics.tapToSyncTooltip')}
                     >
-                      {line.text}
-                    </span>
-                    {showTranslation &&
-                      translatedLines?.[line.index] &&
-                      translatedLines[line.index].trim().toLowerCase() !==
-                        line.text.trim().toLowerCase() && (
-                        <span
-                          className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
-                            isActive ? 'text-white/80' : 'text-white/55'
-                          }`}
-                        >
-                          {translatedLines[line.index]}
-                        </span>
-                      )}
-                  </button>
-                );
-              })}
+                      <span
+                        ref={isActive ? activeLineTextRef : undefined}
+                        className="block max-w-full"
+                        style={
+                          isActive
+                            ? ({
+                                '--lyrics-fill-active': 'var(--accent)',
+                                '--lyrics-fill-muted': 'rgba(255, 255, 255, 0.44)',
+                              } as React.CSSProperties)
+                            : undefined
+                        }
+                      >
+                        {isActive && activeWordSegments.length > 0
+                          ? activeWordSegments.map((seg, wIdx) =>
+                              seg.isSpace ? (
+                                <React.Fragment key={`af-sp-${wIdx}`}>{seg.text}</React.Fragment>
+                              ) : (
+                                <span
+                                  key={`af-wd-${wIdx}`}
+                                  className="lyrics-karaoke-word"
+                                  style={
+                                    {
+                                      '--w-start': String(seg.start),
+                                      '--w-span': String(seg.span),
+                                    } as React.CSSProperties
+                                  }
+                                >
+                                  {seg.text}
+                                </span>
+                              )
+                            )
+                          : line.text}
+                      </span>
+                      {showTranslation &&
+                        translatedLines?.[line.index] &&
+                        translatedLines[line.index].trim().toLowerCase() !==
+                          line.text.trim().toLowerCase() && (
+                          <span
+                            className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
+                              isActive ? 'text-white/80' : 'text-white/55'
+                            }`}
+                          >
+                            {translatedLines[line.index]}
+                          </span>
+                        )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : plainLyrics ? (
             <div className="space-y-1.5 py-6">
