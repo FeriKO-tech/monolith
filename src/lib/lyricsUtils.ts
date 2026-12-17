@@ -1369,9 +1369,81 @@ export function extractMusicAttributionFromYtNextRaw(
   return results.slice(0, 3);
 }
 
+export interface ExtractedYtNextVideoDetails {
+  fullTitle: string;
+  channelName: string;
+  description: string;
+  contentIdIdentities: ExtractedVideoSongIdentity[];
+}
+
+/**
+ * Extracts verified "Music in this video" (YouTube Content ID), full untruncated title,
+ * channel name, and full description text directly from a YouTube `/next` (WEB) response.
+ * Works reliably on datacenter IPs where `/player` (`getBasicInfo`) may be gated by LOGIN_REQUIRED.
+ */
+export function extractVideoDetailsFromYtNextRaw(root: unknown): ExtractedYtNextVideoDetails {
+  const contentIdIdentities = extractMusicAttributionFromYtNextRaw(root);
+  let fullTitle = '';
+  let channelName = '';
+  let bestDescription = '';
+  const visited = new Set<unknown>();
+
+  const considerDescription = (raw: string) => {
+    const cleaned = (raw || '').trim();
+    if (cleaned.length > bestDescription.length) {
+      bestDescription = cleaned;
+    }
+  };
+
+  const walk = (node: any, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 22 || visited.has(node)) return;
+    visited.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    if (!fullTitle && node.videoPrimaryInfoRenderer?.title) {
+      const t = readSimpleYtText(node.videoPrimaryInfoRenderer.title);
+      if (t) fullTitle = t;
+    }
+
+    if (!channelName && node.videoSecondaryInfoRenderer?.owner?.videoOwnerRenderer?.title) {
+      const ch = readSimpleYtText(node.videoSecondaryInfoRenderer.owner.videoOwnerRenderer.title);
+      if (ch) channelName = ch;
+    }
+
+    if (node.attributedDescription) {
+      considerDescription(readSimpleYtText(node.attributedDescription));
+    }
+    if (node.attributedDescriptionBodyText) {
+      considerDescription(readSimpleYtText(node.attributedDescriptionBodyText));
+    }
+    if (node.videoSecondaryInfoRenderer?.description) {
+      considerDescription(readSimpleYtText(node.videoSecondaryInfoRenderer.description));
+    }
+
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') {
+        walk(val, depth + 1);
+      }
+    }
+  };
+
+  walk(root, 0);
+
+  return {
+    fullTitle,
+    channelName,
+    description: bestDescription,
+    contentIdIdentities,
+  };
+}
+
 /**
  * Extracts explicit song/artist credits from a YouTube video description
- * (handles auto-generated "Provided to YouTube by ... \n\n Title · Artist" and "Song: ... / Artist: ...").
+ * (handles NFKC-styled Unicode labels, "Provided to YouTube by ... \n Title · Artist",
+ * and multilingual "Song:/Track:/Трек:/Песня:/Canción:" + "Artist:/Artista:/Исполнитель:").
  */
 export function extractMusicAttributionFromDescription(
   description: string
@@ -1391,10 +1463,11 @@ export function extractMusicAttributionFromDescription(
   };
 
   const lines = description
+    .normalize('NFKC')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
-    .slice(0, 45);
+    .slice(0, 60);
 
   // 1. Official YouTube auto-generated Art Track format: "Provided to YouTube by ... \n <Title> · <Artist>"
   const providedIdx = lines.findIndex((l) => /^provided to youtube by\b/i.test(l));
@@ -1410,7 +1483,7 @@ export function extractMusicAttributionFromDescription(
   let foundArtist = '';
   for (const line of lines) {
     const pairMatch = line.match(
-      /^(?:song|track|music|original|песня|трек|музыка|оригинал|пісня|canción|cancion|música|musica)\s*[:：\-]\s*(.{3,140})$/i
+      /^(?:song|track|music|original|песня|трек|музыка|оригинал|пісня|canción|cancion|música|musica)\s*[:：\-]\s*(.{2,140})$/i
     );
     if (pairMatch?.[1]) {
       const value = pairMatch[1].trim();
@@ -1436,6 +1509,69 @@ export function extractMusicAttributionFromDescription(
   }
 
   return results.slice(0, 3);
+}
+
+const DESC_LYRICS_HEADER_RE =
+  /^\s*(?:lyrics|lyric|текст(?:\s+песни|\s+пісні)?|слова(?:\s+песни)?|letra|paroles)\s*[:：]?\s*$/i;
+
+const DESC_FOOTER_STOP_RE =
+  /^\s*(?:instagram|telegram|tiktok|vk\.com|twitter|discord|spotify|soundcloud|apple\s*music|follow\s+me|subscribe|подпис|ссылк|credits?|copyright|disclaimer|tags?|#[a-zа-я0-9_]+\s+#[a-zа-я0-9_]+|https?:\/\/|©|℗)/i;
+
+/**
+ * Extracts full lyrics pasted directly into a YouTube video's description under an explicit
+ * "Lyrics:" / "Текст:" / "Letra:" heading or multi-section `[Куплет]` / `[Verse]` structure.
+ * Returns null if the description does not clearly contain structured song lyrics.
+ */
+export function extractLyricsFromYoutubeDescription(description: string): string | null {
+  if (!description || typeof description !== 'string' || description.length < 140) return null;
+  const rawLines = description.normalize('NFKC').replace(/\r/g, '').split('\n');
+
+  let startIdx = rawLines.findIndex((line) => DESC_LYRICS_HEADER_RE.test(line.trim()));
+  if (startIdx >= 0) {
+    startIdx += 1;
+  } else {
+    // Only allow headerless extraction if the description explicitly contains >= 2 song section tags
+    const sectionIndices: number[] = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      if (isSectionHeaderLine(rawLines[i].trim())) {
+        sectionIndices.push(i);
+      }
+    }
+    if (sectionIndices.length >= 2) {
+      startIdx = sectionIndices[0];
+    } else {
+      return null;
+    }
+  }
+
+  const collected: string[] = [];
+  let nonEmptyLines = 0;
+  for (let i = startIdx; i < rawLines.length; i++) {
+    const trimmed = rawLines[i].trim();
+    if (!trimmed) {
+      if (collected.length > 0 && collected[collected.length - 1] !== '') {
+        collected.push('');
+      }
+      continue;
+    }
+    if (nonEmptyLines >= 4 && DESC_FOOTER_STOP_RE.test(trimmed)) {
+      break;
+    }
+    if (/^https?:\/\//i.test(trimmed)) continue;
+    collected.push(trimmed);
+    if (!isSectionHeaderLine(trimmed)) {
+      nonEmptyLines += 1;
+    }
+    if (collected.length >= 160) break;
+  }
+
+  while (collected.length > 0 && collected[collected.length - 1] === '') {
+    collected.pop();
+  }
+
+  const joined = collected.join('\n').trim();
+  if (nonEmptyLines < 6 || joined.length < 120) return null;
+  return joined;
 }
 
 function decodeBasicHtmlEntities(input: string): string {

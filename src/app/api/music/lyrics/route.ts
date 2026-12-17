@@ -7,8 +7,9 @@ import {
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
   extractGeniusLyricsFromHtml,
+  extractLyricsFromYoutubeDescription,
   extractMusicAttributionFromDescription,
-  extractMusicAttributionFromYtNextRaw,
+  extractVideoDetailsFromYtNextRaw,
   ExtractedVideoSongIdentity,
   isStrictArtistMatchForLyrics,
   isStrictTitleMatchForLyrics,
@@ -26,7 +27,8 @@ import {
 const LYRICS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const LYRICS_MISS_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_LYRICS_SERVER_CACHE = 500;
-const SOURCE_TIMEOUT_MS = 3800;
+const SOURCE_TIMEOUT_MS = 2600;
+const PLAIN_FALLBACK_TIMEOUT_MS = 2200;
 
 const LRCLIB_HEADERS = {
   'User-Agent': 'ECHOLITH-Audio-Lab/3.2 (https://echolith.web.app)',
@@ -235,13 +237,13 @@ async function resolveFromLrclib(params: {
     );
   };
 
-  for (const attempt of attempts) {
+  for (const attempt of attempts.slice(0, 3)) {
     if (hasSyncedWinner()) break;
     const { title, artist, artists } = attempt;
     const primaryArtist = artists[0] || artist;
     if (!title) continue;
 
-    // 1A. Exact /api/get
+    // 1A + 1B IN PARALLEL: Exact /api/get AND /api/search(title + primaryArtist) simultaneously
     if (primaryArtist) {
       const qs = new URLSearchParams({
         artist_name: artist || primaryArtist,
@@ -249,45 +251,38 @@ async function resolveFromLrclib(params: {
       });
       if (album) qs.set('album_name', album);
       if (duration && duration > 0) qs.set('duration', String(Math.round(duration)));
-      const exact = await fetchJsonWithTimeout(
-        `https://lrclib.net/api/get?${qs.toString()}`,
-        { headers: LRCLIB_HEADERS },
-        SOURCE_TIMEOUT_MS
-      );
-      if (exact && !exact.statusCode) {
-        registerItems([exact], attempt, false);
-        const exactDur = Number(exact?.duration) || 0;
-        const durationIsTight =
-          !duration || duration <= 0 || !exactDur || Math.abs(exactDur - duration) <= 2;
-        if (hasSyncedWinner() && durationIsTight) {
-          const ranked = getRankedBest();
-          const candidates = ranked.slice(0, 8).map((r, i) => toCandidate(r.item, i, 'lrclib'));
-          return {
-            best: buildResultFromLrclibItem(ranked[0].item, primaryArtist, title, candidates),
-            candidates,
-          };
-        }
+
+      const [exactRes, searchRes] = await Promise.allSettled([
+        fetchJsonWithTimeout(
+          `https://lrclib.net/api/get?${qs.toString()}`,
+          { headers: LRCLIB_HEADERS },
+          SOURCE_TIMEOUT_MS
+        ),
+        fetchJsonWithTimeout(
+          `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
+          { headers: LRCLIB_HEADERS },
+          SOURCE_TIMEOUT_MS
+        ),
+      ]);
+
+      if (exactRes.status === 'fulfilled' && exactRes.value && !exactRes.value.statusCode) {
+        registerItems([exactRes.value], attempt, true);
       }
+      if (searchRes.status === 'fulfilled' && Array.isArray(searchRes.value)) {
+        registerItems(searchRes.value, attempt, true);
+      }
+
+      if (hasSyncedWinner()) break;
     }
 
-    // 1B. Search title + primaryArtist
-    if (primaryArtist && !hasSyncedWinner()) {
-      const list = await fetchJsonWithTimeout(
-        `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
-        { headers: LRCLIB_HEADERS },
-        SOURCE_TIMEOUT_MS
-      );
-      registerItems(list, attempt, true);
-    }
-
-    // 1C. Collab searches: title + secondArtist / swapped artist order
-    if (!hasSyncedWinner() && artists.length > 1) {
-      const collabQueries = [
-        `${title} ${artists[1]}`,
-        `${artists[1]} ${artists[0]} ${title}`,
-      ];
+    // 1C + 1D IN PARALLEL: Collab searches + title-only search with STRICT artist validation
+    if (!hasSyncedWinner()) {
+      const parallelQueries: string[] = [title];
+      if (artists.length > 1) {
+        parallelQueries.push(`${title} ${artists[1]}`);
+      }
       const settled = await Promise.allSettled(
-        collabQueries.map((q) =>
+        parallelQueries.map((q) =>
           fetchJsonWithTimeout(
             `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
             { headers: LRCLIB_HEADERS },
@@ -300,16 +295,6 @@ async function resolveFromLrclib(params: {
           registerItems(s.value, attempt, true);
         }
       }
-    }
-
-    // 1D. Title-only search with STRICT artist match (accepts embeddedArtist OR trackArtist)
-    if (!hasSyncedWinner()) {
-      const list = await fetchJsonWithTimeout(
-        `https://lrclib.net/api/search?q=${encodeURIComponent(title)}`,
-        { headers: LRCLIB_HEADERS },
-        SOURCE_TIMEOUT_MS
-      );
-      registerItems(list, attempt, true);
     }
   }
 
@@ -638,16 +623,25 @@ async function resolveFromNetease(params: {
   return null;
 }
 
+interface VideoNextAttributionBundle {
+  identities: ExtractedVideoSongIdentity[];
+  descriptionLyrics: string | null;
+  fullTitle: string;
+}
+
 /**
- * Extracts verified real song & artist identity directly from YouTube video Content ID ("Music in this video"),
- * full untruncated video title, and structured description credits (zero yt-dlp, <= 3200ms).
+ * Extracts verified real song & artist identity + embedded description lyrics directly from
+ * a single lightweight YouTube WEB `/next` call (works reliably on Oracle VPS without `/player` bot-gate).
  * Solves clickbait edits / reuploads like "Este remix ruso es lo mejor que..." by "sweetgirl.".
  */
-async function resolveVideoRealSongIdentities(
-  videoId: string
-): Promise<ExtractedVideoSongIdentity[]> {
+async function resolveVideoNextAttribution(videoId: string): Promise<VideoNextAttributionBundle> {
+  const empty: VideoNextAttributionBundle = {
+    identities: [],
+    descriptionLyrics: null,
+    fullTitle: '',
+  };
   const cleanId = extractCleanVideoId(videoId);
-  if (!cleanId) return [];
+  if (!cleanId) return empty;
 
   const found: ExtractedVideoSongIdentity[] = [];
   const seen = new Set<string>();
@@ -659,54 +653,51 @@ async function resolveVideoRealSongIdentities(
   };
 
   try {
-    const yt = await withTimeout(getAnonymousInnertube(), 2500, 'Innertube attribution init');
+    const yt = await withTimeout(getAnonymousInnertube(), 2200, 'Innertube attribution init');
+    const nextRes: any = await withTimeout(
+      yt.actions.execute('/next', { videoId: cleanId, client: 'WEB' }),
+      2600,
+      'YouTube WEB /next attribution'
+    );
 
-    const [nextSettled, infoSettled] = await Promise.allSettled([
-      withTimeout(
-        yt.actions.execute('/next', { videoId: cleanId, client: 'WEB' }),
-        3000,
-        'YouTube WEB /next Content ID'
-      ),
-      withTimeout(yt.getBasicInfo(cleanId), 2800, 'YouTube basic info attribution'),
-    ]);
-
-    if (nextSettled.status === 'fulfilled' && nextSettled.value) {
-      const cidList = extractMusicAttributionFromYtNextRaw((nextSettled.value as any)?.data);
-      for (const item of cidList) pushUnique(item);
-    }
-
-    if (infoSettled.status === 'fulfilled' && infoSettled.value) {
-      const basic = (infoSettled.value as any)?.basic_info;
-      const fullTitle = typeof basic?.title === 'string' ? basic.title.trim() : '';
-      const fullChannel = typeof basic?.author === 'string' ? basic.author.trim() : '';
-      const desc = typeof basic?.short_description === 'string' ? basic.short_description : '';
-
-      if (desc) {
-        for (const item of extractMusicAttributionFromDescription(desc)) {
-          pushUnique(item);
-        }
-      }
-
-      if (fullTitle) {
-        const parsedFull = normalizeTrackQuery(fullTitle, fullChannel);
-        if (parsedFull.embeddedArtist && parsedFull.baseTitle) {
-          pushUnique({
-            artist: parsedFull.embeddedArtist,
-            title: parsedFull.baseTitle,
-            source: 'yt-full-title',
-          });
-        }
+    const details = extractVideoDetailsFromYtNextRaw(nextRes?.data ?? nextRes);
+    // Explicit description credits ("Song: / Artist:") come first so mashup Content ID claims
+    // never push them out of the slice, and Stage B queries all extracted identities in parallel.
+    if (details.description) {
+      for (const item of extractMusicAttributionFromDescription(details.description)) {
+        pushUnique(item);
       }
     }
+
+    for (const item of details.contentIdIdentities) pushUnique(item);
+
+    if (details.fullTitle) {
+      const parsedFull = normalizeTrackQuery(details.fullTitle, details.channelName);
+      if (parsedFull.embeddedArtist && parsedFull.baseTitle) {
+        pushUnique({
+          artist: parsedFull.embeddedArtist,
+          title: parsedFull.baseTitle,
+          source: 'yt-full-title',
+        });
+      }
+    }
+
+    const descriptionLyrics = details.description
+      ? extractLyricsFromYoutubeDescription(details.description)
+      : null;
+
+    return {
+      identities: found.slice(0, 3),
+      descriptionLyrics,
+      fullTitle: details.fullTitle,
+    };
   } catch {
-    // Non-fatal; never return unrelated guesses
+    return empty;
   }
-
-  return found.slice(0, 3);
 }
 
 /**
- * Stage 4: Plain fallback via Genius (balanced-div parser, strictly matched) and lyrics.ovh.
+ * Stage 4: Fast parallel plain fallback via Genius (balanced-div parser) and lyrics.ovh (<= 2200ms).
  */
 async function resolveFromPlainFallbacks(params: {
   title: string;
@@ -726,16 +717,17 @@ async function resolveFromPlainFallbacks(params: {
       : [];
   if (!title || !primaryArtist) return null;
 
-  // 4A. Genius public multi-search + balanced-div page scrape (strictly matched, covers RU/UK/EN/ES/underground)
-  const geniusSearch = await fetchJsonWithTimeout(
-    `https://genius.com/api/search/multi?per_page=8&q=${encodeURIComponent(
-      `${primaryArtist} ${title}`
-    )}`,
-    { headers: BROWSER_HEADERS },
-    SOURCE_TIMEOUT_MS
-  );
-  const sections: any[] = geniusSearch?.response?.sections;
-  if (Array.isArray(sections)) {
+  const geniusTask = (async (): Promise<LyricsResult | null> => {
+    const geniusSearch = await fetchJsonWithTimeout(
+      `https://genius.com/api/search/multi?per_page=8&q=${encodeURIComponent(
+        `${primaryArtist} ${title}`
+      )}`,
+      { headers: BROWSER_HEADERS },
+      PLAIN_FALLBACK_TIMEOUT_MS
+    );
+    const sections: any[] = geniusSearch?.response?.sections;
+    if (!Array.isArray(sections)) return null;
+
     const songHits: any[] = [];
     for (const sec of sections) {
       if (sec?.type === 'song' || sec?.type === 'top_hit') {
@@ -764,7 +756,7 @@ async function resolveFromPlainFallbacks(params: {
       const html = await fetchTextWithTimeout(
         matchedHit.url,
         { headers: BROWSER_HEADERS },
-        SOURCE_TIMEOUT_MS
+        PLAIN_FALLBACK_TIMEOUT_MS
       );
       const scraped = html ? extractGeniusLyricsFromHtml(html) : null;
       if (scraped) {
@@ -780,28 +772,34 @@ async function resolveFromPlainFallbacks(params: {
         };
       }
     }
-  }
+    return null;
+  })();
 
-  // 4B. lyrics.ovh fallback
-  const ovh = await fetchJsonWithTimeout(
-    `https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`,
-    { headers: BROWSER_HEADERS },
-    SOURCE_TIMEOUT_MS
-  );
-  const ovhLyrics = typeof ovh?.lyrics === 'string' ? ovh.lyrics.trim() : '';
-  if (ovhLyrics.length >= 25) {
-    return {
-      success: true,
-      source: 'lyrics_ovh',
-      synced: false,
-      syncedLyrics: null,
-      plainLyrics: ovhLyrics.replace(/^Paroles de la chanson[^\n]*\n+/i, '').trim(),
-      instrumental: false,
-      resolvedArtist: primaryArtist,
-      resolvedTitle: title,
-    };
-  }
+  const ovhTask = (async (): Promise<LyricsResult | null> => {
+    const ovh = await fetchJsonWithTimeout(
+      `https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`,
+      { headers: BROWSER_HEADERS },
+      PLAIN_FALLBACK_TIMEOUT_MS
+    );
+    const ovhLyrics = typeof ovh?.lyrics === 'string' ? ovh.lyrics.trim() : '';
+    if (ovhLyrics.length >= 25) {
+      return {
+        success: true,
+        source: 'lyrics_ovh',
+        synced: false,
+        syncedLyrics: null,
+        plainLyrics: ovhLyrics.replace(/^Paroles de la chanson[^\n]*\n+/i, '').trim(),
+        instrumental: false,
+        resolvedArtist: primaryArtist,
+        resolvedTitle: title,
+      };
+    }
+    return null;
+  })();
 
+  const [geniusSettled, ovhSettled] = await Promise.allSettled([geniusTask, ovhTask]);
+  if (geniusSettled.status === 'fulfilled' && geniusSettled.value) return geniusSettled.value;
+  if (ovhSettled.status === 'fulfilled' && ovhSettled.value) return ovhSettled.value;
   return null;
 }
 
@@ -840,8 +838,8 @@ async function resolveMusicLyricsCascade(params: {
   let bestPlain: LyricsResult | null = null;
   let allCandidates: LyricsCandidate[] = [];
 
-  // 1 & 2 IN PARALLEL: LRCLIB + YouTube Music Official Timed Lyrics (for exact videoId alignment!)
-  const [lrcSettled, ytSettled] = await Promise.allSettled([
+  // STAGE A (PARALLEL at t=0ms): LRCLIB + YouTube Music Official Timed Lyrics + YouTube WEB /next Attribution
+  const [lrcSettled, ytSettled, videoAttrSettled] = await Promise.allSettled([
     resolveFromLrclib({
       attempts,
       fallbackArtist: artist,
@@ -852,6 +850,13 @@ async function resolveMusicLyricsCascade(params: {
     params.videoId
       ? resolveFromYouTubeMusic(params.videoId, artist, title)
       : Promise.resolve(null),
+    params.videoId
+      ? resolveVideoNextAttribution(params.videoId)
+      : Promise.resolve<VideoNextAttributionBundle>({
+          identities: [],
+          descriptionLyrics: null,
+          fullTitle: '',
+        }),
   ]);
 
   const lrc =
@@ -859,6 +864,10 @@ async function resolveMusicLyricsCascade(params: {
       ? lrcSettled.value
       : { best: null, candidates: [] as LyricsCandidate[] };
   const ytRes = ytSettled.status === 'fulfilled' ? ytSettled.value : null;
+  const videoAttr: VideoNextAttributionBundle =
+    videoAttrSettled.status === 'fulfilled'
+      ? videoAttrSettled.value
+      : { identities: [], descriptionLyrics: null, fullTitle: '' };
   allCandidates = lrc.candidates;
 
   const lrcHasWordSync = Boolean(
@@ -873,8 +882,12 @@ async function resolveMusicLyricsCascade(params: {
   );
 
   // Official YouTube Music timedLyricsData is synced directly to THIS exact videoId audio stream!
-  // Prefer it over LRCLIB unless LRCLIB has exact word-level ELRC AND matches duration within <= 1s.
-  if (ytRes?.synced && ytRes.syncedLyrics && ytRes.syncedLyrics.length >= 4 && !(lrcHasWordSync && lrcDurationExact)) {
+  if (
+    ytRes?.synced &&
+    ytRes.syncedLyrics &&
+    ytRes.syncedLyrics.length >= 4 &&
+    !(lrcHasWordSync && lrcDurationExact)
+  ) {
     return {
       ...ytRes,
       syncedDurationSec: params.duration,
@@ -903,30 +916,133 @@ async function resolveMusicLyricsCascade(params: {
     bestPlain = lrc.best;
   }
 
-  // 3. Netease Cloud Music (strictly verified across prioritized attempts)
-  for (const attempt of attempts.slice(0, 3)) {
-    const neteaseRes = await resolveFromNetease({
-      title: attempt.title,
-      artist: attempt.artist,
-      artists: attempt.artists,
-      allowedArtists: attempt.allowedArtists,
-      duration: params.duration,
-    });
-    if (neteaseRes?.synced) {
-      return {
-        ...neteaseRes,
-        candidates: allCandidates.length > 0 ? allCandidates : undefined,
-      };
+  // STAGE B (IMMEDIATE Attribution Recovery for clickbait edits/reuploads, runs in parallel < 2.6s!):
+  // Queries ALL extracted /next identities (Content ID + description Song/Artist + full title) in parallel
+  // so mashup Content ID claims (e.g. "The Lost Soul Down Floki") never hide the real credited track
+  // (e.g. "Floki - ворую алкоголь" -> FULL SYNCED LRCLIB KARAOKE LYRICS!).
+  if (videoAttr.identities.length > 0) {
+    const stageBResults = await Promise.allSettled(
+      videoAttr.identities.slice(0, 3).map(async (ident) => {
+        const normIdent = normalizeTrackQuery(ident.title, ident.artist);
+        const identAttempts: LyricsSearchAttempt[] =
+          normIdent.attempts.length > 0
+            ? normIdent.attempts
+            : [
+                {
+                  artist: ident.artist,
+                  artists: [ident.artist],
+                  title: ident.title,
+                  allowedArtists: [ident.artist],
+                },
+              ];
+
+        const [cidLrcSettled, cidNeteaseSettled] = await Promise.allSettled([
+          resolveFromLrclib({
+            attempts: identAttempts,
+            fallbackArtist: ident.artist,
+            fallbackTitle: ident.title,
+            duration: params.duration,
+          }),
+          resolveFromNetease({
+            title: identAttempts[0].title,
+            artist: identAttempts[0].artist,
+            artists: identAttempts[0].artists,
+            allowedArtists: identAttempts[0].allowedArtists,
+            duration: params.duration,
+          }),
+        ]);
+
+        return {
+          ident,
+          lrc: cidLrcSettled.status === 'fulfilled' ? cidLrcSettled.value : null,
+          netease: cidNeteaseSettled.status === 'fulfilled' ? cidNeteaseSettled.value : null,
+        };
+      })
+    );
+
+    for (const settled of stageBResults) {
+      if (settled.status !== 'fulfilled') continue;
+      const { lrc: cidLrc } = settled.value;
+      if (cidLrc && cidLrc.candidates.length > 0 && allCandidates.length === 0) {
+        allCandidates = cidLrc.candidates;
+      }
+      if (cidLrc?.best?.synced) {
+        return cidLrc.best;
+      }
     }
-    if (!bestPlain && neteaseRes?.success) {
-      bestPlain = {
-        ...neteaseRes,
-        candidates: allCandidates.length > 0 ? allCandidates : undefined,
-      };
+
+    for (const settled of stageBResults) {
+      if (settled.status !== 'fulfilled') continue;
+      const { netease: cidNetease } = settled.value;
+      if (cidNetease?.synced) {
+        return {
+          ...cidNetease,
+          candidates: allCandidates.length > 0 ? allCandidates : undefined,
+        };
+      }
+    }
+
+    for (const settled of stageBResults) {
+      if (settled.status !== 'fulfilled') continue;
+      const { lrc: cidLrc, netease: cidNetease } = settled.value;
+      if (!bestPlain && cidLrc?.best?.success) {
+        bestPlain = cidLrc.best;
+      } else if (!bestPlain && cidNetease?.success) {
+        bestPlain = cidNetease;
+      }
     }
   }
 
-  // Return best plain candidate found across Stages 1-3
+  // STAGE C (PARALLEL fast Netease + Genius/lyrics.ovh within <= 2.6s so client never times out)
+  const fallbackTargets = [
+    ...attempts.slice(0, 1),
+    ...videoAttr.identities.slice(0, 2).map((ident) => ({
+      artist: ident.artist,
+      artists: [ident.artist],
+      title: ident.title,
+      allowedArtists: [ident.artist],
+    })),
+    ...attempts.slice(1, 2),
+  ];
+
+  const [neteaseResults, plainResults] = await Promise.all([
+    Promise.allSettled(
+      fallbackTargets.slice(0, 2).map((att) =>
+        resolveFromNetease({
+          title: att.title,
+          artist: att.artist,
+          artists: att.artists,
+          allowedArtists: att.allowedArtists,
+          duration: params.duration,
+        })
+      )
+    ),
+    !bestPlain
+      ? Promise.allSettled(
+          fallbackTargets.slice(0, 2).map((att) =>
+            resolveFromPlainFallbacks({
+              title: att.title,
+              artist: att.artist,
+              artists: att.artists,
+              allowedArtists: att.allowedArtists,
+            })
+          )
+        )
+      : Promise.resolve([] as PromiseSettledResult<LyricsResult | null>[]),
+  ]);
+
+  for (const res of neteaseResults) {
+    if (res.status === 'fulfilled' && res.value?.synced) {
+      return {
+        ...res.value,
+        candidates: allCandidates.length > 0 ? allCandidates : undefined,
+      };
+    }
+    if (!bestPlain && res.status === 'fulfilled' && res.value?.success) {
+      bestPlain = res.value;
+    }
+  }
+
   if (bestPlain) {
     return {
       ...bestPlain,
@@ -934,88 +1050,29 @@ async function resolveMusicLyricsCascade(params: {
     };
   }
 
-  // 4. Plain-only fallbacks (Genius balanced-div parser / lyrics.ovh across prioritized attempts)
-  for (const attempt of attempts.slice(0, 4)) {
-    const plainRes = await resolveFromPlainFallbacks({
-      title: attempt.title,
-      artist: attempt.artist,
-      artists: attempt.artists,
-      allowedArtists: attempt.allowedArtists,
-    });
-    if (plainRes?.success) {
+  for (const res of plainResults) {
+    if (res.status === 'fulfilled' && res.value?.success) {
       return {
-        ...plainRes,
+        ...res.value,
         candidates: allCandidates.length > 0 ? allCandidates : undefined,
       };
     }
   }
 
-  // 5. YouTube Content ID / Full Title / Description Attribution Recovery for clickbait edits & reuploads
-  // (e.g. "Este remix ruso es lo mejor que..." by "sweetgirl." -> real Russian song inside the video)
-  if (params.videoId) {
-    const identities = await resolveVideoRealSongIdentities(params.videoId);
-    for (const ident of identities) {
-      const normIdent = normalizeTrackQuery(ident.title, ident.artist);
-      const identAttempts: LyricsSearchAttempt[] =
-        normIdent.attempts.length > 0
-          ? normIdent.attempts
-          : [
-              {
-                artist: ident.artist,
-                artists: [ident.artist],
-                title: ident.title,
-                allowedArtists: [ident.artist],
-              },
-            ];
-
-      const cidLrc = await resolveFromLrclib({
-        attempts: identAttempts,
-        fallbackArtist: ident.artist,
-        fallbackTitle: ident.title,
-        duration: params.duration,
-      });
-      if (cidLrc.candidates.length > 0 && allCandidates.length === 0) {
-        allCandidates = cidLrc.candidates;
-      }
-      if (cidLrc.best?.synced) {
-        return cidLrc.best;
-      }
-
-      for (const att of identAttempts.slice(0, 2)) {
-        const cidNetease = await resolveFromNetease({
-          title: att.title,
-          artist: att.artist,
-          artists: att.artists,
-          allowedArtists: att.allowedArtists,
-          duration: params.duration,
-        });
-        if (cidNetease?.synced) {
-          return {
-            ...cidNetease,
-            candidates: allCandidates.length > 0 ? allCandidates : undefined,
-          };
-        }
-      }
-
-      if (cidLrc.best?.success) {
-        return cidLrc.best;
-      }
-
-      for (const att of identAttempts.slice(0, 2)) {
-        const cidPlain = await resolveFromPlainFallbacks({
-          title: att.title,
-          artist: att.artist,
-          artists: att.artists,
-          allowedArtists: att.allowedArtists,
-        });
-        if (cidPlain?.success) {
-          return {
-            ...cidPlain,
-            candidates: allCandidates.length > 0 ? allCandidates : undefined,
-          };
-        }
-      }
-    }
+  // STAGE D: Explicit lyrics pasted directly inside the YouTube video description (`Lyrics:` / `Текст:`)
+  if (videoAttr.descriptionLyrics) {
+    const primaryIdent = videoAttr.identities[0];
+    return {
+      success: true,
+      source: 'ytmusic',
+      synced: false,
+      syncedLyrics: null,
+      plainLyrics: videoAttr.descriptionLyrics,
+      instrumental: false,
+      resolvedArtist: primaryIdent?.artist || artist,
+      resolvedTitle: primaryIdent?.title || title,
+      candidates: allCandidates.length > 0 ? allCandidates : undefined,
+    };
   }
 
   return {
@@ -1058,7 +1115,7 @@ export async function GET(req: NextRequest) {
   const normalized = normalizeTrackQuery(rawTitle, rawArtist);
   const durBucket = duration ? Math.round(duration / 2) * 2 : 0;
   const cacheKey = [
-    'v4',
+    'v5',
     normalizeLyricsCompareText(normalized.artist),
     normalizeLyricsCompareText(normalized.trackArtist),
     normalizeLyricsCompareText(normalized.baseTitle || normalized.title),

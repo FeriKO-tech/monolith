@@ -86,7 +86,7 @@ interface CachedLyricsEntry {
   cachedAt: number;
 }
 
-const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v6';
+const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v7';
 const NEGATIVE_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour (faster recovery for newly added lyrics)
 const POSITIVE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_LYRICS_CACHE_ENTRIES = 120;
