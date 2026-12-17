@@ -454,6 +454,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
 
     const controller = new AbortController();
     fetchAbortRef.current = controller;
+    const targetTrackId = currentTrack.id;
     setIsLoading(true);
     setNotFound(false);
 
@@ -474,7 +475,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
         signal: controller.signal,
       });
 
-      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
+      const activeStoreTrackId = useMonolithStore.getState().currentTrack?.id;
+      if (
+        seq !== requestSeqRef.current ||
+        controller.signal.aborted ||
+        activeStoreTrackId !== targetTrackId
+      ) {
+        return;
+      }
 
       if (result.candidates && result.candidates.length > 0) {
         setCandidates(result.candidates);
@@ -632,7 +640,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     cancelTranslationInFlight();
     setIsLoading(false);
     setIsSearchingCandidates(false);
-    const applied = cacheTrackLyricsSelection(currentTrack.id, candidate);
+    const applied = cacheTrackLyricsSelection(currentTrack, candidate);
     setSyncedLines(applied.syncedLyrics);
     setPlainLyrics(applied.plainLyrics);
     setLyricsSource(applied.source || candidate.source || 'lrclib');

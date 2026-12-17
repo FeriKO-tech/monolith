@@ -86,10 +86,17 @@ interface CachedLyricsEntry {
   cachedAt: number;
 }
 
-const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v5';
-const NEGATIVE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const LYRICS_CACHE_KEY = 'monolith_lyrics_cache_v6';
+const NEGATIVE_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour (faster recovery for newly added lyrics)
 const POSITIVE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_LYRICS_CACHE_ENTRIES = 120;
+
+function buildTrackLyricsCacheKey(track: { id: string; title?: string; artist?: string }): string {
+  const id = (track?.id || '').trim();
+  const normArtist = normalizeLyricsCompareText(track?.artist || '').slice(0, 60);
+  const normTitle = normalizeLyricsCompareText(track?.title || '').slice(0, 80);
+  return normTitle || normArtist ? `${id}::${normArtist}::${normTitle}` : id;
+}
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
@@ -541,7 +548,7 @@ export async function searchLyricsCandidates(
 }
 
 export function cacheTrackLyricsSelection(
-  trackId: string,
+  trackOrId: string | { id: string; title?: string; artist?: string },
   candidate: LyricsCandidate
 ): LyricsResult {
   const parsedSynced = candidate.syncedLyrics ? parseLrc(candidate.syncedLyrics) : [];
@@ -552,13 +559,16 @@ export function cacheTrackLyricsSelection(
     synced,
     lines: synced ? parsedSynced : undefined,
     syncedLyrics: synced ? parsedSynced : null,
+    syncedDurationSec: candidate.duration > 0 ? candidate.duration : undefined,
     plainLyrics: candidate.plainLyrics || null,
     instrumental: false,
     resolvedArtist: candidate.artistName,
     resolvedTitle: candidate.trackName,
   };
-  if (trackId && result.success) {
-    setCachedLyrics(trackId, result);
+  const cacheKey =
+    typeof trackOrId === 'string' ? trackOrId : buildTrackLyricsCacheKey(trackOrId);
+  if (cacheKey && result.success) {
+    setCachedLyrics(cacheKey, result);
   }
   return result;
 }
@@ -590,8 +600,10 @@ export async function fetchTrackLyrics(
     };
   }
 
+  const cacheKey = buildTrackLyricsCacheKey(track);
+
   if (!options?.bypassCache) {
-    const cached = getCachedLyrics(track.id);
+    const cached = getCachedLyrics(cacheKey);
     if (cached) return cached;
   }
 
@@ -664,7 +676,7 @@ export async function fetchTrackLyrics(
   }
 
   if (serverResult) {
-    setCachedLyrics(track.id, serverResult);
+    setCachedLyrics(cacheKey, serverResult);
     return serverResult;
   }
 
@@ -678,7 +690,7 @@ export async function fetchTrackLyrics(
   );
 
   if (!options?.signal?.aborted) {
-    setCachedLyrics(track.id, fallbackResult);
+    setCachedLyrics(cacheKey, fallbackResult);
   }
   return fallbackResult;
 }

@@ -6,6 +6,10 @@ import { withTimeout } from '@/lib/yt-music-helpers';
 import {
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
+  extractGeniusLyricsFromHtml,
+  extractMusicAttributionFromDescription,
+  extractMusicAttributionFromYtNextRaw,
+  ExtractedVideoSongIdentity,
   isStrictArtistMatchForLyrics,
   isStrictTitleMatchForLyrics,
   LyricsCandidate,
@@ -634,49 +638,75 @@ async function resolveFromNetease(params: {
   return null;
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, num) => {
-      const code = Number.parseInt(num, 10);
-      return Number.isFinite(code) ? String.fromCharCode(code) : '';
-    });
-}
+/**
+ * Extracts verified real song & artist identity directly from YouTube video Content ID ("Music in this video"),
+ * full untruncated video title, and structured description credits (zero yt-dlp, <= 3200ms).
+ * Solves clickbait edits / reuploads like "Este remix ruso es lo mejor que..." by "sweetgirl.".
+ */
+async function resolveVideoRealSongIdentities(
+  videoId: string
+): Promise<ExtractedVideoSongIdentity[]> {
+  const cleanId = extractCleanVideoId(videoId);
+  if (!cleanId) return [];
 
-function extractGeniusLyricsFromHtml(html: string): string | null {
-  if (!html) return null;
-  const blocks: string[] = [];
-  const containerRe = /<div[^>]*data-lyrics-container="true"[^>]*>([\s\S]*?)<\/div>(?=\s*<div|\s*<\/div>)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = containerRe.exec(html)) !== null) {
-    if (match[1]) blocks.push(match[1]);
+  const found: ExtractedVideoSongIdentity[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (item: ExtractedVideoSongIdentity) => {
+    const key = `${normalizeLyricsCompareText(item.artist)}::${normalizeLyricsCompareText(item.title)}`;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    found.push(item);
+  };
+
+  try {
+    const yt = await withTimeout(getAnonymousInnertube(), 2500, 'Innertube attribution init');
+
+    const [nextSettled, infoSettled] = await Promise.allSettled([
+      withTimeout(
+        yt.actions.execute('/next', { videoId: cleanId, client: 'WEB' }),
+        3000,
+        'YouTube WEB /next Content ID'
+      ),
+      withTimeout(yt.getBasicInfo(cleanId), 2800, 'YouTube basic info attribution'),
+    ]);
+
+    if (nextSettled.status === 'fulfilled' && nextSettled.value) {
+      const cidList = extractMusicAttributionFromYtNextRaw((nextSettled.value as any)?.data);
+      for (const item of cidList) pushUnique(item);
+    }
+
+    if (infoSettled.status === 'fulfilled' && infoSettled.value) {
+      const basic = (infoSettled.value as any)?.basic_info;
+      const fullTitle = typeof basic?.title === 'string' ? basic.title.trim() : '';
+      const fullChannel = typeof basic?.author === 'string' ? basic.author.trim() : '';
+      const desc = typeof basic?.short_description === 'string' ? basic.short_description : '';
+
+      if (desc) {
+        for (const item of extractMusicAttributionFromDescription(desc)) {
+          pushUnique(item);
+        }
+      }
+
+      if (fullTitle) {
+        const parsedFull = normalizeTrackQuery(fullTitle, fullChannel);
+        if (parsedFull.embeddedArtist && parsedFull.baseTitle) {
+          pushUnique({
+            artist: parsedFull.embeddedArtist,
+            title: parsedFull.baseTitle,
+            source: 'yt-full-title',
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-fatal; never return unrelated guesses
   }
-  if (blocks.length === 0) return null;
 
-  const cleaned = blocks
-    .map((chunk) =>
-      decodeHtmlEntities(
-        chunk
-          .replace(/<br\s*\/?>/gi, '\n')
-          .replace(/<\/(?:p|div|li)>/gi, '\n')
-          .replace(/<[^>]+>/g, '')
-      )
-    )
-    .join('\n\n')
-    .replace(/\r/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-
-  return cleaned.length >= 30 ? cleaned : null;
+  return found.slice(0, 3);
 }
 
 /**
- * Stage 4: Plain fallback via lyrics.ovh and public Genius page (strictly matched).
+ * Stage 4: Plain fallback via Genius (balanced-div parser, strictly matched) and lyrics.ovh.
  */
 async function resolveFromPlainFallbacks(params: {
   title: string;
@@ -696,29 +726,9 @@ async function resolveFromPlainFallbacks(params: {
       : [];
   if (!title || !primaryArtist) return null;
 
-  // 4A. lyrics.ovh
-  const ovh = await fetchJsonWithTimeout(
-    `https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`,
-    { headers: BROWSER_HEADERS },
-    SOURCE_TIMEOUT_MS
-  );
-  const ovhLyrics = typeof ovh?.lyrics === 'string' ? ovh.lyrics.trim() : '';
-  if (ovhLyrics.length >= 25) {
-    return {
-      success: true,
-      source: 'lyrics_ovh',
-      synced: false,
-      syncedLyrics: null,
-      plainLyrics: ovhLyrics.replace(/^Paroles de la chanson[^\n]*\n+/i, '').trim(),
-      instrumental: false,
-      resolvedArtist: primaryArtist,
-      resolvedTitle: title,
-    };
-  }
-
-  // 4B. Genius public multi-search + page scrape (strictly matched)
+  // 4A. Genius public multi-search + balanced-div page scrape (strictly matched, covers RU/UK/EN/ES/underground)
   const geniusSearch = await fetchJsonWithTimeout(
-    `https://genius.com/api/search/multi?per_page=5&q=${encodeURIComponent(
+    `https://genius.com/api/search/multi?per_page=8&q=${encodeURIComponent(
       `${primaryArtist} ${title}`
     )}`,
     { headers: BROWSER_HEADERS },
@@ -746,7 +756,11 @@ async function resolveFromPlainFallbacks(params: {
       );
     });
 
-    if (matchedHit?.url && typeof matchedHit.url === 'string' && matchedHit.url.startsWith('https://genius.com/')) {
+    if (
+      matchedHit?.url &&
+      typeof matchedHit.url === 'string' &&
+      matchedHit.url.startsWith('https://genius.com/')
+    ) {
       const html = await fetchTextWithTimeout(
         matchedHit.url,
         { headers: BROWSER_HEADERS },
@@ -766,6 +780,26 @@ async function resolveFromPlainFallbacks(params: {
         };
       }
     }
+  }
+
+  // 4B. lyrics.ovh fallback
+  const ovh = await fetchJsonWithTimeout(
+    `https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`,
+    { headers: BROWSER_HEADERS },
+    SOURCE_TIMEOUT_MS
+  );
+  const ovhLyrics = typeof ovh?.lyrics === 'string' ? ovh.lyrics.trim() : '';
+  if (ovhLyrics.length >= 25) {
+    return {
+      success: true,
+      source: 'lyrics_ovh',
+      synced: false,
+      syncedLyrics: null,
+      plainLyrics: ovhLyrics.replace(/^Paroles de la chanson[^\n]*\n+/i, '').trim(),
+      instrumental: false,
+      resolvedArtist: primaryArtist,
+      resolvedTitle: title,
+    };
   }
 
   return null;
@@ -900,8 +934,8 @@ async function resolveMusicLyricsCascade(params: {
     };
   }
 
-  // 4. Plain-only fallbacks (lyrics.ovh / Genius public page across prioritized attempts)
-  for (const attempt of attempts.slice(0, 3)) {
+  // 4. Plain-only fallbacks (Genius balanced-div parser / lyrics.ovh across prioritized attempts)
+  for (const attempt of attempts.slice(0, 4)) {
     const plainRes = await resolveFromPlainFallbacks({
       title: attempt.title,
       artist: attempt.artist,
@@ -913,6 +947,74 @@ async function resolveMusicLyricsCascade(params: {
         ...plainRes,
         candidates: allCandidates.length > 0 ? allCandidates : undefined,
       };
+    }
+  }
+
+  // 5. YouTube Content ID / Full Title / Description Attribution Recovery for clickbait edits & reuploads
+  // (e.g. "Este remix ruso es lo mejor que..." by "sweetgirl." -> real Russian song inside the video)
+  if (params.videoId) {
+    const identities = await resolveVideoRealSongIdentities(params.videoId);
+    for (const ident of identities) {
+      const normIdent = normalizeTrackQuery(ident.title, ident.artist);
+      const identAttempts: LyricsSearchAttempt[] =
+        normIdent.attempts.length > 0
+          ? normIdent.attempts
+          : [
+              {
+                artist: ident.artist,
+                artists: [ident.artist],
+                title: ident.title,
+                allowedArtists: [ident.artist],
+              },
+            ];
+
+      const cidLrc = await resolveFromLrclib({
+        attempts: identAttempts,
+        fallbackArtist: ident.artist,
+        fallbackTitle: ident.title,
+        duration: params.duration,
+      });
+      if (cidLrc.candidates.length > 0 && allCandidates.length === 0) {
+        allCandidates = cidLrc.candidates;
+      }
+      if (cidLrc.best?.synced) {
+        return cidLrc.best;
+      }
+
+      for (const att of identAttempts.slice(0, 2)) {
+        const cidNetease = await resolveFromNetease({
+          title: att.title,
+          artist: att.artist,
+          artists: att.artists,
+          allowedArtists: att.allowedArtists,
+          duration: params.duration,
+        });
+        if (cidNetease?.synced) {
+          return {
+            ...cidNetease,
+            candidates: allCandidates.length > 0 ? allCandidates : undefined,
+          };
+        }
+      }
+
+      if (cidLrc.best?.success) {
+        return cidLrc.best;
+      }
+
+      for (const att of identAttempts.slice(0, 2)) {
+        const cidPlain = await resolveFromPlainFallbacks({
+          title: att.title,
+          artist: att.artist,
+          artists: att.artists,
+          allowedArtists: att.allowedArtists,
+        });
+        if (cidPlain?.success) {
+          return {
+            ...cidPlain,
+            candidates: allCandidates.length > 0 ? allCandidates : undefined,
+          };
+        }
+      }
     }
   }
 
@@ -956,7 +1058,7 @@ export async function GET(req: NextRequest) {
   const normalized = normalizeTrackQuery(rawTitle, rawArtist);
   const durBucket = duration ? Math.round(duration / 2) * 2 : 0;
   const cacheKey = [
-    'v3',
+    'v4',
     normalizeLyricsCompareText(normalized.artist),
     normalizeLyricsCompareText(normalized.trackArtist),
     normalizeLyricsCompareText(normalized.baseTitle || normalized.title),

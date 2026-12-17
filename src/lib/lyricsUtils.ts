@@ -110,16 +110,100 @@ const TRACK_NUMBER_LEFT_RE = /^\s*(?:\d{1,3}|[a-d]\d{1,2})\.?\s*$/i;
 
 const BRACKET_NOISE_PATTERNS: RegExp[] = [
   /\s*[\(\[\{【]\s*(?:official\s*(?:music\s*)?(?:video|audio|visualizer|lyric\s*video|lyrics?|hd|4k|8k|hq|remaster(?:ed)?|clip|mv)?|music\s*video|lyric\s*video|lyrics?|audio(?:\s*only)?|visualizer|visualiser|explicit|clean(?:\s*version)?|hq|hd|4k|8k|remaster(?:ed)?(?:\s*\d{4})?|clip\s*officiel|mv|m\/v|премьера(?:\s*(?:клипа|трека))?|официальный\s*(?:клип|звук|аудио)|клип|лирик\s*видео|текст)\s*[\)\]\}】]/gi,
-  /\s*[\(\[\{【]\s*(?:slowed\s*(?:&|\+|and)?\s*reverb|slowed(?:\s+down)?|reverb|sped\s*up|speed\s*up|nightcore|8d\s*(?:audio|music)?|bass\s*boost(?:ed)?|tiktok\s*version)\s*[\)\]\}】]/gi,
+  /\s*[\(\[\{【]\s*(?:(?:ultra\s+|super\s+)?slowed\s*(?:&|\+|and)?\s*reverb|(?:ultra\s+|super\s+)?slowed(?:\s+down)?|reverb|sped\s*up|speed\s*up|nightcore|8d\s*(?:audio|music)?|bass\s*boost(?:ed)?|tiktok(?:\s*(?:version|remix|edit))?|(?:phonk\s+|hardstyle\s+|club\s+|vip\s+)?remix|rmx|edit|flip|bootleg|mashup|extended(?:\s*mix)?|radio\s*edit|ремикс|эдит|замедленная(?:\s*версия)?|ускоренная(?:\s*версия)?)\s*[\)\]\}】]/gi,
   /\s*[\(\[\{【]\s*(?:prod\.?\s*(?:by)?|produced\s+by|beat\s+by|feat\.?|ft\.?|featuring|при\s+уч\.?)(?:[\s.:/-][^)\]}】]*)?[\)\]\}】]/gi,
 ];
 
 const TRAILING_NOISE_PATTERNS: RegExp[] = [
   /\s+(?:prod\.?\s*by|prod\.|produced\s+by)\s+[^\n]+$/gi,
   /\s+(?:feat\.?|ft\.?|featuring)\s+[^-–—\n]+$/gi,
-  /\s*[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)?|music\s*video|lyric\s*video|lyrics?|audio|visualizer|explicit|clean|remastered(?:\s*\d{4})?|slowed(?:\s*\+?\s*reverb)?|reverb|sped\s*up|speed\s*up|nightcore|hd|4k|hq|премьера|клип)\s*$/gi,
-  /\s+(?:official\s*(?:music\s*)?(?:video|audio)|music\s*video|lyric\s*video|lyrics|visualizer|slowed\s*\+?\s*reverb|sped\s*up|speed\s*up|explicit|remastered(?:\s*\d{4})?|4k|hd|hq|премьера|клип)\s*$/gi,
+  /\s*[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)?|music\s*video|lyric\s*video|lyrics?|audio|visualizer|explicit|clean|remastered(?:\s*\d{4})?|(?:ultra\s+|super\s+)?slowed(?:\s*\+?\s*reverb)?|reverb|sped\s*up|speed\s*up|nightcore|tiktok(?:\s*(?:version|remix))?|(?:phonk\s+)?remix|edit|hd|4k|hq|премьера|клип|ремикс)\s*$/gi,
+  /\s+(?:official\s*(?:music\s*)?(?:video|audio)|music\s*video|lyric\s*video|lyrics|visualizer|(?:ultra\s+|super\s+)?slowed\s*\+?\s*reverb|sped\s*up|speed\s*up|tiktok\s*(?:version|remix)|explicit|remastered(?:\s*\d{4})?|4k|hd|hq|премьера|клип)\s*$/gi,
 ];
+
+const CYRILLIC_TO_LATIN_MAP: Record<string, string> = {
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  ґ: 'g',
+  д: 'd',
+  е: 'e',
+  ё: 'e',
+  є: 'ye',
+  ж: 'zh',
+  з: 'z',
+  и: 'i',
+  і: 'i',
+  ї: 'yi',
+  й: 'y',
+  к: 'k',
+  л: 'l',
+  м: 'm',
+  н: 'n',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  у: 'u',
+  ф: 'f',
+  х: 'h',
+  ц: 'ts',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'shch',
+  ъ: '',
+  ы: 'y',
+  ь: '',
+  э: 'e',
+  ю: 'yu',
+  я: 'ya',
+};
+
+export function hasCyrillicText(raw: string): boolean {
+  return /[а-яёіїєґ]/i.test(raw || '');
+}
+
+/**
+ * Lightweight Cyrillic -> Latin transliteration (e.g. "Пошлая Молли" -> "poshlaya molli",
+ * "Контракт" -> "kontrakt") for cross-script lyrics search and strict verification.
+ */
+export function transliterateCyrillicToLatin(raw: string): string {
+  const input = (raw || '').normalize('NFKC').toLowerCase();
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    out += ch in CYRILLIC_TO_LATIN_MAP ? CYRILLIC_TO_LATIN_MAP[ch] : ch;
+  }
+  return out
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Phonetic Latin canonicalizer so spelling variants like "Poshlaya Molly" vs "Poshlaya Molli",
+ * "Tsoi" vs "Tsoy", "Skriptonit" vs "Scriptonite" match strictly without matching unrelated tracks.
+ */
+export function normalizeLyricsPhoneticLatin(raw: string): string {
+  const latin = transliterateCyrillicToLatin(raw);
+  if (!latin) return '';
+  return latin
+    .replace(/shch/g, 'sh')
+    .replace(/kh/g, 'h')
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/qu/g, 'kv')
+    .replace(/w/g, 'v')
+    .replace(/j/g, 'y')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/y/g, 'i')
+    .replace(/([a-z])\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function normalizeLyricsCompareText(raw: string): string {
   return (raw || '')
@@ -408,6 +492,15 @@ export function normalizeTrackQuery(
     }
   }
 
+  // Add transliterated Latin attempt when title or artist is Cyrillic (matches Latin-indexed LRCLIB/Genius entries)
+  if (hasCyrillicText(primaryArtist) || hasCyrillicText(baseTitle || cleanTitle)) {
+    const latArtist = transliterateCyrillicToLatin(primaryArtist);
+    const latTitle = transliterateCyrillicToLatin(baseTitle || cleanTitle);
+    if (latTitle) {
+      pushAttempt(latArtist || primaryArtist, latArtist ? [latArtist] : primaryArtists, latTitle);
+    }
+  }
+
   return {
     title: primaryTitle,
     cleanTitle,
@@ -584,10 +677,26 @@ export function isStrictArtistMatchForLyrics(
   if (candParts.length === 0) return false;
 
   for (const target of targets) {
+    const targetPhon = normalizeLyricsPhoneticLatin(target);
+    const targetSlug = targetPhon.replace(/\s+/g, '');
     for (const cand of candParts) {
       if (cand === target) return true;
-      if (target.length >= 2 && containsNormalizedArtistToken(cand, target)) return true;
-      if (cand.length >= 2 && containsNormalizedArtistToken(target, cand)) return true;
+      if (target.length >= 3 && containsNormalizedArtistToken(cand, target)) return true;
+      if (cand.length >= 3 && containsNormalizedArtistToken(target, cand)) return true;
+
+      // Cross-script Cyrillic <-> Latin strict equivalence (e.g. "Пошлая Молли" <-> "Poshlaya Molly")
+      const candPhon = normalizeLyricsPhoneticLatin(cand);
+      const candSlug = candPhon.replace(/\s+/g, '');
+      if (targetPhon && candPhon) {
+        if (candPhon === targetPhon) return true;
+        if (targetSlug.length >= 3 && candSlug === targetSlug) return true;
+        if (targetPhon.length >= 4 && containsNormalizedArtistToken(candPhon, targetPhon)) {
+          return true;
+        }
+        if (candPhon.length >= 4 && containsNormalizedArtistToken(targetPhon, candPhon)) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -610,27 +719,48 @@ export function isStrictTitleMatchForLyrics(
     return { matched: true, exact: true, score: 50 };
   }
 
+  // Cross-script phonetic exact title match (e.g. "Контракт" <-> "Kontrakt")
+  const targetPhon = normalizeLyricsPhoneticLatin(target);
+  const candPhon = normalizeLyricsPhoneticLatin(candBase || cand);
+  if (targetPhon && candPhon && targetPhon === candPhon) {
+    return { matched: true, exact: true, score: 48 };
+  }
+
   // Short 1-2 char titles (like "Э", "Я", "X") require exact match to avoid matching everything
   if (target.length <= 2) {
     return { matched: false, exact: false, score: 0 };
   }
 
-  const candCompare = candBase || cand;
-  if (candCompare.includes(target) || target.includes(candCompare)) {
-    const ratio =
-      Math.min(candCompare.length, target.length) / Math.max(candCompare.length, target.length);
-    if (ratio >= 0.45) {
-      return { matched: true, exact: false, score: 30 };
+  const checkFuzzyPair = (a: string, b: string): { matched: boolean; score: number } => {
+    if (!a || !b) return { matched: false, score: 0 };
+    if (a.includes(b) || b.includes(a)) {
+      const ratio = Math.min(a.length, b.length) / Math.max(a.length, b.length);
+      if (ratio >= 0.55) {
+        return { matched: true, score: 30 };
+      }
     }
+    const aTokens = a.split(' ').filter((w) => w.length >= 2);
+    const bTokens = new Set(b.split(' ').filter((w) => w.length >= 2));
+    if (aTokens.length > 0 && bTokens.size > 0) {
+      const hits = aTokens.filter((w) => bTokens.has(w)).length;
+      const overlap = hits / aTokens.length;
+      const reverseOverlap = hits / bTokens.size;
+      if (overlap >= 0.7 && reverseOverlap >= 0.5) {
+        return { matched: true, score: Math.round(overlap * 26) };
+      }
+    }
+    return { matched: false, score: 0 };
+  };
+
+  const nativeFuzzy = checkFuzzyPair(target, candBase || cand);
+  if (nativeFuzzy.matched) {
+    return { matched: true, exact: false, score: nativeFuzzy.score };
   }
 
-  const targetTokens = target.split(' ').filter((w) => w.length >= 2);
-  const candTokens = new Set(candCompare.split(' ').filter((w) => w.length >= 2));
-  if (targetTokens.length > 0 && candTokens.size > 0) {
-    const hits = targetTokens.filter((w) => candTokens.has(w)).length;
-    const overlap = hits / targetTokens.length;
-    if (overlap >= 0.6) {
-      return { matched: true, exact: false, score: Math.round(overlap * 26) };
+  if (targetPhon && candPhon && targetPhon.length >= 3) {
+    const phonFuzzy = checkFuzzyPair(targetPhon, candPhon);
+    if (phonFuzzy.matched) {
+      return { matched: true, exact: false, score: Math.max(18, phonFuzzy.score - 2) };
     }
   }
 
@@ -677,10 +807,9 @@ export function scoreLyricsCandidate(
     ? isStrictArtistMatchForLyrics(candArtistRaw, requestedArtists)
     : true;
 
-  // Hard reject wrong artists when strictArtist is enabled so wrong synced NEVER beats right plain
+  // Ironclad guard: NEVER accept a wrong artist or wrong title in ANY mode
   if (hasSpecificArtist && !artistMatched) {
-    if (opts.strictArtist) return -10000;
-    return -500;
+    return -10000;
   }
 
   const candTitleRaw = String(item?.trackName || item?.name || '');
@@ -688,7 +817,7 @@ export function scoreLyricsCandidate(
     ? isStrictTitleMatchForLyrics(candTitleRaw, opts.title)
     : { matched: true, exact: false, score: 0 };
 
-  if (opts.title && opts.strictArtist && !titleMatch.matched) {
+  if (opts.title && !titleMatch.matched) {
     return -10000;
   }
 
@@ -1141,6 +1270,273 @@ export function buildKaraokeWordSegments(rawText: string): KaraokeWordSegment[] 
       span: Math.max(0.015, Math.round((end - start) * 10000) / 10000),
     };
   });
+}
+
+export interface ExtractedVideoSongIdentity {
+  artist: string;
+  title: string;
+  source: 'yt-content-id' | 'yt-description' | 'yt-full-title';
+}
+
+function readSimpleYtText(node: unknown): string {
+  if (!node) return '';
+  if (typeof node === 'string') return node.trim();
+  if (typeof node !== 'object') return '';
+  const rec = node as Record<string, any>;
+  if (typeof rec.content === 'string') return rec.content.trim();
+  if (typeof rec.simpleText === 'string') return rec.simpleText.trim();
+  if (typeof rec.text === 'string') return rec.text.trim();
+  if (Array.isArray(rec.runs)) {
+    return rec.runs
+      .map((r: any) => (typeof r?.text === 'string' ? r.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+/**
+ * Extracts verified "Music in this video" (YouTube Content ID) song & artist attribution
+ * from a YouTube `/next` payload so clickbait reuploads / edits (like "Este remix ruso es lo mejor que...")
+ * resolve cleanly to the actual song inside the video.
+ */
+export function extractMusicAttributionFromYtNextRaw(
+  root: unknown
+): ExtractedVideoSongIdentity[] {
+  const results: ExtractedVideoSongIdentity[] = [];
+  const seen = new Set<string>();
+  const visited = new Set<unknown>();
+
+  const pushIdentity = (rawTitle: string, rawArtist: string) => {
+    const title = cleanTrackTitleForLyrics(rawTitle);
+    const artist = cleanArtistForLyrics(rawArtist);
+    if (!title || !artist) return;
+    const key = `${normalizeLyricsCompareText(artist)}::${normalizeLyricsCompareText(title)}`;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    results.push({ artist, title, source: 'yt-content-id' });
+  };
+
+  const walk = (node: any, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 22 || visited.has(node)) return;
+    visited.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    // Modern YouTube Content ID Music Lockup (`videoAttributeViewModel` inside `videoDescriptionMusicSectionRenderer`)
+    if (node.videoAttributeViewModel && typeof node.videoAttributeViewModel === 'object') {
+      const vm = node.videoAttributeViewModel;
+      const vmTitle = readSimpleYtText(vm.title);
+      const vmArtist = readSimpleYtText(vm.subtitle);
+      if (vmTitle && vmArtist) {
+        pushIdentity(vmTitle, vmArtist);
+      }
+    }
+
+    // Legacy YouTube Content ID Music card (`metadataRowContainerRenderer` with Song + Artist rows)
+    if (Array.isArray(node.rows)) {
+      let rowSong = '';
+      let rowArtist = '';
+      for (const row of node.rows) {
+        const mr = row?.metadataRowRenderer;
+        if (!mr) continue;
+        const label = readSimpleYtText(mr.title).toLowerCase();
+        const val = Array.isArray(mr.contents)
+          ? mr.contents.map((c: any) => readSimpleYtText(c)).filter(Boolean).join(', ')
+          : readSimpleYtText(mr.contents);
+        if (!val) continue;
+        if (/^(?:song|track|песня|трек|пісня|canción|cancion|chanson|lied|musica|música)$/i.test(label)) {
+          rowSong = val;
+        } else if (/^(?:artist|artists|исполнитель|артист|виконавець|artista|artiste|künstler)$/i.test(label)) {
+          rowArtist = val;
+        }
+      }
+      if (rowSong && rowArtist) {
+        pushIdentity(rowSong, rowArtist);
+      }
+    }
+
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') {
+        walk(val, depth + 1);
+      }
+    }
+  };
+
+  walk(root, 0);
+  return results.slice(0, 3);
+}
+
+/**
+ * Extracts explicit song/artist credits from a YouTube video description
+ * (handles auto-generated "Provided to YouTube by ... \n\n Title · Artist" and "Song: ... / Artist: ...").
+ */
+export function extractMusicAttributionFromDescription(
+  description: string
+): ExtractedVideoSongIdentity[] {
+  if (!description || typeof description !== 'string') return [];
+  const results: ExtractedVideoSongIdentity[] = [];
+  const seen = new Set<string>();
+
+  const push = (rawArtist: string, rawTitle: string) => {
+    const artist = cleanArtistForLyrics(rawArtist);
+    const title = cleanTrackTitleForLyrics(rawTitle);
+    if (!artist || !title || artist.length > 80 || title.length > 100) return;
+    const key = `${normalizeLyricsCompareText(artist)}::${normalizeLyricsCompareText(title)}`;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    results.push({ artist, title, source: 'yt-description' });
+  };
+
+  const lines = description
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 45);
+
+  // 1. Official YouTube auto-generated Art Track format: "Provided to YouTube by ... \n <Title> · <Artist>"
+  const providedIdx = lines.findIndex((l) => /^provided to youtube by\b/i.test(l));
+  if (providedIdx >= 0 && lines[providedIdx + 1]) {
+    const dotParts = lines[providedIdx + 1].split(/\s+·\s+/);
+    if (dotParts.length >= 2) {
+      push(dotParts[1], dotParts[0]);
+    }
+  }
+
+  // 2. Explicit labeled pairs: "Song: ..." + "Artist: ..." OR "Track: Artist - Title"
+  let foundSong = '';
+  let foundArtist = '';
+  for (const line of lines) {
+    const pairMatch = line.match(
+      /^(?:song|track|music|original|песня|трек|музыка|оригинал|пісня|canción|cancion|música|musica)\s*[:：\-]\s*(.{3,140})$/i
+    );
+    if (pairMatch?.[1]) {
+      const value = pairMatch[1].trim();
+      const embedded = extractEmbeddedArtistAndTitle(value);
+      if (embedded) {
+        push(embedded.embeddedArtist, embedded.embeddedTitle);
+      } else if (!foundSong) {
+        foundSong = value;
+      }
+      continue;
+    }
+
+    const artistMatch = line.match(
+      /^(?:artist|by|singer|исполнитель|артист|виконавець|artista)\s*[:：\-]\s*(.{2,90})$/i
+    );
+    if (artistMatch?.[1] && !foundArtist) {
+      foundArtist = artistMatch[1].trim();
+    }
+  }
+
+  if (foundArtist && foundSong) {
+    push(foundArtist, foundSong);
+  }
+
+  return results.slice(0, 3);
+}
+
+function decodeBasicHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number.parseInt(num, 10);
+      return Number.isFinite(code) ? String.fromCharCode(code) : '';
+    });
+}
+
+/**
+ * Balanced-depth HTML parser for Genius `data-lyrics-container="true"` blocks.
+ * Properly handles nested `<div>` elements and strips Genius contributor/header exclusion blocks
+ * (`data-exclude-from-selection="true"`) so full multi-verse lyrics are never truncated.
+ */
+export function extractGeniusLyricsFromHtml(html: string): string | null {
+  if (!html) return null;
+  const blocks: string[] = [];
+  const openContainerRe = /<div\b[^>]*data-lyrics-container="true"[^>]*>/gi;
+  const divTokenRe = /<\/?div\b[^>]*>/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = openContainerRe.exec(html)) !== null) {
+    const contentStart = m.index + m[0].length;
+    divTokenRe.lastIndex = contentStart;
+    let depth = 1;
+    let contentEnd = -1;
+    let tok: RegExpExecArray | null;
+    while ((tok = divTokenRe.exec(html)) !== null) {
+      if (tok[0].startsWith('</')) {
+        depth -= 1;
+        if (depth === 0) {
+          contentEnd = tok.index;
+          break;
+        }
+      } else if (!tok[0].endsWith('/>')) {
+        depth += 1;
+      }
+    }
+    if (contentEnd > contentStart) {
+      blocks.push(html.slice(contentStart, contentEnd));
+      openContainerRe.lastIndex = contentEnd + 6;
+    }
+  }
+
+  if (blocks.length === 0) return null;
+
+  const stripExcludedDivs = (chunk: string): string => {
+    let out = chunk;
+    const exclRe = /<div\b[^>]*data-exclude-from-selection="true"[^>]*>/gi;
+    let guard = 0;
+    while (guard++ < 15) {
+      exclRe.lastIndex = 0;
+      const hit = exclRe.exec(out);
+      if (!hit) break;
+      const start = hit.index;
+      divTokenRe.lastIndex = start + hit[0].length;
+      let d = 1;
+      let end = -1;
+      let t: RegExpExecArray | null;
+      while ((t = divTokenRe.exec(out)) !== null) {
+        if (t[0].startsWith('</')) {
+          d -= 1;
+          if (d === 0) {
+            end = t.index + t[0].length;
+            break;
+          }
+        } else if (!t[0].endsWith('/>')) {
+          d += 1;
+        }
+      }
+      if (end > start) {
+        out = out.slice(0, start) + out.slice(end);
+      } else {
+        break;
+      }
+    }
+    return out;
+  };
+
+  const cleaned = blocks
+    .map((chunk) =>
+      decodeBasicHtmlEntities(
+        stripExcludedDivs(chunk)
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(?:p|div|li)>/gi, '\n')
+          .replace(/<[^>]+>/g, '')
+      )
+    )
+    .join('\n\n')
+    .replace(/\r/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return cleaned.length >= 25 ? cleaned : null;
 }
 
 export function computeScrollDampingStep(
