@@ -8,6 +8,67 @@ import {
   REQUEST_BODY_LIMITS,
 } from '@/lib/requestGuard';
 import { resolveCatalogTrackAudio } from '@/lib/spotifyCatalog';
+import {
+  hasCachedYtStream,
+  isInnertubeReady,
+  isValidYtVideoId,
+  resolveYtStream,
+} from '@/lib/yt-stream-resolver';
+import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
+import { isYtProxyEnabled } from '@/lib/ytProxy';
+import { isValidSoundCloudTrackId } from '@/lib/soundcloud';
+import { prewarmSoundCloudTrack } from '@/lib/soundcloudHlsCache';
+
+function detectPreferMp4FromReq(req: NextRequest): boolean {
+  const ua = req.headers.get('user-agent') || '';
+  return (
+    /iP(?:hone|ad|od)|CFNetwork|AppleCoreMedia/i.test(ua) ||
+    (/Safari\//i.test(ua) &&
+      !/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|EdgA|Android|Firefox|FxiOS|OPR|OPiOS|Brave|Vivaldi)/i.test(
+        ua
+      ))
+  );
+}
+
+/**
+ * Fire-and-forget prewarm of the resolved track's audio stream right before returning JSON
+ * so that when the client's <audio> calls GET /api/music/stream ~50ms later, the stream
+ * URL or SoundCloud HLS cache is already hot or coalesced in-flight.
+ */
+function prewarmResolvedAudioStream(
+  req: NextRequest,
+  resolved: { id: string; source: string; title?: string; artist?: string }
+): void {
+  if (resolved.source === 'soundcloud' || resolved.id.startsWith('sc-')) {
+    const scId = resolved.id.replace(/^sc-/, '');
+    if (isValidSoundCloudTrackId(scId)) {
+      void prewarmSoundCloudTrack(scId, { allowHlsAssembly: true }).catch(() => {});
+    }
+    return;
+  }
+
+  if (resolved.source === 'youtube' || resolved.id.startsWith('yt-')) {
+    const ytId = resolved.id.replace(/^yt-/, '');
+    if (!isValidYtVideoId(ytId)) return;
+    const preferMp4 = detectPreferMp4FromReq(req);
+    if (hasCachedYtStream(ytId, 'high', preferMp4)) return;
+
+    const proxyEnabled = isYtProxyEnabled();
+    const pool = getYtDlpPoolTelemetry();
+    const allowYtDlp = !proxyEnabled && pool.active === 0 && pool.queued === 0;
+    if (proxyEnabled && !isInnertubeReady()) return;
+    if (!proxyEnabled && !allowYtDlp) return;
+
+    void resolveYtStream(ytId, {
+      title: resolved.title,
+      artist: resolved.artist,
+      quality: 'high',
+      preferMp4,
+      allowYtDlp,
+      onlyIfInnertubeReady: proxyEnabled,
+    }).catch(() => {});
+  }
+}
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -45,6 +106,9 @@ async function handleResolve(
       req
     );
   }
+
+  // Fire-and-forget audio prewarm (never delays JSON response)
+  prewarmResolvedAudioStream(req, resolved);
 
   return corsJson(
     {

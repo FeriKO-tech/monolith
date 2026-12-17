@@ -60,6 +60,8 @@ export interface ResolveYtOptions {
   probeRange?: string | null;
   /** Enforce iOS/Safari-compatible audio/mp4 (m4a / AAC) formats only; never return webm/opus. */
   preferMp4?: boolean;
+  /** Skip YouTube mirror search on unavailable so caller can run faster SoundCloud fallback first. */
+  skipMirror?: boolean;
 }
 
 export interface ResolvedYtStream {
@@ -121,6 +123,8 @@ interface MirrorCacheEntry {
 interface DirectResolveOutcome {
   stream: ResolvedYtStream | null;
   unavailable: boolean;
+  unavailableTtlMs?: number;
+  daemonAlreadyTried?: boolean;
   isLive?: boolean;
   timedOut?: boolean;
   transientNetwork?: boolean;
@@ -234,6 +238,7 @@ const ANON_LOGIN_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes pause after 2 conse
 const ANON_LOGIN_STREAK_THRESHOLD = 2;
 const FALLBACK_TTL_MS = 4 * 60 * 60 * 1000;
 const UNAVAILABLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const SHORT_UNAVAILABLE_TTL_MS = 5 * 60 * 1000; // 5 minutes for "No playable stream URL extracted"
 const INNERTUBE_403_SKIP_TTL_MS = 15 * 60 * 1000; // 15 minutes per-video skip after post-probe 403
 const MIRROR_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MIRROR_SEARCH_TIMEOUT_MS = 5000;
@@ -304,6 +309,37 @@ export function isFatalVideoUnavailableError(message?: string | null): boolean {
   const msg = (message || '').toLowerCase();
   if (!msg) return false;
   return FATAL_UNAVAILABLE_PATTERNS.some((pat) => msg.includes(pat));
+}
+
+export function isNoPlayableStreamExtractionError(message?: string | null): boolean {
+  const msg = (message || '').toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.includes('no playable stream url extracted') ||
+    msg.includes('no playable stream') ||
+    msg.includes('requested format is not available')
+  );
+}
+
+/**
+ * Guard against spawning an 18-second cold `Innertube.create` (`base.js` parse on 1/8 OCPU)
+ * when `ytdlp-daemon` already failed on a dead/unextractable video in direct mode (`YT_PROXY=off`).
+ */
+export function shouldSkipColdLayer2AfterDaemonFailure(params: {
+  ytProxyEnabled: boolean;
+  authLayerReady: boolean;
+  daemonUnavailable: boolean;
+  daemonTimedOut: boolean;
+  daemonEmpty: boolean;
+}): boolean {
+  if (params.daemonTimedOut) return true;
+  if (params.daemonUnavailable && (!params.ytProxyEnabled || !params.authLayerReady)) {
+    return true;
+  }
+  if (!params.ytProxyEnabled && !params.authLayerReady && params.daemonEmpty) {
+    return true;
+  }
+  return false;
 }
 
 function isHardFatalUnavailableError(message?: string | null): boolean {
@@ -924,17 +960,23 @@ export function isYtVideoUnavailable(videoId: string): boolean {
   return true;
 }
 
-export function markYtVideoUnavailable(videoId: string): void {
+export function markYtVideoUnavailable(
+  videoId: string,
+  ttlMs: number = UNAVAILABLE_TTL_MS
+): void {
   if (!isValidYtVideoId(videoId)) return;
   const state = getYtState();
   state.cache.delete(videoId);
   state.cache.delete(`${videoId}:high`);
   state.cache.delete(`${videoId}:low`);
+  state.cache.delete(`${videoId}:high:mp4`);
+  state.cache.delete(`${videoId}:low:mp4`);
   if (state.unavailableCache.has(videoId)) {
     state.unavailableCache.delete(videoId);
   }
   evictIfNeeded(state.unavailableCache, MAX_UNAVAILABLE_ENTRIES);
-  state.unavailableCache.set(videoId, Date.now() + UNAVAILABLE_TTL_MS);
+  const safeTtlMs = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : UNAVAILABLE_TTL_MS;
+  state.unavailableCache.set(videoId, Date.now() + safeTtlMs);
 }
 
 export function getMirrorVideoId(originalVideoId: string): string | null {
@@ -3509,10 +3551,34 @@ async function resolveViaInnertube(
       stream: daemonFirst.stream,
       unavailable: false,
       isLive: daemonFirst.isLive,
+      daemonAlreadyTried: true,
     };
   }
 
-  // Fallback Layer 2: Authorized Innertube + cookies + bgutil directly (NO YT_PROXY, NO mobile clients).
+  // Never trigger an 18-second cold Innertube.create (base.js parse on 1/8 OCPU) when
+  // ytdlp-daemon already failed on a dead/unextractable video in direct mode (YT_PROXY=off).
+  if (
+    daemonFirst.unavailable ||
+    shouldSkipColdLayer2AfterDaemonFailure({
+      ytProxyEnabled: isYtProxyEnabled(),
+      authLayerReady: isAuthLayerReady(),
+      daemonUnavailable: Boolean(daemonFirst.unavailable),
+      daemonTimedOut: Boolean(daemonFirst.timedOut),
+      daemonEmpty: !daemonFirst.stream,
+    })
+  ) {
+    return {
+      stream: null,
+      unavailable: Boolean(daemonFirst.unavailable),
+      unavailableTtlMs: daemonFirst.unavailableTtlMs,
+      timedOut: daemonFirst.timedOut,
+      transientNetwork: sawTransientNetwork || Boolean(daemonFirst.transientNetwork),
+      anonHitLoginRequired,
+      daemonAlreadyTried: true,
+    };
+  }
+
+  // Fallback Layer 2: Authorized Innertube + cookies + bgutil directly (ONLY when Layer 2 is already warm or proxy mode).
   if (isAuthInnertubeAllowedNow()) {
     const canRunAuth = !onlyIfReady || isAuthLayerReady();
     if (canRunAuth) {
@@ -3525,7 +3591,7 @@ async function resolveViaInnertube(
         preferMp4
       );
       if (layer2.stream || layer2.isLive || layer2.unavailable) {
-        return layer2;
+        return { ...layer2, daemonAlreadyTried: true };
       }
       sawTransientNetwork = sawTransientNetwork || Boolean(layer2.transientNetwork);
     }
@@ -3536,6 +3602,7 @@ async function resolveViaInnertube(
     unavailable: false,
     transientNetwork: sawTransientNetwork,
     anonHitLoginRequired,
+    daemonAlreadyTried: true,
   };
 }
 
@@ -3733,7 +3800,12 @@ async function resolveViaYtDlp(
       ? buildResolvedStream(res.url, res.ext, res.http_headers, false, Boolean(slot), res.fastStartUrl)
       : null;
     if (!parsed) {
-      return { stream: null, unavailable: false };
+      return {
+        stream: null,
+        unavailable: !isYtProxyEnabled(),
+        unavailableTtlMs: SHORT_UNAVAILABLE_TTL_MS,
+        daemonAlreadyTried: true,
+      };
     }
 
     if (slot) {
@@ -3742,7 +3814,7 @@ async function resolveViaYtDlp(
     console.log(
       `[YT RESOLVER] Resolved ${videoId} via layer3 (ytdlp-daemon, proxy=false) in ${Date.now() - directStart}ms`
     );
-    return { stream: parsed, unavailable: false };
+    return { stream: parsed, unavailable: false, daemonAlreadyTried: true };
   } catch (err) {
     const errMsg = extractErrorMessage(err);
     if (isAbortLikeError(errMsg)) {
@@ -3753,7 +3825,19 @@ async function resolveViaYtDlp(
     }
     if (isFatalVideoUnavailableError(errMsg)) {
       console.warn(`[YT RESOLVER] Video unavailable via yt-dlp for ${videoId}:`, errMsg);
-      return { stream: null, unavailable: true };
+      return { stream: null, unavailable: true, daemonAlreadyTried: true };
+    }
+    if (isNoPlayableStreamExtractionError(errMsg)) {
+      console.warn(
+        `[YT RESOLVER] No playable stream extracted via yt-dlp for ${videoId}; marking short unavailable (5m):`,
+        errMsg
+      );
+      return {
+        stream: null,
+        unavailable: true,
+        unavailableTtlMs: SHORT_UNAVAILABLE_TTL_MS,
+        daemonAlreadyTried: true,
+      };
     }
     console.warn(
       `[YT RESOLVER] yt-dlp failed for ${videoId} (slot ${slot?.label || 'none'}):`,
@@ -3770,9 +3854,15 @@ async function resolveViaYtDlp(
     }
     const isTimeout = errMsg.toLowerCase().includes('timed out');
     if (isTimeout || isTransientNetworkError(errMsg)) {
-      return { stream: null, unavailable: false, timedOut: isTimeout, transientNetwork: true };
+      return {
+        stream: null,
+        unavailable: false,
+        timedOut: isTimeout,
+        transientNetwork: true,
+        daemonAlreadyTried: true,
+      };
     }
-    return { stream: null, unavailable: false };
+    return { stream: null, unavailable: false, daemonAlreadyTried: true };
   }
 }
 
@@ -3966,11 +4056,24 @@ async function resolveDirectYtStream(
         return { stream: primary.stream, unavailable: false };
       }
       if (primary.unavailable) {
-        markYtVideoUnavailable(videoId);
+        markYtVideoUnavailable(videoId, primary.unavailableTtlMs ?? UNAVAILABLE_TTL_MS);
         stats.streamErrors += 1;
         stats.lastError = `Video unavailable on YouTube for ${videoId}`;
         stats.lastErrorAt = Date.now();
         return { stream: null, unavailable: true };
+      }
+      if (primary.timedOut) {
+        stats.streamErrors += 1;
+        stats.lastError = `yt-dlp timed out resolving ${videoId}`;
+        stats.lastErrorAt = Date.now();
+        return { stream: null, unavailable: false, timedOut: true, transientNetwork: true };
+      }
+      if (primary.daemonAlreadyTried) {
+        // Do NOT re-run resolveViaYtDlp a second time on the exact same video and cookie slot
+        stats.streamErrors += 1;
+        stats.lastError = `Stream resolution returned empty for ${videoId}`;
+        stats.lastErrorAt = Date.now();
+        return { stream: null, unavailable: false, transientNetwork: primary.transientNetwork };
       }
     }
 
@@ -4003,7 +4106,7 @@ async function resolveDirectYtStream(
       return { stream: fallback.stream, unavailable: false };
     }
     if (fallback.unavailable) {
-      markYtVideoUnavailable(videoId);
+      markYtVideoUnavailable(videoId, fallback.unavailableTtlMs ?? UNAVAILABLE_TTL_MS);
       stats.streamErrors += 1;
       stats.lastError = `Video unavailable on YouTube for ${videoId}`;
       stats.lastErrorAt = Date.now();
@@ -4231,8 +4334,11 @@ export async function resolveYtStream(
     };
   }
 
-  if (directOutcome.unavailable && !onlyIfInnertubeReady) {
+  if (directOutcome.unavailable && !onlyIfInnertubeReady && !meta?.skipMirror) {
     return resolveMirrorForUnavailableVideo(videoId, meta);
+  }
+  if (directOutcome.unavailable) {
+    return { unavailable: true };
   }
 
   return null;

@@ -141,6 +141,18 @@ function appendYoutubeMetaParams(
   }
 }
 
+export interface PrefetchableTrack {
+  id?: string;
+  source?: string;
+  title?: string;
+  artist?: string;
+  duration?: number;
+  catalogMeta?: boolean;
+  streamUrl?: string;
+}
+
+const SC_ID_REGEX = /^\d{4,16}$/;
+
 export function extractYoutubeId(track?: { id?: string; source?: string } | null): string | null {
   if (!track?.id) return null;
   const isYt = track.source === 'youtube' || track.id.startsWith('yt-');
@@ -149,14 +161,85 @@ export function extractYoutubeId(track?: { id?: string; source?: string } | null
   return YT_ID_REGEX.test(raw) ? raw : null;
 }
 
+export function extractSoundCloudId(track?: { id?: string; source?: string } | null): string | null {
+  if (!track?.id) return null;
+  const isSc = track.source === 'soundcloud' || track.id.startsWith('sc-');
+  if (!isSc) return null;
+  const raw = track.id.replace(/^sc-/, '');
+  return SC_ID_REGEX.test(raw) ? raw : null;
+}
+
+function isCatalogPrefetchTrack(track?: PrefetchableTrack | null): boolean {
+  if (!track) return false;
+  return Boolean(
+    track.source === 'spotify' ||
+      track.catalogMeta ||
+      track.streamUrl?.includes('/api/music/resolve-track')
+  );
+}
+
+function buildTrackPrefetchTarget(
+  track?: PrefetchableTrack | null
+): { prefetchKey: string; url: string } | null {
+  if (!track) return null;
+
+  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
+  const iosCompat = isIOS();
+
+  // 1. YouTube
+  const videoId = extractYoutubeId(track);
+  if (videoId) {
+    const prefetchKey = `yt:${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
+    const params = new URLSearchParams({ provider: 'youtube', id: videoId, quality });
+    if (iosCompat) params.set('compat', 'ios');
+    appendYoutubeMetaParams(params, track.title, track.artist);
+    return {
+      prefetchKey,
+      url: resolveApiUrl(`/api/music/prefetch?${params.toString()}`),
+    };
+  }
+
+  // 2. SoundCloud Native
+  const scId = extractSoundCloudId(track);
+  if (scId) {
+    const prefetchKey = `sc:${scId}`;
+    const params = new URLSearchParams({ provider: 'soundcloud', id: scId });
+    return {
+      prefetchKey,
+      url: resolveApiUrl(`/api/music/prefetch?${params.toString()}`),
+    };
+  }
+
+  // 3. Spotify / Official Label Catalog
+  if (isCatalogPrefetchTrack(track)) {
+    const title = track.title?.trim().slice(0, 120) || '';
+    const artist = track.artist?.trim().slice(0, 120) || '';
+    if (!title && !artist) return null;
+    const prefetchKey = `sp:${(track.id || `${artist}::${title}`).toLowerCase()}${iosCompat ? ':ios' : ''}`;
+    const params = new URLSearchParams({ provider: 'spotify' });
+    if (title) params.set('title', title);
+    if (artist) params.set('artist', artist);
+    if (typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0) {
+      params.set('duration', String(Math.round(track.duration)));
+    }
+    if (iosCompat) params.set('compat', 'ios');
+    return {
+      prefetchKey,
+      url: resolveApiUrl(`/api/music/prefetch?${params.toString()}`),
+    };
+  }
+
+  return null;
+}
+
 export function isYoutubePrefetched(idOrVideoId: string): boolean {
   const cleanId = idOrVideoId.replace(/^yt-/, '');
   const quality = isDataSaverActive() ? 'low' : 'high';
   const compatSuffix = isIOS() ? ':ios' : '';
-  return hasFreshPrefetchEntry(`${cleanId}:${quality}${compatSuffix}`);
+  return hasFreshPrefetchEntry(`yt:${cleanId}:${quality}${compatSuffix}`);
 }
 
-const PREFETCH_DELAY_MS = 2500;
+const DEFAULT_HOVER_PREFETCH_DELAY_MS = 180;
 let pendingPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let activePrefetchController: AbortController | null = null;
 
@@ -165,14 +248,18 @@ export function cancelPendingYoutubePrefetch(): void {
     clearTimeout(pendingPrefetchTimer);
     pendingPrefetchTimer = null;
   }
+  if (activePrefetchController) {
+    activePrefetchController.abort();
+    activePrefetchController = null;
+  }
 }
 
 /**
- * Immediate single-track YouTube prefetch with strict 1x-per-session deduplication.
- * Used by gentle sequential For You warming and soft hover/touch prefetch in TrackTable.
+ * Immediate single-track multi-provider prefetch (YouTube, SoundCloud, Spotify Catalog)
+ * with strict 1x-per-session deduplication. Used by pointerdown head-start and queue warming.
  */
-export async function prefetchYoutubeTrackNow(
-  track?: { id?: string; source?: string; title?: string; artist?: string } | null,
+export async function prefetchTrackNow(
+  track?: PrefetchableTrack | null,
   externalSignal?: AbortSignal
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
@@ -180,96 +267,106 @@ export async function prefetchYoutubeTrackNow(
   if (shouldSkipBackgroundPrefetch()) return false;
   if (!isLocalOrigin() && nodeState.status !== 'online') return false;
 
-  const videoId = extractYoutubeId(track);
-  if (!videoId) return false;
+  const target = buildTrackPrefetchTarget(track);
+  if (!target) return false;
 
-  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
-  const iosCompat = isIOS();
-  const prefetchKey = `${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
-  if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return false;
+  if (pendingPrefetchTimer) {
+    clearTimeout(pendingPrefetchTimer);
+    pendingPrefetchTimer = null;
+  }
 
-  inflightPrefetchKeys.add(prefetchKey);
-  const params = new URLSearchParams({ id: videoId, quality });
-  if (iosCompat) params.set('compat', 'ios');
-  appendYoutubeMetaParams(params, track?.title, track?.artist);
-  const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
+  if (hasFreshPrefetchEntry(target.prefetchKey) || inflightPrefetchKeys.has(target.prefetchKey)) {
+    return false;
+  }
 
+  inflightPrefetchKeys.add(target.prefetchKey);
   try {
-    const res = await fetch(prefetchUrl, { method: 'GET', signal: externalSignal });
+    const res = await fetch(target.url, { method: 'GET', signal: externalSignal });
     // Only cache dedupe entry when server actually warmed the stream (NOT on 204 skipped/busy)
     if (res.ok && res.status !== 204) {
-      markPrefetchedKey(prefetchKey);
+      markPrefetchedKey(target.prefetchKey);
       return true;
     }
     return false;
   } catch {
     return false;
   } finally {
-    inflightPrefetchKeys.delete(prefetchKey);
+    inflightPrefetchKeys.delete(target.prefetchKey);
   }
 }
 
-export function prefetchYoutubeTrack(
-  track?: { id?: string; source?: string; title?: string; artist?: string } | null
+/**
+ * Soft single-slot debounced hover prefetch (default 180ms) supporting YouTube, SoundCloud,
+ * and Spotify Catalog tracks. Automatically cancels previous hover prefetch so list scanning
+ * never spams Oracle VPS.
+ */
+export function prefetchTrackDebounced(
+  track?: PrefetchableTrack | null,
+  delayMs = DEFAULT_HOVER_PREFETCH_DELAY_MS
 ): void {
   if (typeof window === 'undefined') return;
   if (shouldSkipBackgroundPrefetch()) return;
   if (!isLocalOrigin() && nodeState.status !== 'online') return;
 
-  const videoId = extractYoutubeId(track);
-  if (!videoId) return;
+  const target = buildTrackPrefetchTarget(track);
+  if (!target) return;
 
-  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
-  const iosCompat = isIOS();
-  const prefetchKey = `${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
-  if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
+  if (hasFreshPrefetchEntry(target.prefetchKey) || inflightPrefetchKeys.has(target.prefetchKey)) {
+    return;
+  }
 
-  // Single-slot debounced prefetch: max 1 upcoming track at a time after a 2500ms delay
   if (pendingPrefetchTimer) {
     clearTimeout(pendingPrefetchTimer);
     pendingPrefetchTimer = null;
   }
 
-  const title = track?.title;
-  const artist = track?.artist;
-
   pendingPrefetchTimer = setTimeout(() => {
     pendingPrefetchTimer = null;
     if (shouldSkipBackgroundPrefetch()) return;
     if (!isLocalOrigin() && nodeState.status !== 'online') return;
-    if (hasFreshPrefetchEntry(prefetchKey) || inflightPrefetchKeys.has(prefetchKey)) return;
+    if (hasFreshPrefetchEntry(target.prefetchKey) || inflightPrefetchKeys.has(target.prefetchKey)) {
+      return;
+    }
 
-    // Abort any older in-flight background prefetch so at most 1 request is ever active
+    // Abort any older in-flight background hover prefetch so at most 1 hover request is active
     if (activePrefetchController) {
       activePrefetchController.abort();
       activePrefetchController = null;
     }
 
-    inflightPrefetchKeys.add(prefetchKey);
-    const params = new URLSearchParams({ id: videoId, quality });
-    if (iosCompat) params.set('compat', 'ios');
-    appendYoutubeMetaParams(params, title, artist);
-
+    inflightPrefetchKeys.add(target.prefetchKey);
     const controller = new AbortController();
     activePrefetchController = controller;
-    const prefetchUrl = resolveApiUrl(`/api/music/prefetch?${params.toString()}`);
 
-    fetch(prefetchUrl, { method: 'GET', signal: controller.signal })
+    fetch(target.url, { method: 'GET', signal: controller.signal })
       .then((res) => {
         if (res.ok && res.status !== 204) {
-          markPrefetchedKey(prefetchKey);
+          markPrefetchedKey(target.prefetchKey);
         }
       })
       .catch(() => {
         // Leave unmarked on failure/abort so track can retry later
       })
       .finally(() => {
-        inflightPrefetchKeys.delete(prefetchKey);
+        inflightPrefetchKeys.delete(target.prefetchKey);
         if (activePrefetchController === controller) {
           activePrefetchController = null;
         }
       });
-  }, PREFETCH_DELAY_MS);
+  }, delayMs);
+}
+
+/** Backwards-compatible alias delegating to multi-provider prefetchTrackNow. */
+export async function prefetchYoutubeTrackNow(
+  track?: PrefetchableTrack | null,
+  externalSignal?: AbortSignal
+): Promise<boolean> {
+  return prefetchTrackNow(track, externalSignal);
+}
+
+/** Backwards-compatible alias delegating to multi-provider prefetchTrackDebounced. */
+export function prefetchYoutubeTrack(track?: PrefetchableTrack | null): void {
+  prefetchTrackDebounced(track, DEFAULT_HOVER_PREFETCH_DELAY_MS);
 }
 
 const HEALTH_ATTEMPT_1_TIMEOUT_MS = 6_000;

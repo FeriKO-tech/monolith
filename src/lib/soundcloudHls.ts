@@ -30,6 +30,47 @@ export type ParsedHlsPlaylist =
 
 export type DetectedAudioContainer = 'fmp4' | 'mpegts' | 'adts' | 'mp3' | 'ogg' | 'unknown';
 
+export const SC_HLS_DOWNLOAD_CONCURRENCY = 8;
+
+export type ScFfmpegOutputFormat = 'mp4' | 'mp3' | 'ogg';
+
+/**
+ * Build temp output filename with the real audio extension at the end (e.g. `12345.abc.tmp.m4a`)
+ * so ffmpeg never fails with "Unable to find a suitable output format for ...tmp".
+ */
+export function buildScTempOutputFilename(
+  scTrackId: string,
+  nonce: string,
+  ext: 'm4a' | 'mp3' | 'ogg'
+): string {
+  return `${scTrackId}.${nonce}.tmp.${ext}`;
+}
+
+/**
+ * Build strictly zero-CPU stream-copy ffmpeg arguments (`-c copy`, NEVER re-encodes audio)
+ * with explicit `-f <format>` flag (`-f mp4`, `-f mp3`, `-f ogg`).
+ */
+export function buildScFfmpegRemuxArgs(
+  inputPath: string,
+  outputPath: string,
+  container: DetectedAudioContainer,
+  format: ScFfmpegOutputFormat = 'mp4'
+): string[] {
+  const args = ['-y', '-nostdin', '-loglevel', 'error', '-i', inputPath, '-c', 'copy'];
+  if (format === 'mp4' && (container === 'mpegts' || container === 'adts')) {
+    args.push('-bsf:a', 'aac_adtstoasc');
+  }
+  args.push('-vn');
+  if (format === 'mp4') {
+    args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
+  } else if (format === 'mp3') {
+    args.push('-f', 'mp3', outputPath);
+  } else {
+    args.push('-f', 'ogg', outputPath);
+  }
+  return args;
+}
+
 export type HlsUrlValidator = (candidateUrl: string) => string | null;
 
 function defaultHttpsValidator(candidateUrl: string): string | null {

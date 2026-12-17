@@ -161,7 +161,7 @@ import {
   hasReachableStreamNodeCandidate,
   markStreamNodeOnline,
   cancelPendingYoutubePrefetch,
-  prefetchYoutubeTrackNow,
+  prefetchTrackNow,
   shouldSkipBackgroundPrefetch,
   resolveCatalogTrackOnNode,
 } from './streamNode';
@@ -1651,7 +1651,7 @@ function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
     if (!nextTrack || nextTrack.id === s.currentTrack?.id) return;
 
     lastPrefetchedForPlaybackToken = activeToken;
-    void prefetchYoutubeTrackNow(nextTrack).then((warmed) => {
+    void prefetchTrackNow(nextTrack).then((warmed) => {
       if (!warmed && lastPrefetchedForPlaybackToken === activeToken) {
         lastPrefetchedForPlaybackToken = -1;
       }
@@ -2653,7 +2653,7 @@ async function preloadStandbyDeckForNextTrack(): Promise<void> {
     // so TVHTML5 resolves and finishes its 3.5s edge activation before auto-advance.
     if (audioEngine.isDirectElementMode) {
       if (!isTrackLocallyAvailable(target.track, s.offlineTrackIds, s.autoOfflineIds)) {
-        void prefetchYoutubeTrackNow(target.track);
+        void prefetchTrackNow(target.track);
       }
       return;
     }
