@@ -70,7 +70,16 @@ def main() -> None:
             if not flac_bytes:
                 emit({"ok": False, "reason": "empty"})
                 return
-            audio_data = PreEncodedFlacAudioData(flac_bytes, sample_rate=16000)
+            sample_rate = 16000
+            if len(flac_bytes) >= 22 and flac_bytes[:4] == b"fLaC":
+                parsed_sr = (
+                    (flac_bytes[18] << 12)
+                    | (flac_bytes[19] << 4)
+                    | (flac_bytes[20] >> 4)
+                )
+                if 8000 <= parsed_sr <= 48000:
+                    sample_rate = parsed_sr
+            audio_data = PreEncodedFlacAudioData(flac_bytes, sample_rate=sample_rate)
         else:
             with sr.AudioFile(audio_path) as source:
                 audio_data = recognizer.record(source)

@@ -12,11 +12,12 @@ import {
   type ParsedTranscribeResponse,
   type SttLanguage,
 } from '@/lib/voiceSearchHeuristic';
+import { convertMonoPcm16WavToFlac } from '@/lib/wavToFlac';
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB strict cap
 const MAX_FORM_CONTENT_LENGTH = Math.floor(2.3 * 1024 * 1024);
-const FFMPEG_CONVERT_TIMEOUT_MS = 3_500;
-const STT_PROVIDER_TIMEOUT_MS = 7_000;
+const FFMPEG_CONVERT_TIMEOUT_MS = 12_000;
+const STT_PROVIDER_TIMEOUT_MS = 15_000;
 
 const globalSttLock = globalThis as typeof globalThis & {
   __monolithSttActive?: number;
@@ -129,6 +130,10 @@ async function convertTo16kMonoFlacIfPossible(
       '16000',
       '-sample_fmt',
       's16',
+      '-compression_level',
+      '0',
+      '-threads',
+      '1',
       '-f',
       'flac',
       outputPath,
@@ -316,9 +321,22 @@ export async function POST(req: NextRequest) {
     tempFiles.push(rawPath, flacPath);
 
     const buf = Buffer.from(await audioFile.arrayBuffer());
-    await fs.promises.writeFile(rawPath, buf);
 
-    const prepared = await convertTo16kMonoFlacIfPossible(rawPath, flacPath);
+    let prepared: { path: string; isFlac: boolean };
+    if (buf.length >= 4 && buf.toString('ascii', 0, 4) === 'fLaC') {
+      await fs.promises.writeFile(flacPath, buf);
+      prepared = { path: flacPath, isFlac: true };
+    } else {
+      const fastFlac = convertMonoPcm16WavToFlac(buf, 10);
+      if (fastFlac) {
+        // Zero-ffmpeg fast path (~1 ms in pure Node.js for client-recorded 16 kHz mono WAV)
+        await fs.promises.writeFile(flacPath, fastFlac.flac);
+        prepared = { path: flacPath, isFlac: true };
+      } else {
+        await fs.promises.writeFile(rawPath, buf);
+        prepared = await convertTo16kMonoFlacIfPossible(rawPath, flacPath);
+      }
+    }
 
     // Priority 1: Groq Whisper API (0 MB RAM on Oracle VPS, best RU/UK/EN accuracy)
     const groqKey = (process.env.GROQ_API_KEY || '').trim();

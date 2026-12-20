@@ -119,7 +119,9 @@ export const TasteMigrationModal: React.FC = () => {
     }))
   );
 
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
   const [activeTab, setActiveTab] = useState<MigrationTab>('links');
 
   // Tab A: Links
@@ -726,10 +728,10 @@ export const TasteMigrationModal: React.FC = () => {
 
   return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-[140] flex items-end md:items-center justify-center p-0 md:p-4">
+      <div className="fixed inset-0 z-[140] isolate flex items-end md:items-center justify-center p-0 md:p-4">
         {/* Layer 1: Dedicated Backdrop */}
         <div
-          className="fixed inset-0 z-0 bg-black/75 backdrop-blur-sm"
+          className="absolute inset-0 z-0 bg-black/75 backdrop-blur-sm"
           onClick={() => {
             if (!isRunning) handleClose();
           }}
@@ -738,9 +740,17 @@ export const TasteMigrationModal: React.FC = () => {
 
         {/* Layer 2: Opaque Solid Bottom Sheet / Modal Card */}
         <motion.div
-          initial={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
-          animate={isMobileViewport ? { y: 0 } : { scale: 1, opacity: 1 }}
-          exit={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
+          initial={
+            isMobileViewport
+              ? { y: '100%', opacity: 1, scale: 1 }
+              : { scale: 0.95, opacity: 0, y: 0 }
+          }
+          animate={{ y: 0, scale: 1, opacity: 1 }}
+          exit={
+            isMobileViewport
+              ? { y: '100%', opacity: 1, scale: 1 }
+              : { scale: 0.95, opacity: 0, y: 0 }
+          }
           transition={{ type: 'spring', damping: 28, stiffness: 320 }}
           drag={isMobileViewport && !isRunning ? 'y' : false}
           dragControls={dragControls}

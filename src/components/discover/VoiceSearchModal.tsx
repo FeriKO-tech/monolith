@@ -244,7 +244,9 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const playTrack = useMonolithStore((s) => s.playTrack);
   const streamNodeStatus = useMonolithStore((s) => s.streamNodeStatus);
 
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
   const [activeTab, setActiveTab] = useState<VoiceModalTab>('speak');
 
   // Tab 1: Voice-to-Text state (native Web Speech API OR seamless server /api/music/transcribe)
@@ -448,6 +450,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       requestAbortRef.current = controller;
       setIsTranscribingSpeech(true);
       setSpeechError(null);
+      let didClientTimeout = false;
+      const clientTimeoutId = setTimeout(() => {
+        didClientTimeout = true;
+        controller.abort();
+      }, 22_000);
 
       try {
         const form = new FormData();
@@ -506,13 +513,14 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           suggestRecognizeTab: true,
         });
       } catch (err) {
-        if ((err as { name?: string })?.name !== 'AbortError') {
+        if (didClientTimeout || (err as { name?: string })?.name !== 'AbortError') {
           setSpeechError({
             message: t('voiceSearch.speechTimeoutError'),
             tone: 'hint',
           });
         }
       } finally {
+        clearTimeout(clientTimeoutId);
         if (requestAbortRef.current === controller) {
           requestAbortRef.current = null;
         }
@@ -799,8 +807,15 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           }
         } catch {}
 
+        // For Tab 1 (Speak), prefer direct 16 kHz mono PCM -> WAV capture so the server
+        // encodes FLAC in ~1 ms in pure Node.js without spawning 15-20s ffmpeg on 1/8 OCPU.
+        // For Tab 2 (Recognize / Shazam), keep MediaRecorder first as before.
+        const preferDirectPcmWav =
+          purpose === 'speak' &&
+          Boolean(micCtx && micSource && typeof micCtx.createScriptProcessor === 'function');
+
         let startedMediaRecorder = false;
-        if (typeof MediaRecorder !== 'undefined') {
+        if (!preferDirectPcmWav && typeof MediaRecorder !== 'undefined') {
           try {
             const mimeType = pickRecorderMimeType();
             const recorder = mimeType
@@ -1113,19 +1128,27 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
   return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-[140] flex items-end md:items-center justify-center p-0 md:p-4">
+      <div className="fixed inset-0 z-[140] isolate flex items-end md:items-center justify-center p-0 md:p-4">
         {/* Layer 1: Dedicated Backdrop */}
         <div
-          className="fixed inset-0 z-0 bg-black/75 backdrop-blur-sm"
+          className="absolute inset-0 z-0 bg-black/75 backdrop-blur-sm"
           onClick={handleClose}
           aria-hidden="true"
         />
 
         {/* Layer 2: Opaque Solid Bottom Sheet / Modal Card */}
         <motion.div
-          initial={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
-          animate={isMobileViewport ? { y: 0 } : { scale: 1, opacity: 1 }}
-          exit={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
+          initial={
+            isMobileViewport
+              ? { y: '100%', opacity: 1, scale: 1 }
+              : { scale: 0.95, opacity: 0, y: 0 }
+          }
+          animate={{ y: 0, scale: 1, opacity: 1 }}
+          exit={
+            isMobileViewport
+              ? { y: '100%', opacity: 1, scale: 1 }
+              : { scale: 0.95, opacity: 0, y: 0 }
+          }
           transition={{ type: 'spring', damping: 28, stiffness: 320 }}
           drag={isMobileViewport ? 'y' : false}
           dragControls={dragControls}
