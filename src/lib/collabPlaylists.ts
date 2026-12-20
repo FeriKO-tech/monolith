@@ -228,6 +228,58 @@ export async function addTrackToCollabPlaylist(
   return true;
 }
 
+export async function addTracksToCollabPlaylist(
+  docItem: CollabPlaylistDoc,
+  tracks: TrackItem[],
+  actor: { uid: string; name: string }
+): Promise<number> {
+  if (!isFirebaseConfigured || !db || tracks.length === 0) {
+    return 0;
+  }
+
+  const ref = doc(db, 'collabPlaylists', docItem.id);
+  let baseTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks) ? docItem.tracks : [];
+  try {
+    const freshSnap = await getDoc(ref);
+    if (freshSnap.exists()) {
+      const freshData = freshSnap.data() as Partial<CollabPlaylistDoc>;
+      if (Array.isArray(freshData.tracks)) {
+        baseTracks = freshData.tracks;
+      }
+    }
+  } catch {
+    // Fall back to local snapshot if read is momentarily unavailable
+  }
+
+  const existingIds = new Set(baseTracks.map((t) => t.id));
+  const now = Date.now();
+  const additions: CollabPlaylistTrack[] = [];
+
+  for (const track of tracks) {
+    if (!track?.id || existingIds.has(track.id)) continue;
+    const snap = toSocialTrackSnapshot(track);
+    if (!snap) continue;
+    existingIds.add(track.id);
+    additions.push(
+      sanitizeForFirestore({
+        ...snap,
+        addedByUid: actor.uid,
+        addedByName: actor.name,
+        addedAt: now,
+      })
+    );
+  }
+
+  if (additions.length === 0) return 0;
+
+  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, ...additions].slice(-MAX_COLLAB_TRACKS);
+  await updateDoc(ref, {
+    tracks: nextTracks,
+    updatedAt: now,
+  });
+  return additions.length;
+}
+
 export async function removeTrackAtCollabPlaylist(
   docItem: CollabPlaylistDoc,
   index: number

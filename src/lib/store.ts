@@ -103,9 +103,15 @@ import {
   resetTasteProfile,
   getRecommendationPayload,
   extractYtVideoId,
+  getListenAgainShelf,
+  getForgottenFavoritesShelf,
+  ShelfTrackItem,
 } from './tasteEngine';
+import type { RadioFilter } from './radioRanker';
+export type { RadioFilter };
 import {
   DEFAULT_MIN_ARTIST_GAP,
+  isHardNonMusicTrack,
   isJunkRecommendationTrack,
   normalizePrimaryArtistKey,
   normalizeTrackDedupeKey,
@@ -164,8 +170,25 @@ import {
   prefetchTrackNow,
   shouldSkipBackgroundPrefetch,
   resolveCatalogTrackOnNode,
+  fetchYoutubePlaylist,
+  fetchSpotifyPlaylist,
+  fetchSoundCloudPlaylist,
 } from './streamNode';
-import { pickBestTrackMatch } from './trackMatchScore';
+import { matchImportedTrack, type SpotifyTrackPreviewItem } from './spotifyMatch';
+import {
+  AUTO_SYNC_COOLDOWN_MS,
+  AUTO_SYNC_SPOTIFY_BATCH_LIMIT,
+  SYNC_MATCH_CONCURRENCY,
+  buildExistingTrackSourceKeys,
+  computePlaylistSyncDelta,
+  isPlaylistAutoSyncDue,
+  mergeKnownSourceKeys,
+  normalizePlaylistImportSource,
+  type PlaylistImportProvider,
+  type PlaylistImportSource,
+} from './playlistSync';
+export type { PlaylistImportProvider, PlaylistImportSource };
+import { buildVersionAwareDedupeKey, pickBestTrackMatch } from './trackMatchScore';
 import {
   PublicSupportConfig,
   SupporterTier,
@@ -213,6 +236,7 @@ import {
 import {
   CollabPlaylistDoc,
   addTrackToCollabPlaylist,
+  addTracksToCollabPlaylist,
   buildCollabInviteUrl,
   closeCollaborativePlaylist,
   createCollaborativePlaylist,
@@ -343,6 +367,7 @@ export interface Playlist {
   description?: string;
   coverUrl?: string;
   collabPlaylistId?: string;
+  importSource?: PlaylistImportSource;
   tracks: TrackItem[];
 }
 
@@ -362,6 +387,31 @@ export interface PlaylistDownloadState {
 export interface PlaylistDownloadNotice {
   message: string;
   isError?: boolean;
+}
+
+export interface RadioArtistSummary {
+  id: string;
+  name: string;
+  subscribers?: string;
+  avatarUrl?: string;
+  source?: 'youtube' | 'soundcloud' | 'merged';
+  artistUrl?: string;
+}
+
+export interface RadioContextState {
+  seedTrack: TrackItem;
+  title: string;
+  filter: RadioFilter;
+  isActive: boolean;
+  isLoading: boolean;
+  similarArtists: RadioArtistSummary[];
+  sourceMix?: { youtube: number; soundcloud: number };
+}
+
+export interface SessionSkipEntry {
+  trackId: string;
+  artist: string;
+  ts: number;
 }
 
 interface MonolithState {
@@ -386,10 +436,18 @@ interface MonolithState {
   queueIndex: number;
   history: TrackItem[];
   autoRadio: boolean;
+  radioContext: RadioContextState | null;
+  radioFilter: RadioFilter;
+  sessionSkips: SessionSkipEntry[];
+  relatedTabTracks: TrackItem[];
+  relatedTabArtists: RadioArtistSummary[];
+  relatedTabLoading: boolean;
+  relatedTabTrackId: string | null;
 
   // Library & Playlists
   library: TrackItem[];
   playlists: Playlist[];
+  syncingPlaylistIds: string[];
   hiddenSystemPlaylistIds: string[];
   likedIds: Record<string, boolean>;
   followedArtists: FollowedArtist[];
@@ -553,7 +611,7 @@ interface MonolithState {
     track: TrackItem,
     index?: number,
     contextQueue?: TrackItem[],
-    options?: { startAtSec?: number }
+    options?: { startAtSec?: number; preserveRadioContext?: boolean }
   ) => Promise<void>;
   restoreLastSession: () => boolean;
   showPlaylistToast: (msg: string) => void;
@@ -591,7 +649,11 @@ interface MonolithState {
   addToHistory: (track: TrackItem) => void;
   toggleAutoRadio: () => void;
   setAutoRadio: (enabled: boolean) => void;
-  startRadioForTrack: (track: TrackItem) => Promise<void>;
+  startRadioForTrack: (track: TrackItem, filter?: RadioFilter) => Promise<void>;
+  setRadioFilter: (filter: RadioFilter) => Promise<void>;
+  saveCurrentRadioAsPlaylist: () => string | null;
+  playAutoMix: (kind: 'replay' | 'archive') => Promise<void>;
+  fetchRelatedForCurrentTrack: (force?: boolean) => Promise<void>;
   dislikeTrack: (track: TrackItem) => void;
   autoFillRadioQueue: (track: TrackItem) => Promise<void>;
 
@@ -647,8 +709,23 @@ interface MonolithState {
   addImportedPlaylist: (
     name: string,
     tracks: TrackItem[],
-    meta?: { description?: string; coverUrl?: string }
+    meta?: {
+      description?: string;
+      coverUrl?: string;
+      importSource?: PlaylistImportSource;
+    }
   ) => string;
+  syncPlaylistFromSource: (
+    playlistId: string,
+    options?: { force?: boolean }
+  ) => Promise<{
+    status: 'synced' | 'up_to_date' | 'skipped' | 'deferred' | 'error';
+    addedCount: number;
+    remainingDelta?: number;
+    error?: string;
+  }>;
+  setPlaylistAutoSync: (playlistId: string, enabled: boolean) => void;
+  unlinkPlaylistImportSource: (playlistId: string) => void;
   updatePlaylistMeta: (
     playlistId: string,
     patch: { name?: string; description?: string; coverUrl?: string }
@@ -769,6 +846,10 @@ let consecutiveErrors = 0;
 let lastHandledErrorToken = -1;
 let isAutoAdvancingOnError = false;
 let isAutoRadioFetching = false;
+let consecutiveQuickSkips = 0;
+let relatedTabRequestToken = 0;
+let singleTrackRadioTimer: ReturnType<typeof setTimeout> | null = null;
+let skipRebuildTimer: ReturnType<typeof setTimeout> | null = null;
 let activeListenSeconds = 0;
 let pendingPulseListenSeconds = 0;
 let lastListenTickAt = 0;
@@ -790,6 +871,10 @@ let lastLocalPlaybackStartedAt = 0;
 const playlistDownloadAbortMap = new Map<string, AbortController>();
 const backgroundAutoCacheInflight = new Set<string>();
 const failedMirrorAttempts = new Set<string>();
+let activePlaylistSyncId: string | null = null;
+let activePlaylistSyncAbort: AbortController | null = null;
+const deferredAutoSyncIds = new Set<string>();
+let accountSessionGeneration = 0;
 
 function inferStreamSourceType(track: TrackItem, isOffline: boolean): StreamSourceType {
   if (isOffline) return 'OFFLINE VAULT';
@@ -1508,41 +1593,182 @@ export function buildForYouPayloadFromStore() {
   });
 }
 
-function buildRelatedRecommendUrl(track: TrackItem, likedIds: Record<string, boolean>): string {
-  const cleanId = track.id.replace(/^(yt-|audius-)/, '');
-  const provider =
-    track.source ||
-    (track.id.startsWith('yt-') ? 'youtube' : track.id.startsWith('audius-') ? 'audius' : 'youtube');
+function shelfTrackToTrackItem(tr: ShelfTrackItem): TrackItem {
+  const validTags = (Array.isArray(tr.tags) ? tr.tags : []).filter((tag): tag is MoodTag =>
+    [
+      'dark',
+      'aggressive',
+      'melancholic',
+      'euphoric',
+      'ambient',
+      'energetic',
+      'chill',
+      'intense',
+      'atmospheric',
+    ].includes(tag)
+  );
+  return {
+    id: tr.id,
+    title: tr.title,
+    artist: tr.artist,
+    ...(tr.artistId ? { artistId: tr.artistId } : {}),
+    ...(tr.artistUrl ? { artistUrl: tr.artistUrl } : {}),
+    album: tr.album || 'ECHOLITH Mix',
+    genre: tr.genre || 'Music',
+    bpm: tr.bpm || 0,
+    duration: tr.duration || 0,
+    mood: tr.mood || { x: 0.1, y: 0.1 },
+    tags: validTags.length > 0 ? validTags : ['energetic'],
+    coverSeed: tr.coverSeed || 41,
+    ...(tr.coverUrl ? { coverUrl: tr.coverUrl } : {}),
+    ...(tr.coverFallbacks ? { coverFallbacks: tr.coverFallbacks } : {}),
+    ...(tr.streamUrl ? { streamUrl: tr.streamUrl } : {}),
+    ...(tr.source ? { source: tr.source } : {}),
+    ...(tr.externalUrl ? { externalUrl: tr.externalUrl } : {}),
+    ...(tr.catalogMeta ? { catalogMeta: tr.catalogMeta } : {}),
+    ...(tr.recommendReason ? { recommendReason: tr.recommendReason } : {}),
+  };
+}
+
+interface DualGraphRadioResponse {
+  tracks: TrackItem[];
+  similarArtists: RadioArtistSummary[];
+  radioTitle?: string;
+  filter?: RadioFilter;
+  sourceMix?: { youtube: number; soundcloud: number };
+}
+
+function collectRecentSkippedArtists(sessionSkips: SessionSkipEntry[]): string[] {
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = sessionSkips.length - 1; i >= 0; i--) {
+    const entry = sessionSkips[i];
+    if (!entry || entry.ts < cutoff || !entry.artist) continue;
+    const norm = normalizePrimaryArtistKey(entry.artist) || entry.artist.trim().toLowerCase();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(entry.artist.trim());
+    if (out.length >= 15) break;
+  }
+  return out;
+}
+
+async function fetchDualGraphRecommendFromNode(
+  seedTrack: TrackItem,
+  options: {
+    mode: 'radio' | 'related';
+    filter?: RadioFilter;
+    limit?: number;
+    excludeQueue?: TrackItem[];
+    skippedArtists?: string[];
+  }
+): Promise<DualGraphRadioResponse> {
   const s = useMonolithStore.getState();
-  const taste = getRecommendationPayload(likedIds, {
+  const filter = options.filter ?? s.radioFilter ?? 'all';
+  const limit = options.limit ?? (options.mode === 'related' ? 12 : 20);
+
+  if (s.streamNodeStatus === 'offline') {
+    const direct = await fetchAudiusRelatedDirect(
+      seedTrack.artist || seedTrack.genre,
+      seedTrack.id,
+      limit
+    );
+    return {
+      tracks: direct,
+      similarArtists: [],
+      radioTitle:
+        seedTrack.artist && seedTrack.title
+          ? `${seedTrack.artist} - ${seedTrack.title}`
+          : seedTrack.title,
+      filter,
+      sourceMix: { youtube: 0, soundcloud: 0 },
+    };
+  }
+
+  const profile = loadTasteProfile();
+  const taste = getRecommendationPayload(s.likedIds, {
     history: s.history,
     currentTrack: s.currentTrack,
+    library: s.library,
+    followedArtists: s.followedArtists,
   });
-  const excludeIdSet = new Set<string>(taste.excludeIds.slice(0, 15));
-  for (const qt of s.queue.slice(-10)) {
-    const vid = extractYtVideoId(qt.id, qt.source);
-    if (vid) excludeIdSet.add(vid);
+
+  const familiarIdSet = new Set<string>();
+  for (const [id, liked] of Object.entries(s.likedIds)) {
+    if (liked) familiarIdSet.add(id);
+    if (familiarIdSet.size >= 25) break;
   }
-  const excludeKeySet = new Set<string>(taste.excludeKeys.slice(0, 15));
-  for (const qt of s.queue.slice(-10)) {
+  for (const h of profile.listeningHistory || []) {
+    if (h.completedCount > 0 || h.playCount >= 2) {
+      familiarIdSet.add(h.id);
+    }
+    if (familiarIdSet.size >= 40) break;
+  }
+
+  const familiarArtistSet = new Set<string>(taste.favoriteArtists.slice(0, 10));
+  for (const fa of s.followedArtists || []) {
+    if (fa?.name) familiarArtistSet.add(fa.name);
+    if (familiarArtistSet.size >= 15) break;
+  }
+
+  const excludeIdSet = new Set<string>(taste.excludeIds.slice(0, 20));
+  const excludeKeySet = new Set<string>(taste.excludeKeys.slice(0, 20));
+  const baseExcludeQueue = options.excludeQueue ?? s.queue;
+  for (const qt of baseExcludeQueue.slice(-25)) {
+    if (qt?.id) excludeIdSet.add(qt.id);
     const key = normalizeTrackDedupeKey(qt.artist, qt.title);
     if (key) excludeKeySet.add(key);
   }
-  const excludeParam = encodeURIComponent(JSON.stringify(Array.from(excludeIdSet).slice(0, 20)));
-  const dislikedParam = encodeURIComponent(JSON.stringify(taste.dislikedIds.slice(0, 40)));
-  const dislikedArtistsParam = encodeURIComponent(
-    JSON.stringify(taste.dislikedArtists.slice(0, 30))
-  );
-  const excludeKeysParam = encodeURIComponent(
-    JSON.stringify(Array.from(excludeKeySet).slice(0, 18))
-  );
-  return resolveApiUrl(
-    `/api/music/recommend?mode=related&provider=${provider}&id=${cleanId}&artist=${encodeURIComponent(
-      track.artist
-    )}&title=${encodeURIComponent(track.title)}&genre=${encodeURIComponent(
-      track.genre
-    )}&excludeIds=${excludeParam}&dislikedIds=${dislikedParam}&dislikedArtists=${dislikedArtistsParam}&excludeKeys=${excludeKeysParam}`
-  );
+
+  const skippedArtists =
+    options.skippedArtists ?? collectRecentSkippedArtists(s.sessionSkips);
+
+  const provider =
+    seedTrack.source ||
+    (seedTrack.id.startsWith('sc-')
+      ? 'soundcloud'
+      : seedTrack.id.startsWith('yt-')
+      ? 'youtube'
+      : seedTrack.id.startsWith('audius-')
+      ? 'audius'
+      : 'auto');
+
+  const res = await fetch(resolveApiUrl('/api/music/recommend'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: options.mode,
+      seedId: seedTrack.id,
+      provider,
+      title: seedTrack.title,
+      artist: seedTrack.artist,
+      genre: seedTrack.genre,
+      filter,
+      limit,
+      familiarIds: Array.from(familiarIdSet).slice(0, 40),
+      familiarArtists: Array.from(familiarArtistSet).slice(0, 15),
+      excludeIds: Array.from(excludeIdSet).slice(0, 50),
+      excludeKeys: Array.from(excludeKeySet).slice(0, 40),
+      dislikedIds: taste.dislikedIds.slice(0, 60),
+      dislikedArtists: taste.dislikedArtists.slice(0, 35),
+      skippedArtists: skippedArtists.slice(0, 15),
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Recommend HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return {
+    tracks: Array.isArray(data?.tracks) ? (data.tracks as TrackItem[]) : [],
+    similarArtists: Array.isArray(data?.similarArtists)
+      ? (data.similarArtists as RadioArtistSummary[])
+      : [],
+    radioTitle: typeof data?.radioTitle === 'string' ? data.radioTitle : undefined,
+    filter: data?.filter,
+    sourceMix: data?.sourceMix,
+  };
 }
 
 function filterAndSpaceRadioCandidates(
@@ -1569,7 +1795,7 @@ function filterAndSpaceRadioCandidates(
         excludedIds.add(`yt-${vid}`);
       }
     }
-    const key = normalizeTrackDedupeKey(tr.artist, tr.title);
+    const key = buildVersionAwareDedupeKey(tr.artist || '', tr.title || '');
     if (key) excludedKeys.add(key);
   };
 
@@ -1579,7 +1805,7 @@ function filterAndSpaceRadioCandidates(
     for (const rp of profile.recentPlays.slice(0, 25)) {
       excludedIds.add(rp.videoId);
       excludedIds.add(`yt-${rp.videoId}`);
-      const k = normalizeTrackDedupeKey(rp.artist, rp.title);
+      const k = buildVersionAwareDedupeKey(rp.artist || '', rp.title || '');
       if (k) excludedKeys.add(k);
     }
   }
@@ -1622,10 +1848,20 @@ function filterAndSpaceRadioCandidates(
     if ((aLower && dislikedArtistSet.has(aLower)) || (aPrim && dislikedArtistSet.has(aPrim))) {
       continue;
     }
-    if (isJunkRecommendationTrack(raw.title, raw.duration, seedTitles)) {
+    const isSc = raw.source === 'soundcloud' || raw.id.startsWith('sc-');
+    const allowStyleEdits =
+      isSc ||
+      s.radioFilter === 'chill' ||
+      s.radioFilter === 'energy' ||
+      s.radioFilter === 'underground';
+    if (
+      allowStyleEdits
+        ? isHardNonMusicTrack(raw.title, raw.duration)
+        : isJunkRecommendationTrack(raw.title, raw.duration, seedTitles)
+    ) {
       continue;
     }
-    const dedupeKey = normalizeTrackDedupeKey(raw.artist, raw.title);
+    const dedupeKey = buildVersionAwareDedupeKey(raw.artist || '', raw.title || '');
     if (dedupeKey && (excludedKeys.has(dedupeKey) || seenKeys.has(dedupeKey))) {
       continue;
     }
@@ -1800,6 +2036,14 @@ function handleOfflineUncachedFallback(
 
 function cancelStandbyAndPendingRadio(): void {
   cancelScheduledNextTrackPrefetch();
+  if (singleTrackRadioTimer) {
+    clearTimeout(singleTrackRadioTimer);
+    singleTrackRadioTimer = null;
+  }
+  if (skipRebuildTimer) {
+    clearTimeout(skipRebuildTimer);
+    skipRebuildTimer = null;
+  }
   standbyPreloadToken++;
   isStandbyPreloading = false;
   autoRadioRequestToken++;
@@ -2776,10 +3020,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   queueIndex: -1,
   history: [],
   autoRadio: true,
+  radioContext: null,
+  radioFilter: 'all',
+  sessionSkips: [],
+  relatedTabTracks: [],
+  relatedTabArtists: [],
+  relatedTabLoading: false,
+  relatedTabTrackId: null,
 
   // Library & Playlists
   library: [],
   playlists: [],
+  syncingPlaylistIds: [],
   hiddenSystemPlaylistIds: [],
   likedIds: {},
   followedArtists: [],
@@ -3150,11 +3402,28 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         !get().playbackError
       ) {
         recordQuickSkip(currentTrack);
+        const nowTs = Date.now();
+        const nextSessionSkips = [
+          ...get().sessionSkips.filter((e) => nowTs - e.ts < 30 * 60 * 1000),
+          { trackId: currentTrack.id, artist: currentTrack.artist, ts: nowTs },
+        ].slice(-20);
+        set({ sessionSkips: nextSessionSkips });
+        consecutiveQuickSkips += 1;
         scheduleCloudSync();
+      } else if (activeListenSeconds >= 15 || hasRecordedCompletionForSession) {
+        consecutiveQuickSkips = 0;
       }
       get().addToHistory(currentTrack);
     }
     resetSessionListenTracking(true);
+
+    const isExplicitMultiTrackQueue =
+      Array.isArray(contextQueue) && contextQueue.length > 1 && !options?.preserveRadioContext;
+    const isSingleTrackAutoRadioTrigger =
+      get().autoRadio &&
+      (!Array.isArray(contextQueue) || contextQueue.length <= 1) &&
+      resolvedQueue.length - (targetIndex + 1) <= 3 &&
+      !options?.preserveRadioContext;
 
     // Update UI immediately (0ms) on every click, even during rapid skipping
     lastLocalPlaybackStartedAt = Date.now();
@@ -3163,10 +3432,46 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       queueIndex: targetIndex,
       currentTrack: activeTrack,
       currentTime: startAtSec,
+      ...(isExplicitMultiTrackQueue ? { radioContext: null } : {}),
+      ...(isSingleTrackAutoRadioTrigger
+        ? {
+            radioContext: {
+              seedTrack: activeTrack,
+              title:
+                activeTrack.artist && activeTrack.title
+                  ? `${activeTrack.artist} - ${activeTrack.title}`
+                  : activeTrack.title,
+              filter: get().radioFilter,
+              isActive: true,
+              isLoading: true,
+              similarArtists: [],
+            },
+          }
+        : {}),
       ...(isRapidBurst ? { isPlaying: true, isBuffering: true } : {}),
       ...(autoAdvancing ? {} : { playbackError: null }),
       ...(get().handoffCandidate ? { handoffCandidate: null } : {}),
     });
+
+    // If user quick-skipped 2+ tracks in a row during active Auto-Radio, softly rebuild ONLY
+    // the upcoming radio tail passing skippedArtists without interrupting current playback.
+    if (
+      consecutiveQuickSkips >= 2 &&
+      get().autoRadio &&
+      get().radioContext?.isActive &&
+      !isExplicitMultiTrackQueue &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      consecutiveQuickSkips = 0;
+      const capturedSkipReqId = reqId;
+      skipRebuildTimer = setTimeout(() => {
+        skipRebuildTimer = null;
+        if (capturedSkipReqId !== playbackRequestToken) return;
+        const latest = get();
+        if (!latest.autoRadio || !latest.radioContext?.isActive || !latest.currentTrack) return;
+        void latest.setRadioFilter(latest.radioFilter);
+      }, 750);
+    }
 
     const applyStreamStartSeek = () => {
       if (startAtSec <= 0.5 || reqId !== playbackRequestToken) return;
@@ -3263,27 +3568,41 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         });
       }
 
-      // Defer radio expansion until active track finishes buffering (capped at 35s)
-      // so /api/music/recommend does not compete with cold yt-dlp on Oracle 1/8 OCPU.
+      // Populate Auto-Radio Up Next (single-track click: fast 700ms defer; near tail of queue: <= 3 remaining)
       if (
         get().autoRadio &&
-        resolvedQueue.length - (targetIndex + 1) <= 2 &&
+        resolvedQueue.length - (targetIndex + 1) <= 3 &&
         !isAutoRadioFetching &&
         (typeof navigator === 'undefined' || navigator.onLine)
       ) {
-        scheduleAfterPlaybackPriority(
-          () => {
+        if (isSingleTrackAutoRadioTrigger) {
+          singleTrackRadioTimer = setTimeout(() => {
+            singleTrackRadioTimer = null;
+            if (reqId !== playbackRequestToken) return;
             const latest = get();
             if (
               latest.autoRadio &&
-              latest.queue.length - (latest.queueIndex + 1) <= 2 &&
+              latest.queue.length - (latest.queueIndex + 1) <= 3 &&
               !isAutoRadioFetching
             ) {
               void latest.autoFillRadioQueue(effectiveTrack);
             }
-          },
-          () => reqId === playbackRequestToken
-        );
+          }, 700);
+        } else {
+          scheduleAfterPlaybackPriority(
+            () => {
+              const latest = get();
+              if (
+                latest.autoRadio &&
+                latest.queue.length - (latest.queueIndex + 1) <= 3 &&
+                !isAutoRadioFetching
+              ) {
+                void latest.autoFillRadioQueue(effectiveTrack);
+              }
+            },
+            () => reqId === playbackRequestToken
+          );
+        }
       }
 
       // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming).
@@ -3592,7 +3911,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           !get().playbackError
         ) {
           recordQuickSkip(currentTrack);
+          const nowTs = Date.now();
+          const nextSessionSkips = [
+            ...get().sessionSkips.filter((e) => nowTs - e.ts < 30 * 60 * 1000),
+            { trackId: currentTrack.id, artist: currentTrack.artist, ts: nowTs },
+          ].slice(-20);
+          set({ sessionSkips: nextSessionSkips });
+          consecutiveQuickSkips += 1;
           scheduleCloudSync();
+        } else if (activeListenSeconds >= 15 || hasRecordedCompletionForSession) {
+          consecutiveQuickSkips = 0;
         }
         get().addToHistory(currentTrack);
       }
@@ -3853,42 +4181,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
       if (reqId !== playbackRequestToken) return;
 
-      // Proactive background expansion if approaching end of queue
-      const { autoRadio, streamNodeStatus, queue: latestQueue } = get();
+      // Proactive background expansion if approaching end of queue (<= 3 remaining)
+      const { autoRadio, queue: latestQueue } = get();
       if (
         autoRadio &&
-        latestQueue.length - (targetIndex + 1) <= 2 &&
+        latestQueue.length - (targetIndex + 1) <= 3 &&
         !isAutoRadioFetching &&
         (typeof navigator === 'undefined' || navigator.onLine)
       ) {
-        const radioGen = ++autoRadioRequestToken;
-        isAutoRadioFetching = true;
-        const expandPromise =
-          streamNodeStatus === 'offline'
-            ? fetchAudiusRelatedDirect(activeTrack.artist || activeTrack.genre, activeTrack.id, 10).then((list) => ({ tracks: list }))
-            : fetch(buildRelatedRecommendUrl(activeTrack, get().likedIds)).then((r) => r.json());
-
-        expandPromise
-          .then((data) => {
-            if (radioGen !== autoRadioRequestToken) return;
-            if (data?.tracks && Array.isArray(data.tracks)) {
-              const currentQ = get().queue;
-              const fresh = filterAndSpaceRadioCandidates(data.tracks, activeTrack, 8, {
-                baseQueue: currentQ,
-              });
-              if (fresh.length > 0) {
-                const updatedQueue = [...currentQ, ...fresh];
-                set({ queue: updatedQueue });
-                prefetchNextInQueue(updatedQueue, get().queueIndex);
-              }
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (radioGen === autoRadioRequestToken) {
-              isAutoRadioFetching = false;
-            }
-          });
+        void get().autoFillRadioQueue(effectiveTrack);
       }
     } finally {
       if (!transitionCommitted && reqId === playbackRequestToken) {
@@ -4052,6 +4353,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         activeListenSeconds >= 20 || (dur > 0 && activeListenSeconds >= dur * 0.5);
       if (!hasRecordedCompletionForSession && reachedCompletion) {
         hasRecordedCompletionForSession = true;
+        consecutiveQuickSkips = 0;
         recordCompletedListen(currentTrack);
         const nextSignals = forYouSignalsSinceFetch + 1;
         set({
@@ -4485,9 +4787,9 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     audioEngine.clearStandbyDeck();
     set((s) => {
       if (s.currentTrack) {
-        return { queue: [s.currentTrack], queueIndex: 0 };
+        return { queue: [s.currentTrack], queueIndex: 0, radioContext: null };
       }
-      return { queue: [], queueIndex: -1 };
+      return { queue: [], queueIndex: -1, radioContext: null };
     });
   },
   removeFromQueue: (index) => {
@@ -4692,22 +4994,26 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         ) {
           const radioGen = ++autoRadioRequestToken;
           isAutoRadioFetching = true;
-          const query = currentTrack?.genre || currentTrack?.artist || 'phonk dark synthwave';
-          const radioPromise =
-            get().streamNodeStatus === 'offline'
-              ? searchAudiusDirect(query, 10).then((list) => ({ tracks: list }))
-              : currentTrack
-              ? fetch(buildRelatedRecommendUrl(currentTrack, get().likedIds)).then((r) => r.json())
-              : fetch(resolveApiUrl(`/api/music/search?q=${encodeURIComponent(query)}&provider=all`)).then((r) =>
-                  r.json()
-                );
+          const radioPromise = currentTrack
+            ? fetchDualGraphRecommendFromNode(currentTrack, {
+                mode: 'radio',
+                filter: get().radioFilter,
+                limit: 16,
+              })
+            : fetch(
+                resolveApiUrl(
+                  `/api/music/search?q=${encodeURIComponent('phonk dark synthwave')}&provider=all`
+                )
+              )
+                .then((r) => r.json())
+                .then((d) => ({ tracks: d?.tracks || [], similarArtists: [] as RadioArtistSummary[] }));
 
           radioPromise
             .then((data) => {
               if (radioGen !== autoRadioRequestToken) return;
               if (data?.tracks && Array.isArray(data.tracks)) {
                 const currentQ = get().queue;
-                const newTracks = filterAndSpaceRadioCandidates(data.tracks, currentTrack, 6, {
+                const newTracks = filterAndSpaceRadioCandidates(data.tracks, currentTrack, 12, {
                   baseQueue: currentQ,
                 });
 
@@ -4715,7 +5021,31 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
                   const updatedQueue = [...currentQ, ...newTracks];
                   const newIdx = currentQ.length;
                   const nextTrack = newTracks[0];
-                  set({ queue: updatedQueue, queueIndex: newIdx });
+                  const prevRadio = get().radioContext;
+                  set({
+                    queue: updatedQueue,
+                    queueIndex: newIdx,
+                    ...(currentTrack
+                      ? {
+                          radioContext: {
+                            seedTrack: prevRadio?.seedTrack || currentTrack,
+                            title:
+                              prevRadio?.title ||
+                              (currentTrack.artist && currentTrack.title
+                                ? `${currentTrack.artist} - ${currentTrack.title}`
+                                : currentTrack.title),
+                            filter: get().radioFilter,
+                            isActive: true,
+                            isLoading: false,
+                            similarArtists:
+                              data.similarArtists?.length
+                                ? data.similarArtists
+                                : prevRadio?.similarArtists || [],
+                            sourceMix: (data as DualGraphRadioResponse).sourceMix || prevRadio?.sourceMix,
+                          },
+                        }
+                      : {}),
+                  });
                   if (crossfadeDuration > 0) {
                     get().crossfadeToTrack(nextTrack, newIdx, 'crossfade');
                   } else if (fromNaturalEnd) {
@@ -4795,10 +5125,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       get().playTrack(nextTrack, nextIndex);
     }
 
-    // Defer proactive background radio expansion until track startup buffering finishes (capped at 35s)
+    // Defer proactive background radio expansion until track startup buffering finishes (<= 3 remaining)
     if (
       autoRadio &&
-      queue.length - (nextIndex + 1) <= 2 &&
+      queue.length - (nextIndex + 1) <= 3 &&
       !isAutoRadioFetching &&
       (typeof navigator === 'undefined' || navigator.onLine)
     ) {
@@ -4808,7 +5138,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           const latest = get();
           if (
             latest.autoRadio &&
-            latest.queue.length - (latest.queueIndex + 1) <= 2 &&
+            latest.queue.length - (latest.queueIndex + 1) <= 3 &&
             !isAutoRadioFetching
           ) {
             void latest.autoFillRadioQueue(nextTrack);
@@ -4852,40 +5182,275 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     scheduleCloudSync();
   },
 
-  startRadioForTrack: async (track) => {
+  startRadioForTrack: async (track, filter) => {
+    const activeFilter = filter ?? get().radioFilter ?? 'all';
+    const radioTitle =
+      track.artist && track.title ? `${track.artist} - ${track.title}` : track.title;
+
+    set({
+      autoRadio: true,
+      radioFilter: activeFilter,
+      radioContext: {
+        seedTrack: track,
+        title: radioTitle,
+        filter: activeFilter,
+        isActive: true,
+        isLoading: true,
+        similarArtists: [],
+      },
+    });
+
+    // Start playing immediately (0ms delay), then populate Up Next with 15-20 YT+SC tracks
+    await get().playTrack(track, 0, [track], { preserveRadioContext: true });
     const startReqToken = playbackRequestToken;
+    const radioGen = ++autoRadioRequestToken;
+    isAutoRadioFetching = true;
+
     try {
-      set({ isBuffering: true, autoRadio: true });
+      const data = await fetchDualGraphRecommendFromNode(track, {
+        mode: 'radio',
+        filter: activeFilter,
+        limit: 20,
+        excludeQueue: [track],
+      });
+      if (playbackRequestToken !== startReqToken || radioGen !== autoRadioRequestToken) return;
 
-      let relatedTracks: TrackItem[] = [];
-      if (get().streamNodeStatus === 'offline') {
-        relatedTracks = await fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 14);
-      } else {
-        const res = await fetch(buildRelatedRecommendUrl(track, get().likedIds));
-        const data = await res.json();
-        relatedTracks = data?.tracks || [];
-      }
+      const cleanedRelated = filterAndSpaceRadioCandidates(data.tracks, track, 18, {
+        baseQueue: [track],
+        includeHistory: activeFilter !== 'familiar',
+      });
+      const latestQueue = get().queue;
+      const latestIdx = Math.max(0, get().queueIndex);
+      const prefix = latestQueue.slice(0, latestIdx + 1);
+      const updatedQueue = [...prefix, ...cleanedRelated];
 
-      if (playbackRequestToken !== startReqToken) return;
-
-      if (Array.isArray(relatedTracks) && relatedTracks.length > 0) {
-        const cleanedRelated = filterAndSpaceRadioCandidates(relatedTracks, track, 14, {
-          baseQueue: [track],
-          includeHistory: true,
-        });
-        const radioQueue = [track, ...cleanedRelated];
-        await get().playTrack(track, 0, radioQueue);
-      } else {
-        await get().playTrack(track, 0, [track]);
-      }
+      set({
+        queue: updatedQueue,
+        radioContext: {
+          seedTrack: track,
+          title: data.radioTitle || radioTitle,
+          filter: activeFilter,
+          isActive: true,
+          isLoading: false,
+          similarArtists: data.similarArtists || [],
+          sourceMix: data.sourceMix,
+        },
+      });
+      prefetchNextInQueue(updatedQueue, latestIdx);
     } catch (err) {
       if (playbackRequestToken !== startReqToken) return;
       console.warn('[RADIO FOR TRACK ERROR]', err);
-      await get().playTrack(track, 0, [track]);
-    } finally {
-      if (playbackRequestToken === startReqToken) {
-        set({ isBuffering: false });
+      const curRadio = get().radioContext;
+      if (curRadio) {
+        set({ radioContext: { ...curRadio, isLoading: false } });
       }
+    } finally {
+      if (radioGen === autoRadioRequestToken) {
+        isAutoRadioFetching = false;
+      }
+    }
+  },
+
+  setRadioFilter: async (filter) => {
+    const { currentTrack, radioContext, queue, queueIndex } = get();
+    const seedTrack = radioContext?.seedTrack || currentTrack;
+    set({
+      radioFilter: filter,
+      ...(seedTrack
+        ? {
+            radioContext: {
+              seedTrack,
+              title:
+                radioContext?.title ||
+                (seedTrack.artist && seedTrack.title
+                  ? `${seedTrack.artist} - ${seedTrack.title}`
+                  : seedTrack.title),
+              filter,
+              isActive: true,
+              isLoading: true,
+              similarArtists: radioContext?.similarArtists || [],
+              sourceMix: radioContext?.sourceMix,
+            },
+          }
+        : {}),
+    });
+
+    if (!seedTrack || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const cur = get().radioContext;
+      if (cur) set({ radioContext: { ...cur, isLoading: false } });
+      return;
+    }
+
+    const radioGen = ++autoRadioRequestToken;
+    isAutoRadioFetching = true;
+    try {
+      const playedPrefix = queue.slice(0, Math.max(0, queueIndex + 1));
+      const data = await fetchDualGraphRecommendFromNode(seedTrack, {
+        mode: 'radio',
+        filter,
+        limit: 20,
+        excludeQueue: playedPrefix,
+      });
+      if (radioGen !== autoRadioRequestToken) return;
+
+      const latest = get();
+      const latestPrefix = latest.queue.slice(0, Math.max(0, latest.queueIndex + 1));
+      const freshUpcoming = filterAndSpaceRadioCandidates(data.tracks, seedTrack, 18, {
+        baseQueue: latestPrefix,
+        includeHistory: filter !== 'familiar',
+      });
+      const rebuiltQueue = [...latestPrefix, ...freshUpcoming];
+
+      set({
+        queue: rebuiltQueue,
+        radioContext: {
+          seedTrack,
+          title:
+            data.radioTitle ||
+            latest.radioContext?.title ||
+            `${seedTrack.artist} - ${seedTrack.title}`,
+          filter,
+          isActive: true,
+          isLoading: false,
+          similarArtists:
+            data.similarArtists?.length > 0
+              ? data.similarArtists
+              : latest.radioContext?.similarArtists || [],
+          sourceMix: data.sourceMix,
+        },
+      });
+      prefetchNextInQueue(rebuiltQueue, latest.queueIndex);
+    } catch (err) {
+      if (radioGen !== autoRadioRequestToken) return;
+      console.warn('[RADIO FILTER ERROR]', err);
+      const cur = get().radioContext;
+      if (cur) set({ radioContext: { ...cur, isLoading: false } });
+    } finally {
+      if (radioGen === autoRadioRequestToken) {
+        isAutoRadioFetching = false;
+      }
+    }
+  },
+
+  saveCurrentRadioAsPlaylist: () => {
+    const { queue, queueIndex, currentTrack, radioContext, locale } = get();
+    if (queue.length === 0) return null;
+    const startIdx = Math.max(0, queueIndex);
+    const radioTracks = queue.slice(startIdx);
+    const finalTracks = radioTracks.length >= 2 ? radioTracks : [...queue];
+    if (finalTracks.length === 0) return null;
+
+    finalTracks.forEach((tr) => {
+      if (tr.streamUrl && !get().isOnlineTrackSaved(tr.id)) {
+        get().saveOnlineTrackToLibrary(tr);
+      }
+    });
+
+    const seed = radioContext?.seedTrack || currentTrack || finalTracks[0];
+    const baseLabel =
+      radioContext?.title ||
+      (seed?.artist && seed?.title ? `${seed.artist} - ${seed.title}` : seed?.title || 'ECHOLITH');
+    const name = t(locale, 'queue.savedRadioPlaylistName', { title: baseLabel });
+    const newId = `playlist-${Date.now()}`;
+    const newPl: Playlist = {
+      id: newId,
+      name,
+      ...(seed?.coverUrl ? { coverUrl: seed.coverUrl } : {}),
+      tracks: finalTracks,
+    };
+
+    const updated = [...get().playlists, newPl];
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
+    scheduleCloudSync();
+    get().showPlaylistToast(t(locale, 'queue.savedRadioToast', { name }));
+    return newId;
+  },
+
+  playAutoMix: async (kind) => {
+    const s = get();
+    const input = {
+      likedIds: s.likedIds,
+      library: s.library as unknown as ShelfTrackItem[],
+      history: s.history as unknown as ShelfTrackItem[],
+      playlists: s.playlists as unknown as Array<{ tracks?: ShelfTrackItem[] }>,
+    };
+    const shelf =
+      kind === 'replay' ? getListenAgainShelf(input) : getForgottenFavoritesShelf(input);
+    const rawTracks = shelf?.mix?.tracks || [];
+    if (rawTracks.length === 0) return;
+
+    const mixQueue = rawTracks.map((tr) => hydrateTrackWithCachedBpm(shelfTrackToTrackItem(tr)));
+    const mixTitle =
+      kind === 'replay'
+        ? t(s.locale, 'discover.replayMixCardTitle')
+        : t(s.locale, 'discover.archiveMixCardTitle');
+
+    set({
+      autoRadio: true,
+      radioContext: {
+        seedTrack: mixQueue[0],
+        title: mixTitle,
+        filter: s.radioFilter,
+        isActive: true,
+        isLoading: false,
+        similarArtists: [],
+      },
+    });
+    await get().playTrack(mixQueue[0], 0, mixQueue, { preserveRadioContext: true });
+  },
+
+  fetchRelatedForCurrentTrack: async (force = false) => {
+    const { currentTrack, relatedTabTrackId, relatedTabTracks, relatedTabLoading } = get();
+    if (!currentTrack) {
+      set({
+        relatedTabTracks: [],
+        relatedTabArtists: [],
+        relatedTabLoading: false,
+        relatedTabTrackId: null,
+      });
+      return;
+    }
+    if (
+      !force &&
+      relatedTabTrackId === currentTrack.id &&
+      (relatedTabTracks.length > 0 || relatedTabLoading)
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      set({ relatedTabLoading: false });
+      return;
+    }
+
+    const reqToken = ++relatedTabRequestToken;
+    set({
+      relatedTabLoading: true,
+      relatedTabTrackId: currentTrack.id,
+    });
+
+    try {
+      const data = await fetchDualGraphRecommendFromNode(currentTrack, {
+        mode: 'related',
+        filter: 'all',
+        limit: 12,
+        excludeQueue: [currentTrack],
+      });
+      if (reqToken !== relatedTabRequestToken) return;
+      const hydrated = data.tracks.map((tr) => hydrateTrackWithCachedBpm(tr));
+      set({
+        relatedTabTracks: hydrated,
+        relatedTabArtists: data.similarArtists || [],
+        relatedTabLoading: false,
+        relatedTabTrackId: currentTrack.id,
+      });
+    } catch (err) {
+      if (reqToken !== relatedTabRequestToken) return;
+      console.warn('[RELATED TAB FETCH ERROR]', err);
+      set({ relatedTabLoading: false });
     }
   },
 
@@ -4957,32 +5522,69 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     if (!get().autoRadio || isAutoRadioFetching) return;
     const radioGen = ++autoRadioRequestToken;
     isAutoRadioFetching = true;
+    const activeFilter = get().radioFilter ?? 'all';
+    const prevRadio = get().radioContext;
+    if (prevRadio?.isActive) {
+      set({ radioContext: { ...prevRadio, isLoading: true } });
+    }
     try {
-      let candidateTracks: TrackItem[] = [];
-      if (get().streamNodeStatus === 'offline') {
-        candidateTracks = await fetchAudiusRelatedDirect(track.artist || track.genre, track.id, 12);
-      } else {
-        const res = await fetch(buildRelatedRecommendUrl(track, get().likedIds));
-        const data = await res.json();
-        candidateTracks = data?.tracks || [];
-      }
+      const data = await fetchDualGraphRecommendFromNode(track, {
+        mode: 'radio',
+        filter: activeFilter,
+        limit: 20,
+      });
       if (radioGen !== autoRadioRequestToken) return;
+      const candidateTracks = data.tracks || [];
       if (Array.isArray(candidateTracks) && candidateTracks.length > 0) {
         const { queue, queueIndex, currentTrack } = get();
         if (currentTrack && currentTrack.id !== track.id && !queue.some((t) => t.id === track.id)) {
           return;
         }
-        const additional = filterAndSpaceRadioCandidates(candidateTracks, track, 10, {
+        const targetFill = queue.length <= 2 ? 16 : 12;
+        const additional = filterAndSpaceRadioCandidates(candidateTracks, track, targetFill, {
           baseQueue: queue,
+          includeHistory: activeFilter !== 'familiar',
         });
+        const curRadio = get().radioContext;
         if (additional.length > 0) {
           const updatedQueue = [...queue, ...additional];
-          set({ queue: updatedQueue });
+          const seedForHeader = curRadio?.seedTrack || track;
+          set({
+            queue: updatedQueue,
+            radioContext: {
+              seedTrack: seedForHeader,
+              title:
+                curRadio?.title ||
+                data.radioTitle ||
+                (seedForHeader.artist && seedForHeader.title
+                  ? `${seedForHeader.artist} - ${seedForHeader.title}`
+                  : seedForHeader.title),
+              filter: activeFilter,
+              isActive: true,
+              isLoading: false,
+              similarArtists:
+                data.similarArtists?.length > 0
+                  ? data.similarArtists
+                  : curRadio?.similarArtists || [],
+              sourceMix: data.sourceMix || curRadio?.sourceMix,
+            },
+          });
           prefetchNextInQueue(updatedQueue, queueIndex);
+        } else if (curRadio) {
+          set({ radioContext: { ...curRadio, isLoading: false } });
+        }
+      } else {
+        const curRadio = get().radioContext;
+        if (curRadio) {
+          set({ radioContext: { ...curRadio, isLoading: false } });
         }
       }
     } catch (err) {
       console.warn('[AUTOFILL RADIO ERROR]', err);
+      const curRadio = get().radioContext;
+      if (curRadio && radioGen === autoRadioRequestToken) {
+        set({ radioContext: { ...curRadio, isLoading: false } });
+      }
     } finally {
       if (radioGen === autoRadioRequestToken) {
         isAutoRadioFetching = false;
@@ -5676,11 +6278,13 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   addImportedPlaylist: (name, tracks, meta) => {
     const { playlists, library, authUser } = get();
     const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const cleanImportSource = normalizePlaylistImportSource(meta?.importSource);
     const newPl: Playlist = {
       id: newId,
       name: name.trim() || 'Imported Playlist',
       ...(meta?.description ? { description: meta.description.trim() } : {}),
       ...(meta?.coverUrl ? { coverUrl: meta.coverUrl.trim() } : {}),
+      ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
       tracks,
     };
     const updatedPlaylists = [...playlists, newPl];
@@ -5723,6 +6327,371 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     scheduleCloudSync();
     return newId;
+  },
+
+  setPlaylistAutoSync: (playlistId, enabled) => {
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId || !pl.importSource) return pl;
+      return {
+        ...pl,
+        importSource: {
+          ...pl.importSource,
+          autoSync: Boolean(enabled),
+        },
+      };
+    });
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
+    scheduleCloudSync();
+  },
+
+  unlinkPlaylistImportSource: (playlistId) => {
+    const target = get().playlists.find((pl) => pl.id === playlistId);
+    if (!target?.importSource) return;
+    const updated = get().playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const { importSource: _omit, ...rest } = pl;
+      return rest;
+    });
+    deferredAutoSyncIds.delete(playlistId);
+    set({ playlists: updated });
+    savePlaylistsToStorage(updated);
+    if (!get().authUser) {
+      markGuestMigrationPending();
+    }
+    scheduleCloudSync();
+    get().showPlaylistToast(t(get().locale, 'playlists.syncUnlinkedToast'));
+  },
+
+  syncPlaylistFromSource: async (playlistId, options) => {
+    const force = Boolean(options?.force);
+    const stateAtStart = get();
+    const locale = stateAtStart.locale;
+    const playlist = stateAtStart.playlists.find((pl) => pl.id === playlistId);
+
+    if (!playlist?.importSource?.url) {
+      return { status: 'skipped', addedCount: 0 };
+    }
+    const source = playlist.importSource;
+
+    if (!force && !source.autoSync) {
+      return { status: 'skipped', addedCount: 0 };
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (force) {
+        get().showPlaylistToast(t(locale, 'playlists.syncOfflineError'));
+        return { status: 'error', addedCount: 0, error: 'offline' };
+      }
+      return { status: 'skipped', addedCount: 0 };
+    }
+
+    if (!isLocalOrigin() && stateAtStart.streamNodeStatus === 'offline') {
+      if (force) {
+        get().showPlaylistToast(t(locale, 'playlists.syncNodeOfflineError'));
+        return { status: 'error', addedCount: 0, error: 'node_offline' };
+      }
+      return { status: 'skipped', addedCount: 0 };
+    }
+
+    if (!force && !isPlaylistAutoSyncDue(source, Date.now(), AUTO_SYNC_COOLDOWN_MS)) {
+      return { status: 'skipped', addedCount: 0 };
+    }
+
+    const sessionGenAtStart = accountSessionGeneration;
+
+    // Defer quiet background auto-sync while audio playback is starting / buffering
+    if (!force && isPlaybackStartingOrRecent()) {
+      if (!deferredAutoSyncIds.has(playlistId)) {
+        deferredAutoSyncIds.add(playlistId);
+        scheduleAfterPlaybackPriority(
+          () => {
+            deferredAutoSyncIds.delete(playlistId);
+            if (accountSessionGeneration !== sessionGenAtStart) return;
+            void get().syncPlaylistFromSource(playlistId, { force: false });
+          },
+          () => accountSessionGeneration === sessionGenAtStart
+        );
+      }
+      return { status: 'deferred', addedCount: 0 };
+    }
+
+    // Strict global singleflight lock: max 1 playlist sync running at any time
+    if (activePlaylistSyncId !== null) {
+      if (force && activePlaylistSyncId !== playlistId) {
+        get().showPlaylistToast(t(locale, 'playlists.syncAlreadyRunningToast'));
+      }
+      return { status: 'skipped', addedCount: 0 };
+    }
+
+    const controller = new AbortController();
+    activePlaylistSyncId = playlistId;
+    activePlaylistSyncAbort = controller;
+    deferredAutoSyncIds.delete(playlistId);
+    set((s) => ({
+      syncingPlaylistIds: s.syncingPlaylistIds.includes(playlistId)
+        ? s.syncingPlaylistIds
+        : [...s.syncingPlaylistIds, playlistId],
+    }));
+
+    try {
+      const collabAtStart = playlist.collabPlaylistId
+        ? get().collabPlaylists.find((c) => c.id === playlist.collabPlaylistId)
+        : undefined;
+      const existingTracksForDelta: TrackItem[] = collabAtStart
+        ? [...playlist.tracks, ...collabAtStart.tracks.map(hydrateSocialTrack)]
+        : playlist.tracks;
+
+      let resolvedNewTracks: TrackItem[] = [];
+      let nextKnownKeys: string[] = source.knownSourceKeys || [];
+      let remainingDelta = 0;
+
+      if (source.provider === 'youtube') {
+        const ytData = await fetchYoutubePlaylist(source.url, controller.signal);
+        const delta = computePlaylistSyncDelta({
+          provider: 'youtube',
+          existingTracks: existingTracksForDelta,
+          knownSourceKeys: source.knownSourceKeys,
+          incomingItems: ytData.tracks,
+        });
+        resolvedNewTracks = delta.newItems;
+        nextKnownKeys = delta.allSourceKeys;
+      } else if (source.provider === 'soundcloud') {
+        const scData = await fetchSoundCloudPlaylist(source.url, controller.signal);
+        const delta = computePlaylistSyncDelta({
+          provider: 'soundcloud',
+          existingTracks: existingTracksForDelta,
+          knownSourceKeys: source.knownSourceKeys,
+          incomingItems: scData.tracks,
+        });
+
+        const processedKeys: string[] = [];
+        const snipItemsToMatch: Array<{ item: SpotifyTrackPreviewItem; key: string }> = [];
+
+        for (let i = 0; i < delta.newItems.length; i++) {
+          const item = delta.newItems[i];
+          const itemKey = delta.newItemPrimaryKeys[i];
+          if (item.nativeTrack) {
+            resolvedNewTracks.push(item.nativeTrack);
+            if (itemKey) processedKeys.push(itemKey);
+          } else {
+            snipItemsToMatch.push({ item, key: itemKey });
+          }
+        }
+
+        const snipLimit = force ? snipItemsToMatch.length : AUTO_SYNC_SPOTIFY_BATCH_LIMIT;
+        const snipBatch = snipItemsToMatch.slice(0, snipLimit);
+        remainingDelta = Math.max(0, snipItemsToMatch.length - snipBatch.length);
+
+        for (let i = 0; i < snipBatch.length; i += SYNC_MATCH_CONCURRENCY) {
+          if (controller.signal.aborted || accountSessionGeneration !== sessionGenAtStart) break;
+          const chunk = snipBatch.slice(i, i + SYNC_MATCH_CONCURRENCY);
+          const hits = await Promise.all(
+            chunk.map(async (entry) => {
+              const hit = await matchImportedTrack(entry.item, controller.signal);
+              return { hit, key: entry.key };
+            })
+          );
+          for (const { hit, key } of hits) {
+            if (hit) resolvedNewTracks.push(hit);
+            if (key) processedKeys.push(key);
+          }
+        }
+
+        nextKnownKeys = mergeKnownSourceKeys(delta.baseKnownKeys, processedKeys);
+      } else {
+        // Spotify: fetch playlist metadata in 1 request, then match ONLY the delta in batches of 2
+        const spData = await fetchSpotifyPlaylist(source.url, controller.signal);
+        const delta = computePlaylistSyncDelta({
+          provider: 'spotify',
+          existingTracks: existingTracksForDelta,
+          knownSourceKeys: source.knownSourceKeys,
+          incomingItems: spData.tracks,
+        });
+
+        const targetLimit = force ? delta.newItems.length : AUTO_SYNC_SPOTIFY_BATCH_LIMIT;
+        const itemsToProcess = delta.newItems.slice(0, targetLimit);
+        const keysToProcess = delta.newItemPrimaryKeys.slice(0, targetLimit);
+        remainingDelta = Math.max(0, delta.newItems.length - itemsToProcess.length);
+
+        const processedKeys: string[] = [];
+
+        for (let i = 0; i < itemsToProcess.length; i += SYNC_MATCH_CONCURRENCY) {
+          if (controller.signal.aborted || accountSessionGeneration !== sessionGenAtStart) break;
+          const chunkItems = itemsToProcess.slice(i, i + SYNC_MATCH_CONCURRENCY);
+          const chunkKeys = keysToProcess.slice(i, i + SYNC_MATCH_CONCURRENCY);
+          const hits = await Promise.all(
+            chunkItems.map(async (item, idx) => {
+              const hit = await matchImportedTrack(item, controller.signal);
+              return { hit, key: chunkKeys[idx] };
+            })
+          );
+          for (const { hit, key } of hits) {
+            if (hit) resolvedNewTracks.push(hit);
+            if (key) processedKeys.push(key);
+          }
+        }
+
+        nextKnownKeys = mergeKnownSourceKeys(delta.baseKnownKeys, processedKeys);
+      }
+
+      // Abort safely if account switched or user logged out while syncing
+      if (controller.signal.aborted || accountSessionGeneration !== sessionGenAtStart) {
+        return { status: 'skipped', addedCount: 0 };
+      }
+
+      const freshState = get();
+      const freshPl = freshState.playlists.find((pl) => pl.id === playlistId);
+      if (!freshPl?.importSource || freshPl.importSource.url !== source.url) {
+        return { status: 'skipped', addedCount: 0 };
+      }
+
+      const freshExistingIds = new Set(freshPl.tracks.map((tr) => tr.id));
+      const uniqueNewTracks: TrackItem[] = [];
+      for (const tr of resolvedNewTracks) {
+        if (!tr?.id || freshExistingIds.has(tr.id)) continue;
+        freshExistingIds.add(tr.id);
+        uniqueNewTracks.push(tr);
+      }
+
+      const syncedAt = Date.now();
+      const finalKnownKeys = mergeKnownSourceKeys(
+        freshPl.importSource.knownSourceKeys,
+        nextKnownKeys
+      );
+
+      const updatedPlaylists = freshState.playlists.map((pl) => {
+        if (pl.id !== playlistId || !pl.importSource) return pl;
+        return {
+          ...pl,
+          tracks: uniqueNewTracks.length > 0 ? [...pl.tracks, ...uniqueNewTracks] : pl.tracks,
+          importSource: {
+            ...pl.importSource,
+            lastSyncedAt: syncedAt,
+            knownSourceKeys: finalKnownKeys,
+          },
+        };
+      });
+
+      let updatedLibrary = freshState.library;
+      let newToLibrary: TrackItem[] = [];
+      if (uniqueNewTracks.length > 0) {
+        const libIds = new Set(freshState.library.map((tr) => tr.id));
+        newToLibrary = uniqueNewTracks.filter((tr) => !libIds.has(tr.id));
+        if (newToLibrary.length > 0) {
+          updatedLibrary = [...newToLibrary, ...freshState.library];
+        }
+      }
+
+      set((s) => ({
+        playlists: updatedPlaylists,
+        ...(newToLibrary.length > 0
+          ? {
+              library: updatedLibrary,
+              forYouStale: true,
+              forYouSignalsSinceFetch: s.forYouSignalsSinceFetch + 1,
+            }
+          : {}),
+      }));
+
+      savePlaylistsToStorage(updatedPlaylists);
+
+      if (newToLibrary.length > 0) {
+        const currentSaved = loadOnlineTracksFromStorage();
+        const savedIds = new Set(currentSaved.map((st) => st.id));
+        const toSave: StoredOnlineTrack[] = newToLibrary
+          .filter((tr) => !savedIds.has(tr.id))
+          .map((tr) => ({
+            id: tr.id,
+            title: tr.title,
+            artist: tr.artist,
+            album: tr.album,
+            genre: tr.genre,
+            bpm: tr.bpm,
+            duration: tr.duration,
+            mood: tr.mood,
+            tags: tr.tags as string[],
+            coverSeed: tr.coverSeed,
+            coverUrl: tr.coverUrl,
+            coverFallbacks: tr.coverFallbacks,
+            streamUrl: tr.streamUrl,
+            source: tr.source,
+            bitrate: tr.bitrate || '320 kbps',
+            sampleRate: tr.sampleRate || '48.0 kHz',
+            savedAt: syncedAt,
+          }));
+        if (toSave.length > 0) {
+          saveOnlineTracksToStorage([...toSave, ...currentSaved]);
+        }
+      }
+
+      // If this is a collaborative playlist and the current user is a member, push new tracks to Firestore collab doc too
+      if (uniqueNewTracks.length > 0 && freshPl.collabPlaylistId && freshState.authUser) {
+        const collabDoc = freshState.collabPlaylists.find((c) => c.id === freshPl.collabPlaylistId);
+        if (collabDoc && collabDoc.memberUids.includes(freshState.authUser.uid)) {
+          await addTracksToCollabPlaylist(collabDoc, uniqueNewTracks, {
+            uid: freshState.authUser.uid,
+            name: getDisplayNameForUser(freshState.authUser),
+          }).catch(() => {});
+        }
+      }
+
+      if (!freshState.authUser && uniqueNewTracks.length > 0) {
+        markGuestMigrationPending();
+      }
+      scheduleCloudSync();
+
+      const addedCount = uniqueNewTracks.length;
+      if (addedCount > 0) {
+        get().showPlaylistToast(
+          t(
+            get().locale,
+            force ? 'playlists.manualSyncAddedToast' : 'playlists.autoSyncAddedToast',
+            { count: addedCount }
+          )
+        );
+        return {
+          status: 'synced',
+          addedCount,
+          ...(remainingDelta > 0 ? { remainingDelta } : {}),
+        };
+      }
+
+      if (force) {
+        get().showPlaylistToast(t(get().locale, 'playlists.manualSyncUpToDateToast'));
+      }
+      return {
+        status: 'up_to_date',
+        addedCount: 0,
+        ...(remainingDelta > 0 ? { remainingDelta } : {}),
+      };
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return { status: 'skipped', addedCount: 0 };
+      }
+      const message = err instanceof Error ? err.message : '';
+      if (force) {
+        get().showPlaylistToast(
+          t(get().locale, 'playlists.syncFailedToast', {
+            reason: message || t(get().locale, 'playlists.syncUnavailableFallback'),
+          })
+        );
+      }
+      return { status: 'error', addedCount: 0, error: message || 'sync_failed' };
+    } finally {
+      if (activePlaylistSyncId === playlistId) {
+        activePlaylistSyncId = null;
+      }
+      if (activePlaylistSyncAbort === controller) {
+        activePlaylistSyncAbort = null;
+      }
+      set((s) => ({
+        syncingPlaylistIds: s.syncingPlaylistIds.filter((id) => id !== playlistId),
+      }));
+    }
   },
 
   updatePlaylistMeta: (playlistId, patch) => {
@@ -5800,7 +6769,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   removeTrackFromPlaylist: (playlistId, trackId) => {
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) };
+      const removedTrack = pl.tracks.find((tr) => tr.id === trackId);
+      let nextImportSource = pl.importSource;
+      if (nextImportSource && removedTrack) {
+        const tombstones = buildExistingTrackSourceKeys(nextImportSource.provider, removedTrack);
+        nextImportSource = {
+          ...nextImportSource,
+          knownSourceKeys: mergeKnownSourceKeys(nextImportSource.knownSourceKeys, tombstones),
+        };
+      }
+      return {
+        ...pl,
+        ...(nextImportSource ? { importSource: nextImportSource } : {}),
+        tracks: pl.tracks.filter((t) => t.id !== trackId),
+      };
     });
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
@@ -5810,7 +6792,20 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   removeTrackAtIndexFromPlaylist: (playlistId, index) => {
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      return { ...pl, tracks: pl.tracks.filter((_, i) => i !== index) };
+      const removedTrack = pl.tracks[index];
+      let nextImportSource = pl.importSource;
+      if (nextImportSource && removedTrack) {
+        const tombstones = buildExistingTrackSourceKeys(nextImportSource.provider, removedTrack);
+        nextImportSource = {
+          ...nextImportSource,
+          knownSourceKeys: mergeKnownSourceKeys(nextImportSource.knownSourceKeys, tombstones),
+        };
+      }
+      return {
+        ...pl,
+        ...(nextImportSource ? { importSource: nextImportSource } : {}),
+        tracks: pl.tracks.filter((_, i) => i !== index),
+      };
     });
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
@@ -6080,29 +7075,33 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const { library } = get();
     if (serialized.length === 0) return;
 
-    const rebuilt: Playlist[] = serialized.map((sp) => ({
-      id: sp.id,
-      name: sp.name,
-      ...(sp.description ? { description: sp.description } : {}),
-      ...(sp.coverUrl ? { coverUrl: sp.coverUrl } : {}),
-      ...(sp.collabPlaylistId ? { collabPlaylistId: sp.collabPlaylistId } : {}),
-      tracks: (sp.trackIds || [])
-        .filter((id) => !isLegacyDemoTrackId(id))
-        .map((id) => {
-          const inLib = library.find((t) => t.id === id && !isLegacyDemoTrack(t));
-          if (inLib) return inLib;
-          const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
-          if (cached) {
-            return hydrateTrackWithCachedBpm({
-              ...cached,
-              tags: cached.tags as any,
-              waveform: generateSyntheticWaveform(cached.id, 100),
-            });
-          }
-          return null;
-        })
-        .filter((t): t is TrackItem => Boolean(t)),
-    }));
+    const rebuilt: Playlist[] = serialized.map((sp) => {
+      const cleanImportSource = normalizePlaylistImportSource(sp.importSource);
+      return {
+        id: sp.id,
+        name: sp.name,
+        ...(sp.description ? { description: sp.description } : {}),
+        ...(sp.coverUrl ? { coverUrl: sp.coverUrl } : {}),
+        ...(sp.collabPlaylistId ? { collabPlaylistId: sp.collabPlaylistId } : {}),
+        ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
+        tracks: (sp.trackIds || [])
+          .filter((id) => !isLegacyDemoTrackId(id))
+          .map((id) => {
+            const inLib = library.find((t) => t.id === id && !isLegacyDemoTrack(t));
+            if (inLib) return inLib;
+            const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
+            if (cached) {
+              return hydrateTrackWithCachedBpm({
+                ...cached,
+                tags: cached.tags as any,
+                waveform: generateSyntheticWaveform(cached.id, 100),
+              });
+            }
+            return null;
+          })
+          .filter((t): t is TrackItem => Boolean(t)),
+      };
+    });
     set({ playlists: rebuilt });
   },
 
@@ -6761,22 +7760,30 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           const s = get();
           const sourcePlaylists =
             s.playlists.length > 0
-              ? s.playlists.map((pl) => ({
-                  id: pl.id,
-                  name: pl.name,
-                  ...(pl.description ? { description: pl.description } : {}),
-                  ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-                  ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-                  trackIds: pl.tracks.map((t) => t.id),
-                }))
-              : loadPlaylistsFromStorage().map((pl) => ({
-                  id: pl.id,
-                  name: pl.name,
-                  ...(pl.description ? { description: pl.description } : {}),
-                  ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-                  ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-                  trackIds: pl.trackIds || [],
-                }));
+              ? s.playlists.map((pl) => {
+                  const cleanSource = normalizePlaylistImportSource(pl.importSource);
+                  return {
+                    id: pl.id,
+                    name: pl.name,
+                    ...(pl.description ? { description: pl.description } : {}),
+                    ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+                    ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+                    ...(cleanSource ? { importSource: cleanSource } : {}),
+                    trackIds: pl.tracks.map((t) => t.id),
+                  };
+                })
+              : loadPlaylistsFromStorage().map((pl) => {
+                  const cleanSource = normalizePlaylistImportSource(pl.importSource);
+                  return {
+                    id: pl.id,
+                    name: pl.name,
+                    ...(pl.description ? { description: pl.description } : {}),
+                    ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+                    ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+                    ...(cleanSource ? { importSource: cleanSource } : {}),
+                    trackIds: pl.trackIds || [],
+                  };
+                });
           return {
             likedIds: s.likedIds,
             playlists: sourcePlaylists,
@@ -6831,6 +7838,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
                   libMap.get(tid) || oldPl?.tracks.find((ot) => ot.id === tid) || null
               )
               .filter((t): t is TrackItem => Boolean(t));
+            const cleanImportSource = normalizePlaylistImportSource(cp.importSource);
             return {
               id: cp.id,
               name: cp.name,
@@ -6841,6 +7849,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
                 : oldPl?.collabPlaylistId
                 ? { collabPlaylistId: oldPl.collabPlaylistId }
                 : {}),
+              ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
               tracks: resolvedTracks,
             };
           });
@@ -6931,6 +7940,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
 
       const resetAccountSessionInStore = () => {
+        accountSessionGeneration += 1;
+        activePlaylistSyncAbort?.abort();
+        activePlaylistSyncAbort = null;
+        activePlaylistSyncId = null;
+        deferredAutoSyncIds.clear();
         cancelErrorAutoSkip(true);
         const activeJam = get().jamRoom;
         const activeUid = get().authUser?.uid;
@@ -6958,6 +7972,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         set((s) => ({
           likedIds: {},
           playlists: [],
+          syncingPlaylistIds: [],
           followedArtists: [],
           friendUids: [],
           incomingFriendRequests: [],
@@ -7974,6 +8989,28 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     }
     try {
       await removeTrackAtCollabPlaylist(targetDoc, index);
+      // Preserve deleted track key in knownSourceKeys if this collab playlist has a linked importSource
+      if (item) {
+        const linkedLocal = get().playlists.find((p) => p.collabPlaylistId === collabId);
+        if (linkedLocal?.importSource) {
+          const tombstones = buildExistingTrackSourceKeys(linkedLocal.importSource.provider, item);
+          const updatedLocal = get().playlists.map((p) =>
+            p.id === linkedLocal.id && p.importSource
+              ? {
+                  ...p,
+                  importSource: {
+                    ...p.importSource,
+                    knownSourceKeys: mergeKnownSourceKeys(p.importSource.knownSourceKeys, tombstones),
+                  },
+                }
+              : p
+          );
+          set({ playlists: updatedLocal, collabError: null });
+          savePlaylistsToStorage(updatedLocal);
+          scheduleCloudSync();
+          return;
+        }
+      }
       set({ collabError: null });
     } catch (err) {
       set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });

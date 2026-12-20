@@ -54,6 +54,7 @@ export interface NormalizedTrackItem {
   waveform: number[];
   streamUrl: string;
   source: 'youtube';
+  catalogMeta?: boolean;
   bitrate: string;
   sampleRate: string;
   recommendReason?: string;
@@ -507,6 +508,100 @@ function buildTrackFromYtItem(
     streamUrl: `/api/music/stream?provider=youtube&id=${videoId}`,
     source: 'youtube',
     bitrate: '256 kbps',
+    sampleRate: '48.0 kHz',
+  };
+}
+
+/**
+ * Pure helper converting a YT Music album row that is missing a `videoId`
+ * (e.g. regional restriction or unavailable art-track entry) into a catalog-resolvable
+ * track routed through `/api/music/resolve-track` instead of silently dropping it.
+ */
+export function buildCatalogFallbackTrackFromYtAlbumItem(
+  item: any,
+  fallbackArtist?: string,
+  fallbackAlbum?: string,
+  fallbackCover?: string
+): NormalizedTrackItem | null {
+  if (!item || typeof item !== 'object') return null;
+
+  const rawTitle =
+    extractText(item?.title) ||
+    extractText(item?.name) ||
+    extractText(item?.flex_columns?.[0]?.title) ||
+    '';
+  const title = rawTitle.trim();
+  if (!title || /^unknown track$/i.test(title)) return null;
+
+  const rawArtistNodes: any[] =
+    Array.isArray(item?.artists) && item.artists.length > 0
+      ? item.artists
+      : Array.isArray(item?.authors) && item.authors.length > 0
+      ? item.authors
+      : [];
+
+  const artistRefs: Array<{ name: string; id?: string }> = [];
+  for (const node of rawArtistNodes) {
+    const cleanName = cleanArtistName(extractText(node?.name ?? node));
+    if (!cleanName) continue;
+    const rawChanId =
+      (typeof node?.channel_id === 'string' && node.channel_id.trim()) ||
+      (typeof node?.endpoint?.payload?.browseId === 'string' &&
+        node.endpoint.payload.browseId.trim()) ||
+      (typeof node?.id === 'string' && node.id.trim()) ||
+      '';
+    const validChanId = /^(?:UC|FE)[A-Za-z0-9_-]{6,60}$/.test(rawChanId)
+      ? rawChanId
+      : undefined;
+    artistRefs.push({ name: cleanName, ...(validChanId ? { id: validChanId } : {}) });
+  }
+
+  const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
+  const artist =
+    artistFromRefs ||
+    cleanArtistName(extractText(item?.author?.name)) ||
+    cleanArtistName(fallbackArtist) ||
+    '';
+  if (!artist) return null;
+
+  const primaryArtistId = artistRefs.find((r) => r.id)?.id;
+  const albumName = extractText(item?.album?.name) || fallbackAlbum || '';
+  const duration = parseDurationSeconds(item);
+  const thumbs = extractThumbnails(item);
+  const rawPrimaryCover = thumbs[0] || fallbackCover;
+  const primaryCover = rawPrimaryCover
+    ? upgradeSafeBaseCoverUrl(rawPrimaryCover, 'lg')
+    : undefined;
+
+  const seedKey = `${artist.toLowerCase()}::${title.toLowerCase()}::${albumName.toLowerCase()}`;
+  const catalogId = `yt-cat-${computeSeed(seedKey).toString(36)}`;
+
+  const resolveParams = new URLSearchParams({
+    title: title.slice(0, 140),
+    artist: artist.slice(0, 140),
+  });
+  if (duration > 0) resolveParams.set('duration', String(duration));
+  if (albumName) resolveParams.set('album', albumName.slice(0, 120));
+
+  return {
+    id: catalogId,
+    title,
+    artist,
+    ...(primaryArtistId ? { artistId: primaryArtistId } : {}),
+    ...(artistRefs.length > 0 ? { artistRefs } : {}),
+    album: albumName,
+    genre: 'YouTube Music',
+    bpm: 0,
+    duration,
+    mood: { x: 0.1, y: 0 },
+    tags: ['youtube', 'catalog'],
+    coverSeed: computeSeed(catalogId),
+    ...(primaryCover ? { coverUrl: primaryCover } : {}),
+    waveform: generateSyntheticWaveform(catalogId, 100),
+    streamUrl: `/api/music/resolve-track?${resolveParams.toString()}`,
+    source: 'youtube',
+    catalogMeta: true,
+    bitrate: 'Catalog Auto',
     sampleRate: '48.0 kHz',
   };
 }
@@ -1958,15 +2053,50 @@ export async function fetchArtistProfile(params: {
   return profile;
 }
 
+function extractAlbumPlaylistFallbackId(album: any, header: any): string | null {
+  const candidates = [
+    album?.audio_playlist_id,
+    album?.playlist_id,
+    header?.audio_playlist_id,
+    header?.playlist_id,
+    header?.play_button?.endpoint?.payload?.playlistId,
+    album?.play_button?.endpoint?.payload?.playlistId,
+    header?.buttons?.find?.((b: any) => b?.endpoint?.payload?.playlistId)?.endpoint?.payload
+      ?.playlistId,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'string' && /^[A-Za-z0-9_-]{10,64}$/.test(cand.trim())) {
+      return cand.trim();
+    }
+  }
+  const rawUrl = typeof album?.url === 'string' ? album.url : '';
+  const urlMatch = rawUrl.match(/[?&]list=([A-Za-z0-9_-]{10,64})/);
+  return urlMatch?.[1] || null;
+}
+
+function normalizeAlbumTitleCompare(raw: string): string {
+  return (raw || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[\(\[\{][^)\]}]*(?:deluxe|remaster(?:ed)?|edition|expanded|bonus|explicit|ep|single)[^)\]}]*[\)\]\}]/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Fetch an Album or EP tracklist & metadata via anonymous Innertube.
+ * Keeps catalog-resolvable fallback rows for tracks missing `videoId` and falls back to
+ * `audio_playlist_id` when album rows are empty.
  */
 export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResponse | null> {
   const cleanId = albumId.trim();
   if (!cleanId) return null;
 
   const store = getHelperStore();
-  const cached = getCached(store.album, cleanId);
+  const cacheKey = `v2:${cleanId}`;
+  const cached = getCached(store.album, cacheKey);
   if (cached) return cached;
 
   try {
@@ -1998,6 +2128,16 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
 
     const tracks: NormalizedTrackItem[] = [];
     const seen = new Set<string>();
+    const pushItem = (item: any) => {
+      const normalized =
+        buildTrackFromYtItem(item, artist, title, coverUrl) ||
+        buildCatalogFallbackTrackFromYtAlbumItem(item, artist, title, coverUrl);
+      if (normalized && !seen.has(normalized.id)) {
+        seen.add(normalized.id);
+        tracks.push(normalized);
+      }
+    };
+
     const rawAlbumItems = [
       ...(Array.isArray(album?.contents) ? album.contents : []),
       ...(Array.isArray((album as any)?.sections)
@@ -2005,10 +2145,30 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
         : []),
     ];
     for (const item of rawAlbumItems) {
-      const normalized = buildTrackFromYtItem(item, artist, title, coverUrl);
-      if (normalized && !seen.has(normalized.id)) {
-        seen.add(normalized.id);
-        tracks.push(normalized);
+      pushItem(item);
+    }
+
+    // Fallback: if getAlbum returned 0 tracks but exposed an audio_playlist_id / playlistId,
+    // fetch the underlying playlist to recover the album tracklist.
+    if (tracks.length === 0) {
+      const fallbackPlaylistId = extractAlbumPlaylistFallbackId(album, header);
+      if (fallbackPlaylistId) {
+        try {
+          const pl: any = await withTimeout(
+            yt.music.getPlaylist(fallbackPlaylistId),
+            3500,
+            'YTMusic getAlbumPlaylist'
+          );
+          const plItems = [
+            ...(Array.isArray(pl?.contents) ? pl.contents : []),
+            ...(Array.isArray(pl?.items) ? pl.items : []),
+          ];
+          for (const item of plItems) {
+            pushItem(item);
+          }
+        } catch {
+          // Non-fatal playlist fallback miss
+        }
       }
     }
 
@@ -2024,10 +2184,91 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
       tracks,
     };
 
-    setCached(store.album, cleanId, result, ALBUM_TTL_MS, 250);
+    setCached(store.album, cacheKey, result, ALBUM_TTL_MS, 250);
     return result;
   } catch (err) {
     console.warn('[ALBUM FETCH ERROR]', err instanceof Error ? err.message : err);
     return null;
+  }
+}
+
+/**
+ * Exact-title YouTube Music album fallback for SoundCloud releases whose tracklists are empty.
+ * Only returns tracks when the normalized album title matches strictly.
+ */
+export async function searchYoutubeMusicAlbumTracksFallback(
+  artist: string,
+  albumTitle: string
+): Promise<NormalizedTrackItem[]> {
+  const cleanTitle = (albumTitle || '').trim();
+  const cleanArtist = (artist || '').trim();
+  const targetTitleNorm = normalizeAlbumTitleCompare(cleanTitle);
+  if (!targetTitleNorm) return [];
+
+  try {
+    const yt = await withTimeout(
+      getAnonymousInnertube(),
+      LIGHT_INNERTUBE_INIT_TIMEOUT_MS,
+      'Innertube init'
+    );
+    const query = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
+    const searchRes: any = await withTimeout(
+      yt.music.search(query, { type: 'album' }),
+      2200,
+      'YTMusic search album fallback'
+    );
+
+    const candidates: any[] = [];
+    if (Array.isArray(searchRes?.albums?.contents)) {
+      candidates.push(...searchRes.albums.contents);
+    }
+    const sections = [
+      ...(Array.isArray(searchRes?.contents) ? searchRes.contents : []),
+      ...(Array.isArray(searchRes?.results) ? searchRes.results : []),
+    ];
+    for (const sec of sections) {
+      if (Array.isArray(sec?.contents)) {
+        candidates.push(...sec.contents);
+      }
+    }
+
+    const targetArtistNorm = normalizeArtistForMatch(cleanArtist);
+    let matchedBrowseId: string | null = null;
+
+    for (const cand of candidates.slice(0, 8)) {
+      const browseId = extractBrowseId(cand);
+      if (!browseId) continue;
+      const candTitle = extractText(cand?.title || cand?.name);
+      const candTitleNorm = normalizeAlbumTitleCompare(candTitle);
+      if (!candTitleNorm || candTitleNorm !== targetTitleNorm) continue;
+
+      if (targetArtistNorm) {
+        const candArtist = cleanArtistName(
+          extractText(cand?.author?.name) ||
+            (Array.isArray(cand?.artists)
+              ? cand.artists.map((a: any) => extractText(a?.name ?? a)).filter(Boolean).join(', ')
+              : '') ||
+            extractText(cand?.subtitle)
+        );
+        const candArtistNorm = normalizeArtistForMatch(candArtist);
+        if (
+          candArtistNorm &&
+          candArtistNorm !== targetArtistNorm &&
+          !candArtistNorm.includes(targetArtistNorm) &&
+          !targetArtistNorm.includes(candArtistNorm)
+        ) {
+          continue;
+        }
+      }
+
+      matchedBrowseId = browseId;
+      break;
+    }
+
+    if (!matchedBrowseId) return [];
+    const detail = await fetchAlbumDetail(matchedBrowseId);
+    return detail?.tracks || [];
+  } catch {
+    return [];
   }
 }

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { fetchAlbumDetail } from '@/lib/yt-music-helpers';
+import { fetchAlbumDetail, searchYoutubeMusicAlbumTracksFallback } from '@/lib/yt-music-helpers';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import {
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   // Native SoundCloud album / playlist / set path (lightweight HTTP fetch, zero yt-dlp)
   if (isScId || validScUrl) {
     const scTarget = isScId ? id : validScUrl!;
-    const scCacheKey = `album:sc:${scTarget.toLowerCase()}`;
+    const scCacheKey = `album:sc:v2:${scTarget.toLowerCase()}`;
     const { data: scDetail, cacheStatus } = await getCachedOrCoalesce(
       'entity',
       scCacheKey,
@@ -39,8 +39,27 @@ export async function GET(req: NextRequest) {
         const detail = await fetchSoundCloudPlaylistByIdOrUrl(scTarget, {
           timeoutMs: 3000,
           signal: req.signal,
+          fallbackUrl: validScUrl || undefined,
         });
         if (!detail) return null;
+
+        let tracks: Array<Record<string, unknown>> = detail.tracks as unknown as Array<
+          Record<string, unknown>
+        >;
+        let tracksUnavailable = Boolean(detail.tracksUnavailable || tracks.length === 0);
+
+        // Soft exact-title YouTube Music album fallback when SoundCloud returned 0 tracks
+        if (tracks.length === 0 && detail.title && detail.artist && !req.signal.aborted) {
+          const ytFallbackTracks = await searchYoutubeMusicAlbumTracksFallback(
+            detail.artist,
+            detail.title
+          ).catch(() => []);
+          if (ytFallbackTracks.length > 0) {
+            tracks = ytFallbackTracks as unknown as Array<Record<string, unknown>>;
+            tracksUnavailable = false;
+          }
+        }
+
         return {
           id: detail.id,
           title: detail.title,
@@ -53,11 +72,12 @@ export async function GET(req: NextRequest) {
           permalinkUrl: detail.permalinkUrl,
           source: 'soundcloud' as const,
           isPlaylist: !detail.isAlbum,
-          tracks: detail.tracks,
+          tracks,
+          tracksUnavailable,
         };
       },
       {
-        shouldCache: (val) => val !== null,
+        shouldCache: (val) => Boolean(val && Array.isArray(val.tracks) && val.tracks.length > 0),
       }
     );
 
@@ -68,7 +88,7 @@ export async function GET(req: NextRequest) {
     return corsJson(
       {
         ...scDetail,
-        tracks: enrichTracksFromMetaCache(scDetail.tracks || []),
+        tracks: enrichTracksFromMetaCache((scDetail.tracks || []) as any[]),
       },
       {
         headers: {
@@ -79,7 +99,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const albumCacheKey = `album:${id}`;
+  const albumCacheKey = `album:v2:${id}`;
   const { data: album, cacheStatus } = await getCachedOrCoalesce(
     'entity',
     albumCacheKey,

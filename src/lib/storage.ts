@@ -5,6 +5,13 @@ import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import type { Locale } from './i18n/types';
 import { resetTasteProfile } from './tasteEngine';
 import { clearThemeFromStorage } from './themeEngine';
+import {
+  normalizePlaylistImportSource,
+  type PlaylistImportProvider,
+  type PlaylistImportSource,
+} from './playlistSync';
+
+export type { PlaylistImportProvider, PlaylistImportSource };
 
 export interface StoredLocalTrack {
   id: string;
@@ -64,6 +71,7 @@ export interface SerializedPlaylist {
   description?: string;
   coverUrl?: string;
   collabPlaylistId?: string;
+  importSource?: PlaylistImportSource;
   trackIds: string[];
   cachedTracks?: Omit<StoredOnlineTrack, 'waveform'>[];
   createdAt: number;
@@ -887,22 +895,27 @@ export function savePlaylistsToStorage(
     description?: string;
     coverUrl?: string;
     collabPlaylistId?: string;
+    importSource?: PlaylistImportSource;
     tracks: any[];
   }[]
 ): void {
   if (typeof window === 'undefined') return;
   const now = Date.now();
-  const serialized: SerializedPlaylist[] = playlists.map((pl) => ({
-    id: pl.id,
-    name: pl.name,
-    ...(pl.description ? { description: pl.description } : {}),
-    ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-    ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-    trackIds: pl.tracks.map((t) => t.id),
-    // Store compact representation of tracks without waveform/buffer for fast offline recovery
-    cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
-    createdAt: now,
-  }));
+  const serialized: SerializedPlaylist[] = playlists.map((pl) => {
+    const cleanImportSource = normalizePlaylistImportSource(pl.importSource);
+    return {
+      id: pl.id,
+      name: pl.name,
+      ...(pl.description ? { description: pl.description } : {}),
+      ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
+      ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+      ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
+      trackIds: pl.tracks.map((t) => t.id),
+      // Store compact representation of tracks without waveform/buffer for fast offline recovery
+      cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
+      createdAt: now,
+    };
+  });
   cachedPlaylists = serialized;
   pendingPlaylists = serialized;
   ensureStorageFlushListeners();

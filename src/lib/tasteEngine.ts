@@ -21,6 +21,25 @@ export interface RecentPlay {
   lastPlayedAt: number;
 }
 
+export type ListeningHistorySource = 'youtube' | 'soundcloud' | 'audius' | 'spotify' | 'local';
+
+export interface ListeningHistoryEntry {
+  id: string;
+  source: ListeningHistorySource;
+  title: string;
+  artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  coverUrl?: string;
+  streamUrl?: string;
+  duration: number;
+  playCount: number;
+  completedCount: number;
+  skipCount: number;
+  firstPlayedAt: number;
+  lastPlayedAt: number;
+}
+
 export type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'night';
 
 export interface PulseTrackStat {
@@ -69,6 +88,7 @@ export interface TasteProfile {
   artistUpdatedAt: Record<string, number>;
   genreWeights: Record<string, number>;
   recentPlays: RecentPlay[];
+  listeningHistory: ListeningHistoryEntry[];
   recentSeeds: TasteSeed[];
   dislikedIds: string[];
   dislikedArtists: string[];
@@ -104,6 +124,7 @@ export interface RecommendationPayload {
 
 const TASTE_KEY = 'monolith_taste_profile';
 const MAX_RECENT_PLAYS = 50;
+const MAX_LISTENING_HISTORY = 200;
 const MAX_DISLIKED_IDS = 200;
 const MAX_DISLIKED_ARTISTS = 100;
 const MAX_RECENT_SEEDS = 30;
@@ -137,6 +158,7 @@ function createDefaultProfile(): TasteProfile {
     artistUpdatedAt: {},
     genreWeights: {},
     recentPlays: [],
+    listeningHistory: [],
     recentSeeds: [],
     dislikedIds: [],
     dislikedArtists: [],
@@ -145,6 +167,54 @@ function createDefaultProfile(): TasteProfile {
     selectedGenres: ['Phonk', 'Dark Synthwave'],
     pulseStats: createDefaultPulseStats(),
   };
+}
+
+export function inferHistorySource(
+  rawId?: string | null,
+  rawSource?: string | null
+): ListeningHistorySource {
+  if (
+    rawSource === 'youtube' ||
+    rawSource === 'soundcloud' ||
+    rawSource === 'audius' ||
+    rawSource === 'spotify' ||
+    rawSource === 'local'
+  ) {
+    return rawSource;
+  }
+  const id = (rawId || '').trim();
+  if (id.startsWith('sc-')) return 'soundcloud';
+  if (id.startsWith('audius-')) return 'audius';
+  if (id.startsWith('sp-') || id.startsWith('dz-') || id.startsWith('it-')) return 'spotify';
+  if (id.startsWith('local-')) return 'local';
+  return 'youtube';
+}
+
+function defaultStreamUrlForHistory(id: string, source: ListeningHistorySource): string | undefined {
+  if (source === 'youtube') {
+    const vid = extractYtVideoId(id, 'youtube');
+    return vid ? `/api/music/stream?provider=youtube&id=${vid}` : undefined;
+  }
+  if (source === 'soundcloud') {
+    const clean = id.replace(/^sc-/, '');
+    if (/^\d{4,16}$/.test(clean)) {
+      return `/api/music/stream?provider=soundcloud&id=${clean}`;
+    }
+    return undefined;
+  }
+  if (source === 'audius') {
+    const clean = id.replace(/^audius-/, '');
+    return clean ? `/api/music/stream?provider=audius&id=${clean}` : undefined;
+  }
+  return undefined;
+}
+
+function defaultCoverUrlForHistory(id: string, source: ListeningHistorySource): string | undefined {
+  if (source === 'youtube') {
+    const vid = extractYtVideoId(id, 'youtube');
+    return vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : undefined;
+  }
+  return undefined;
 }
 
 function isBrowser(): boolean {
@@ -236,6 +306,102 @@ export function normalizeTasteProfile(raw: unknown): TasteProfile {
       .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
       .slice(0, MAX_RECENT_PLAYS);
   }
+
+  // Normalize unified multi-provider listeningHistory (YT + SC + Audius, up to 200 entries)
+  const historyMap = new Map<string, ListeningHistoryEntry>();
+  if (Array.isArray(obj.listeningHistory)) {
+    for (const rawEntry of obj.listeningHistory) {
+      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      const e = rawEntry as Record<string, unknown>;
+      const rawId = typeof e.id === 'string' ? e.id.trim() : '';
+      if (!rawId) continue;
+      const source = inferHistorySource(
+        rawId,
+        typeof e.source === 'string' ? e.source : undefined
+      );
+      const lastPlayedAt = Math.max(0, Number(e.lastPlayedAt) || 0);
+      const firstPlayedAt = Math.max(
+        0,
+        Number(e.firstPlayedAt) || lastPlayedAt
+      );
+      const item: ListeningHistoryEntry = {
+        id: rawId,
+        source,
+        title: typeof e.title === 'string' && e.title.trim() ? e.title.trim() : 'Untitled Track',
+        artist: typeof e.artist === 'string' && e.artist.trim() ? e.artist.trim() : 'Unknown Artist',
+        ...(typeof e.artistId === 'string' && e.artistId.trim()
+          ? { artistId: e.artistId.trim() }
+          : {}),
+        ...(typeof e.artistUrl === 'string' && e.artistUrl.trim()
+          ? { artistUrl: e.artistUrl.trim() }
+          : {}),
+        ...(typeof e.coverUrl === 'string' && e.coverUrl.trim()
+          ? { coverUrl: e.coverUrl.trim() }
+          : defaultCoverUrlForHistory(rawId, source)
+          ? { coverUrl: defaultCoverUrlForHistory(rawId, source) }
+          : {}),
+        ...(typeof e.streamUrl === 'string' && e.streamUrl.trim()
+          ? { streamUrl: e.streamUrl.trim() }
+          : defaultStreamUrlForHistory(rawId, source)
+          ? { streamUrl: defaultStreamUrlForHistory(rawId, source) }
+          : {}),
+        duration:
+          typeof e.duration === 'number' && Number.isFinite(e.duration) && e.duration > 0
+            ? Math.round(e.duration)
+            : 0,
+        playCount: Math.max(0, Math.round(Number(e.playCount) || 0)),
+        completedCount: Math.max(0, Math.round(Number(e.completedCount) || 0)),
+        skipCount: Math.max(0, Math.round(Number(e.skipCount) || 0)),
+        firstPlayedAt,
+        lastPlayedAt,
+      };
+      const prev = historyMap.get(rawId);
+      if (!prev) {
+        historyMap.set(rawId, item);
+      } else {
+        const newer = item.lastPlayedAt >= prev.lastPlayedAt ? item : prev;
+        historyMap.set(rawId, {
+          ...newer,
+          coverUrl: newer.coverUrl || prev.coverUrl || item.coverUrl,
+          artistId: newer.artistId || prev.artistId || item.artistId,
+          artistUrl: newer.artistUrl || prev.artistUrl || item.artistUrl,
+          streamUrl: newer.streamUrl || prev.streamUrl || item.streamUrl,
+          duration: newer.duration || prev.duration || item.duration,
+          playCount: Math.max(prev.playCount, item.playCount),
+          completedCount: Math.max(prev.completedCount, item.completedCount),
+          skipCount: Math.max(prev.skipCount, item.skipCount),
+          firstPlayedAt:
+            prev.firstPlayedAt > 0 && item.firstPlayedAt > 0
+              ? Math.min(prev.firstPlayedAt, item.firstPlayedAt)
+              : prev.firstPlayedAt || item.firstPlayedAt,
+          lastPlayedAt: Math.max(prev.lastPlayedAt, item.lastPlayedAt),
+        });
+      }
+    }
+  }
+  // Backfill legacy recentPlays so existing users get shelves immediately without waiting
+  if (historyMap.size === 0 && base.recentPlays.length > 0) {
+    for (const rp of base.recentPlays) {
+      const id = `yt-${rp.videoId}`;
+      historyMap.set(id, {
+        id,
+        source: 'youtube',
+        title: rp.title,
+        artist: rp.artist,
+        coverUrl: `https://i.ytimg.com/vi/${rp.videoId}/hqdefault.jpg`,
+        streamUrl: `/api/music/stream?provider=youtube&id=${rp.videoId}`,
+        duration: 0,
+        playCount: rp.playCount,
+        completedCount: rp.completedCount,
+        skipCount: rp.skipCount,
+        firstPlayedAt: rp.lastPlayedAt,
+        lastPlayedAt: rp.lastPlayedAt,
+      });
+    }
+  }
+  base.listeningHistory = Array.from(historyMap.values())
+    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+    .slice(0, MAX_LISTENING_HISTORY);
 
   if (Array.isArray(obj.recentSeeds)) {
     base.recentSeeds = obj.recentSeeds
@@ -527,28 +693,116 @@ function upsertRecentPlay(
   return next;
 }
 
+function upsertListeningHistoryEntry(
+  profile: TasteProfile,
+  track: {
+    id: string;
+    title?: string;
+    artist?: string;
+    artistId?: string;
+    artistUrl?: string;
+    coverUrl?: string;
+    streamUrl?: string;
+    duration?: number;
+    source?: string;
+  },
+  updater: (entry: ListeningHistoryEntry) => ListeningHistoryEntry
+): ListeningHistoryEntry | null {
+  const rawId = (track?.id || '').trim();
+  if (!rawId) return null;
+  const now = Date.now();
+  const source = inferHistorySource(rawId, track.source);
+  const idx = profile.listeningHistory.findIndex((p) => p.id === rawId);
+  const existing: ListeningHistoryEntry =
+    idx >= 0
+      ? profile.listeningHistory[idx]
+      : {
+          id: rawId,
+          source,
+          title: (track.title || '').trim() || 'Untitled Track',
+          artist: (track.artist || '').trim() || 'Unknown Artist',
+          ...(track.artistId ? { artistId: track.artistId } : {}),
+          ...(track.artistUrl ? { artistUrl: track.artistUrl } : {}),
+          ...(track.coverUrl
+            ? { coverUrl: track.coverUrl }
+            : defaultCoverUrlForHistory(rawId, source)
+            ? { coverUrl: defaultCoverUrlForHistory(rawId, source) }
+            : {}),
+          ...(track.streamUrl
+            ? { streamUrl: track.streamUrl }
+            : defaultStreamUrlForHistory(rawId, source)
+            ? { streamUrl: defaultStreamUrlForHistory(rawId, source) }
+            : {}),
+          duration:
+            typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
+              ? Math.round(track.duration)
+              : 0,
+          playCount: 0,
+          completedCount: 0,
+          skipCount: 0,
+          firstPlayedAt: now,
+          lastPlayedAt: now,
+        };
+
+  const next = updater({
+    ...existing,
+    source,
+    title: (track.title || '').trim() || existing.title,
+    artist: (track.artist || '').trim() || existing.artist,
+    ...(track.artistId ? { artistId: track.artistId } : existing.artistId ? { artistId: existing.artistId } : {}),
+    ...(track.artistUrl ? { artistUrl: track.artistUrl } : existing.artistUrl ? { artistUrl: existing.artistUrl } : {}),
+    ...(track.coverUrl ? { coverUrl: track.coverUrl } : existing.coverUrl ? { coverUrl: existing.coverUrl } : {}),
+    ...(track.streamUrl ? { streamUrl: track.streamUrl } : existing.streamUrl ? { streamUrl: existing.streamUrl } : {}),
+    duration:
+      typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0
+        ? Math.round(track.duration)
+        : existing.duration,
+    firstPlayedAt: existing.firstPlayedAt || now,
+    lastPlayedAt: now,
+  });
+
+  profile.listeningHistory = [
+    next,
+    ...profile.listeningHistory.filter((p) => p.id !== rawId),
+  ].slice(0, MAX_LISTENING_HISTORY);
+
+  return next;
+}
+
 /**
- * Record when a YouTube track starts playing. Reinforces repeat plays automatically.
+ * Record when any track (YouTube, SoundCloud, Audius, etc.) starts playing.
+ * Reinforces repeat plays automatically across providers.
  */
 export function recordPlayStart(track: {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  coverUrl?: string;
+  streamUrl?: string;
+  duration?: number;
   source?: string;
 }): void {
   if (!track?.id) return;
-  const videoId = extractYtVideoId(track.id, track.source);
-  if (!videoId) return;
-
   const profile = loadTasteProfile();
   const now = Date.now();
-  const updated = upsertRecentPlay(profile, videoId, track.title, track.artist, (entry) => ({
+
+  const histEntry = upsertListeningHistoryEntry(profile, track, (entry) => ({
     ...entry,
     playCount: entry.playCount + 1,
   }));
 
+  const videoId = extractYtVideoId(track.id, track.source);
+  if (videoId) {
+    upsertRecentPlay(profile, videoId, track.title, track.artist, (entry) => ({
+      ...entry,
+      playCount: entry.playCount + 1,
+    }));
+  }
+
   // Repeat listen boosts affinity gently
-  if (updated.playCount >= 2) {
+  if (histEntry && histEntry.playCount >= 2) {
     updateArtistWeight(profile, track.artist, 1.5, now);
   }
 
@@ -562,6 +816,11 @@ export function recordCompletedListen(track: {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  coverUrl?: string;
+  streamUrl?: string;
+  duration?: number;
   genre?: string;
   source?: string;
 }): void {
@@ -574,6 +833,12 @@ export function recordCompletedListen(track: {
     const genreKey = track.genre.trim().toLowerCase();
     profile.genreWeights[genreKey] = (profile.genreWeights[genreKey] || 0) + 2;
   }
+
+  upsertListeningHistoryEntry(profile, track, (entry) => ({
+    ...entry,
+    playCount: Math.max(1, entry.playCount),
+    completedCount: entry.completedCount + 1,
+  }));
 
   const videoId = extractYtVideoId(track.id, track.source);
   if (videoId) {
@@ -607,6 +872,11 @@ export function recordQuickSkip(track: {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  coverUrl?: string;
+  streamUrl?: string;
+  duration?: number;
   source?: string;
 }): void {
   if (!track?.id) return;
@@ -614,6 +884,12 @@ export function recordQuickSkip(track: {
   const now = Date.now();
 
   updateArtistWeight(profile, track.artist, -2, now);
+
+  upsertListeningHistoryEntry(profile, track, (entry) => ({
+    ...entry,
+    playCount: Math.max(1, entry.playCount),
+    skipCount: entry.skipCount + 1,
+  }));
 
   const videoId = extractYtVideoId(track.id, track.source);
   if (videoId) {
@@ -1428,4 +1704,473 @@ export function getPulseSnapshot(): PulseSnapshot {
     topTracks: rankedTracks.slice(0, 5),
     topMixTracks: rankedTracks.slice(0, 20),
   };
+}
+
+/* ========================================================================= */
+/*          FOR YOU Local Auto-Shelves (Zero Extra Server Requests)          */
+/* ========================================================================= */
+
+export interface ShelfTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  streamUrl?: string;
+  source?: 'audius' | 'youtube' | 'soundcloud' | 'spotify' | 'demo' | 'local';
+  externalUrl?: string;
+  catalogMeta?: boolean;
+  recommendReason?: string;
+}
+
+export interface AutoMixShelfCard {
+  kind: 'replay' | 'archive';
+  tracks: ShelfTrackItem[];
+  collageCovers: string[];
+}
+
+export interface ShelfArtistItem {
+  name: string;
+  artistId?: string;
+  artistUrl?: string;
+  avatarUrl?: string;
+  source: 'youtube' | 'soundcloud' | 'auto';
+  playCount: number;
+}
+
+export interface ListenAgainShelfData {
+  mix: AutoMixShelfCard;
+  tracks: ShelfTrackItem[];
+  artists: ShelfArtistItem[];
+}
+
+export interface ForgottenFavoritesShelfData {
+  mix: AutoMixShelfCard;
+  tracks: ShelfTrackItem[];
+}
+
+export interface BecauseYouListenedShelfData {
+  anchorName: string;
+  anchorKind: 'artist' | 'track';
+  anchorCoverUrl?: string;
+  tracks: ShelfTrackItem[];
+}
+
+export interface LocalShelfInput {
+  profile?: TasteProfile;
+  likedIds?: Record<string, boolean>;
+  library?: ShelfTrackItem[];
+  history?: ShelfTrackItem[];
+  playlists?: Array<{ tracks?: ShelfTrackItem[] }>;
+  now?: number;
+}
+
+const REPLAY_WINDOW_DAYS = 14;
+const REPLAY_WINDOW_MS = REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+const FORGOTTEN_MIN_AGE_MS = REPLAY_WINDOW_MS;
+
+function hashShelfSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0) || 41;
+}
+
+function buildShelfTrackLookup(input: LocalShelfInput): Map<string, ShelfTrackItem> {
+  const map = new Map<string, ShelfTrackItem>();
+  const register = (tr?: ShelfTrackItem | null) => {
+    if (!tr?.id) return;
+    if (!map.has(tr.id)) {
+      map.set(tr.id, tr);
+    }
+    const vid = extractYtVideoId(tr.id, tr.source);
+    if (vid && !map.has(`yt-${vid}`)) {
+      map.set(`yt-${vid}`, tr);
+    }
+  };
+  for (const tr of input.library || []) register(tr);
+  for (const tr of input.history || []) register(tr);
+  for (const pl of input.playlists || []) {
+    for (const tr of pl?.tracks || []) register(tr);
+  }
+  return map;
+}
+
+function historyEntryToShelfTrack(
+  entry: ListeningHistoryEntry,
+  lookup: Map<string, ShelfTrackItem>,
+  albumLabel: string
+): ShelfTrackItem | null {
+  const rich = lookup.get(entry.id);
+  if (rich) {
+    return {
+      ...rich,
+      coverUrl: rich.coverUrl || entry.coverUrl,
+      artistId: rich.artistId || entry.artistId,
+      artistUrl: rich.artistUrl || entry.artistUrl,
+      duration: rich.duration > 0 ? rich.duration : entry.duration,
+    };
+  }
+  const streamUrl = entry.streamUrl || defaultStreamUrlForHistory(entry.id, entry.source);
+  if (!streamUrl && entry.source !== 'local') return null;
+
+  return {
+    id: entry.id,
+    title: entry.title,
+    artist: entry.artist,
+    ...(entry.artistId ? { artistId: entry.artistId } : {}),
+    ...(entry.artistUrl ? { artistUrl: entry.artistUrl } : {}),
+    album: albumLabel,
+    genre: entry.source === 'soundcloud' ? 'SoundCloud' : 'YouTube Music',
+    bpm: 0,
+    duration: entry.duration || 0,
+    mood: { x: 0.1, y: 0.1 },
+    tags: [entry.source === 'soundcloud' ? 'soundcloud' : 'youtube'],
+    coverSeed: hashShelfSeed(entry.id),
+    ...(entry.coverUrl ? { coverUrl: entry.coverUrl } : {}),
+    ...(streamUrl ? { streamUrl } : {}),
+    source: entry.source,
+  };
+}
+
+function buildDislikeSets(profile: TasteProfile): {
+  dislikedIds: Set<string>;
+  dislikedArtists: Set<string>;
+} {
+  const dislikedIds = new Set<string>();
+  for (const id of profile.dislikedIds || []) {
+    dislikedIds.add(id);
+    dislikedIds.add(`yt-${id}`);
+  }
+  const dislikedArtists = new Set<string>();
+  for (const a of profile.dislikedArtists || []) {
+    const norm = normalizeArtistName(a);
+    if (norm) dislikedArtists.add(norm);
+  }
+  return { dislikedIds, dislikedArtists };
+}
+
+function isHistoryEntryLiked(
+  entry: ListeningHistoryEntry,
+  likedIds: Record<string, boolean>
+): boolean {
+  if (likedIds[entry.id]) return true;
+  const vid = extractYtVideoId(entry.id, entry.source);
+  if (vid && (likedIds[vid] || likedIds[`yt-${vid}`])) return true;
+  return false;
+}
+
+function collectCollageCovers(tracks: ShelfTrackItem[], maxCount = 4): string[] {
+  const covers: string[] = [];
+  const seen = new Set<string>();
+  for (const tr of tracks) {
+    if (!tr.coverUrl || seen.has(tr.coverUrl)) continue;
+    seen.add(tr.coverUrl);
+    covers.push(tr.coverUrl);
+    if (covers.length >= maxCount) break;
+  }
+  return covers;
+}
+
+/**
+ * Pure selector for the "Listen Again / Replay Radar" shelf (last 14 days, YT + SC).
+ * Returns a Replay Mix auto-card (up to 25 tracks, 4 collage covers), 8-10 tracks, and 2-3 top artists.
+ */
+export function getListenAgainShelf(input: LocalShelfInput): ListenAgainShelfData | null {
+  const profile = input.profile ?? loadTasteProfile();
+  const likedIds = input.likedIds || {};
+  const now = input.now ?? Date.now();
+  const lookup = buildShelfTrackLookup(input);
+  const { dislikedIds, dislikedArtists } = buildDislikeSets(profile);
+
+  const recentEntries = (profile.listeningHistory || []).filter((entry) => {
+    if (!entry?.id || !entry.lastPlayedAt) return false;
+    if (now - entry.lastPlayedAt > REPLAY_WINDOW_MS) return false;
+    const vid = extractYtVideoId(entry.id, entry.source);
+    if (dislikedIds.has(entry.id) || (vid && dislikedIds.has(vid))) return false;
+    const artistNorm = normalizeArtistName(entry.artist);
+    if (artistNorm && dislikedArtists.has(artistNorm)) return false;
+    const liked = isHistoryEntryLiked(entry, likedIds);
+    const skipOnly = entry.skipCount > 0 && entry.completedCount === 0 && !liked;
+    if (skipOnly) return false;
+    return entry.playCount > 0 || entry.completedCount > 0 || liked;
+  });
+
+  if (recentEntries.length === 0) return null;
+
+  const ranked = recentEntries
+    .map((entry) => {
+      const liked = isHistoryEntryLiked(entry, likedIds);
+      const ageDays = Math.max(0, (now - entry.lastPlayedAt) / (24 * 60 * 60 * 1000));
+      const recency = Math.exp(-ageDays / 7);
+      const score =
+        (entry.completedCount * 2.8 + entry.playCount * 1.4 + (liked ? 2.5 : 0)) *
+        (0.55 + 0.45 * recency);
+      return { entry, score };
+    })
+    .sort((a, b) => b.score - a.score || b.entry.lastPlayedAt - a.entry.lastPlayedAt);
+
+  const mixTracks: ShelfTrackItem[] = [];
+  const seenKeys = new Set<string>();
+  for (const { entry } of ranked) {
+    const track = historyEntryToShelfTrack(entry, lookup, 'Replay Mix');
+    if (!track) continue;
+    const key = normalizeTrackDedupeKey(track.artist, track.title) || track.id;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    mixTracks.push(track);
+    if (mixTracks.length >= 25) break;
+  }
+
+  if (mixTracks.length === 0) return null;
+
+  // Top 2-3 artists from last 14 days
+  const artistBuckets = new Map<
+    string,
+    { name: string; artistId?: string; artistUrl?: string; avatarUrl?: string; source: 'youtube' | 'soundcloud' | 'auto'; score: number; playCount: number }
+  >();
+  for (const { entry, score } of ranked) {
+    const cleanArtist = (entry.artist || '')
+      .split(/,|&|\b(?:feat|ft|featuring)\b|\s\/\s/i)[0]
+      ?.replace(/\s*-\s*Topic$/i, '')
+      .trim();
+    const norm = normalizeArtistName(cleanArtist);
+    if (!norm || norm === 'unknown artist' || norm === 'youtube artist' || norm === 'soundcloud artist') {
+      continue;
+    }
+    const prev = artistBuckets.get(norm);
+    const src: 'youtube' | 'soundcloud' | 'auto' =
+      entry.source === 'soundcloud' ? 'soundcloud' : 'auto';
+    if (!prev) {
+      artistBuckets.set(norm, {
+        name: cleanArtist,
+        artistId: entry.artistId,
+        artistUrl: entry.artistUrl,
+        avatarUrl: entry.coverUrl,
+        source: src,
+        score,
+        playCount: Math.max(1, entry.playCount),
+      });
+    } else {
+      prev.score += score;
+      prev.playCount += Math.max(1, entry.playCount);
+      if (!prev.avatarUrl && entry.coverUrl) prev.avatarUrl = entry.coverUrl;
+      if (!prev.artistId && entry.artistId) prev.artistId = entry.artistId;
+      if (!prev.artistUrl && entry.artistUrl) prev.artistUrl = entry.artistUrl;
+    }
+  }
+
+  const artists: ShelfArtistItem[] = Array.from(artistBuckets.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ score: _s, ...rest }) => rest);
+
+  return {
+    mix: {
+      kind: 'replay',
+      tracks: mixTracks,
+      collageCovers: collectCollageCovers(mixTracks, 4),
+    },
+    tracks: mixTracks.slice(0, 10),
+    artists,
+  };
+}
+
+/**
+ * Pure selector for the "Forgotten Favorites / Time Capsule" shelf.
+ * Includes tracks with (playCount >= 2 || isLiked) AND lastPlayedAt older than 14 days.
+ * Strictly returns null if fewer than 3 tracks qualify so the shelf stays hidden.
+ */
+export function getForgottenFavoritesShelf(
+  input: LocalShelfInput
+): ForgottenFavoritesShelfData | null {
+  const profile = input.profile ?? loadTasteProfile();
+  const likedIds = input.likedIds || {};
+  const now = input.now ?? Date.now();
+  const lookup = buildShelfTrackLookup(input);
+  const { dislikedIds, dislikedArtists } = buildDislikeSets(profile);
+
+  const forgottenEntries = (profile.listeningHistory || []).filter((entry) => {
+    if (!entry?.id || !entry.lastPlayedAt) return false;
+    if (now - entry.lastPlayedAt <= FORGOTTEN_MIN_AGE_MS) return false;
+    const vid = extractYtVideoId(entry.id, entry.source);
+    if (dislikedIds.has(entry.id) || (vid && dislikedIds.has(vid))) return false;
+    const artistNorm = normalizeArtistName(entry.artist);
+    if (artistNorm && dislikedArtists.has(artistNorm)) return false;
+    const liked = isHistoryEntryLiked(entry, likedIds);
+    if (!liked && entry.playCount < 2) return false;
+    const skipOnly = entry.skipCount > 0 && entry.completedCount === 0 && !liked;
+    return !skipOnly;
+  });
+
+  if (forgottenEntries.length < 3) return null;
+
+  const ranked = forgottenEntries
+    .map((entry) => {
+      const liked = isHistoryEntryLiked(entry, likedIds);
+      const ageDays = Math.min(180, (now - entry.lastPlayedAt) / (24 * 60 * 60 * 1000));
+      const score =
+        entry.completedCount * 2.5 +
+        entry.playCount * 1.6 +
+        (liked ? 3.5 : 0) +
+        Math.min(3, ageDays / 30);
+      return { entry, score };
+    })
+    .sort((a, b) => b.score - a.score || a.entry.lastPlayedAt - b.entry.lastPlayedAt);
+
+  const mixTracks: ShelfTrackItem[] = [];
+  const seenKeys = new Set<string>();
+  for (const { entry } of ranked) {
+    const track = historyEntryToShelfTrack(entry, lookup, 'Archive Mix');
+    if (!track) continue;
+    const key = normalizeTrackDedupeKey(track.artist, track.title) || track.id;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    mixTracks.push(track);
+    if (mixTracks.length >= 25) break;
+  }
+
+  if (mixTracks.length < 3) return null;
+
+  return {
+    mix: {
+      kind: 'archive',
+      tracks: mixTracks,
+      collageCovers: collectCollageCovers(mixTracks, 4),
+    },
+    tracks: mixTracks.slice(0, 10),
+  };
+}
+
+/**
+ * Pure selector for the "Quick Picks" compact grid (8-12 deduped tracks blending fresh likes + For You).
+ */
+export function getQuickPicksGrid(
+  input: LocalShelfInput,
+  forYouTracks: ShelfTrackItem[]
+): ShelfTrackItem[] {
+  const profile = input.profile ?? loadTasteProfile();
+  const likedIds = input.likedIds || {};
+  const lookup = buildShelfTrackLookup(input);
+  const { dislikedIds, dislikedArtists } = buildDislikeSets(profile);
+
+  const out: ShelfTrackItem[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (tr?: ShelfTrackItem | null): boolean => {
+    if (!tr?.id) return false;
+    const vid = extractYtVideoId(tr.id, tr.source);
+    if (dislikedIds.has(tr.id) || (vid && dislikedIds.has(vid))) return false;
+    const artistNorm = normalizeArtistName(tr.artist);
+    if (artistNorm && dislikedArtists.has(artistNorm)) return false;
+    if (seenIds.has(tr.id) || (vid && seenIds.has(vid))) return false;
+    const key = normalizeTrackDedupeKey(tr.artist, tr.title);
+    if (key && seenKeys.has(key)) return false;
+    seenIds.add(tr.id);
+    if (vid) seenIds.add(vid);
+    if (key) seenKeys.add(key);
+    out.push(tr);
+    return true;
+  };
+
+  // Up to 4 fresh likes first (interleaved with fresh For You below)
+  const freshLikes: ShelfTrackItem[] = [];
+  for (const [id, liked] of Object.entries(likedIds)) {
+    if (!liked) continue;
+    const found = lookup.get(id);
+    if (found) {
+      freshLikes.push(found);
+      if (freshLikes.length >= 4) break;
+    }
+  }
+
+  const freshRecs = Array.isArray(forYouTracks) ? forYouTracks : [];
+  let li = 0;
+  let ri = 0;
+  while (out.length < 12 && (li < freshLikes.length || ri < freshRecs.length)) {
+    if (ri < freshRecs.length) pushUnique(freshRecs[ri++]);
+    if (out.length < 12 && ri < freshRecs.length) pushUnique(freshRecs[ri++]);
+    if (out.length < 12 && li < freshLikes.length) pushUnique(freshLikes[li++]);
+  }
+
+  return out.slice(0, 12);
+}
+
+/**
+ * Pure selector for 1-2 "Because you listened to <Artist/Track>" shelves built from overlapping For You tracks.
+ */
+export function getBecauseYouListenedShelf(
+  input: LocalShelfInput,
+  forYouTracks: ShelfTrackItem[]
+): BecauseYouListenedShelfData[] {
+  if (!Array.isArray(forYouTracks) || forYouTracks.length < 4) return [];
+  const profile = input.profile ?? loadTasteProfile();
+  const now = input.now ?? Date.now();
+
+  // Rank candidate anchor artists from recent listeningHistory + recentSeeds
+  const artistScores = new Map<string, { name: string; coverUrl?: string; score: number }>();
+  for (const entry of profile.listeningHistory || []) {
+    if (!entry?.artist) continue;
+    const cleanArtist = entry.artist
+      .split(/,|&|\b(?:feat|ft|featuring)\b|\s\/\s/i)[0]
+      ?.replace(/\s*-\s*Topic$/i, '')
+      .trim();
+    const norm = normalizeArtistName(cleanArtist);
+    if (!norm || norm === 'unknown artist' || norm === 'youtube artist') continue;
+    const ageDays = Math.max(0, (now - (entry.lastPlayedAt || now)) / (24 * 60 * 60 * 1000));
+    const recency = Math.exp(-ageDays / 14);
+    const weight = (entry.completedCount * 2 + entry.playCount) * recency;
+    const prev = artistScores.get(norm);
+    if (!prev) {
+      artistScores.set(norm, { name: cleanArtist, coverUrl: entry.coverUrl, score: weight });
+    } else {
+      prev.score += weight;
+      if (!prev.coverUrl && entry.coverUrl) prev.coverUrl = entry.coverUrl;
+    }
+  }
+
+  const anchors = Array.from(artistScores.entries())
+    .sort((a, b) => b[1].score - a[1].score)
+    .slice(0, 6);
+
+  const shelves: BecauseYouListenedShelfData[] = [];
+  const usedTrackIds = new Set<string>();
+
+  for (const [normAnchor, info] of anchors) {
+    if (shelves.length >= 2) break;
+    const matched = forYouTracks.filter((tr) => {
+      if (!tr?.id || usedTrackIds.has(tr.id)) return false;
+      const trArtistNorm = normalizeArtistName(tr.artist);
+      const reasonLow = (tr.recommendReason || '').toLowerCase();
+      return (
+        trArtistNorm.includes(normAnchor) ||
+        normAnchor.includes(trArtistNorm) ||
+        (normAnchor.length >= 3 && reasonLow.includes(normAnchor))
+      );
+    });
+    if (matched.length < 2) continue;
+
+    const shelfTracks = matched.slice(0, 8);
+    for (const tr of shelfTracks) usedTrackIds.add(tr.id);
+    shelves.push({
+      anchorName: info.name,
+      anchorKind: 'artist',
+      anchorCoverUrl: info.coverUrl || shelfTracks[0]?.coverUrl,
+      tracks: shelfTracks,
+    });
+  }
+
+  return shelves;
 }

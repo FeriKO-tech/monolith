@@ -31,6 +31,7 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  Link2Off,
   ArrowUpDown,
   Upload,
   FileText,
@@ -42,16 +43,22 @@ import { TrackTable } from '@/components/discover/TrackTable';
 import {
   resolveApiUrl,
   isLocalOrigin,
+  fetchYoutubePlaylist,
+  fetchSpotifyPlaylist,
   fetchSoundCloudPlaylist,
   SoundCloudImportPreviewData,
 } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import {
-  buildSpotifySearchQueries,
-  pickBestTrackMatch,
+  matchImportedTrack,
   SpotifyImportPreviewData,
   SpotifyTrackPreviewItem,
 } from '@/lib/spotifyMatch';
+import {
+  buildInitialKnownSourceKeys,
+  type PlaylistImportProvider,
+  type PlaylistImportSource,
+} from '@/lib/playlistSync';
 import {
   CollabPlaylistDoc,
   CollabPlaylistTrack,
@@ -118,6 +125,10 @@ export const PlaylistsView: React.FC = () => {
     clearCollabError,
     showPlaylistToast,
     addTrackToPlaylist,
+    syncingPlaylistIds,
+    syncPlaylistFromSource,
+    setPlaylistAutoSync,
+    unlinkPlaylistImportSource,
   } = useMonolithStore(
     useShallow((s) => ({
       playlists: s.playlists,
@@ -126,6 +137,10 @@ export const PlaylistsView: React.FC = () => {
       createPlaylist: s.createPlaylist,
       addImportedPlaylist: s.addImportedPlaylist,
       addTrackToPlaylist: s.addTrackToPlaylist,
+      syncingPlaylistIds: s.syncingPlaylistIds,
+      syncPlaylistFromSource: s.syncPlaylistFromSource,
+      setPlaylistAutoSync: s.setPlaylistAutoSync,
+      unlinkPlaylistImportSource: s.unlinkPlaylistImportSource,
       updatePlaylistMeta: s.updatePlaylistMeta,
       deletePlaylist: s.deletePlaylist,
       hiddenSystemPlaylistIds: s.hiddenSystemPlaylistIds,
@@ -203,6 +218,7 @@ export const PlaylistsView: React.FC = () => {
   // Import Playlist Modal State (YouTube Playlist, Spotify, SoundCloud, or Text/CSV)
   const [showImportModal, setShowImportModal] = useState(false);
   const [importTab, setImportTab] = useState<'youtube' | 'spotify' | 'soundcloud' | 'text'>('youtube');
+  const [importAutoSync, setImportAutoSync] = useState(true);
   const [universalRawText, setUniversalRawText] = useState('');
   const [universalPlaylistName, setUniversalPlaylistName] = useState('');
   const [universalError, setUniversalError] = useState<string | null>(null);
@@ -212,22 +228,26 @@ export const PlaylistsView: React.FC = () => {
   const [importPreview, setImportPreview] = useState<{
     playlistName: string;
     tracks: TrackItem[];
+    sourceUrl: string;
   } | null>(null);
   const [previewEditableName, setPreviewEditableName] = useState('');
 
   // Spotify & SoundCloud External Import State + Shared YouTube Batch Matcher
   const [spotifyUrl, setSpotifyUrl] = useState('');
+  const [spotifyPreviewUrl, setSpotifyPreviewUrl] = useState('');
   const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
   const [spotifyPreview, setSpotifyPreview] = useState<SpotifyImportPreviewData | null>(null);
   const [spotifyEditableName, setSpotifyEditableName] = useState('');
   const [soundcloudUrl, setSoundcloudUrl] = useState('');
+  const [soundcloudPreviewUrl, setSoundcloudPreviewUrl] = useState('');
   const [isLoadingSoundcloud, setIsLoadingSoundcloud] = useState(false);
   const [soundcloudError, setSoundcloudError] = useState<string | null>(null);
   const [soundcloudPreview, setSoundcloudPreview] = useState<SoundCloudImportPreviewData | null>(
     null
   );
   const [soundcloudEditableName, setSoundcloudEditableName] = useState('');
+  const [syncClockTick, setSyncClockTick] = useState(() => Date.now());
   const [isMatchingExternal, setIsMatchingExternal] = useState(false);
   const [externalMatchProgress, setExternalMatchProgress] = useState({
     done: 0,
@@ -331,6 +351,7 @@ export const PlaylistsView: React.FC = () => {
         seed: hashString(pl.id || pl.name),
         isSystem: false,
         collabDoc: collabDoc as CollabPlaylistDoc | undefined,
+        importSource: pl.importSource as PlaylistImportSource | undefined,
         isJoinedCollab: false,
       };
     });
@@ -351,6 +372,7 @@ export const PlaylistsView: React.FC = () => {
         seed: hashString(c.id || c.name),
         isSystem: false,
         collabDoc: c as CollabPlaylistDoc | undefined,
+        importSource: undefined as PlaylistImportSource | undefined,
         isJoinedCollab: c.ownerUid !== authUser?.uid,
       }));
 
@@ -358,6 +380,7 @@ export const PlaylistsView: React.FC = () => {
       ...defaultPlaylists.map((d) => ({
         ...d,
         collabDoc: undefined as CollabPlaylistDoc | undefined,
+        importSource: undefined as PlaylistImportSource | undefined,
         isJoinedCollab: false,
       })),
       ...mappedUser,
@@ -375,6 +398,43 @@ export const PlaylistsView: React.FC = () => {
     () => allPlaylists.find((p) => p.id === selectedPlaylistId),
     [allPlaylists, selectedPlaylistId]
   );
+
+  // Auto-trigger gentle delta sync strictly on opening a linked playlist (no re-runs on state updates)
+  useEffect(() => {
+    if (!selectedPlaylistId) return;
+    const state = useMonolithStore.getState();
+    const target = state.playlists.find((p) => p.id === selectedPlaylistId);
+    if (!target?.importSource?.autoSync) return;
+    void state.syncPlaylistFromSource(selectedPlaylistId, { force: false });
+  }, [selectedPlaylistId]);
+
+  // Keep relative "Updated Xm ago" label fresh while viewing a synced playlist
+  useEffect(() => {
+    if (!activePlaylist?.importSource) return;
+    setSyncClockTick(Date.now());
+    const timer = setInterval(() => setSyncClockTick(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [activePlaylist?.id, Boolean(activePlaylist?.importSource)]);
+
+  const formatProviderLabel = (provider: PlaylistImportProvider): string => {
+    if (provider === 'spotify') return 'Spotify';
+    if (provider === 'soundcloud') return 'SoundCloud';
+    return 'YouTube';
+  };
+
+  const formatLastSyncedLabel = (lastSyncedAt?: number): string => {
+    if (!lastSyncedAt || lastSyncedAt <= 0) {
+      return t('playlists.syncNotSyncedYet');
+    }
+    const diffMs = Math.max(0, syncClockTick - lastSyncedAt);
+    const diffMin = Math.floor(diffMs / 60_000);
+    if (diffMin < 1) return t('playlists.syncUpdatedJustNow');
+    if (diffMin < 60) return t('playlists.syncUpdatedMinAgo', { count: diffMin });
+    const diffHours = Math.floor(diffMin / 60);
+    if (diffHours < 24) return t('playlists.syncUpdatedHoursAgo', { count: diffHours });
+    const diffDays = Math.floor(diffHours / 24);
+    return t('playlists.syncUpdatedDaysAgo', { count: diffDays });
+  };
 
   // Auto-open deep-linked collaborative playlist (?collab=...) once it is present in user's synced playlists
   useEffect(() => {
@@ -609,19 +669,13 @@ export const PlaylistsView: React.FC = () => {
     setImportError(null);
 
     try {
-      const res = await fetch(resolveApiUrl(`/api/music/playlist?url=${encodeURIComponent(trimmed)}`));
-      const data = await res.json();
-
-      if (!res.ok || data.error) {
-        throw new Error(data.error || t('playlists.ytPreviewFetchError'));
-      }
-
-      if (!data.tracks || data.tracks.length === 0) {
-        throw new Error(t('playlists.ytEmptyOrPrivateError'));
-      }
-
+      const data = await fetchYoutubePlaylist(trimmed);
       const resolvedName = data.playlistName || t('playlists.ytDefaultImportedName');
-      setImportPreview({ playlistName: resolvedName, tracks: data.tracks });
+      setImportPreview({
+        playlistName: resolvedName,
+        tracks: data.tracks,
+        sourceUrl: trimmed,
+      });
       setPreviewEditableName(resolvedName);
     } catch (err: any) {
       console.error('[IMPORT ERROR]', err);
@@ -634,7 +688,15 @@ export const PlaylistsView: React.FC = () => {
   const handleConfirmSavePreview = () => {
     if (!importPreview || importPreview.tracks.length === 0) return;
     const finalName = previewEditableName.trim() || importPreview.playlistName;
-    const createdId = addImportedPlaylist(finalName, importPreview.tracks);
+    const createdId = addImportedPlaylist(finalName, importPreview.tracks, {
+      importSource: {
+        provider: 'youtube',
+        url: importPreview.sourceUrl,
+        autoSync: importAutoSync,
+        lastSyncedAt: Date.now(),
+        knownSourceKeys: buildInitialKnownSourceKeys('youtube', importPreview.tracks),
+      },
+    });
     setImportUrl('');
     setImportPreview(null);
     setPreviewEditableName('');
@@ -657,33 +719,9 @@ export const PlaylistsView: React.FC = () => {
     setSpotifyError(null);
     setExternalImportSummary(null);
     try {
-      const res = await fetch(resolveApiUrl('/api/music/import-spotify'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ url: trimmed }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data?.error) {
-        throw new Error(data?.error || t('playlists.spotifyLoadFailed'));
-      }
-      if (!Array.isArray(data?.tracks) || data.tracks.length === 0) {
-        throw new Error(t('playlists.spotifyNoTracksFound'));
-      }
-
-      const payload: SpotifyImportPreviewData = {
-        kind: data.kind === 'album' ? 'album' : 'playlist',
-        spotifyId: String(data.spotifyId || ''),
-        title: String(data.title || 'Spotify Import'),
-        ownerOrArtist: String(data.ownerOrArtist || 'Spotify'),
-        coverUrl: typeof data.coverUrl === 'string' ? data.coverUrl : undefined,
-        totalTracks: typeof data.totalTracks === 'number' ? data.totalTracks : data.tracks.length,
-        fetchedTracks:
-          typeof data.fetchedTracks === 'number' ? data.fetchedTracks : data.tracks.length,
-        tracks: data.tracks,
-      };
+      const payload = await fetchSpotifyPlaylist(trimmed);
       setSpotifyPreview(payload);
+      setSpotifyPreviewUrl(trimmed);
       setSpotifyEditableName(payload.title);
     } catch (err) {
       setSpotifyError(err instanceof Error ? err.message : t('playlists.spotifyLoadFailed'));
@@ -708,6 +746,7 @@ export const PlaylistsView: React.FC = () => {
     try {
       const payload = await fetchSoundCloudPlaylist(trimmed);
       setSoundcloudPreview(payload);
+      setSoundcloudPreviewUrl(trimmed);
       setSoundcloudEditableName(payload.title);
     } catch (err) {
       setSoundcloudError(err instanceof Error ? err.message : t('playlists.soundcloudLoadFailed'));
@@ -720,72 +759,6 @@ export const PlaylistsView: React.FC = () => {
     externalAbortRef.current?.abort();
   };
 
-  const searchCrossProviderMatch = async (
-    st: SpotifyTrackPreviewItem,
-    signal: AbortSignal
-  ): Promise<TrackItem | null> => {
-    if (st.nativeTrack) {
-      return st.nativeTrack;
-    }
-
-    const { primary, fallback } = buildSpotifySearchQueries(st);
-
-    const runQuery = async (
-      query: string,
-      provider: 'youtube' | 'soundcloud',
-      relaxed: boolean
-    ): Promise<TrackItem | null> => {
-      if (signal.aborted || !query) return null;
-      try {
-        const res = await fetch(
-          resolveApiUrl(
-            `/api/music/search?q=${encodeURIComponent(query)}&source=${provider}`
-          ),
-          { signal }
-        );
-        if (!res.ok) return null;
-        const data = await res.json().catch(() => ({}));
-        const candidates: TrackItem[] = Array.isArray(data?.tracks) ? data.tracks : [];
-        return pickBestTrackMatch(st, candidates, { provider, relaxed });
-      } catch (err) {
-        if ((err as { name?: string })?.name === 'AbortError') {
-          throw err;
-        }
-        return null;
-      }
-    };
-
-    // Stage 1: YouTube (strict primary -> relaxed fallback)
-    const ytStage1 = await runQuery(primary, 'youtube', false);
-    if (ytStage1) return ytStage1;
-
-    if (fallback && !signal.aborted) {
-      const ytStage2 = await runQuery(fallback, 'youtube', true);
-      if (ytStage2) return ytStage2;
-    }
-
-    // Stage 2: Native SoundCloud fallback (skip for SoundCloud Go+ SNIP tracks that need full YT versions)
-    if (!st.needsYoutubeMatch && !signal.aborted) {
-      const scStage1 = await runQuery(primary, 'soundcloud', false);
-      if (scStage1) {
-        return !scStage1.coverUrl && st.coverUrl
-          ? { ...scStage1, coverUrl: st.coverUrl }
-          : scStage1;
-      }
-
-      if (fallback && !signal.aborted) {
-        const scStage2 = await runQuery(fallback, 'soundcloud', true);
-        if (scStage2) {
-          return !scStage2.coverUrl && st.coverUrl
-            ? { ...scStage2, coverUrl: st.coverUrl }
-            : scStage2;
-        }
-      }
-    }
-
-    return null;
-  };
-
   const handleMatchAndImportExternal = async (opts: {
     tracks: SpotifyTrackPreviewItem[];
     totalTracks?: number;
@@ -793,6 +766,11 @@ export const PlaylistsView: React.FC = () => {
     coverUrl?: string;
     descriptionPrefix: string;
     sourceLabel: string;
+    importSourceMeta?: {
+      provider: PlaylistImportProvider;
+      url: string;
+      autoSync: boolean;
+    };
     setError: (msg: string | null) => void;
     onComplete: () => void;
   }) => {
@@ -843,7 +821,7 @@ export const PlaylistsView: React.FC = () => {
           batchIndices.map(async (origIdx) => {
             const st = opts.tracks[origIdx];
             if (controller.signal.aborted) return { origIdx, hit: null as TrackItem | null };
-            const hit = await searchCrossProviderMatch(st, controller.signal);
+            const hit = await matchImportedTrack(st, controller.signal);
             return { origIdx, hit };
           })
         );
@@ -908,6 +886,20 @@ export const PlaylistsView: React.FC = () => {
           matched: matched.length,
           total,
         }),
+        ...(opts.importSourceMeta && opts.importSourceMeta.url
+          ? {
+              importSource: {
+                provider: opts.importSourceMeta.provider,
+                url: opts.importSourceMeta.url,
+                autoSync: opts.importSourceMeta.autoSync,
+                lastSyncedAt: Date.now(),
+                knownSourceKeys: buildInitialKnownSourceKeys(
+                  opts.importSourceMeta.provider,
+                  opts.tracks
+                ),
+              },
+            }
+          : {}),
       });
 
       opts.onComplete();
@@ -974,7 +966,7 @@ export const PlaylistsView: React.FC = () => {
           batch.map(async (st) => {
             if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
             try {
-              const hit = await searchCrossProviderMatch(st, controller.signal);
+              const hit = await matchImportedTrack(st, controller.signal);
               return { st, hit };
             } catch {
               return { st, hit: null as TrackItem | null };
@@ -1030,9 +1022,17 @@ export const PlaylistsView: React.FC = () => {
         owner: spotifyPreview.ownerOrArtist,
       }),
       sourceLabel: 'Spotify',
+      importSourceMeta: spotifyPreviewUrl
+        ? {
+            provider: 'spotify',
+            url: spotifyPreviewUrl,
+            autoSync: importAutoSync,
+          }
+        : undefined,
       setError: setSpotifyError,
       onComplete: () => {
         setSpotifyUrl('');
+        setSpotifyPreviewUrl('');
         setSpotifyPreview(null);
         setSpotifyEditableName('');
       },
@@ -1047,9 +1047,17 @@ export const PlaylistsView: React.FC = () => {
       coverUrl: soundcloudPreview.coverUrl,
       descriptionPrefix: t('playlists.importedFromSoundcloudPrefix'),
       sourceLabel: 'SoundCloud',
+      importSourceMeta: soundcloudPreviewUrl
+        ? {
+            provider: 'soundcloud',
+            url: soundcloudPreviewUrl,
+            autoSync: importAutoSync,
+          }
+        : undefined,
       setError: setSoundcloudError,
       onComplete: () => {
         setSoundcloudUrl('');
+        setSoundcloudPreviewUrl('');
         setSoundcloudPreview(null);
         setSoundcloudEditableName('');
       },
@@ -1190,10 +1198,13 @@ export const PlaylistsView: React.FC = () => {
               setImportPreview(null);
               setSpotifyError(null);
               setSpotifyPreview(null);
+              setSpotifyPreviewUrl('');
               setSoundcloudError(null);
               setSoundcloudPreview(null);
+              setSoundcloudPreviewUrl('');
               setExternalImportSummary(null);
               setShowUnmatchedTracks(false);
+              setImportAutoSync(true);
               setShowImportModal(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs active:scale-95 transition-all shadow-sm"
@@ -1386,6 +1397,86 @@ export const PlaylistsView: React.FC = () => {
                     ? ` • ${t('playlists.collabHostPrefix', { name: activePlaylist.collabDoc.ownerName })}`
                     : ''}
                 </p>
+
+                {activePlaylist.importSource && (() => {
+                  const src = activePlaylist.importSource;
+                  const isSyncing = syncingPlaylistIds.includes(activePlaylist.id);
+                  return (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] font-mono">
+                        <span className="inline-flex items-center gap-1.5 text-white font-semibold">
+                          <RefreshCw
+                            className={`w-3 h-3 text-[var(--accent)] shrink-0 ${
+                              isSyncing ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>{formatProviderLabel(src.provider)}</span>
+                        </span>
+                        <span className="text-white/25">•</span>
+                        <span
+                          className={
+                            src.autoSync ? 'text-emerald-300' : 'text-white/45'
+                          }
+                        >
+                          {src.autoSync
+                            ? t('playlists.syncAutoOn')
+                            : t('playlists.syncAutoOff')}
+                        </span>
+                        <span className="text-white/25">•</span>
+                        <span className="text-white/50">
+                          {formatLastSyncedLabel(src.lastSyncedAt)}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={() =>
+                          void syncPlaylistFromSource(activePlaylist.id, { force: true })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono font-semibold text-white transition-colors disabled:opacity-55"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 text-[var(--accent)] ${
+                            isSyncing ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>
+                          {isSyncing
+                            ? t('playlists.syncSyncingBtn')
+                            : t('playlists.syncNowBtn')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={src.autoSync}
+                        onClick={() =>
+                          setPlaylistAutoSync(activePlaylist.id, !src.autoSync)
+                        }
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] border text-[11px] font-mono transition-colors ${
+                          src.autoSync
+                            ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-white'
+                            : 'bg-white/[0.03] border-[var(--border-subtle)] text-white/60 hover:text-white'
+                        }`}
+                      >
+                        <span>{t('playlists.syncAutoToggleLabel')}</span>
+                        <span
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                            src.autoSync ? 'bg-[var(--accent)]' : 'bg-white/20'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                              src.autoSync ? 'translate-x-3.5' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 <div className="pt-2 flex flex-wrap items-center gap-2 sm:gap-2.5">
                   <button
@@ -1955,11 +2046,20 @@ export const PlaylistsView: React.FC = () => {
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
 
-                    {pl.collabDoc && (
+                    {pl.collabDoc ? (
                       <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-bold shadow-[var(--glow-shadow)] z-20">
                         {t('playlists.collabCardBadge')} · {pl.collabDoc.memberUids.length}
                       </span>
-                    )}
+                    ) : pl.importSource ? (
+                      <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-[var(--border-active)] text-white font-mono text-[9px] font-semibold z-20">
+                        <RefreshCw
+                          className={`w-2.5 h-2.5 text-[var(--accent)] ${
+                            syncingPlaylistIds.includes(pl.id) ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>{formatProviderLabel(pl.importSource.provider)}</span>
+                      </span>
+                    ) : null}
                   </div>
 
                   <div>
@@ -2276,6 +2376,36 @@ export const PlaylistsView: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {editingPlaylist?.importSource && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-white/55 flex items-center gap-1.5">
+                          <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                          <span>
+                            {t('playlists.syncLinkedSourceLabel')} •{' '}
+                            {formatProviderLabel(editingPlaylist.importSource.provider)}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-white/45 truncate mt-0.5">
+                          {editingPlaylist.importSource.url}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => unlinkPlaylistImportSource(editingPlaylist.id)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[11px] font-mono text-rose-200 shrink-0 transition-colors"
+                      >
+                        <Link2Off className="w-3 h-3" />
+                        <span>{t('playlists.syncUnlinkBtn')}</span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] font-mono text-white/40">
+                      {t('playlists.syncUnlinkHint')}
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
                   <button
@@ -2780,6 +2910,25 @@ export const PlaylistsView: React.FC = () => {
                             </p>
                           </div>
 
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                            <input
+                              type="checkbox"
+                              checked={importAutoSync}
+                              onChange={(e) => setImportAutoSync(e.target.checked)}
+                              disabled={isImporting}
+                              className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                              </div>
+                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                {t('playlists.autoSyncCheckboxDesc')}
+                              </div>
+                            </div>
+                          </label>
+
                           {importError && (
                             <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
                               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -2863,6 +3012,24 @@ export const PlaylistsView: React.FC = () => {
                             ))}
                           </div>
 
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={importAutoSync}
+                              onChange={(e) => setImportAutoSync(e.target.checked)}
+                              className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                              </div>
+                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                {t('playlists.autoSyncCheckboxDesc')}
+                              </div>
+                            </div>
+                          </label>
+
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
                             <button
                               type="button"
@@ -2922,6 +3089,25 @@ export const PlaylistsView: React.FC = () => {
                               : t('playlists.spotifyUrlHint')}
                           </p>
                         </div>
+
+                        <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={importAutoSync}
+                            onChange={(e) => setImportAutoSync(e.target.checked)}
+                            disabled={activeExternalLoading}
+                            className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                              <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                              <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                            </div>
+                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                              {t('playlists.autoSyncCheckboxDesc')}
+                            </div>
+                          </div>
+                        </label>
 
                         {activeExternalError && (
                           <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
@@ -3099,6 +3285,26 @@ export const PlaylistsView: React.FC = () => {
                             </div>
                           ))}
                         </div>
+
+                        {!isMatchingExternal && (
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={importAutoSync}
+                              onChange={(e) => setImportAutoSync(e.target.checked)}
+                              className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                              </div>
+                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                {t('playlists.autoSyncCheckboxDesc')}
+                              </div>
+                            </div>
+                          </label>
+                        )}
 
                         {/* Footer Actions */}
                         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">

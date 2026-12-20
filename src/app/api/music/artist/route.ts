@@ -218,10 +218,10 @@ export async function GET(req: NextRequest) {
     source === 'soundcloud' || id.startsWith('sc-user-') || Boolean(validScArtistUrl);
   const cacheNameKey = normalizeArtistForMatch(normalizedName) || normalizedName.toLowerCase();
   const cacheKey = id
-    ? `artist:v3:${source}:id:${id}`
+    ? `artist:v4:${source}:id:${id}`
     : validScArtistUrl
-    ? `artist:v3:sc:url:${validScArtistUrl.toLowerCase()}`
-    : `artist:v3:${source}:name:${cacheNameKey}`;
+    ? `artist:v4:sc:url:${validScArtistUrl.toLowerCase()}`
+    : `artist:v4:${source}:name:${cacheNameKey}`;
 
   const { data: profile, cacheStatus } = await getCachedOrCoalesce<Record<string, unknown> | null>(
     'entity',
@@ -237,6 +237,27 @@ export async function GET(req: NextRequest) {
         });
 
         if (scProfile) {
+          // If an explicit SoundCloud profile has sparse tracks (< 5), enrich with exact YT Music artist match
+          if (
+            scProfile.topTracks.length < 5 &&
+            scProfile.allTracks.length < 5 &&
+            !req.signal.aborted
+          ) {
+            const lookupName = scProfile.name || normalizedName;
+            if (lookupName) {
+              const ytEnrich = await fetchArtistProfile({ name: lookupName }).catch(() => null);
+              if (
+                ytEnrich &&
+                isStrictSoundCloudArtistNameMatch(
+                  ytEnrich.name,
+                  scProfile.name,
+                  scProfile.permalinkUrl
+                )
+              ) {
+                return mergeYoutubeAndSoundCloudArtistProfiles(ytEnrich, scProfile);
+              }
+            }
+          }
           return mapScProfileToArtistResponse(scProfile);
         }
 

@@ -34,6 +34,7 @@ import {
   isLegacyDemoTrackId,
 } from './storage';
 import {
+  ListeningHistoryEntry,
   RecentPlay,
   TasteProfile,
   PulseStats,
@@ -51,6 +52,11 @@ import {
   saveThemeToStorage,
 } from './themeEngine';
 import { Locale, normalizeLocale } from './i18n/core';
+import {
+  mergePlaylistImportSources,
+  normalizePlaylistImportSource,
+  type PlaylistImportSource,
+} from './playlistSync';
 
 export interface CloudPlaylistRef {
   id: string;
@@ -58,6 +64,7 @@ export interface CloudPlaylistRef {
   description?: string;
   coverUrl?: string;
   collabPlaylistId?: string;
+  importSource?: PlaylistImportSource;
   trackIds: string[];
 }
 
@@ -263,6 +270,37 @@ function mergeTasteProfiles(
     .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
     .slice(0, 50);
 
+  // Merge multi-provider listeningHistory (YT + SC, capped at 200 entries)
+  const historyMap = new Map<string, ListeningHistoryEntry>();
+  for (const h of [...(cloud.listeningHistory || []), ...(local.listeningHistory || [])]) {
+    if (!h?.id) continue;
+    const prev = historyMap.get(h.id);
+    if (!prev) {
+      historyMap.set(h.id, { ...h });
+    } else {
+      const newer = h.lastPlayedAt >= prev.lastPlayedAt ? h : prev;
+      historyMap.set(h.id, {
+        ...newer,
+        coverUrl: newer.coverUrl || prev.coverUrl || h.coverUrl,
+        artistId: newer.artistId || prev.artistId || h.artistId,
+        artistUrl: newer.artistUrl || prev.artistUrl || h.artistUrl,
+        streamUrl: newer.streamUrl || prev.streamUrl || h.streamUrl,
+        duration: newer.duration || prev.duration || h.duration,
+        playCount: Math.max(prev.playCount, h.playCount),
+        completedCount: Math.max(prev.completedCount, h.completedCount),
+        skipCount: Math.max(prev.skipCount, h.skipCount),
+        firstPlayedAt:
+          prev.firstPlayedAt > 0 && h.firstPlayedAt > 0
+            ? Math.min(prev.firstPlayedAt, h.firstPlayedAt)
+            : prev.firstPlayedAt || h.firstPlayedAt,
+        lastPlayedAt: Math.max(prev.lastPlayedAt, h.lastPlayedAt),
+      });
+    }
+  }
+  const listeningHistory = Array.from(historyMap.values())
+    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+    .slice(0, 200);
+
   // Merge recentSeeds
   const seedMap = new Map<string, TasteProfile['recentSeeds'][number]>();
   for (const s of [...cloud.recentSeeds, ...local.recentSeeds]) {
@@ -363,6 +401,7 @@ function mergeTasteProfiles(
     artistUpdatedAt,
     genreWeights: mergeNumberMaps(cloud.genreWeights, local.genreWeights),
     recentPlays,
+    listeningHistory,
     recentSeeds: mergedSeeds,
     dislikedIds,
     dislikedArtists,
@@ -442,12 +481,14 @@ function mergeLocalAndCloud(
 
   for (const pl of cloud.playlists || []) {
     if (pl?.id) {
+      const cleanSource = normalizePlaylistImportSource(pl.importSource);
       const ref: CloudPlaylistRef = {
         id: pl.id,
         name: pl.name,
         ...(pl.description ? { description: pl.description } : {}),
         ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
         ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+        ...(cleanSource ? { importSource: cleanSource } : {}),
         trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
       };
       playlistMap.set(pl.id, ref);
@@ -457,6 +498,7 @@ function mergeLocalAndCloud(
   for (const pl of local.playlists || []) {
     if (pl?.id) {
       const cleanLocalIds = (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id));
+      const cleanLocalSource = normalizePlaylistImportSource(pl.importSource);
       const localNameKey = normalizePlaylistNameKey(pl.name);
       const localCompKey = buildTrackCompositionKey(cleanLocalIds);
       const matchedId =
@@ -476,6 +518,10 @@ function mergeLocalAndCloud(
         if (pl.collabPlaylistId && !existing.collabPlaylistId) {
           existing.collabPlaylistId = pl.collabPlaylistId;
         }
+        const mergedSource = mergePlaylistImportSources(existing.importSource, cleanLocalSource);
+        if (mergedSource) {
+          existing.importSource = mergedSource;
+        }
         registerPlaylistIndexes(existing);
       } else {
         const created: CloudPlaylistRef = {
@@ -484,6 +530,7 @@ function mergeLocalAndCloud(
           ...(pl.description ? { description: pl.description } : {}),
           ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
           ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
+          ...(cleanLocalSource ? { importSource: cleanLocalSource } : {}),
           trackIds: cleanLocalIds,
         };
         playlistMap.set(pl.id, created);
@@ -629,14 +676,18 @@ function collectFallbackFromStorage(): CloudProfileData {
   const rawPlaylists = loadPlaylistsFromStorage();
   return {
     likedIds: loadLikedFromStorage(),
-    playlists: rawPlaylists.map((p) => ({
-      id: p.id,
-      name: p.name,
-      ...(p.description ? { description: p.description } : {}),
-      ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
-      ...(p.collabPlaylistId ? { collabPlaylistId: p.collabPlaylistId } : {}),
-      trackIds: p.trackIds || [],
-    })),
+    playlists: rawPlaylists.map((p) => {
+      const cleanSource = normalizePlaylistImportSource(p.importSource);
+      return {
+        id: p.id,
+        name: p.name,
+        ...(p.description ? { description: p.description } : {}),
+        ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
+        ...(p.collabPlaylistId ? { collabPlaylistId: p.collabPlaylistId } : {}),
+        ...(cleanSource ? { importSource: cleanSource } : {}),
+        trackIds: p.trackIds || [],
+      };
+    }),
     savedOnlineTracks: stripWaveforms(loadOnlineTracksFromStorage()),
     customDspPresets: loadCustomDSPPresetsFromStorage(),
     followedArtists: loadFollowedArtistsFromStorage(),
@@ -884,10 +935,15 @@ export function startCloudSync(
       }
       const normalized: CloudProfileData = {
         likedIds: cleanLiked,
-        playlists: (cloudData.playlists || []).map((pl) => ({
-          ...pl,
-          trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
-        })),
+        playlists: (cloudData.playlists || []).map((pl) => {
+          const cleanSource = normalizePlaylistImportSource(pl.importSource);
+          const { importSource: _omitSource, ...restPl } = pl;
+          return {
+            ...restPl,
+            ...(cleanSource ? { importSource: cleanSource } : {}),
+            trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
+          };
+        }),
         savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
         customDspPresets: cloudData.customDspPresets || [],
         followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],

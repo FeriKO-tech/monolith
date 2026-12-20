@@ -2,6 +2,12 @@ import { NextRequest } from 'next/server';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
+import {
+  isPayloadTooLargeError,
+  payloadTooLargeResponse,
+  readJsonWithLimit,
+  REQUEST_BODY_LIMITS,
+} from '@/lib/requestGuard';
 import { getCachedOrCoalesce, hashCacheKey } from '@/lib/serverCache';
 import { isValidYtVideoId } from '@/lib/yt-stream-resolver';
 import {
@@ -9,6 +15,16 @@ import {
   getRelatedTracks,
   searchRecommendedTracksFast,
 } from '@/lib/yt-recommend';
+import { fetchArtistProfile, ArtistSummary } from '@/lib/yt-music-helpers';
+import {
+  getSoundCloudRelatedTracks,
+  isValidSoundCloudTrackId,
+} from '@/lib/soundcloud';
+import {
+  normalizeRadioFilter,
+  RadioFilter,
+  rankAndMixDualGraphRadio,
+} from '@/lib/radioRanker';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import {
   DEFAULT_MIN_ARTIST_GAP,
@@ -19,7 +35,7 @@ import {
 } from '@/lib/trackFilterUtils';
 import { filterMusicOnlyTracks, isLikelyMusicTrack } from '@/lib/musicContentFilter';
 
-const RECOMMEND_ROUTE_CACHE_VERSION = 'v2';
+const RECOMMEND_ROUTE_CACHE_VERSION = 'v3';
 
 function parseIdFilterParam(raw: string | null): Set<string> {
   const out = new Set<string>();
@@ -145,8 +161,438 @@ function normalizeAudiusTrack(t: any, reason?: string) {
   };
 }
 
+function sanitizeStringList(raw: unknown, maxItems: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed.slice(0, 140));
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function withSoftTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => resolve(val))
+      .catch(() => resolve(fallback))
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+  });
+}
+
+interface DualGraphRequestInput {
+  mode: 'radio' | 'related';
+  seedId: string;
+  provider: string;
+  title: string;
+  artist: string;
+  genre: string;
+  filter: RadioFilter;
+  familiarIds: string[];
+  familiarArtists: string[];
+  excludeIds: string[];
+  excludeKeys: string[];
+  dislikedIds: string[];
+  dislikedArtists: string[];
+  skippedArtists: string[];
+  limit: number;
+}
+
+function buildSimilarArtistsList(
+  tracks: any[],
+  seedArtist: string,
+  profileRelatedArtists: ArtistSummary[] = [],
+  maxCount = 8
+): ArtistSummary[] {
+  const seedNorm = normalizePrimaryArtistKey(seedArtist);
+  const out: ArtistSummary[] = [];
+  const seenNorm = new Set<string>();
+  if (seedNorm) seenNorm.add(seedNorm);
+
+  const pushArtist = (cand: ArtistSummary) => {
+    if (out.length >= maxCount) return;
+    const cleanName = (cand.name || '').trim();
+    if (!cleanName || /^(?:youtube|soundcloud|various|unknown)/i.test(cleanName)) return;
+    const norm = normalizePrimaryArtistKey(cleanName);
+    if (!norm || seenNorm.has(norm)) return;
+    seenNorm.add(norm);
+    out.push({
+      ...cand,
+      name: cleanName,
+    });
+  };
+
+  for (const rel of profileRelatedArtists) {
+    pushArtist(rel);
+  }
+
+  for (const tr of tracks) {
+    if (out.length >= maxCount) break;
+    const primaryName = (tr?.artist || '')
+      .split(/,|&|\b(?:feat|ft|featuring)\b|\s\/\s/i)[0]
+      ?.trim();
+    if (!primaryName) continue;
+    const isSc = tr?.source === 'soundcloud' || String(tr?.id || '').startsWith('sc-');
+    pushArtist({
+      id:
+        (typeof tr?.artistId === 'string' && tr.artistId.trim()) ||
+        `artist-ref-${normalizePrimaryArtistKey(primaryName).replace(/\s+/g, '-')}`,
+      name: primaryName,
+      avatarUrl: typeof tr?.coverUrl === 'string' ? tr.coverUrl : undefined,
+      source: isSc ? 'soundcloud' : 'youtube',
+      ...(typeof tr?.artistUrl === 'string' ? { artistUrl: tr.artistUrl } : {}),
+    });
+  }
+
+  return out;
+}
+
+async function handleDualGraphRecommend(req: NextRequest, input: DualGraphRequestInput) {
+  const {
+    mode,
+    seedId,
+    provider,
+    title,
+    artist,
+    genre,
+    filter,
+    familiarIds,
+    familiarArtists,
+    excludeIds,
+    excludeKeys,
+    dislikedIds,
+    dislikedArtists,
+    skippedArtists,
+    limit,
+  } = input;
+
+  if (!seedId && !artist && !title) {
+    return corsJson({ error: 'Missing track parameters' }, { status: 400 }, req);
+  }
+
+  const scIdCandidate = seedId.replace(/^sc-(?:cat-)?/, '');
+  const isScSeed =
+    (seedId.startsWith('sc-') || provider === 'soundcloud') &&
+    isValidSoundCloudTrackId(scIdCandidate);
+  const ytVideoId = !isScSeed ? extractCleanVideoId(seedId) : null;
+  const isAudiusSeed = provider === 'audius' || seedId.startsWith('audius-');
+
+  const cacheKey = `rec:dual:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
+    mode,
+    seedId,
+    provider,
+    artist: artist.toLowerCase(),
+    title: title.toLowerCase(),
+    genre: genre.toLowerCase(),
+    filter,
+    limit,
+    familiarIds: [...familiarIds].sort().slice(0, 30),
+    familiarArtists: [...familiarArtists].sort().slice(0, 12),
+    excludeIds: [...excludeIds].sort().slice(0, 30),
+    dislikedIds: [...dislikedIds].sort().slice(0, 40),
+    dislikedArtists: [...dislikedArtists].sort().slice(0, 25),
+    skippedArtists: [...skippedArtists].sort().slice(0, 15),
+  })}`;
+
+  const { data: payload, cacheStatus } = await getCachedOrCoalesce(
+    'recommend',
+    cacheKey,
+    async () => {
+      let youtubeTracks: any[] = [];
+      let soundcloudTracks: any[] = [];
+      let profileRelatedArtists: ArtistSummary[] = [];
+
+      const seedTitles = title ? [title] : [];
+      const shouldQuerySoundCloudWeave =
+        mode === 'related' ||
+        filter === 'all' ||
+        filter === 'discover' ||
+        filter === 'underground' ||
+        filter === 'energy' ||
+        filter === 'chill';
+
+      if (isScSeed) {
+        // SoundCloud seed: SC related primary + parallel YT Music fill up to 20 tracks (<= 2.4s budget)
+        const scPromise = withSoftTimeout(
+          getSoundCloudRelatedTracks(scIdCandidate, {
+            limit: 18,
+            timeoutMs: 2250,
+            signal: req.signal,
+          }),
+          2350,
+          []
+        );
+
+        const ytQuery = artist && title ? `${artist} ${title}` : artist || title || genre;
+        const ytPromise = ytQuery
+          ? withSoftTimeout(
+              searchRecommendedTracksFast(ytQuery, 14, {
+                album: 'Radio Mix',
+                tags: ['youtube', 'radio'],
+                seedTitles,
+              }),
+              2000,
+              []
+            )
+          : Promise.resolve([]);
+
+        const artistRelPromise =
+          mode === 'related' && artist
+            ? withSoftTimeout(
+                fetchArtistProfile({ name: artist }).then((p) => p?.relatedArtists || []),
+                1500,
+                []
+              )
+            : Promise.resolve([]);
+
+        const [scRes, ytRes, relArtRes] = await Promise.all([
+          scPromise,
+          ytPromise,
+          artistRelPromise,
+        ]);
+
+        soundcloudTracks = scRes;
+        youtubeTracks = filterMusicOnlyTracks(ytRes, { origin: 'ytmusic-song' });
+        profileRelatedArtists = relArtRes;
+      } else if (isAudiusSeed) {
+        const [audiusData, scRes] = await Promise.all([
+          withSoftTimeout(
+            fetchAudius(
+              `/v1/tracks/search?query=${encodeURIComponent(
+                genre || artist || 'electronic'
+              )}&app_name=MONOLITH`
+            ),
+            2000,
+            null
+          ),
+          artist || title
+            ? withSoftTimeout(
+                getSoundCloudRelatedTracks(
+                  { title, artist },
+                  { limit: 8, timeoutMs: 2100, signal: req.signal }
+                ),
+                2200,
+                []
+              )
+            : Promise.resolve([]),
+        ]);
+        if (audiusData?.data && Array.isArray(audiusData.data)) {
+          youtubeTracks = audiusData.data.map((t: any) =>
+            normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
+          );
+        }
+        soundcloudTracks = scRes;
+      } else {
+        // YouTube / Catalog seed: YT Music Up Next + parallel SoundCloud Related weave (<= 2.4s budget)
+        const ytUpNextPromise =
+          ytVideoId && isValidYtVideoId(ytVideoId)
+            ? withSoftTimeout(getRelatedTracks(ytVideoId), 2250, [])
+            : Promise.resolve([]);
+
+        const scWeavePromise =
+          shouldQuerySoundCloudWeave && (title || artist)
+            ? withSoftTimeout(
+                getSoundCloudRelatedTracks(
+                  { title, artist },
+                  {
+                    limit: filter === 'underground' ? 14 : 8,
+                    timeoutMs: 2200,
+                    signal: req.signal,
+                  }
+                ),
+                2300,
+                []
+              )
+            : Promise.resolve([]);
+
+        const artistRelPromise =
+          mode === 'related' && artist
+            ? withSoftTimeout(
+                fetchArtistProfile({ name: artist }).then((p) => p?.relatedArtists || []),
+                1500,
+                []
+              )
+            : Promise.resolve([]);
+
+        const [ytUpNext, scWeave, relArtRes] = await Promise.all([
+          ytUpNextPromise,
+          scWeavePromise,
+          artistRelPromise,
+        ]);
+
+        youtubeTracks = filterMusicOnlyTracks(ytUpNext, { origin: 'ytmusic-song' });
+        soundcloudTracks = scWeave;
+        profileRelatedArtists = relArtRes;
+
+        if (youtubeTracks.length < 6 && !req.signal.aborted) {
+          const fallbackQuery = artist
+            ? `${artist}${genre ? ` ${genre}` : ''}`.trim()
+            : `${title} ${genre}`.trim();
+          if (fallbackQuery) {
+            const fastSearchTracks = await withSoftTimeout(
+              searchRecommendedTracksFast(fallbackQuery, 16, {
+                album: 'YouTube Radio Mix',
+                tags: ['youtube', 'radio'],
+                seedTitles,
+              }),
+              1600,
+              []
+            );
+            youtubeTracks = [
+              ...youtubeTracks,
+              ...filterMusicOnlyTracks(fastSearchTracks, { origin: 'ytmusic-song' }),
+            ];
+          }
+        }
+      }
+
+      // Enrich candidates with cached BPM/duration BEFORE ranking so energy/chill filters use real BPMs
+      const enrichedYt = enrichTracksFromMetaCache(youtubeTracks);
+      const enrichedSc = enrichTracksFromMetaCache(soundcloudTracks);
+
+      const ranked = rankAndMixDualGraphRadio({
+        youtubeTracks: enrichedYt,
+        soundcloudTracks: enrichedSc,
+        options: {
+          filter,
+          seedId,
+          seedArtist: artist,
+          seedTitle: title,
+          seedSource: isScSeed ? 'soundcloud' : isAudiusSeed ? 'other' : 'youtube',
+          familiarIds,
+          familiarArtists,
+          excludeIds,
+          excludeKeys,
+          dislikedIds,
+          dislikedArtists,
+          skippedArtists,
+          limit,
+        },
+      });
+
+      const reasonLabel = title
+        ? `Mix based on ${title}`
+        : `Similar to ${artist || 'your music'}`;
+
+      const finalTracks = ranked.tracks.map((tr) => ({
+        ...tr,
+        recommendReason: tr.recommendReason || reasonLabel,
+      }));
+
+      const similarArtists = buildSimilarArtistsList(
+        finalTracks,
+        artist,
+        profileRelatedArtists,
+        8
+      );
+
+      const radioTitle =
+        artist && title
+          ? `${artist} - ${title}`
+          : title || artist || 'ECHOLITH Radio';
+
+      return {
+        mode,
+        tracks: finalTracks,
+        count: finalTracks.length,
+        similarArtists,
+        radioTitle,
+        filter,
+        sourceMix: ranked.sourceMix,
+        baseTrack: { id: seedId, artist, title },
+      };
+    },
+    {
+      shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+    }
+  );
+
+  const enrichedPayload = payload?.tracks
+    ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
+    : payload;
+
+  return corsJson(
+    enrichedPayload,
+    {
+      headers: {
+        'X-Cache': cacheStatus,
+      },
+    },
+    req
+  );
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
+}
+
+export async function POST(req: NextRequest) {
+  const blocked = guardApiRequest(req, 'recommend', RATE_LIMITS.recommend);
+  if (blocked) return blocked;
+
+  let body: unknown;
+  try {
+    body = await readJsonWithLimit<unknown>(req, REQUEST_BODY_LIMITS.standard);
+  } catch (err) {
+    if (isPayloadTooLargeError(err)) {
+      return payloadTooLargeResponse(req, err.maxBytes);
+    }
+    return corsJson({ error: 'Invalid JSON payload' }, { status: 400 }, req);
+  }
+
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const rawMode = typeof obj.mode === 'string' ? obj.mode.trim().toLowerCase() : 'radio';
+  const mode: 'radio' | 'related' = rawMode === 'related' ? 'related' : 'radio';
+  const seedId =
+    typeof obj.seedId === 'string'
+      ? obj.seedId.trim()
+      : typeof obj.id === 'string'
+      ? obj.id.trim()
+      : '';
+  const provider =
+    typeof obj.provider === 'string' ? obj.provider.trim().toLowerCase() : 'auto';
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 160) : '';
+  const artist = typeof obj.artist === 'string' ? obj.artist.trim().slice(0, 160) : '';
+  const genre = typeof obj.genre === 'string' ? obj.genre.trim().slice(0, 80) : '';
+  const filter = normalizeRadioFilter(obj.filter);
+  const rawLimit = Number(obj.limit);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.max(6, Math.min(25, Math.round(rawLimit)))
+    : mode === 'related'
+    ? 12
+    : 20;
+
+  try {
+    return await handleDualGraphRecommend(req, {
+      mode,
+      seedId,
+      provider,
+      title,
+      artist,
+      genre,
+      filter,
+      familiarIds: sanitizeStringList(obj.familiarIds, 40),
+      familiarArtists: sanitizeStringList(obj.familiarArtists, 15),
+      excludeIds: sanitizeStringList(obj.excludeIds, 60),
+      excludeKeys: sanitizeStringList(obj.excludeKeys, 50),
+      dislikedIds: sanitizeStringList(obj.dislikedIds, 80),
+      dislikedArtists: sanitizeStringList(obj.dislikedArtists, 40),
+      skippedArtists: sanitizeStringList(obj.skippedArtists, 20),
+      limit,
+    });
+  } catch (err) {
+    console.error('[RECOMMEND POST ERROR]', err);
+    return corsJson({ error: 'Internal Recommendation Engine Error' }, { status: 500 }, req);
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -158,172 +604,50 @@ export async function GET(req: NextRequest) {
 
   try {
     /* ===================================================================== */
-    /* 1. MODE: RELATED (Infinite Track Radio — 100% Innertube, ZERO yt-dlp) */
+    /* 1. MODE: RELATED / RADIO (Dual Graph YT Music + SoundCloud Related)   */
     /* ===================================================================== */
-    if (mode === 'related') {
-      const provider = (searchParams.get('provider') || 'youtube').toLowerCase();
-      const rawId = (searchParams.get('id') || '').replace(/^(yt-|audius-)/, '');
-      const artist = searchParams.get('artist') || '';
-      const title = searchParams.get('title') || '';
-      const genre = searchParams.get('genre') || '';
+    if (mode === 'related' || mode === 'radio') {
+      const provider = (searchParams.get('provider') || 'auto').toLowerCase();
+      const rawSeedId = (
+        searchParams.get('seedId') ||
+        searchParams.get('id') ||
+        ''
+      ).trim();
+      const artist = (searchParams.get('artist') || '').trim().slice(0, 160);
+      const title = (searchParams.get('title') || '').trim().slice(0, 160);
+      const genre = (searchParams.get('genre') || '').trim().slice(0, 80);
+      const filter = normalizeRadioFilter(searchParams.get('filter'));
+      const rawLimit = Number(searchParams.get('limit'));
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit > 0
+          ? Math.max(6, Math.min(25, Math.round(rawLimit)))
+          : mode === 'related'
+          ? 12
+          : 20;
 
-      const filterSet = new Set<string>([
-        ...parseIdFilterParam(searchParams.get('excludeIds')),
-        ...parseIdFilterParam(searchParams.get('dislikedIds')),
-      ]);
-      if (rawId) {
-        filterSet.add(rawId);
-        filterSet.add(`yt-${rawId}`);
-        filterSet.add(`audius-${rawId}`);
-      }
-
-      const dislikedArtistSet = parseNormalizedStringParam(
-        searchParams.get('dislikedArtists'),
-        80,
-        (a) => normalizePrimaryArtistKey(a) || a.toLowerCase()
-      );
-      const excludeKeySet = parseNormalizedStringParam(searchParams.get('excludeKeys'), 80);
-      const seedKey = normalizeTrackDedupeKey(artist, title);
-      if (seedKey) excludeKeySet.add(seedKey);
-      const seedTitles = title ? [title] : [];
-
-      if (!rawId && !artist && !title) {
-        return corsJson({ error: 'Missing track parameters' }, { status: 400 }, req);
-      }
-
-      const cacheKey = `rec:related:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
+      return await handleDualGraphRecommend(req, {
+        mode: mode === 'related' ? 'related' : 'radio',
+        seedId: rawSeedId,
         provider,
-        rawId,
-        artist: artist.toLowerCase(),
-        title: title.toLowerCase(),
-        genre: genre.toLowerCase(),
-        filter: [...filterSet].sort(),
-        dislikedArtists: [...dislikedArtistSet].sort(),
-        excludeKeys: [...excludeKeySet].sort().slice(0, 40),
-      })}`;
-
-      const { data: payload, cacheStatus } = await getCachedOrCoalesce(
-        'recommend',
-        cacheKey,
-        async () => {
-          let tracks: any[] = [];
-          const seenTrackIds = new Set<string>();
-          const seenDedupeKeys = new Set<string>(excludeKeySet);
-
-          const pushUniqueFiltered = (candidates: any[]) => {
-            for (const item of candidates) {
-              if (!item?.id) continue;
-              const clean = String(item.id).replace(/^(yt-|audius-)/, '');
-              if (filterSet.has(item.id) || filterSet.has(clean) || seenTrackIds.has(item.id)) {
-                continue;
-              }
-              const artistNorm = normalizePrimaryArtistKey(item.artist);
-              const artistLower = (item.artist || '').trim().toLowerCase();
-              if (
-                (artistNorm && dislikedArtistSet.has(artistNorm)) ||
-                (artistLower && dislikedArtistSet.has(artistLower))
-              ) {
-                continue;
-              }
-              if (isJunkRecommendationTrack(item.title, item.duration, seedTitles)) {
-                continue;
-              }
-              if (
-                (item.source === 'youtube' || String(item.id).startsWith('yt-')) &&
-                !isLikelyMusicTrack(
-                  { title: item.title, artist: item.artist, duration: item.duration },
-                  { origin: 'ytmusic-song' }
-                )
-              ) {
-                continue;
-              }
-              const dedupeKey = normalizeTrackDedupeKey(item.artist, item.title);
-              if (dedupeKey && seenDedupeKeys.has(dedupeKey)) {
-                continue;
-              }
-              seenTrackIds.add(item.id);
-              if (dedupeKey) seenDedupeKeys.add(dedupeKey);
-              tracks.push(item);
-            }
-          };
-
-          if (provider === 'youtube' && (isValidYtVideoId(rawId) || artist || title)) {
-            if (isValidYtVideoId(rawId)) {
-              const fastRelated = await getRelatedTracks(rawId);
-              pushUniqueFiltered(fastRelated);
-            }
-
-            if (tracks.length < 6) {
-              const fallbackQuery = artist
-                ? `${artist}${genre ? ` ${genre}` : ''}`.trim()
-                : `${title} ${genre}`.trim();
-              if (fallbackQuery) {
-                const fastSearchTracks = await searchRecommendedTracksFast(fallbackQuery, 16, {
-                  album: 'YouTube Radio Mix',
-                  tags: ['youtube', 'radio'],
-                  seedTitles,
-                });
-                pushUniqueFiltered(fastSearchTracks);
-              }
-            }
-
-            tracks = filterMusicOnlyTracks(
-              spaceTracksByArtist(tracks, {
-                minGap: DEFAULT_MIN_ARTIST_GAP,
-                maxPerArtist: 2,
-                recentTailArtists: artist ? [artist] : [],
-                limit: 18,
-              }),
-              { origin: 'ytmusic-song' }
-            ).map((t) => ({
-              ...t,
-              recommendReason: title
-                ? `Mix based on ${title}`
-                : `Similar to ${artist || 'your music'}`,
-            }));
-          } else if (provider === 'audius') {
-            const audiusData = await fetchAudius(
-              `/v1/tracks/search?query=${encodeURIComponent(genre || artist || 'electronic')}&app_name=MONOLITH`
-            );
-            if (audiusData?.data && Array.isArray(audiusData.data)) {
-              const mapped = audiusData.data.map((t: any) =>
-                normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
-              );
-              pushUniqueFiltered(mapped);
-              tracks = spaceTracksByArtist(tracks, {
-                minGap: DEFAULT_MIN_ARTIST_GAP,
-                maxPerArtist: 2,
-                recentTailArtists: artist ? [artist] : [],
-                limit: 15,
-              });
-            }
-          }
-
-          return {
-            mode: 'related',
-            tracks,
-            count: tracks.length,
-            baseTrack: { id: rawId, artist, title },
-          };
-        },
-        {
-          shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
-        }
-      );
-
-      const enrichedPayload = payload?.tracks
-        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
-        : payload;
-
-      return corsJson(
-        enrichedPayload,
-        {
-          headers: {
-            'X-Cache': cacheStatus,
-          },
-        },
-        req
-      );
+        title,
+        artist,
+        genre,
+        filter,
+        familiarIds: Array.from(parseIdFilterParam(searchParams.get('familiarIds'))).slice(0, 40),
+        familiarArtists: Array.from(
+          parseNormalizedStringParam(searchParams.get('familiarArtists'), 15)
+        ),
+        excludeIds: Array.from(parseIdFilterParam(searchParams.get('excludeIds'))).slice(0, 60),
+        excludeKeys: Array.from(parseNormalizedStringParam(searchParams.get('excludeKeys'), 50)),
+        dislikedIds: Array.from(parseIdFilterParam(searchParams.get('dislikedIds'))).slice(0, 80),
+        dislikedArtists: Array.from(
+          parseNormalizedStringParam(searchParams.get('dislikedArtists'), 40)
+        ),
+        skippedArtists: Array.from(
+          parseNormalizedStringParam(searchParams.get('skippedArtists'), 20)
+        ),
+        limit,
+      });
     }
 
     /* ===================================================================== */

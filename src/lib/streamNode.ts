@@ -1278,8 +1278,87 @@ export interface SoundCloudImportPreviewData {
   tracks: SoundCloudTrackPreviewItem[];
 }
 
+export interface YouTubePlaylistPreviewData {
+  playlistName: string;
+  tracks: TrackItem[];
+}
+
+export async function fetchYoutubePlaylist(
+  url: string,
+  signal?: AbortSignal
+): Promise<YouTubePlaylistPreviewData> {
+  const res = await fetch(resolveApiUrl(`/api/music/playlist?url=${encodeURIComponent(url)}`), {
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || `Failed to load YouTube playlist (${res.status})`);
+  }
+  if (!Array.isArray(data?.tracks) || data.tracks.length === 0) {
+    throw new Error('Playlist contains no playable tracks or is private.');
+  }
+  return {
+    playlistName: String(data.playlistName || 'Imported Playlist'),
+    tracks: data.tracks as TrackItem[],
+  };
+}
+
+export interface SpotifyPlaylistFetchTrack {
+  title: string;
+  artist: string;
+  durationSec: number;
+  coverUrl?: string;
+  spotifyTrackId?: string;
+  id?: string;
+  uri?: string;
+}
+
+export interface SpotifyPlaylistFetchData {
+  kind: 'playlist' | 'album';
+  spotifyId: string;
+  title: string;
+  ownerOrArtist: string;
+  coverUrl?: string;
+  totalTracks?: number;
+  fetchedTracks?: number;
+  tracks: SpotifyPlaylistFetchTrack[];
+}
+
+export async function fetchSpotifyPlaylist(
+  url: string,
+  signal?: AbortSignal
+): Promise<SpotifyPlaylistFetchData> {
+  const res = await fetch(resolveApiUrl('/api/music/import-spotify'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ url }),
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || `Failed to load Spotify (${res.status})`);
+  }
+  if (!Array.isArray(data?.tracks) || data.tracks.length === 0) {
+    throw new Error('No tracks found in this Spotify link.');
+  }
+  return {
+    kind: data.kind === 'album' ? 'album' : 'playlist',
+    spotifyId: String(data.spotifyId || ''),
+    title: String(data.title || 'Spotify Import'),
+    ownerOrArtist: String(data.ownerOrArtist || 'Spotify'),
+    coverUrl: typeof data.coverUrl === 'string' ? data.coverUrl : undefined,
+    totalTracks: typeof data.totalTracks === 'number' ? data.totalTracks : data.tracks.length,
+    fetchedTracks:
+      typeof data.fetchedTracks === 'number' ? data.fetchedTracks : data.tracks.length,
+    tracks: data.tracks,
+  };
+}
+
 export async function fetchSoundCloudPlaylist(
-  url: string
+  url: string,
+  signal?: AbortSignal
 ): Promise<SoundCloudImportPreviewData> {
   const res = await fetch(resolveApiUrl('/api/music/import-soundcloud'), {
     method: 'POST',
@@ -1287,6 +1366,7 @@ export async function fetchSoundCloudPlaylist(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ url }),
+    signal,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.error) {

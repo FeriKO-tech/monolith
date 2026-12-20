@@ -10,6 +10,8 @@ import {
   Loader2,
   AlertTriangle,
   RefreshCw,
+  Disc3,
+  Search,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
 import {
@@ -37,6 +39,7 @@ interface AlbumDetailData {
   source?: 'youtube' | 'soundcloud';
   isPlaylist?: boolean;
   permalinkUrl?: string;
+  tracksUnavailable?: boolean;
   tracks: TrackItem[];
 }
 
@@ -52,6 +55,7 @@ export const AlbumView: React.FC = () => {
     openArtistPage,
     playTrack,
     addImportedPlaylist,
+    setActivePage,
   } = useMonolithStore(
     useShallow((s) => ({
       albumTargetId: s.albumTargetId,
@@ -63,6 +67,7 @@ export const AlbumView: React.FC = () => {
       openArtistPage: s.openArtistPage,
       playTrack: s.playTrack,
       addImportedPlaylist: s.addImportedPlaylist,
+      setActivePage: s.setActivePage,
     }))
   );
 
@@ -175,6 +180,19 @@ export const AlbumView: React.FC = () => {
     addImportedPlaylist(`${album!.title} - ${album!.artist}`, syncedTracks);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
+  };
+
+  const handleSearchRelease = () => {
+    if (!album) return;
+    const query = [album.artist, album.title]
+      .map((s) => (s || '').trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!query) return;
+    setActivePage('discover');
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('monolith-search-query', { detail: query }));
+    }, 60);
   };
 
   return (
@@ -290,8 +308,8 @@ export const AlbumView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlayAlbum}
-                    disabled={album.tracks.length === 0}
-                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
+                    disabled={syncedTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>
@@ -302,8 +320,8 @@ export const AlbumView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleSaveAsPlaylist}
-                    disabled={album.tracks.length === 0}
-                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
+                    disabled={syncedTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {savedNotice ? (
                       <>
@@ -322,10 +340,36 @@ export const AlbumView: React.FC = () => {
             </div>
           </div>
 
-          <TrackTable
-            tracks={syncedTracks}
-            title={t('entity.tracklistTitle', { title: album.title })}
-          />
+          {syncedTracks.length > 0 ? (
+            <TrackTable
+              tracks={syncedTracks}
+              title={t('entity.tracklistTitle', { title: album.title })}
+            />
+          ) : (
+            <div className="p-8 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-white/[0.05] border border-[var(--border-subtle)] flex items-center justify-center mx-auto text-[var(--accent)]">
+                <Disc3 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h3 className="font-display font-bold text-sm text-white">
+                  {t('entity.albumEmptyTitle')}
+                </h3>
+                <p className="text-xs font-mono text-white/55 leading-relaxed">
+                  {t('entity.albumEmptyDesc')}
+                </p>
+              </div>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={handleSearchRelease}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>{t('entity.searchReleaseBtn')}</span>
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

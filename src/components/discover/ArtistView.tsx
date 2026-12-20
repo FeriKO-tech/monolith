@@ -416,8 +416,8 @@ export const ArtistView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlayTopTracks}
-                    disabled={profile.topTracks.length === 0}
-                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-50"
+                    disabled={syncedTopTracks.length === 0 && syncedAllTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>{t('entity.playTopTracksBtn')}</span>
@@ -426,8 +426,8 @@ export const ArtistView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleShuffleArtistRadio}
-                    disabled={profile.topTracks.length === 0}
-                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-50"
+                    disabled={syncedTopTracks.length === 0 && syncedAllTracks.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     <span>{t('entity.shuffleArtistRadioBtn')}</span>

@@ -26,13 +26,32 @@ import {
   Quote,
   AlertTriangle,
   Server,
+  Plus,
+  History,
 } from 'lucide-react';
 import {
   useMonolithStore,
   TrackItem,
   buildForYouPayloadFromStore,
+  buildArtistNavTargetForTrack,
 } from '@/lib/store';
-import { getTopSeeds, loadTasteProfile } from '@/lib/tasteEngine';
+import {
+  getTopSeeds,
+  loadTasteProfile,
+  getListenAgainShelf,
+  getForgottenFavoritesShelf,
+  getQuickPicksGrid,
+  getBecauseYouListenedShelf,
+  ShelfTrackItem,
+  ShelfArtistItem,
+} from '@/lib/tasteEngine';
+import {
+  HomeShelfCarousel,
+  AutoMixCard,
+  ShelfTrackCard,
+  ShelfArtistCircleCard,
+} from './HomeShelfCarousel';
+import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import {
   LyricPhraseMatch,
   searchTracksByLyricPhrase,
@@ -162,6 +181,11 @@ export const DiscoverSearch: React.FC = () => {
   const { t, formatTracksCount } = useTranslation();
   const {
     library,
+    likedIds,
+    history,
+    playlists,
+    currentTrackId,
+    isPlaying,
     streamNodeStatus,
     streamNodeUrl,
     authUser,
@@ -174,12 +198,21 @@ export const DiscoverSearch: React.FC = () => {
     openArtistPage,
     openAlbumPage,
     playTrack,
+    startRadioForTrack,
+    playAutoMix,
+    addToQueue,
+    showPlaylistToast,
     setAutoRadio,
     addImportedPlaylist,
     setNodeModalOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
+      likedIds: s.likedIds,
+      history: s.history,
+      playlists: s.playlists,
+      currentTrackId: s.currentTrack?.id ?? null,
+      isPlaying: s.isPlaying,
       streamNodeStatus: s.streamNodeStatus,
       streamNodeUrl: s.streamNodeUrl,
       authUser: s.authUser,
@@ -192,6 +225,10 @@ export const DiscoverSearch: React.FC = () => {
       openArtistPage: s.openArtistPage,
       openAlbumPage: s.openAlbumPage,
       playTrack: s.playTrack,
+      startRadioForTrack: s.startRadioForTrack,
+      playAutoMix: s.playAutoMix,
+      addToQueue: s.addToQueue,
+      showPlaylistToast: s.showPlaylistToast,
       setAutoRadio: s.setAutoRadio,
       addImportedPlaylist: s.addImportedPlaylist,
       setNodeModalOpen: s.setNodeModalOpen,
@@ -220,6 +257,7 @@ export const DiscoverSearch: React.FC = () => {
   >('wave');
   const [mixTracks, setMixTracks] = useState<TrackItem[] | null>(null);
   const [isMixLoading, setIsMixLoading] = useState(false);
+  const [tasteRevision, setTasteRevision] = useState(0);
 
   // Suggestions & Recent Searches dropdown state
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -292,8 +330,27 @@ export const DiscoverSearch: React.FC = () => {
         openArtistPage({ name: detail.trim() });
       }
     };
+    const handleQuerySearch = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (typeof detail === 'string' && detail.trim()) {
+        setLyricSearchMode(false);
+        setActiveTab('all');
+        setSearchQuery(detail.trim());
+        setDebouncedQuery(detail.trim());
+        setSearchSubmitNonce((n) => n + 1);
+      }
+    };
+    const handleTasteUpdated = () => {
+      setTasteRevision((v) => v + 1);
+    };
     window.addEventListener('monolith-search-artist', handleArtistSearch);
-    return () => window.removeEventListener('monolith-search-artist', handleArtistSearch);
+    window.addEventListener('monolith-search-query', handleQuerySearch);
+    window.addEventListener('monolith-taste-updated', handleTasteUpdated);
+    return () => {
+      window.removeEventListener('monolith-search-artist', handleArtistSearch);
+      window.removeEventListener('monolith-search-query', handleQuerySearch);
+      window.removeEventListener('monolith-taste-updated', handleTasteUpdated);
+    };
   }, [openArtistPage]);
 
   // Close autocomplete dropdown on outside pointer interaction (touch + mouse friendly)
@@ -1340,6 +1397,65 @@ export const DiscoverSearch: React.FC = () => {
 
   const isOnlineLoading =
     !lyricSearchMode && (isLoading || (activeTab === 'foryou' && isMixLoading)) && activeTab !== 'vault';
+  const showForYouShelves = !lyricSearchMode && activeTab === 'foryou' && !debouncedQuery;
+
+  // Stable memoized local FOR YOU shelves (zero extra server requests, zero player-tick re-renders)
+  const shelfInputSnapshot = useMemo(() => {
+    if (!showForYouShelves) return null;
+    return {
+      profile: loadTasteProfile(),
+      likedIds,
+      library: library as unknown as ShelfTrackItem[],
+      history: history as unknown as ShelfTrackItem[],
+      playlists: playlists as unknown as Array<{ tracks?: ShelfTrackItem[] }>,
+    };
+    // Keyed strictly on stable revisions & lengths to prevent unnecessary recomputations
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showForYouShelves, tasteRevision, likedIds, library.length, history.length, playlists.length, authUser?.uid]);
+
+  const listenAgainShelf = useMemo(
+    () => (shelfInputSnapshot ? getListenAgainShelf(shelfInputSnapshot) : null),
+    [shelfInputSnapshot]
+  );
+
+  const forgottenShelf = useMemo(
+    () => (shelfInputSnapshot ? getForgottenFavoritesShelf(shelfInputSnapshot) : null),
+    [shelfInputSnapshot]
+  );
+
+  const quickPicksTracks = useMemo(
+    () =>
+      shelfInputSnapshot
+        ? getQuickPicksGrid(shelfInputSnapshot, forYouTracks as unknown as ShelfTrackItem[])
+        : [],
+    [shelfInputSnapshot, forYouTracks]
+  );
+
+  const becauseShelves = useMemo(
+    () =>
+      shelfInputSnapshot
+        ? getBecauseYouListenedShelf(shelfInputSnapshot, forYouTracks as unknown as ShelfTrackItem[])
+        : [],
+    [shelfInputSnapshot, forYouTracks]
+  );
+
+  const handlePlayShelfTrack = (rawTrack: ShelfTrackItem) => {
+    const asTrack = rawTrack as unknown as TrackItem;
+    void startRadioForTrack(asTrack);
+  };
+
+  const handleOpenShelfTrackArtist = (rawTrack: ShelfTrackItem) => {
+    openArtistPage(buildArtistNavTargetForTrack(rawTrack, rawTrack.artist));
+  };
+
+  const handleOpenShelfArtist = (artist: ShelfArtistItem) => {
+    openArtistPage({
+      id: artist.artistId,
+      name: artist.name,
+      source: artist.source === 'soundcloud' ? 'soundcloud' : 'auto',
+      artistUrl: artist.artistUrl,
+    });
+  };
   const showEntityFilters = !lyricSearchMode && activeTab !== 'vault' && debouncedQuery.length > 0;
   const showArtistsSection =
     !isOnlineLoading &&
@@ -2188,6 +2304,194 @@ export const DiscoverSearch: React.FC = () => {
             </div>
           </div>
         )}
+
+      {/* FOR YOU Local Horizontal Shelves (Replay Radar, Quick Picks, Time Capsule, Similar to <Artist>) */}
+      {showForYouShelves && (
+        <div className="space-y-6">
+          {/* 1. Replay Radar ("Listen again") */}
+          {listenAgainShelf && (
+            <HomeShelfCarousel
+              title={t('discover.shelfListenAgainTitle')}
+              subtitle={t('discover.shelfListenAgainSub')}
+              icon={<Repeat className="w-3 h-3" />}
+            >
+              <AutoMixCard
+                mix={listenAgainShelf.mix}
+                title={t('discover.replayMixCardTitle')}
+                description={t('discover.replayMixCardDesc')}
+                tracksCountLabel={formatTracksCount(listenAgainShelf.mix.tracks.length)}
+                onPlay={() => void playAutoMix('replay')}
+              />
+              {listenAgainShelf.tracks.map((tr) => (
+                <ShelfTrackCard
+                  key={`replay-${tr.id}`}
+                  track={tr}
+                  isCurrent={currentTrackId === tr.id}
+                  isPlaying={currentTrackId === tr.id && isPlaying}
+                  onPlay={handlePlayShelfTrack}
+                  onOpenArtist={handleOpenShelfTrackArtist}
+                />
+              ))}
+              {listenAgainShelf.artists.map((art) => (
+                <ShelfArtistCircleCard
+                  key={`replay-art-${art.name}`}
+                  artist={art}
+                  subtitle={t('discover.shelfArtistTag')}
+                  onOpen={handleOpenShelfArtist}
+                />
+              ))}
+            </HomeShelfCarousel>
+          )}
+
+          {/* 2. Quick Picks Compact Grid (2-3 cols x 4 rows desktop, swipe columns mobile) */}
+          {quickPicksTracks.length >= 4 && (
+            <section className="space-y-3">
+              <div className="flex items-end justify-between gap-3 px-0.5">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[var(--accent)]/90 flex items-center gap-1.5 mb-0.5">
+                    <Zap className="w-3 h-3" />
+                    <span className="truncate">{t('discover.shelfQuickPicksSub')}</span>
+                  </div>
+                  <h3 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
+                    {t('discover.shelfQuickPicksTitle')}
+                  </h3>
+                </div>
+              </div>
+
+              <div className="grid grid-flow-col auto-cols-[84%] grid-rows-4 gap-2 overflow-x-auto pb-1.5 scrollbar-none sm:grid-flow-row sm:grid-rows-none sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible">
+                {quickPicksTracks.map((tr) => {
+                  const isActive = currentTrackId === tr.id;
+                  const isSc = tr.source === 'soundcloud' || tr.id.startsWith('sc-');
+                  return (
+                    <div
+                      key={`qp-${tr.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handlePlayShelfTrack(tr)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handlePlayShelfTrack(tr);
+                        }
+                      }}
+                      className={`group flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all duration-150 ${
+                        isActive
+                          ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                          : 'bg-[var(--bg-surface)]/85 border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)]'
+                      }`}
+                    >
+                      <div className="relative shrink-0">
+                        <CoverArt
+                          seed={tr.coverSeed || tr.title.length * 17}
+                          coverUrl={tr.coverUrl}
+                          coverFallbacks={tr.coverFallbacks}
+                          size={44}
+                          className="rounded-[var(--radius-sm)]"
+                          alt={tr.title}
+                        />
+                        {isActive ? (
+                          <div className="absolute inset-0 bg-black/50 rounded-[var(--radius-sm)] flex items-center justify-center">
+                            <MiniEqualizer isPlaying={isPlaying} />
+                          </div>
+                        ) : (
+                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center transition-colors">
+                            <Play className="w-4 h-4 text-white fill-current opacity-0 group-hover:opacity-100 transition-opacity ml-0.5" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                            {tr.title}
+                          </span>
+                          {isSc && (
+                            <span className="font-mono text-[8px] px-1 rounded bg-white/[0.07] border border-white/15 text-white/65 shrink-0">
+                              SC
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenShelfTrackArtist(tr);
+                          }}
+                          className="block max-w-full text-left text-[10px] font-mono text-white/50 hover:text-white/90 truncate mt-0.5 transition-colors"
+                        >
+                          {tr.artist}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          addToQueue(tr as unknown as TrackItem);
+                          showPlaylistToast(t('table.addedToQueueToast', { title: tr.title }));
+                        }}
+                        className="p-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)] text-white/55 hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                        title={t('table.addToQueueTooltip')}
+                        aria-label={t('table.addToQueueTooltip')}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 3. Time Capsule ("Forgotten favorites" - strictly shown only when >= 3 tracks > 14d) */}
+          {forgottenShelf && (
+            <HomeShelfCarousel
+              title={t('discover.shelfForgottenTitle')}
+              subtitle={t('discover.shelfForgottenSub')}
+              icon={<History className="w-3 h-3" />}
+            >
+              <AutoMixCard
+                mix={forgottenShelf.mix}
+                title={t('discover.archiveMixCardTitle')}
+                description={t('discover.archiveMixCardDesc')}
+                tracksCountLabel={formatTracksCount(forgottenShelf.mix.tracks.length)}
+                onPlay={() => void playAutoMix('archive')}
+              />
+              {forgottenShelf.tracks.map((tr) => (
+                <ShelfTrackCard
+                  key={`archive-${tr.id}`}
+                  track={tr}
+                  isCurrent={currentTrackId === tr.id}
+                  isPlaying={currentTrackId === tr.id && isPlaying}
+                  onPlay={handlePlayShelfTrack}
+                  onOpenArtist={handleOpenShelfTrackArtist}
+                />
+              ))}
+            </HomeShelfCarousel>
+          )}
+
+          {/* 4. Optional "Because you listened to <Artist>" Shelves */}
+          {becauseShelves.map((shelf) => (
+            <HomeShelfCarousel
+              key={`because-${shelf.anchorName}`}
+              title={t('discover.shelfBecauseListened', { name: shelf.anchorName })}
+              subtitle={t('discover.tabForYou')}
+              icon={<Sparkles className="w-3 h-3" />}
+            >
+              {shelf.tracks.map((tr) => (
+                <ShelfTrackCard
+                  key={`because-${shelf.anchorName}-${tr.id}`}
+                  track={tr}
+                  isCurrent={currentTrackId === tr.id}
+                  isPlaying={currentTrackId === tr.id && isPlaying}
+                  onPlay={handlePlayShelfTrack}
+                  onOpenArtist={handleOpenShelfTrackArtist}
+                />
+              ))}
+            </HomeShelfCarousel>
+          ))}
+        </div>
+      )}
 
       {/* Track Table Display */}
       {showTracksSection &&
