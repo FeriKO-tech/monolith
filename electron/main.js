@@ -13,6 +13,7 @@ const {
   nativeImage,
   nativeTheme,
   screen,
+  session,
   shell,
   Tray,
 } = require('electron');
@@ -324,6 +325,80 @@ function isTrustedSender(ipcEvent) {
   const senderUrl = ipcEvent?.senderFrame?.url || ipcEvent?.sender?.getURL?.() || '';
   const parsed = parseUrlSafe(senderUrl);
   return Boolean(parsed && TRUSTED_APP_ORIGINS.has(parsed.origin));
+}
+
+function isTrustedMediaOrigin(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  const parsed = parseUrlSafe(rawUrl.trim());
+  if (!parsed) return false;
+  if (parsed.protocol === 'app:' || parsed.protocol === 'file:') {
+    return true;
+  }
+  if (TRUSTED_APP_ORIGINS.has(parsed.origin)) {
+    return true;
+  }
+  if (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function configureSessionPermissions() {
+  const defaultSession = session.defaultSession;
+  if (!defaultSession) return;
+
+  defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const originUrl =
+      details?.requestingUrl || details?.securityOrigin || webContents?.getURL?.() || '';
+    if (!isTrustedMediaOrigin(originUrl)) {
+      callback(false);
+      return;
+    }
+
+    if (permission === 'media') {
+      const mediaTypes = Array.isArray(details?.mediaTypes) ? details.mediaTypes : [];
+      const wantsAudio = mediaTypes.length === 0 || mediaTypes.includes('audio');
+      const wantsVideo = mediaTypes.includes('video');
+      callback(wantsAudio && !wantsVideo);
+      return;
+    }
+
+    if (
+      permission === 'audioCapture' ||
+      permission === 'fullscreen' ||
+      permission === 'clipboard-sanitized-write' ||
+      permission === 'mediaKeySystem'
+    ) {
+      callback(true);
+      return;
+    }
+
+    callback(false);
+  });
+
+  defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+    const originUrl =
+      requestingOrigin || details?.securityOrigin || webContents?.getURL?.() || '';
+    if (!isTrustedMediaOrigin(originUrl)) {
+      return false;
+    }
+
+    if (permission === 'media') {
+      const mediaType = typeof details?.mediaType === 'string' ? details.mediaType : '';
+      if (mediaType === 'video') return false;
+      return mediaType === 'audio' || mediaType === '';
+    }
+
+    return (
+      permission === 'audioCapture' ||
+      permission === 'fullscreen' ||
+      permission === 'clipboard-sanitized-write' ||
+      permission === 'mediaKeySystem'
+    );
+  });
 }
 
 function isAllowedOAuthPopupUrl(raw) {
@@ -1227,6 +1302,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     nativeTheme.themeSource = 'dark';
+    configureSessionPermissions();
     registerIpcHandlers();
     createTray();
     registerGlobalShortcuts();

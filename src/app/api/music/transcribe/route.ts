@@ -15,6 +15,7 @@ import {
   type SttLanguageSelection,
 } from '@/lib/voiceSearchHeuristic';
 import { convertMonoPcm16WavToFlac } from '@/lib/wavToFlac';
+import { transcribeAudioWithGroqWhisper } from '@/lib/groqTranscribe';
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB strict cap
 const MAX_FORM_CONTENT_LENGTH = Math.floor(2.3 * 1024 * 1024);
@@ -165,35 +166,14 @@ async function transcribeViaGroqWhisper(
 ): Promise<ParsedTranscribeResponse | null> {
   const fileBuf = await fs.promises.readFile(filePath);
   const isFlac = filePath.toLowerCase().endsWith('.flac');
-  const form = new FormData();
-  form.append(
-    'file',
-    new Blob([fileBuf], { type: isFlac ? 'audio/flac' : 'application/octet-stream' }),
-    path.basename(filePath)
-  );
-  form.append('model', 'whisper-large-v3-turbo');
-  if (lang !== 'auto') {
-    form.append('language', lang);
-  }
-  form.append('response_format', 'json');
-
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: form,
-    signal: AbortSignal.timeout(STT_PROVIDER_TIMEOUT_MS),
+  return transcribeAudioWithGroqWhisper({
+    fileBuf,
+    fileName: path.basename(filePath),
+    isFlac,
+    lang,
+    apiKey,
+    timeoutMs: STT_PROVIDER_TIMEOUT_MS,
   });
-
-  if (!res.ok) return null;
-
-  const data = (await res.json()) as { text?: string };
-  const text = typeof data?.text === 'string' ? data.text.replace(/\s+/g, ' ').trim() : '';
-  if (text.length > 0) {
-    return { ok: true, text, engine: 'groq-whisper' };
-  }
-  return { ok: false, reason: 'empty' };
 }
 
 function resolvePythonBinaries(): string[] {
