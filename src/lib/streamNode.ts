@@ -1173,6 +1173,26 @@ export function resolveApiUrl(path: string): string {
   return `${base}${normalizedPath}`;
 }
 
+let cachedNativeIosHlsSupport: boolean | null = null;
+
+function supportsNativeIosHls(): boolean {
+  if (cachedNativeIosHlsSupport !== null) return cachedNativeIosHlsSupport;
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !isIOS()) {
+    cachedNativeIosHlsSupport = false;
+    return false;
+  }
+  try {
+    const probe = document.createElement('audio');
+    cachedNativeIosHlsSupport = Boolean(
+      probe.canPlayType('application/vnd.apple.mpegurl') !== '' ||
+        probe.canPlayType('application/x-mpegurl') !== ''
+    );
+  } catch {
+    cachedNativeIosHlsSupport = false;
+  }
+  return cachedNativeIosHlsSupport;
+}
+
 /**
  * Resolves a stored streamUrl dynamically at playback or download time.
  * NEVER persists temporary tunnel URLs in IndexedDB/localStorage/Firestore.
@@ -1184,14 +1204,17 @@ export function resolveStreamUrl(
 ): string {
   if (!streamUrl) return '';
 
+  const isMonolithAudioRoute =
+    streamUrl.includes('/api/music/stream') || streamUrl.includes('/api/music/hls/');
+
   // Already a direct blob: or external http(s) non-proxy URL
-  if (streamUrl.startsWith('blob:') || (streamUrl.startsWith('http') && !streamUrl.includes('/api/music/stream'))) {
+  if (streamUrl.startsWith('blob:') || (streamUrl.startsWith('http') && !isMonolithAudioRoute)) {
     return streamUrl;
   }
 
   // Parse query params cleanly if relative '/api/music/stream?...'
   let resolved = streamUrl;
-  if (streamUrl.startsWith('http') && streamUrl.includes('/api/music/stream')) {
+  if (streamUrl.startsWith('http') && isMonolithAudioRoute) {
     try {
       const parsed = new URL(streamUrl);
       resolved = `${parsed.pathname}${parsed.search}`;
@@ -1203,18 +1226,26 @@ export function resolveStreamUrl(
   let id = '';
   try {
     const qIdx = resolved.indexOf('?');
-    const basePath = qIdx !== -1 ? resolved.slice(0, qIdx) : resolved;
+    let basePath = qIdx !== -1 ? resolved.slice(0, qIdx) : resolved;
     const sp = new URLSearchParams(qIdx !== -1 ? resolved.slice(qIdx + 1) : '');
     provider = (sp.get('provider') || '').toLowerCase();
     id = sp.get('id') || '';
 
-    // Append download=1 for fast disk-cached full download mode
-    if (options?.download && basePath.includes('/api/music/stream') && !sp.has('download')) {
-      sp.set('download', '1');
+    // Append download=1 for fast disk-cached full download mode (always progressive /api/music/stream)
+    if (options?.download) {
+      if (basePath.includes('/api/music/hls/')) {
+        basePath = '/api/music/stream';
+      }
+      if (basePath.includes('/api/music/stream') && !sp.has('download')) {
+        sp.set('download', '1');
+      }
     }
 
     // Append quality=low when Data Saver mode is active (cached in memory, no repeated JSON.parse)
-    if (basePath.includes('/api/music/stream') && !sp.has('quality')) {
+    if (
+      (basePath.includes('/api/music/stream') || basePath.includes('/api/music/hls/')) &&
+      !sp.has('quality')
+    ) {
       if (isDataSaverActive()) {
         sp.set('quality', 'low');
       }
@@ -1222,10 +1253,16 @@ export function resolveStreamUrl(
 
     // Attach title & artist for YouTube Smart Mirror Fallback when original video is unavailable,
     // and request MP4/AAC explicitly on iOS devices (WebKit/AVFoundation cannot play WebM/Opus).
+    // For live iOS YouTube playback (non-download), route to Apple Native HLS v7 VOD (`playlist.m3u8`)
+    // so AVPlayer decodes after ~162 KB (`init.mp4` + `seg-0.m4s`) instead of progressive fMP4's
+    // 5-step ~1 MB Range waterfall. Desktop/macOS Safari stays on `/api/music/stream` for Web Audio DSP.
     if (provider === 'youtube' && basePath.includes('/api/music/stream')) {
       appendYoutubeMetaParams(sp, options?.title, options?.artist);
       if (isIOS() && !sp.has('compat')) {
         sp.set('compat', 'ios');
+      }
+      if (!options?.download && sp.get('download') !== '1' && supportsNativeIosHls()) {
+        basePath = basePath.replace(/\/api\/music\/stream\/?$/, '/api/music/hls/playlist.m3u8');
       }
     } else if (provider === 'soundcloud' && basePath.includes('/api/music/stream')) {
       // Request iOS-compatible seekable MP3 mode for HLS SoundCloud tracks

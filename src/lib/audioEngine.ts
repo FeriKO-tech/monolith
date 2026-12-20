@@ -1310,7 +1310,12 @@ class AudioEngine {
 
   private isStreamProxyUrl(url?: string | null): boolean {
     if (!url || url.startsWith('blob:') || url.startsWith('data:')) return false;
-    return url.includes('/api/music/stream');
+    return url.includes('/api/music/stream') || url.includes('/api/music/hls/');
+  }
+
+  private toProgressiveStreamFallbackUrl(url?: string | null): string | null {
+    if (!url || !url.includes('/api/music/hls/')) return null;
+    return url.replace(/\/api\/music\/hls\/[^?]+/, '/api/music/stream');
   }
 
   private assignDeckSource(
@@ -1753,7 +1758,17 @@ class AudioEngine {
     );
 
     if (canRecover && !this._isRecoveringStall) {
-      void this.attemptDeckRecovery(deck, capturedDeckGen, capturedReqId);
+      const preferProgressiveFallback = Boolean(
+        sourceUrl &&
+          sourceUrl.includes('/api/music/hls/') &&
+          (normalizedCode === 'MEDIA_ERR_SRC_NOT_SUPPORTED' || normalizedCode === 'MEDIA_ERR_DECODE')
+      );
+      void this.attemptDeckRecovery(
+        deck,
+        capturedDeckGen,
+        capturedReqId,
+        preferProgressiveFallback
+      );
       return;
     }
 
@@ -1828,7 +1843,8 @@ class AudioEngine {
   private async attemptDeckRecovery(
     deck: DeckInstance,
     expectedDeckGen?: number,
-    expectedReqId?: number
+    expectedReqId?: number,
+    forceProgressiveFallback = false
   ): Promise<void> {
     if (this._isRecoveringStall) return;
     const capturedReqId = expectedReqId ?? this._playRequestId;
@@ -1884,7 +1900,18 @@ class AudioEngine {
 
         this._stallRecoverAttempts += 1;
         const resumeAt = Math.max(0, deck.audio.currentTime || this._lastKnownElementTime || 0);
-        const retryUrl = this.buildCacheBustedUrl(sourceUrl);
+        let recoveryBaseUrl = this._baseStreamUrl || sourceUrl;
+        if (
+          recoveryBaseUrl.includes('/api/music/hls/') &&
+          (forceProgressiveFallback || this._stallRecoverAttempts >= 2)
+        ) {
+          const progressiveUrl = this.toProgressiveStreamFallbackUrl(recoveryBaseUrl);
+          if (progressiveUrl) {
+            recoveryBaseUrl = progressiveUrl;
+            this._baseStreamUrl = progressiveUrl;
+          }
+        }
+        const retryUrl = this.buildCacheBustedUrl(recoveryBaseUrl);
         if (!retryUrl) break;
 
         if (!this._directElementMode && this.ctx && this.ctx.state === 'suspended') {

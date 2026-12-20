@@ -22,6 +22,30 @@ interface Mp4Box {
 }
 
 const MAX_MOOV_INSPECT_BYTES = 64 * 1024;
+const MAX_SIDX_INSPECT_BYTES = 128 * 1024;
+const MAX_SIDX_REFERENCES = 2000;
+
+export interface Mp4HlsSegment {
+  index: number;
+  offset: number;
+  length: number;
+  endInclusive: number;
+  durationSec: number;
+}
+
+export interface Mp4HlsIndex {
+  initEnd: number;
+  sidxEnd: number;
+  timescale: number;
+  segments: Mp4HlsSegment[];
+  totalDurationSec: number;
+  targetDurationSec: number;
+}
+
+export type LeadingMp4HlsHeaderProbe =
+  | { state: 'need_more'; moovEnd?: number; sidxEnd?: number }
+  | { state: 'ready'; moovEnd: number; sidxEnd: number; sidxOffset: number }
+  | { state: 'unsupported'; moovEnd: number | null };
 
 function readBox(buf: Uint8Array, off: number, limit: number): Mp4Box | null {
   if (off + 8 > limit) return null;
@@ -336,4 +360,297 @@ export function normalizeLeadingYoutubeMp4Chunk(
   }
 
   return { chunk: patchedChunk, durationSec, modified: true };
+}
+
+/**
+ * Inspects a growing prefix of an MP4 buffer starting at byte 0 and determines whether
+ * `ftyp` + `moov` + `sidx` (needed for zero-ffmpeg Apple Native HLS VOD playlists) are
+ * already present, need more bytes, or are unsupported (non-fragmented / non-sidx MP4).
+ */
+export function probeLeadingMp4HlsHeader(buf: Uint8Array): LeadingMp4HlsHeaderProbe {
+  if (buf.byteLength < 8) {
+    return { state: 'need_more' };
+  }
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const firstSize = view.getUint32(0, false);
+  const firstType = String.fromCharCode(buf[4], buf[5], buf[6], buf[7]);
+  if (firstType !== 'ftyp' || firstSize < 16 || firstSize > 256) {
+    return { state: 'unsupported', moovEnd: null };
+  }
+  if (buf.byteLength < firstSize) {
+    return { state: 'need_more' };
+  }
+
+  let pos = firstSize;
+  let moovEnd: number | null = null;
+  for (let i = 0; i < 6; i++) {
+    if (pos + 8 > buf.byteLength) {
+      return { state: 'need_more' };
+    }
+    const rawSize = view.getUint32(pos, false);
+    const boxType = String.fromCharCode(buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]);
+    if (rawSize < 8 || rawSize === 1) {
+      return { state: 'unsupported', moovEnd: null };
+    }
+    const boxEnd = pos + rawSize;
+    if (boxType === 'moov') {
+      if (boxEnd > MAX_MOOV_INSPECT_BYTES) {
+        return { state: 'unsupported', moovEnd: null };
+      }
+      moovEnd = boxEnd;
+      break;
+    }
+    if (boxEnd > MAX_MOOV_INSPECT_BYTES) {
+      return { state: 'unsupported', moovEnd: null };
+    }
+    pos = boxEnd;
+  }
+
+  if (moovEnd === null) {
+    return { state: 'unsupported', moovEnd: null };
+  }
+  if (buf.byteLength < moovEnd) {
+    return { state: 'need_more', moovEnd };
+  }
+
+  // Locate top-level `sidx` immediately following `moov` (skipping optional `free`/`skip` padding)
+  let sidxPos = moovEnd;
+  for (let i = 0; i < 4; i++) {
+    if (sidxPos + 8 > buf.byteLength) {
+      return { state: 'need_more', moovEnd };
+    }
+    const rawSize = view.getUint32(sidxPos, false);
+    const boxType = String.fromCharCode(
+      buf[sidxPos + 4],
+      buf[sidxPos + 5],
+      buf[sidxPos + 6],
+      buf[sidxPos + 7]
+    );
+    if (rawSize < 8 || rawSize === 1) {
+      return { state: 'unsupported', moovEnd };
+    }
+    const boxEnd = sidxPos + rawSize;
+    if (boxType === 'sidx') {
+      if (boxEnd > MAX_SIDX_INSPECT_BYTES) {
+        return { state: 'unsupported', moovEnd };
+      }
+      if (buf.byteLength < boxEnd) {
+        return { state: 'need_more', moovEnd, sidxEnd: boxEnd };
+      }
+      return { state: 'ready', moovEnd, sidxEnd: boxEnd, sidxOffset: sidxPos };
+    }
+    if (boxType === 'free' || boxType === 'skip') {
+      if (boxEnd > MAX_SIDX_INSPECT_BYTES) {
+        return { state: 'unsupported', moovEnd };
+      }
+      sidxPos = boxEnd;
+      continue;
+    }
+    return { state: 'unsupported', moovEnd };
+  }
+
+  return { state: 'unsupported', moovEnd };
+}
+
+/**
+ * Parses YouTube DASH fMP4 `ftyp + moov + sidx` prefix into an exact Apple HLS VOD
+ * segment table (zero ffmpeg, zero transcoding, zero CPU).
+ */
+export function parseMp4HlsIndex(
+  buf: Uint8Array,
+  totalSize?: number | null
+): Mp4HlsIndex | null {
+  const probe = probeLeadingMp4HlsHeader(buf);
+  if (probe.state !== 'ready') {
+    return null;
+  }
+
+  const sidx = readBox(buf, probe.sidxOffset, probe.sidxEnd);
+  if (!sidx || sidx.type !== 'sidx') {
+    return null;
+  }
+
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const base = sidx.off + sidx.headerLen;
+  if (base + 12 > sidx.end) {
+    return null;
+  }
+
+  const version = buf[base];
+  const timescale = view.getUint32(base + 8, false);
+  if (timescale <= 0) {
+    return null;
+  }
+
+  let firstOffset = 0;
+  let refCountOff = 0;
+  let refsStart = 0;
+
+  if (version === 0) {
+    if (base + 24 > sidx.end) return null;
+    firstOffset = view.getUint32(base + 16, false);
+    refCountOff = base + 22;
+    refsStart = base + 24;
+  } else if (version === 1) {
+    if (base + 32 > sidx.end) return null;
+    const firstOffsetBig = view.getBigUint64(base + 20, false);
+    if (firstOffsetBig > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    firstOffset = Number(firstOffsetBig);
+    refCountOff = base + 30;
+    refsStart = base + 32;
+  } else {
+    return null;
+  }
+
+  const referenceCount = view.getUint16(refCountOff, false);
+  if (referenceCount < 1 || referenceCount > MAX_SIDX_REFERENCES) {
+    return null;
+  }
+  if (refsStart + referenceCount * 12 > sidx.end) {
+    return null;
+  }
+
+  const hasValidTotal =
+    typeof totalSize === 'number' && Number.isSafeInteger(totalSize) && totalSize > 0;
+  const segments: Mp4HlsSegment[] = [];
+  let cursor = sidx.end + firstOffset;
+  let totalDurationSec = 0;
+  let maxSegDurationSec = 0;
+
+  for (let i = 0; i < referenceCount; i++) {
+    const entryOff = refsStart + i * 12;
+    const word0 = view.getUint32(entryOff, false);
+    const referenceType = (word0 >>> 31) & 1;
+    // referenceType === 1 indicates hierarchical sub-sidx, which requires extra fetches
+    if (referenceType !== 0) {
+      return null;
+    }
+    const referencedSize = word0 & 0x7fffffff;
+    const subsegDur = view.getUint32(entryOff + 4, false);
+    if (referencedSize <= 0 || subsegDur <= 0) {
+      return null;
+    }
+    const endInclusive = cursor + referencedSize - 1;
+    if (hasValidTotal && endInclusive >= totalSize!) {
+      return null;
+    }
+    const durationSec = subsegDur / timescale;
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      return null;
+    }
+    segments.push({
+      index: i,
+      offset: cursor,
+      length: referencedSize,
+      endInclusive,
+      durationSec,
+    });
+    cursor += referencedSize;
+    totalDurationSec += durationSec;
+    if (durationSec > maxSegDurationSec) {
+      maxSegDurationSec = durationSec;
+    }
+  }
+
+  if (segments.length === 0 || !Number.isFinite(totalDurationSec) || totalDurationSec <= 0) {
+    return null;
+  }
+
+  return {
+    initEnd: probe.moovEnd,
+    sidxEnd: probe.sidxEnd,
+    timescale,
+    segments,
+    totalDurationSec,
+    targetDurationSec: Math.max(1, Math.ceil(maxSegDurationSec)),
+  };
+}
+
+/**
+ * Builds a clean standalone CMAF/HLS `#EXT-X-MAP` initialization segment (`ftyp + moov`)
+ * with zeroed `mvhd`/`tkhd`/`mdhd`/`elst` durations so iOS AVPlayer never inflates track duration.
+ */
+export function buildIosHlsInitSegment(
+  leadingBuf: Uint8Array
+): { initSegment: Uint8Array; durationSec: number | null; modified: boolean } | null {
+  const moovEnd = detectLeadingMp4MoovEnd(leadingBuf);
+  if (!moovEnd || leadingBuf.byteLength < moovEnd) {
+    return null;
+  }
+
+  const prefix = Uint8Array.from(leadingBuf.subarray(0, moovEnd));
+  const norm = normalizeLeadingYoutubeMp4Chunk(prefix, true);
+  if (norm.modified && norm.chunk.byteLength === moovEnd) {
+    return {
+      initSegment: Uint8Array.from(norm.chunk),
+      durationSec: norm.durationSec,
+      modified: true,
+    };
+  }
+
+  // Fallback for fragmented MP4s without a shrinkable `udta`/`free` box:
+  // standalone HLS init segments do not require `mehd` because `#EXTINF` carries exact duration,
+  // so zero `mvhd`/`tkhd`/`mdhd`/`elst` directly on the independent copy.
+  const topBoxes = listChildBoxes(prefix, 0, moovEnd);
+  const moov = topBoxes.find((b) => b.type === 'moov');
+  if (!moov) {
+    return { initSegment: prefix, durationSec: norm.durationSec, modified: false };
+  }
+  const moovChildren = listChildBoxes(prefix, moov.off + moov.headerLen, moov.end);
+  const mvex = moovChildren.find((b) => b.type === 'mvex');
+  const traks = moovChildren.filter((b) => b.type === 'trak');
+  if (!mvex || traks.length === 0 || !traks.every((t) => hasZeroSamplesInTrak(prefix, t))) {
+    return { initSegment: prefix, durationSec: norm.durationSec, modified: false };
+  }
+
+  const mvhd = moovChildren.find((b) => b.type === 'mvhd');
+  if (mvhd) {
+    const mvhdInfo = readMvhdInfo(prefix, mvhd);
+    if (mvhdInfo && mvhdInfo.duration > BigInt(0)) {
+      const view = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength);
+      const base = mvhd.off + mvhd.headerLen;
+      if (mvhdInfo.version === 0 && base + 20 <= mvhd.end) {
+        view.setUint32(base + 16, 0, false);
+      } else if (mvhdInfo.version === 1 && base + 32 <= mvhd.end) {
+        view.setBigUint64(base + 24, BigInt(0), false);
+      }
+      for (const trak of traks) {
+        const trakCopy = Uint8Array.from(prefix.subarray(trak.off, trak.end));
+        zeroFragmentedTrakDurations(trakCopy);
+        prefix.set(trakCopy, trak.off);
+      }
+      return { initSegment: prefix, durationSec: norm.durationSec, modified: true };
+    }
+  }
+
+  return { initSegment: prefix, durationSec: norm.durationSec, modified: false };
+}
+
+/**
+ * Formats a strict RFC 8216 v7 Apple Native HLS VOD media playlist using standalone
+ * `.mp4` init and `.m4s` segment URIs (zero `#EXT-X-BYTERANGE`, zero `206` quirks).
+ */
+export function formatAppleHlsVodPlaylist(
+  hlsIndex: Mp4HlsIndex,
+  baseQueryString: string
+): string {
+  const qsSuffix = baseQueryString ? `?${baseQueryString}` : '';
+  const sep = baseQueryString ? '&' : '?';
+  const lines: string[] = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:7',
+    `#EXT-X-TARGETDURATION:${Math.max(1, hlsIndex.targetDurationSec)}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+    '#EXT-X-INDEPENDENT-SEGMENTS',
+    `#EXT-X-MAP:URI="init.mp4${qsSuffix}"`,
+  ];
+
+  for (const seg of hlsIndex.segments) {
+    lines.push(`#EXTINF:${seg.durationSec.toFixed(6)},`);
+    lines.push(`seg-${seg.index}.m4s${qsSuffix}${sep}s=${seg.offset}&e=${seg.endInclusive}`);
+  }
+
+  lines.push('#EXT-X-ENDLIST');
+  return `${lines.join('\n')}\n`;
 }

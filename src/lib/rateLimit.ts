@@ -12,6 +12,7 @@ export const RATE_LIMITS = {
   forYou: 15,
   recommend: 20,
   stream: 180,
+  hlsSegment: 360,
   prefetch: 20,
   playlist: 12,
   lyrics: 30,

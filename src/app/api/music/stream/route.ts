@@ -55,7 +55,10 @@ import { detectLeadingMp4MoovEnd, normalizeLeadingYoutubeMp4Chunk } from '@/lib/
 import {
   getCachedYtHeadChunk,
   invalidateYtHeadChunk,
+  readYtHeadRangeIfWarming,
   warmYtHeadChunk,
+  warmYtHeadChunkEarlyHeader,
+  YT_HEAD_CHUNK_BYTES,
   type CachedYtHeadChunk,
 } from '@/lib/ytHeadChunkCache';
 import {
@@ -2756,18 +2759,44 @@ export async function GET(req: NextRequest) {
             const isTwoByteProbe = Boolean(
               clientRange && /^bytes\s*=\s*0\s*-\s*1$/i.test(clientRange.trim())
             );
-            if (
+            if (preferMp4 && !cachedHead && !req.signal.aborted && isTwoByteProbe) {
+              // Fast path for iOS Safari's initial `Range: bytes=0-1` probe:
+              // resolve on the VERY FIRST ~4-16 KB TCP packet (~80-120 ms) while the same
+              // upstream `bytes=0-524287` connection drains the rest of the 512 KB head into RAM.
+              const early = await warmYtHeadChunkEarlyHeader(targetId, stream, true, req.signal);
+              if (early && early.leadingBytes.byteLength >= 2 && early.totalSize >= 2) {
+                const twoBytes = Uint8Array.from(early.leadingBytes.subarray(0, 2));
+                const probeHeaders = new Headers(corsHeaders);
+                probeHeaders.set('Accept-Ranges', 'bytes');
+                probeHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+                probeHeaders.set('Content-Type', early.contentType);
+                probeHeaders.set('Content-Encoding', 'identity');
+                setKnownStreamContentLength(probeHeaders, 2);
+                probeHeaders.set('Content-Range', `bytes 0-1/${early.totalSize}`);
+                if (early.durationSec && early.durationSec > 0) {
+                  probeHeaders.set('X-Track-Duration', String(early.durationSec));
+                }
+                mergeVaryRange(probeHeaders, preferMp4);
+                return {
+                  response: new Response(twoBytes, {
+                    status: 206,
+                    headers: probeHeaders,
+                  }),
+                };
+              }
+            } else if (
               preferMp4 &&
               !cachedHead &&
               !req.signal.aborted &&
-              (isTwoByteProbe || (continuousRangeSpec && continuousRangeSpec.start === 0))
+              continuousRangeSpec &&
+              continuousRangeSpec.start === 0
             ) {
-              // Warm the first 512 KB ONCE so bytes=0-1, 0-EOF, 147456-EOF, 163840-EOF, 311296-EOF all hit RAM (< 1 ms)
+              // Warm or join the in-flight 512 KB head fetch so 0-EOF, 147456-EOF, 311296-EOF all hit RAM
               cachedHead = await warmYtHeadChunk(targetId, stream, true, req.signal);
             }
 
-            // Instant < 1 ms RAM response for closed ranges inside the cached 512 KB head (e.g. bytes=0-1, 0-65535)
-            if (cachedHead && !continuousRangeSpec && upstreamRange) {
+            // Instant < 1 ms RAM (or live-warming singleflight) response for closed ranges inside the first 512 KB
+            if (!continuousRangeSpec && upstreamRange) {
               const closedHit = upstreamRange.match(/^bytes=(\d+)-(\d+)$/i);
               if (closedHit) {
                 const rStart = Number.parseInt(closedHit[1], 10);
@@ -2776,29 +2805,61 @@ export async function GET(req: NextRequest) {
                   Number.isSafeInteger(rStart) &&
                   Number.isSafeInteger(rEndRaw) &&
                   rStart >= 0 &&
-                  rEndRaw >= rStart &&
-                  rStart < cachedHead.totalSize
+                  rEndRaw >= rStart
                 ) {
-                  const rEnd = Math.min(rEndRaw, cachedHead.totalSize - 1);
-                  if (rEnd < cachedHead.data.byteLength) {
-                    const slice = Uint8Array.from(cachedHead.data.subarray(rStart, rEnd + 1));
-                    const hitHeaders = new Headers(corsHeaders);
-                    hitHeaders.set('Accept-Ranges', 'bytes');
-                    hitHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
-                    hitHeaders.set('Content-Type', cachedHead.contentType);
-                    hitHeaders.set('Content-Encoding', 'identity');
-                    setKnownStreamContentLength(hitHeaders, slice.byteLength);
-                    hitHeaders.set('Content-Range', `bytes ${rStart}-${rEnd}/${cachedHead.totalSize}`);
-                    if (cachedHead.durationSec && cachedHead.durationSec > 0) {
-                      hitHeaders.set('X-Track-Duration', String(cachedHead.durationSec));
+                  if (cachedHead && rStart < cachedHead.totalSize) {
+                    const rEnd = Math.min(rEndRaw, cachedHead.totalSize - 1);
+                    if (rEnd < cachedHead.data.byteLength) {
+                      const slice = Uint8Array.from(cachedHead.data.subarray(rStart, rEnd + 1));
+                      const hitHeaders = new Headers(corsHeaders);
+                      hitHeaders.set('Accept-Ranges', 'bytes');
+                      hitHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+                      hitHeaders.set('Content-Type', cachedHead.contentType);
+                      hitHeaders.set('Content-Encoding', 'identity');
+                      setKnownStreamContentLength(hitHeaders, slice.byteLength);
+                      hitHeaders.set('Content-Range', `bytes ${rStart}-${rEnd}/${cachedHead.totalSize}`);
+                      if (cachedHead.durationSec && cachedHead.durationSec > 0) {
+                        hitHeaders.set('X-Track-Duration', String(cachedHead.durationSec));
+                      }
+                      mergeVaryRange(hitHeaders, preferMp4);
+                      return {
+                        response: new Response(slice, {
+                          status: 206,
+                          headers: hitHeaders,
+                        }),
+                      };
                     }
-                    mergeVaryRange(hitHeaders, preferMp4);
-                    return {
-                      response: new Response(slice, {
-                        status: 206,
-                        headers: hitHeaders,
-                      }),
-                    };
+                  } else if (!cachedHead && rEndRaw < YT_HEAD_CHUNK_BYTES && !req.signal.aborted) {
+                    const liveSlice = await readYtHeadRangeIfWarming(
+                      targetId,
+                      stream,
+                      preferMp4,
+                      rStart,
+                      rEndRaw,
+                      req.signal
+                    );
+                    if (liveSlice) {
+                      const hitHeaders = new Headers(corsHeaders);
+                      hitHeaders.set('Accept-Ranges', 'bytes');
+                      hitHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+                      hitHeaders.set('Content-Type', liveSlice.contentType);
+                      hitHeaders.set('Content-Encoding', 'identity');
+                      setKnownStreamContentLength(hitHeaders, liveSlice.data.byteLength);
+                      hitHeaders.set(
+                        'Content-Range',
+                        `bytes ${rStart}-${rStart + liveSlice.data.byteLength - 1}/${liveSlice.totalSize}`
+                      );
+                      if (liveSlice.durationSec && liveSlice.durationSec > 0) {
+                        hitHeaders.set('X-Track-Duration', String(liveSlice.durationSec));
+                      }
+                      mergeVaryRange(hitHeaders, preferMp4);
+                      return {
+                        response: new Response(Uint8Array.from(liveSlice.data), {
+                          status: 206,
+                          headers: hitHeaders,
+                        }),
+                      };
+                    }
                   }
                 }
               }

@@ -85,7 +85,13 @@ const server = http.createServer((clientReq, clientRes) => {
       const statusCode = proxyRes.statusCode || 200;
       const isNoBodyStatus = statusCode === 204 || statusCode === 304 || clientReq.method === 'HEAD';
 
-      if (exactLen !== null && !outHeaders['content-encoding']) {
+      const rawEncoding = Array.isArray(outHeaders['content-encoding'])
+        ? outHeaders['content-encoding'][0]
+        : outHeaders['content-encoding'];
+      const normalizedEncoding =
+        typeof rawEncoding === 'string' ? rawEncoding.trim().toLowerCase() : '';
+
+      if (exactLen !== null && (!normalizedEncoding || normalizedEncoding === 'identity')) {
         delete outHeaders['transfer-encoding'];
         outHeaders['content-length'] = exactLen;
       }

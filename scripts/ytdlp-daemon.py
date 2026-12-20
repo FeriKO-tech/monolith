@@ -9,6 +9,7 @@ auto-caches preprocessed player JS on rotation, and falls back to ydl.extract_in
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import gzip
 import hashlib
@@ -138,6 +139,24 @@ _ydl_cache: "OrderedDict[tuple, yt_dlp.YoutubeDL]" = OrderedDict()
 _tv_session_state: dict = {"cookie_file": "", "cookie_mtime_ns": 0, "player_id": "", "sts": 0, "warmed_at": 0.0}
 _fast_http_state: dict = {"cookie_file": "", "cookie_mtime_ns": -1, "cookiejar": None, "opener": None}
 _node_solver_proc: subprocess.Popen | None = None
+_wc_executor: ThreadPoolExecutor | None = None
+
+
+def _get_wc_executor() -> ThreadPoolExecutor:
+    global _wc_executor
+    if _wc_executor is None:
+        _wc_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wc-fast")
+    return _wc_executor
+
+
+def _read_prepared_request(prepared_req: urllib.request.Request, timeout: float = 12.0) -> str:
+    opener = urllib.request.build_opener(_IPv4HTTPSHandler())
+    with opener.open(prepared_req, timeout=timeout) as resp:
+        raw = resp.read()
+        enc = (resp.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in enc:
+            raw = gzip.decompress(raw)
+        return raw.decode("utf-8", "ignore")
 
 
 class _IPv4HTTPSConnection(http.client.HTTPSConnection):
@@ -598,18 +617,12 @@ def _pick_format_by_itag(formats: list, wanted_itag: int) -> dict | None:
     return fallback
 
 
-def _try_fast_web_creator_url(
-    opener: urllib.request.OpenerDirector,
+def _build_web_creator_request(
+    cookiejar: http.cookiejar.CookieJar,
     video_id: str,
-    prep_path: str,
     sts: int,
-    target_itag: int,
-    target_clen: str,
-    target_is_drc: bool,
     auth: str,
-) -> str | None:
-    if not target_itag or not target_clen:
-        return None
+) -> urllib.request.Request:
     wc_body = json.dumps({
         "context": {
             "client": {
@@ -632,6 +645,7 @@ def _try_fast_web_creator_url(
     }).encode("utf-8")
 
     wc_headers = {
+        "Accept-Encoding": "gzip",
         "User-Agent": STREAM_UA,
         "Content-Type": "application/json",
         "X-Youtube-Client-Name": "62",
@@ -642,12 +656,25 @@ def _try_fast_web_creator_url(
     if auth:
         wc_headers["Authorization"] = auth
 
-    resp_raw = _fast_http_read(
-        opener,
+    wc_req = urllib.request.Request(
         f"{ORIGIN}/youtubei/v1/player?prettyPrint=false",
-        headers=wc_headers,
         data=wc_body,
+        headers=wc_headers,
     )
+    # Attach cookies in the main thread so the background HTTP thread never touches shared cookiejar state
+    cookiejar.add_cookie_header(wc_req)
+    return wc_req
+
+
+def _extract_web_creator_fast_start_url(
+    resp_raw: str,
+    prep_path: str,
+    target_itag: int,
+    target_clen: str,
+    target_is_drc: bool,
+) -> str | None:
+    if not resp_raw or not target_itag or not target_clen:
+        return None
     data = json.loads(resp_raw)
     if ((data.get("playabilityStatus") or {}).get("status") or "").upper() != "OK":
         return None
@@ -716,6 +743,15 @@ def _try_fast_tv_stream(
     auth = _make_auth_header(cookiejar)
     if auth:
         headers["Authorization"] = auth
+
+    # Fire WEB_CREATOR /player POST concurrently with TVHTML5 /player POST to cut cold resolve RTT in half.
+    # Node JS signature/n solving remains strictly sequential in the main thread afterwards.
+    wc_future = None
+    try:
+        wc_req = _build_web_creator_request(cookiejar, video_id, sts, auth)
+        wc_future = _get_wc_executor().submit(_read_prepared_request, wc_req, 10.0)
+    except Exception:
+        wc_future = None
 
     resp_raw = _fast_http_read(
         opener,
@@ -790,15 +826,17 @@ def _try_fast_tv_stream(
         return None
 
     fast_start_url = None
-    try:
-        target_itag = int(fmt.get("itag") or 0)
-        target_clen = _extract_clen(fmt, final_url)
-        target_is_drc = bool(fmt.get("isDrc"))
-        fast_start_url = _try_fast_web_creator_url(
-            opener, video_id, prep_path, sts, target_itag, target_clen, target_is_drc, auth
-        )
-    except Exception:
-        fast_start_url = None
+    if wc_future is not None:
+        try:
+            wc_raw = wc_future.result(timeout=2.5)
+            target_itag = int(fmt.get("itag") or 0)
+            target_clen = _extract_clen(fmt, final_url)
+            target_is_drc = bool(fmt.get("isDrc"))
+            fast_start_url = _extract_web_creator_fast_start_url(
+                wc_raw, prep_path, target_itag, target_clen, target_is_drc
+            )
+        except Exception:
+            fast_start_url = None
 
     mime = str(fmt.get("mimeType") or "")
     ext = "m4a" if "mp4" in mime else ("webm" if "webm" in mime else "m4a")
@@ -923,6 +961,11 @@ def main() -> int:
                 _send({"id": req_id, "ok": False, "error": str(exc).strip()[:600] or type(exc).__name__, "rssMb": _get_rss_mb()})
     finally:
         _close_node_solver()
+        if _wc_executor is not None:
+            try:
+                _wc_executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
         for old_ydl in list(_ydl_cache.values()):
             try:
                 old_ydl.close()
