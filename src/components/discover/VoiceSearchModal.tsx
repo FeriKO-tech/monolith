@@ -23,10 +23,13 @@ import {
   classifyNativeSpeechError,
   classifyVoiceTranscript,
   getSpeechRecognitionLocale,
-  normalizeSttLanguage,
+  normalizeSttLanguageSelection,
   parseTranscribeApiResponse,
+  type SttLanguage,
+  type SttLanguageSelection,
   type VoiceSearchRouteDecision,
 } from '@/lib/voiceSearchHeuristic';
+import { getCapacitorPlatform, isDesktopApp } from '@/lib/platform';
 import { pickBestTrackMatch } from '@/lib/trackMatchScore';
 import { triggerHaptic } from '@/lib/haptics';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -76,6 +79,34 @@ const MAX_UPLOAD_BYTES = Math.floor(2.5 * 1024 * 1024);
 const RECORD_MAX_SECONDS = 7;
 const PCM_FALLBACK_TARGET_RATE = 16_000;
 const NATIVE_SPEECH_BROKEN_STORAGE_KEY = 'monolith_native_speech_broken_v1';
+const VOICE_STT_LANG_STORAGE_KEY = 'monolith_voice_stt_lang_v1';
+
+function detectHintSttLanguage(uiLocale: string): SttLanguage {
+  const normUi = (uiLocale || '').trim().toLowerCase();
+  if (normUi.startsWith('ru')) return 'ru';
+  if (normUi.startsWith('uk') || normUi.startsWith('ua')) return 'uk';
+  if (typeof navigator !== 'undefined') {
+    const langs = [
+      ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+      navigator.language || '',
+    ];
+    for (const entry of langs) {
+      const lower = (entry || '').trim().toLowerCase();
+      if (lower.startsWith('ru')) return 'ru';
+      if (lower.startsWith('uk') || lower.startsWith('ua')) return 'uk';
+    }
+  }
+  return 'en';
+}
+
+function loadSavedSpeechLang(): SttLanguageSelection {
+  if (typeof window === 'undefined') return 'auto';
+  try {
+    const saved = localStorage.getItem(VOICE_STT_LANG_STORAGE_KEY);
+    if (saved) return normalizeSttLanguageSelection(saved);
+  } catch {}
+  return 'auto';
+}
 
 let nativeSpeechBrokenInMemory = false;
 
@@ -186,20 +217,81 @@ function downsampleMonoFloat32(
   return out;
 }
 
+function conditionSpeechSamples(samples: Float32Array, sampleRate: number): Float32Array {
+  if (samples.length === 0) return samples;
+
+  // 1. 80 Hz 1-pole high-pass filter removes DC offset and low-frequency mic rumble
+  const rc = 1 / (2 * Math.PI * 80);
+  const dt = 1 / Math.max(8_000, sampleRate);
+  const alpha = rc / (rc + dt);
+  const filtered = new Float32Array(samples.length);
+  let prevIn = samples[0];
+  let prevOut = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const cur = samples[i];
+    const y = alpha * (prevOut + cur - prevIn);
+    prevIn = cur;
+    prevOut = y;
+    filtered[i] = y;
+    const abs = Math.abs(y);
+    if (abs > peak) peak = abs;
+  }
+
+  // 2. Trim dead leading/trailing silence while keeping 180 ms speech padding
+  let trimmed: Float32Array = filtered;
+  if (peak > 0.012 && filtered.length > sampleRate * 0.45) {
+    const threshold = Math.max(0.008, peak * 0.045);
+    let firstActive = -1;
+    let lastActive = -1;
+    for (let i = 0; i < filtered.length; i++) {
+      if (Math.abs(filtered[i]) >= threshold) {
+        if (firstActive === -1) firstActive = i;
+        lastActive = i;
+      }
+    }
+    if (firstActive !== -1 && lastActive > firstActive) {
+      const pad = Math.round(sampleRate * 0.18);
+      const start = Math.max(0, firstActive - pad);
+      const end = Math.min(filtered.length, lastActive + pad);
+      if (end - start >= Math.round(sampleRate * 0.25)) {
+        trimmed = filtered.subarray(start, end);
+      }
+    }
+  }
+
+  // 3. Gentle peak normalization for quiet microphones (never amplify pure silence)
+  if (peak >= 0.008 && peak < 0.72) {
+    const gain = Math.min(10, 0.8 / peak);
+    const out = new Float32Array(trimmed.length);
+    for (let i = 0; i < trimmed.length; i++) {
+      const scaled = trimmed[i] * gain;
+      out[i] = Math.abs(scaled) > 0.96 ? Math.tanh(scaled) : scaled;
+    }
+    return out;
+  }
+
+  return trimmed;
+}
+
 /**
- * Lightweight 16-bit mono PCM -> WAV encoder (~224 KB for 7s @ 16 kHz)
- * used as automatic fallback when MediaRecorder is unavailable on a device/WebView.
+ * Lightweight 16-bit mono PCM -> WAV encoder (~160-224 KB for 5-7s @ 16 kHz)
+ * with speech conditioning (80 Hz HPF + silence trim + gentle peak gain) for high STT accuracy.
  */
 function encodeMonoPcmToWavBlob(
   chunks: Float32Array[],
   inputSampleRate: number,
-  targetSampleRate = PCM_FALLBACK_TARGET_RATE
+  targetSampleRate = PCM_FALLBACK_TARGET_RATE,
+  enhanceForSpeech = false
 ): Blob {
   const effectiveRate =
     Number.isFinite(inputSampleRate) && inputSampleRate > 0
       ? Math.min(inputSampleRate, targetSampleRate)
       : targetSampleRate;
-  const samples = downsampleMonoFloat32(chunks, inputSampleRate, effectiveRate);
+  const downsampled = downsampleMonoFloat32(chunks, inputSampleRate, effectiveRate);
+  const samples = enhanceForSpeech
+    ? conditionSpeechSamples(downsampled, effectiveRate)
+    : downsampled;
   const dataSize = samples.length * 2;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
@@ -248,6 +340,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
   const [activeTab, setActiveTab] = useState<VoiceModalTab>('speak');
+  const [speechLang, setSpeechLang] = useState<SttLanguageSelection>(() => loadSavedSpeechLang());
 
   // Tab 1: Voice-to-Text state (native Web Speech API OR seamless server /api/music/transcribe)
   const [isListeningSpeech, setIsListeningSpeech] = useState(false);
@@ -281,6 +374,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordAutoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pcmTailStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const requestAbortRef = useRef<AbortController | null>(null);
@@ -321,6 +415,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     if (recordAutoStopRef.current) {
       clearTimeout(recordAutoStopRef.current);
       recordAutoStopRef.current = null;
+    }
+    if (pcmTailStopTimerRef.current) {
+      clearTimeout(pcmTailStopTimerRef.current);
+      pcmTailStopTimerRef.current = null;
     }
     if (pcmProcessorRef.current) {
       try {
@@ -459,7 +557,8 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       try {
         const form = new FormData();
         form.append('audio', blob, filename);
-        form.append('lang', normalizeSttLanguage(locale));
+        form.append('lang', speechLang);
+        form.append('hintLang', detectHintSttLanguage(locale));
 
         const res = await fetch(resolveApiUrl('/api/music/transcribe'), {
           method: 'POST',
@@ -527,7 +626,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         setIsTranscribingSpeech(false);
       }
     },
-    [applyFinalTranscript, locale, streamNodeStatus, t]
+    [applyFinalTranscript, locale, speechLang, streamNodeStatus, t]
   );
 
   // --- TAB 2: Server Music Fingerprinting (/api/music/recognize) ---
@@ -694,6 +793,27 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     [sendAudioBlobForRecognition, sendAudioBlobForTranscription]
   );
 
+  const flushPcmRecordingNow = useCallback(() => {
+    if (!pcmActiveRef.current) return;
+    const capturedChunks = pcmChunksRef.current;
+    const sampleRate = pcmSampleRateRef.current;
+    const purpose = recordingPurposeRef.current;
+    pcmChunksRef.current = [];
+    pcmActiveRef.current = false;
+    setIsRecordingSpeakFallback(false);
+    setIsRecordingAudio(false);
+    cleanupMicResources();
+
+    if (!shouldUploadOnStopRef.current || capturedChunks.length === 0) return;
+    const wavBlob = encodeMonoPcmToWavBlob(
+      capturedChunks,
+      sampleRate,
+      PCM_FALLBACK_TARGET_RATE,
+      purpose === 'speak'
+    );
+    dispatchRecordedBlob(purpose, wavBlob, 'recording.wav');
+  }, [cleanupMicResources, dispatchRecordedBlob]);
+
   const stopMicCaptureNow = useCallback(() => {
     if (recordTimerRef.current) {
       clearInterval(recordTimerRef.current);
@@ -712,23 +832,21 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     }
 
     if (pcmActiveRef.current) {
-      const capturedChunks = pcmChunksRef.current;
-      const sampleRate = pcmSampleRateRef.current;
-      const purpose = recordingPurposeRef.current;
-      pcmChunksRef.current = [];
-      pcmActiveRef.current = false;
-      setIsRecordingSpeakFallback(false);
-      setIsRecordingAudio(false);
-      cleanupMicResources();
-
-      if (!shouldUploadOnStopRef.current || capturedChunks.length === 0) return;
-      const wavBlob = encodeMonoPcmToWavBlob(capturedChunks, sampleRate, PCM_FALLBACK_TARGET_RATE);
-      dispatchRecordedBlob(purpose, wavBlob, 'recording.wav');
+      if (pcmTailStopTimerRef.current) return;
+      // Keep capturing for 140 ms on manual Speak stop so the user's final syllable is never clipped
+      if (recordingPurposeRef.current === 'speak' && shouldUploadOnStopRef.current) {
+        pcmTailStopTimerRef.current = setTimeout(() => {
+          pcmTailStopTimerRef.current = null;
+          flushPcmRecordingNow();
+        }, 140);
+      } else {
+        flushPcmRecordingNow();
+      }
     }
-  }, [cleanupMicResources, dispatchRecordedBlob]);
+  }, [flushPcmRecordingNow]);
 
   const startUniversalMicRecording = useCallback(
-    async (purpose: 'speak' | 'recognize') => {
+    async (purpose: 'speak' | 'recognize', options?: { fromAsyncFallback?: boolean }) => {
       recordingPurposeRef.current = purpose;
       shouldUploadOnStopRef.current = true;
       recordChunksRef.current = [];
@@ -747,6 +865,14 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
       const reportMicFailure = (kind: RecognizeFailureKind, detail?: string) => {
         if (purpose === 'speak') {
+          if (kind === 'mic_denied' && options?.fromAsyncFallback) {
+            // Mobile Safari / some browsers require getUserMedia directly inside a tap gesture
+            setSpeechError({
+              message: t('voiceSearch.speechTapAgainHint'),
+              tone: 'hint',
+            });
+            return;
+          }
           let message = t('voiceSearch.speechStartFailedError', { code: detail || kind });
           if (kind === 'mic_insecure_context') message = t('voiceSearch.micInsecureContextError');
           else if (kind === 'mic_denied') message = t('voiceSearch.speechPermissionDenied');
@@ -923,6 +1049,13 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     [cleanupMicResources, dispatchRecordedBlob, drawLiveMicVisualizer, stopMicCaptureNow, t]
   );
 
+  const handleSelectSpeechLang = (next: SttLanguageSelection) => {
+    setSpeechLang(next);
+    try {
+      localStorage.setItem(VOICE_STT_LANG_STORAGE_KEY, next);
+    } catch {}
+  };
+
   // --- TAB 1: Smart Speak Controller (Native Web Speech API -> Seamless Server STT Fallback) ---
   const startSpeakFlow = () => {
     stopNativeSpeechRecognition();
@@ -930,8 +1063,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     setSpeechDecision(null);
     setLiveTranscript('');
 
+    // Inside Capacitor mobile WebView or desktop apps (Electron/Tauri), native Web Speech is
+    // unavailable/broken, so start getUserMedia directly inside the user tap gesture.
+    const inNativeShell = getCapacitorPlatform() !== 'web' || isDesktopApp();
     const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor || isNativeSpeechBroken()) {
+    if (inNativeShell || !Ctor || isNativeSpeechBroken()) {
       void startUniversalMicRecording('speak');
       return;
     }
@@ -940,7 +1076,9 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
     try {
       const rec = new Ctor();
-      rec.lang = getSpeechRecognitionLocale(locale);
+      const effectiveNativeLang =
+        speechLang === 'auto' ? detectHintSttLanguage(locale) : speechLang;
+      rec.lang = getSpeechRecognitionLocale(effectiveNativeLang);
       rec.interimResults = true;
       rec.continuous = false;
       rec.maxAlternatives = 1;
@@ -989,7 +1127,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           switchedToFallback = true;
           recognitionRef.current = null;
           // Seamlessly switch the exact same mic button to universal server STT (zero dead-end wall!)
-          void startUniversalMicRecording('speak');
+          void startUniversalMicRecording('speak', { fromAsyncFallback: true });
           return;
         }
 
@@ -1021,7 +1159,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         markNativeSpeechBroken();
         switchedToFallback = true;
         recognitionRef.current = null;
-        void startUniversalMicRecording('speak');
+        void startUniversalMicRecording('speak', { fromAsyncFallback: true });
       };
 
       rec.onend = () => {
@@ -1285,6 +1423,33 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                         ? t('voiceSearch.listeningNow')
                         : t('voiceSearch.tapToSpeak')}
                     </p>
+
+                    {/* Speech Recognition Language Selector (Auto RU/EN, RU, EN, UK) */}
+                    {!isSpeakActive && (
+                      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            { id: 'auto', label: t('voiceSearch.speechLangAuto') },
+                            { id: 'ru', label: 'RU' },
+                            { id: 'en', label: 'EN' },
+                            { id: 'uk', label: 'UK' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSelectSpeechLang(opt.id)}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider transition-all ${
+                              speechLang === opt.id
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
+                                : 'text-white/60 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Done / Stop button when recording in universal server STT fallback mode */}
                     {isRecordingSpeakFallback && (

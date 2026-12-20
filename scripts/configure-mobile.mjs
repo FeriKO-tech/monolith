@@ -1922,6 +1922,8 @@ function patchAndroidManifest(manifestPath, packageName) {
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.REQUEST_INSTALL_PACKAGES',
+    'android.permission.RECORD_AUDIO',
+    'android.permission.MODIFY_AUDIO_SETTINGS',
   ];
 
   const missingPermissions = requiredPermissions.filter(
@@ -2235,6 +2237,16 @@ function patchIosInfoPlist(plistPath) {
   plist = upsertPlistStringKey(plist, 'UIStatusBarStyle', 'UIStatusBarStyleLightContent');
   plist = upsertPlistBoolKey(plist, 'LSSupportsOpeningDocumentsInPlace', true);
   plist = upsertPlistBoolKey(plist, 'UIFileSharingEnabled', true);
+  plist = upsertPlistStringKey(
+    plist,
+    'NSMicrophoneUsageDescription',
+    'ECHOLITH uses your microphone for voice search and music recognition.'
+  );
+  plist = upsertPlistStringKey(
+    plist,
+    'NSSpeechRecognitionUsageDescription',
+    'ECHOLITH uses speech recognition to search songs and lyrics by voice.'
+  );
   if (plist.includes('<key>CFBundleDisplayName</key>') && plist.includes('<string>My App</string>')) {
     plist = upsertPlistStringKey(plist, 'CFBundleDisplayName', 'ECHOLITH');
   }

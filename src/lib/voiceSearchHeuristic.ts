@@ -16,6 +16,7 @@ const LEADING_VOICE_COMMAND_RE =
   /^(?:(?:найди|поищи|ищи|включи|поставь|сыграй|знайди|увімкни|ввімкни|find|search(?:\s+for)?|play)\s+(?:мне\s+|мені\s+|me\s+)?(?:песню|трек|пісню|song|track|music)?\s*)/i;
 
 export type SttLanguage = 'ru' | 'uk' | 'en';
+export type SttLanguageSelection = 'auto' | SttLanguage;
 
 export type TranscribeFailureReason = 'empty' | 'engine_unavailable' | 'timeout' | 'error';
 
@@ -36,6 +37,15 @@ export function normalizeSttLanguage(raw?: string | null): SttLanguage {
   if (clean.startsWith('ru')) return 'ru';
   if (clean.startsWith('uk') || clean.startsWith('ua')) return 'uk';
   return 'en';
+}
+
+export function normalizeSttLanguageSelection(raw?: string | null): SttLanguageSelection {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean || clean === 'auto') return 'auto';
+  if (clean.startsWith('ru')) return 'ru';
+  if (clean.startsWith('uk') || clean.startsWith('ua')) return 'uk';
+  if (clean.startsWith('en')) return 'en';
+  return 'auto';
 }
 
 export function getSpeechRecognitionLocale(locale: 'ru' | 'uk' | 'en' | string): string {

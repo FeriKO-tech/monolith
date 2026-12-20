@@ -8,9 +8,11 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import {
   normalizeSttLanguage,
+  normalizeSttLanguageSelection,
   parseTranscribeApiResponse,
   type ParsedTranscribeResponse,
   type SttLanguage,
+  type SttLanguageSelection,
 } from '@/lib/voiceSearchHeuristic';
 import { convertMonoPcm16WavToFlac } from '@/lib/wavToFlac';
 
@@ -158,7 +160,7 @@ async function convertTo16kMonoFlacIfPossible(
 
 async function transcribeViaGroqWhisper(
   filePath: string,
-  lang: SttLanguage,
+  lang: SttLanguageSelection,
   apiKey: string
 ): Promise<ParsedTranscribeResponse | null> {
   const fileBuf = await fs.promises.readFile(filePath);
@@ -170,7 +172,9 @@ async function transcribeViaGroqWhisper(
     path.basename(filePath)
   );
   form.append('model', 'whisper-large-v3-turbo');
-  form.append('language', lang);
+  if (lang !== 'auto') {
+    form.append('language', lang);
+  }
   form.append('response_format', 'json');
 
   const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -203,7 +207,8 @@ function resolvePythonBinaries(): string[] {
 
 async function transcribeViaPythonHelper(
   filePath: string,
-  lang: SttLanguage
+  lang: SttLanguageSelection,
+  hintLang: SttLanguage
 ): Promise<ParsedTranscribeResponse> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'transcribe_audio.py');
   if (!fs.existsSync(scriptPath)) {
@@ -213,7 +218,7 @@ async function transcribeViaPythonHelper(
   for (const bin of resolvePythonBinaries()) {
     const res = await runSubprocessWithTimeout(
       bin,
-      [scriptPath, filePath, lang],
+      [scriptPath, filePath, lang, hintLang],
       STT_PROVIDER_TIMEOUT_MS
     );
 
@@ -311,9 +316,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const lang = normalizeSttLanguage(
-      typeof formData.get('lang') === 'string' ? (formData.get('lang') as string) : 'en'
+    const lang = normalizeSttLanguageSelection(
+      typeof formData.get('lang') === 'string' ? (formData.get('lang') as string) : 'auto'
     );
+    const rawHint =
+      typeof formData.get('hintLang') === 'string'
+        ? (formData.get('hintLang') as string)
+        : req.headers.get('accept-language') || 'ru';
+    const hintLang: SttLanguage = lang !== 'auto' ? lang : normalizeSttLanguage(rawHint);
 
     const ext = sanitizeAudioExtension(audioFile.name || '', audioFile.type || '');
     const rawPath = path.join(os.tmpdir(), `monolith-stt-${token}${ext}`);
@@ -355,7 +365,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Priority 2: Free Python SpeechRecognition helper (no PyAudio, no flac CLI needed)
-    const pyResult = await transcribeViaPythonHelper(prepared.path, lang);
+    const pyResult = await transcribeViaPythonHelper(prepared.path, lang, hintLang);
     return corsJson(pyResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
   } catch {
     return corsJson(

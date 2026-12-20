@@ -1926,6 +1926,7 @@ function filterAndSpaceRadioCandidates(
 }
 
 const NEXT_TRACK_PREFETCH_STABLE_DELAY_MS = 2_000;
+const IOS_NEXT_TRACK_PREFETCH_DELAY_MS = 1_000;
 let nextTrackPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let lastPrefetchedForPlaybackToken = -1;
 
@@ -1938,8 +1939,8 @@ function cancelScheduledNextTrackPrefetch(): void {
 }
 
 /**
- * Gently warm ONLY the single next track in the active queue, strictly 2000ms after the
- * current track is stably playing (isPlaying === true && !isBuffering), and at most once per track change.
+ * Gently warm ONLY the single next track in the active queue after the current track is
+ * stably playing (1.0s on iOS to keep the 512 KB head chunk hot across quick skips, 2.0s elsewhere).
  */
 function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
   const activeToken = playbackRequestToken;
@@ -1951,6 +1952,7 @@ function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
     nextTrackPrefetchTimer = null;
   }
 
+  const delayMs = isIOS() ? IOS_NEXT_TRACK_PREFETCH_DELAY_MS : NEXT_TRACK_PREFETCH_STABLE_DELAY_MS;
   nextTrackPrefetchTimer = setTimeout(() => {
     nextTrackPrefetchTimer = null;
     if (activeToken !== playbackRequestToken) return;
@@ -1970,7 +1972,7 @@ function prefetchNextInQueue(_queue?: TrackItem[], _queueIndex?: number): void {
         lastPrefetchedForPlaybackToken = -1;
       }
     });
-  }, NEXT_TRACK_PREFETCH_STABLE_DELAY_MS);
+  }, delayMs);
 }
 
 let pendingShufflePick: { fromIndex: number; targetIndex: number; trackId: string } | null = null;

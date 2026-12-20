@@ -12,6 +12,7 @@ import {
 } from '@/lib/yt-stream-resolver';
 import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
 import { isYtProxyEnabled, ytFetch } from '@/lib/ytProxy';
+import { warmYtHeadChunk } from '@/lib/ytHeadChunkCache';
 import { isValidSoundCloudTrackId } from '@/lib/soundcloud';
 import { findCachedScFile, prewarmSoundCloudTrack } from '@/lib/soundcloudHlsCache';
 import { resolveCatalogTrackAudio } from '@/lib/spotifyCatalog';
@@ -114,7 +115,11 @@ function fireBackgroundYoutubePrewarm(
   if (!isValidYtVideoId(ytId)) return;
   if (hasCachedYtStream(ytId, meta.quality, meta.preferMp4)) {
     if (meta.preferMp4) {
-      triggerIosEdgeActivationProbe(getCachedYtStream(ytId, meta.quality, true));
+      const cachedStream = getCachedYtStream(ytId, meta.quality, true);
+      triggerIosEdgeActivationProbe(cachedStream);
+      if (cachedStream?.url) {
+        void warmYtHeadChunk(ytId, cachedStream, true).catch(() => {});
+      }
     }
     return;
   }
@@ -142,6 +147,7 @@ function fireBackgroundYoutubePrewarm(
     .then((resolved) => {
       if (meta.preferMp4 && resolved?.url) {
         triggerIosEdgeActivationProbe(resolved);
+        void warmYtHeadChunk(resolved.mirrorId || ytId, resolved, true).catch(() => {});
       }
     })
     .catch(() => {});
@@ -282,7 +288,11 @@ export async function GET(req: NextRequest) {
   // Instant hit if stream URL is already cached
   if (hasCachedYtStream(cleanYtId, quality, preferMp4)) {
     if (preferMp4) {
-      triggerIosEdgeActivationProbe(getCachedYtStream(cleanYtId, quality, true));
+      const cachedStream = getCachedYtStream(cleanYtId, quality, true);
+      triggerIosEdgeActivationProbe(cachedStream);
+      if (cachedStream?.url) {
+        void warmYtHeadChunk(cleanYtId, cachedStream, true).catch(() => {});
+      }
     }
     return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
   }
@@ -318,6 +328,7 @@ export async function GET(req: NextRequest) {
     }
     if (preferMp4) {
       triggerIosEdgeActivationProbe(resolved);
+      void warmYtHeadChunk(resolved.mirrorId || cleanYtId, resolved, true).catch(() => {});
     }
     return corsJson(
       {

@@ -53,6 +53,12 @@ import {
 import { getYtProxyUrl, ytFetch } from '@/lib/ytProxy';
 import { detectLeadingMp4MoovEnd, normalizeLeadingYoutubeMp4Chunk } from '@/lib/mp4IosFix';
 import {
+  getCachedYtHeadChunk,
+  invalidateYtHeadChunk,
+  warmYtHeadChunk,
+  type CachedYtHeadChunk,
+} from '@/lib/ytHeadChunkCache';
+import {
   findBestSoundCloudMatch,
   getCachedSoundCloudDurationSec,
   invalidateSoundCloudStream,
@@ -920,7 +926,8 @@ async function tryChunkedFullAudioResponse(
   corsHeaders: Record<string, string>,
   signal: AbortSignal,
   preferMp4 = false,
-  rangeSpec?: ContinuousRangeRequest | null
+  rangeSpec?: ContinuousRangeRequest | null,
+  cachedHead?: CachedYtHeadChunk | null
 ): Promise<
   | { response: Response }
   | {
@@ -1061,169 +1068,195 @@ async function tryChunkedFullAudioResponse(
     return await fetchPrimaryRangeWithActivationRetry(rangeStr, fetchSignal);
   };
 
-  const firstChunkEnd =
-    requestedEndByte !== null
-      ? Math.min(startByte + FULL_STREAM_CHUNK_BYTES - 1, requestedEndByte)
-      : startByte + FULL_STREAM_CHUNK_BYTES - 1;
+  let finalContentType: string;
+  let totalSize: number;
+  let targetEnd: number;
+  let bytesTargetOffset: number;
+  let expectedResponseLength: number;
+  let firstBytes: Uint8Array;
+  let extractedTrackDurationSec: number | null = null;
+  let firstReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
-  const firstRes = await fetchRangeChunk(
-    startByte,
-    firstChunkEnd,
-    hasExpectedPrimaryClen ? expectedPrimaryClen : null,
-    signal
+  const canServeInitialFromHeadCache = Boolean(
+    cachedHead &&
+      startByte < cachedHead.data.byteLength &&
+      startByte < cachedHead.totalSize
   );
 
-  if (firstRes.status === 416) {
-    const contentRange = firstRes.headers.get('content-range');
-    firstRes.body?.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      status: 416,
-      contentRange,
-      invalidReason: 'Upstream status 416',
-    };
-  }
+  if (canServeInitialFromHeadCache && cachedHead) {
+    finalContentType = cachedHead.contentType;
+    totalSize = cachedHead.totalSize;
+    targetEnd =
+      requestedEndByte !== null ? Math.min(requestedEndByte, totalSize - 1) : totalSize - 1;
+    bytesTargetOffset = targetEnd + 1;
+    expectedResponseLength = bytesTargetOffset - startByte;
+    const headEndExclusive = Math.min(cachedHead.data.byteLength, bytesTargetOffset);
+    firstBytes = cachedHead.data.subarray(startByte, headEndExclusive);
+    extractedTrackDurationSec = cachedHead.durationSec;
+  } else {
+    const firstChunkEnd =
+      requestedEndByte !== null
+        ? Math.min(startByte + FULL_STREAM_CHUNK_BYTES - 1, requestedEndByte)
+        : startByte + FULL_STREAM_CHUNK_BYTES - 1;
 
-  // If upstream ignored Range and served a full 200 OK payload directly (only valid for startByte === 0)
-  if (firstRes.status === 200 && !isPartialRangeMode) {
-    const preparedFull = await prepareValidatedAudioProxyResponse(
-      firstRes,
-      stream.mimeType || 'audio/mp4',
-      corsHeaders,
-      { preferMp4, signal }
+    const firstRes = await fetchRangeChunk(
+      startByte,
+      firstChunkEnd,
+      hasExpectedPrimaryClen ? expectedPrimaryClen : null,
+      signal
     );
-    if ('response' in preparedFull) {
-      return { response: preparedFull.response };
+
+    if (firstRes.status === 416) {
+      const contentRange = firstRes.headers.get('content-range');
+      firstRes.body?.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        status: 416,
+        contentRange,
+        invalidReason: 'Upstream status 416',
+      };
     }
-    return {
-      is403: /\b403\b/.test(preparedFull.invalidReason),
-      canFallbackUnranged: false,
-      invalidReason: preparedFull.invalidReason,
-    };
-  }
 
-  if (firstRes.status !== 206) {
-    firstRes.body?.cancel().catch(() => {});
-    const is403 = firstRes.status === 403;
-    return {
-      is403,
-      canFallbackUnranged: !is403 && !isPartialRangeMode,
-      invalidReason: `Chunked stream upstream status ${firstRes.status}`,
-    };
-  }
-
-  const rawContentType = firstRes.headers.get('content-type');
-  if (!isAcceptedAudioContentType(rawContentType)) {
-    firstRes.body?.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      invalidReason: `Chunked stream unsupported Content-Type: ${rawContentType || 'missing'}`,
-    };
-  }
-  const normalizedChunkMime = rawContentType?.split(';')[0].trim().toLowerCase();
-  if (
-    preferMp4 &&
-    normalizedChunkMime &&
-    normalizedChunkMime !== 'application/octet-stream' &&
-    !isIosCompatibleAudio(normalizedChunkMime, null)
-  ) {
-    firstRes.body?.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      invalidReason: `Chunked stream incompatible iOS Content-Type: ${normalizedChunkMime}`,
-    };
-  }
-
-  const parsedRange = parseContentRangeHeader(firstRes.headers.get('content-range'));
-  if (
-    !parsedRange ||
-    parsedRange.start !== startByte ||
-    startByte >= parsedRange.total ||
-    parsedRange.total > MAX_CHUNKED_FULL_STREAM_BYTES
-  ) {
-    firstRes.body?.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: !isPartialRangeMode,
-      invalidReason: `Chunked stream invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
-    };
-  }
-
-  if (!firstRes.body) {
-    return {
-      is403: false,
-      canFallbackUnranged: !isPartialRangeMode,
-      invalidReason: 'Chunked stream response has no body stream',
-    };
-  }
-
-  const firstReader = firstRes.body.getReader();
-  let initialChunk: Uint8Array | null | 'timeout';
-  try {
-    initialChunk = await readFirstNonEmptyChunkWithTimeout(
-      firstReader,
-      FIRST_CHUNK_READ_TIMEOUT_MS
-    );
-  } catch (readErr) {
-    firstReader.cancel().catch(() => {});
-    const detail = readErr instanceof Error ? readErr.message : String(readErr || 'read error');
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      invalidReason: `Chunked stream first-chunk failed: ${detail}`,
-    };
-  }
-
-  if (initialChunk === 'timeout' || !initialChunk || initialChunk.byteLength === 0) {
-    firstReader.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      invalidReason:
-        initialChunk === 'timeout'
-          ? `Chunked stream first-chunk timed out`
-          : 'Chunked stream returned 0-byte audio stream',
-    };
-  }
-
-  if (looksLikeTextOrMarkupPayload(initialChunk)) {
-    firstReader.cancel().catch(() => {});
-    return {
-      is403: false,
-      canFallbackUnranged: false,
-      invalidReason: 'Chunked stream returned non-audio payload',
-    };
-  }
-
-  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
-  const finalContentType =
-    normalizedMime && normalizedMime !== 'application/octet-stream'
-      ? normalizedMime
-      : stream.mimeType || 'audio/mp4';
-
-  const totalSize = parsedRange.total;
-  const targetEnd =
-    requestedEndByte !== null ? Math.min(requestedEndByte, totalSize - 1) : totalSize - 1;
-  const bytesTargetOffset = targetEnd + 1;
-  const expectedResponseLength = bytesTargetOffset - startByte;
-
-  let leadingChunk = initialChunk;
-  let extractedTrackDurationSec: number | null = null;
-  if (startByte === 0 && finalContentType.includes('mp4')) {
-    if (leadingChunk.byteLength < expectedResponseLength) {
-      leadingChunk = await bufferLeadingMp4MoovIfNeeded(leadingChunk, firstReader);
+    // If upstream ignored Range and served a full 200 OK payload directly (only valid for startByte === 0)
+    if (firstRes.status === 200 && !isPartialRangeMode) {
+      const preparedFull = await prepareValidatedAudioProxyResponse(
+        firstRes,
+        stream.mimeType || 'audio/mp4',
+        corsHeaders,
+        { preferMp4, signal }
+      );
+      if ('response' in preparedFull) {
+        return { response: preparedFull.response };
+      }
+      return {
+        is403: /\b403\b/.test(preparedFull.invalidReason),
+        canFallbackUnranged: false,
+        invalidReason: preparedFull.invalidReason,
+      };
     }
-    const mp4Norm = normalizeLeadingYoutubeMp4Chunk(leadingChunk, preferMp4);
-    leadingChunk = mp4Norm.chunk;
-    extractedTrackDurationSec = mp4Norm.durationSec;
+
+    if (firstRes.status !== 206) {
+      firstRes.body?.cancel().catch(() => {});
+      const is403 = firstRes.status === 403;
+      return {
+        is403,
+        canFallbackUnranged: !is403 && !isPartialRangeMode,
+        invalidReason: `Chunked stream upstream status ${firstRes.status}`,
+      };
+    }
+
+    const rawContentType = firstRes.headers.get('content-type');
+    if (!isAcceptedAudioContentType(rawContentType)) {
+      firstRes.body?.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        invalidReason: `Chunked stream unsupported Content-Type: ${rawContentType || 'missing'}`,
+      };
+    }
+    const normalizedChunkMime = rawContentType?.split(';')[0].trim().toLowerCase();
+    if (
+      preferMp4 &&
+      normalizedChunkMime &&
+      normalizedChunkMime !== 'application/octet-stream' &&
+      !isIosCompatibleAudio(normalizedChunkMime, null)
+    ) {
+      firstRes.body?.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        invalidReason: `Chunked stream incompatible iOS Content-Type: ${normalizedChunkMime}`,
+      };
+    }
+
+    const parsedRange = parseContentRangeHeader(firstRes.headers.get('content-range'));
+    if (
+      !parsedRange ||
+      parsedRange.start !== startByte ||
+      startByte >= parsedRange.total ||
+      parsedRange.total > MAX_CHUNKED_FULL_STREAM_BYTES
+    ) {
+      firstRes.body?.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: !isPartialRangeMode,
+        invalidReason: `Chunked stream invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
+      };
+    }
+
+    if (!firstRes.body) {
+      return {
+        is403: false,
+        canFallbackUnranged: !isPartialRangeMode,
+        invalidReason: 'Chunked stream response has no body stream',
+      };
+    }
+
+    firstReader = firstRes.body.getReader();
+    let initialChunk: Uint8Array | null | 'timeout';
+    try {
+      initialChunk = await readFirstNonEmptyChunkWithTimeout(
+        firstReader,
+        FIRST_CHUNK_READ_TIMEOUT_MS
+      );
+    } catch (readErr) {
+      firstReader.cancel().catch(() => {});
+      const detail = readErr instanceof Error ? readErr.message : String(readErr || 'read error');
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        invalidReason: `Chunked stream first-chunk failed: ${detail}`,
+      };
+    }
+
+    if (initialChunk === 'timeout' || !initialChunk || initialChunk.byteLength === 0) {
+      firstReader.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        invalidReason:
+          initialChunk === 'timeout'
+            ? `Chunked stream first-chunk timed out`
+            : 'Chunked stream returned 0-byte audio stream',
+      };
+    }
+
+    if (looksLikeTextOrMarkupPayload(initialChunk)) {
+      firstReader.cancel().catch(() => {});
+      return {
+        is403: false,
+        canFallbackUnranged: false,
+        invalidReason: 'Chunked stream returned non-audio payload',
+      };
+    }
+
+    const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+    finalContentType =
+      normalizedMime && normalizedMime !== 'application/octet-stream'
+        ? normalizedMime
+        : stream.mimeType || 'audio/mp4';
+
+    totalSize = parsedRange.total;
+    targetEnd =
+      requestedEndByte !== null ? Math.min(requestedEndByte, totalSize - 1) : totalSize - 1;
+    bytesTargetOffset = targetEnd + 1;
+    expectedResponseLength = bytesTargetOffset - startByte;
+
+    let leadingChunk = initialChunk;
+    if (startByte === 0 && finalContentType.includes('mp4')) {
+      if (leadingChunk.byteLength < expectedResponseLength) {
+        leadingChunk = await bufferLeadingMp4MoovIfNeeded(leadingChunk, firstReader);
+      }
+      const mp4Norm = normalizeLeadingYoutubeMp4Chunk(leadingChunk, preferMp4);
+      leadingChunk = mp4Norm.chunk;
+      extractedTrackDurationSec = mp4Norm.durationSec;
+    }
+    firstBytes =
+      leadingChunk.byteLength > expectedResponseLength
+        ? leadingChunk.subarray(0, expectedResponseLength)
+        : leadingChunk;
   }
-  const firstBytes =
-    leadingChunk.byteLength > expectedResponseLength
-      ? leadingChunk.subarray(0, expectedResponseLength)
-      : leadingChunk;
 
   const streamAbort = new AbortController();
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = firstReader;
@@ -2622,17 +2655,71 @@ export async function GET(req: NextRequest) {
             // uses a single continuous stream stitched from safe 512 KB upstream chunks:
             // - Avoids YouTube's ~20 KB/s un-ranged throttling
             // - Eliminates iOS AVFoundation stalls caused by artificially closing open-ended 206 at 512 KB
-            // - Keeps short closed probes (`bytes=0-1`, `bytes=0-65535`, `bytes=0-524287`) on the exact fast path
+            // - Reuses the 512 KB normalized head-chunk RAM cache (< 1 ms) for iOS's 4-5 startup Range probes
             const continuousRangeSpec = upstreamRange
               ? parseContinuousRangeRequest(clientRange, MAX_UPSTREAM_RANGE_CHUNK_BYTES)
               : null;
+
+            let cachedHead = getCachedYtHeadChunk(targetId, stream, preferMp4);
+            const isTwoByteProbe = Boolean(
+              clientRange && /^bytes\s*=\s*0\s*-\s*1$/i.test(clientRange.trim())
+            );
+            if (
+              preferMp4 &&
+              !cachedHead &&
+              !req.signal.aborted &&
+              (isTwoByteProbe || (continuousRangeSpec && continuousRangeSpec.start === 0))
+            ) {
+              // Warm the first 512 KB ONCE so bytes=0-1, 0-EOF, 147456-EOF, 163840-EOF, 311296-EOF all hit RAM (< 1 ms)
+              cachedHead = await warmYtHeadChunk(targetId, stream, true, req.signal);
+            }
+
+            // Instant < 1 ms RAM response for closed ranges inside the cached 512 KB head (e.g. bytes=0-1, 0-65535)
+            if (cachedHead && !continuousRangeSpec && upstreamRange) {
+              const closedHit = upstreamRange.match(/^bytes=(\d+)-(\d+)$/i);
+              if (closedHit) {
+                const rStart = Number.parseInt(closedHit[1], 10);
+                const rEndRaw = Number.parseInt(closedHit[2], 10);
+                if (
+                  Number.isSafeInteger(rStart) &&
+                  Number.isSafeInteger(rEndRaw) &&
+                  rStart >= 0 &&
+                  rEndRaw >= rStart &&
+                  rStart < cachedHead.totalSize
+                ) {
+                  const rEnd = Math.min(rEndRaw, cachedHead.totalSize - 1);
+                  if (rEnd < cachedHead.data.byteLength) {
+                    const slice = Uint8Array.from(cachedHead.data.subarray(rStart, rEnd + 1));
+                    const hitHeaders = new Headers(corsHeaders);
+                    hitHeaders.set('Accept-Ranges', 'bytes');
+                    hitHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
+                    hitHeaders.set('Content-Type', cachedHead.contentType);
+                    hitHeaders.set('Content-Encoding', 'identity');
+                    hitHeaders.set('Content-Length', String(slice.byteLength));
+                    hitHeaders.set('Content-Range', `bytes ${rStart}-${rEnd}/${cachedHead.totalSize}`);
+                    if (cachedHead.durationSec && cachedHead.durationSec > 0) {
+                      hitHeaders.set('X-Track-Duration', String(cachedHead.durationSec));
+                    }
+                    mergeVaryRange(hitHeaders, preferMp4);
+                    return {
+                      response: new Response(slice, {
+                        status: 206,
+                        headers: hitHeaders,
+                      }),
+                    };
+                  }
+                }
+              }
+            }
+
             if ((!upstreamRange || continuousRangeSpec) && !req.signal.aborted) {
               const chunked = await tryChunkedFullAudioResponse(
                 stream,
                 corsHeaders,
                 req.signal,
                 preferMp4,
-                continuousRangeSpec
+                continuousRangeSpec,
+                cachedHead
               );
               if ('response' in chunked) {
                 return { response: chunked.response };
@@ -2661,8 +2748,10 @@ export async function GET(req: NextRequest) {
                   }
                 } else {
                   invalidateYtStream(targetId);
+                  invalidateYtHeadChunk(targetId);
                   if (targetId !== id) {
                     invalidateYtStream(id);
+                    invalidateYtHeadChunk(id);
                   }
                 }
                 return { is403 };
@@ -2839,8 +2928,10 @@ export async function GET(req: NextRequest) {
               }
             } else {
               invalidateYtStream(targetId);
+              invalidateYtHeadChunk(targetId);
               if (targetId !== id) {
                 invalidateYtStream(id);
+                invalidateYtHeadChunk(id);
               }
             }
             return { is403 };

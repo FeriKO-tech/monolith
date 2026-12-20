@@ -1549,6 +1549,8 @@ export interface Dictionary {
     transcribingSpeech: string;
     stopSpeechBtn: string;
     speechRecordingCountdown: string;
+    speechLangAuto: string;
+    speechTapAgainHint: string;
     micPermissionDenied: string;
     micInsecureContextError: string;
     micNotFoundError: string;
