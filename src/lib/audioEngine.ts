@@ -146,6 +146,8 @@ class AudioEngine {
   private _8dLfo: OscillatorNode | null = null;
   private _8dLfoGain: GainNode | null = null;
   private _isPlaying = false;
+  private _isLoadingPlayRequest = false;
+  private _iosAudioUnlocked = false;
   private _playRequestId = 0;
   private _bufferOffset = 0;
   private _anchorCtxTime = 0;
@@ -286,6 +288,41 @@ class AudioEngine {
     this.attachOnlineRecoveryListener();
     this.syncPlaybackTicker();
     this._onTelemetryChange?.();
+  }
+
+  /**
+   * Synchronously captures iOS Safari's user-tap gesture unlock on the single deckA `<audio>`
+   * element before any async work (catalog track resolution, IndexedDB offline probe, or rapid
+   * skip debounce) can expire the gesture window and trigger `NotAllowedError`.
+   */
+  unlockIosAudioElement() {
+    if (typeof window === 'undefined' || !isIOS() || this._iosAudioUnlocked) return;
+    if (!this.isInitialized) {
+      this.initDirectElementSync();
+    }
+    const deck = this.deckA;
+    if (!deck || deck.streamUrl || deck.expectedSrc || !deck.audio.paused) return;
+    try {
+      // Valid 46-byte 1-sample silent 44.1 kHz 16-bit mono PCM WAV
+      const SILENT_WAV =
+        'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQIAAAAAAA==';
+      deck.isResetting = true;
+      deck.expectedSrc = null;
+      deck.audio.src = SILENT_WAV;
+      const playPromise = deck.audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            this._iosAudioUnlocked = true;
+            if (!deck.expectedSrc && !deck.streamUrl) {
+              try {
+                deck.audio.pause();
+              } catch {}
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {}
   }
 
   async init() {
@@ -686,14 +723,22 @@ class AudioEngine {
 
       audio.onwaiting = () => {
         if (deck.isResetting || !deck.expectedSrc) return;
-        if (this._isUsingElement && this.activeDeckId === id && this._isPlaying && !audio.paused) {
+        if (
+          this._isUsingElement &&
+          this.activeDeckId === id &&
+          (this._isPlaying || this._isLoadingPlayRequest)
+        ) {
           this.armStallGuard(deck, deck.loadGen);
         }
       };
 
       audio.onstalled = () => {
         if (deck.isResetting || !deck.expectedSrc) return;
-        if (this._isUsingElement && this.activeDeckId === id && this._isPlaying && !audio.paused) {
+        if (
+          this._isUsingElement &&
+          this.activeDeckId === id &&
+          (this._isPlaying || this._isLoadingPlayRequest)
+        ) {
           this.armStallGuard(deck, deck.loadGen);
         }
       };
@@ -702,7 +747,11 @@ class AudioEngine {
         if (deck.isResetting || !deck.expectedSrc) return;
         if (this._isUsingElement && this.activeDeckId === id) {
           this.clearDeckStallTimer(deck);
+          this._isLoadingPlayRequest = false;
           this._isRecoveringStall = false;
+          if (this._directElementMode) {
+            this._iosAudioUnlocked = true;
+          }
           this._onBufferingChange?.(false);
           this._onTelemetryChange?.();
         }
@@ -1110,6 +1159,7 @@ class AudioEngine {
       deck.audio.pause();
     } catch {}
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
     this._onEnded?.();
     return true;
@@ -1279,11 +1329,9 @@ class AudioEngine {
     this.syncDeckPlaybackProps(deck.audio);
     deck.audio.src = url;
     if (this._directElementMode) {
-      if (deck.audio.readyState > 0) {
-        try {
-          deck.audio.currentTime = 0;
-        } catch {}
-      }
+      // On iOS WebKit, assigning a new `src` automatically resets position to 0.
+      // Never write `currentTime = 0` right after changing `src` while `readyState > 0`
+      // from the previous track, as that seeks the outgoing resource mid-teardown.
       if (options?.forceLoad) {
         deck.audio.load();
       }
@@ -1377,6 +1425,7 @@ class AudioEngine {
     }
 
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
     this.rampAntiClickGain(1, 0);
     this._onTelemetryChange?.();
@@ -1427,8 +1476,13 @@ class AudioEngine {
     const anchorTime = deck.audio.currentTime;
     const initialBufferedEnd = this.getAudioBufferedEnd(deck.audio);
     const expectedReqId = this._playRequestId;
+    const isInitialStartupLoad = this._isLoadingPlayRequest && !this._isPlaying;
     const stallTimeoutMs = this._directElementMode
-      ? Math.max(9_000, deck.audio.readyState === 0 ? 15_000 : 10_000)
+      ? isInitialStartupLoad
+        ? 12_000
+        : Math.max(9_000, deck.audio.readyState === 0 ? 14_000 : 10_000)
+      : isInitialStartupLoad
+      ? 14_000
       : deck.audio.readyState === 0
       ? 15_000
       : 10_000;
@@ -1436,7 +1490,7 @@ class AudioEngine {
       deck.stallTimer = null;
       if (
         !this._isUsingElement ||
-        !this._isPlaying ||
+        (!this._isPlaying && !this._isLoadingPlayRequest) ||
         deck.isResetting ||
         deck.loadGen !== expectedDeckGen ||
         this.activeDeckId !== deck.id ||
@@ -1444,14 +1498,16 @@ class AudioEngine {
       ) {
         return;
       }
-      // On iOS Safari / PWA never tear down an actively buffering or ready deck
-      if (this._directElementMode) {
-        const currentBufferedEnd = this.getAudioBufferedEnd(deck.audio);
-        if (deck.audio.readyState >= 2 || currentBufferedEnd > initialBufferedEnd + 0.5) {
-          return;
-        }
+      const currentBufferedEnd = this.getAudioBufferedEnd(deck.audio);
+      // Never tear down a deck that is already ready or actively making forward buffer progress
+      if (deck.audio.readyState >= 2 || currentBufferedEnd > initialBufferedEnd + 0.5) {
+        return;
       }
-      if (Math.abs(deck.audio.currentTime - anchorTime) < 0.2 && !deck.audio.paused) {
+      const stuckAtStartup = this._isLoadingPlayRequest && !this._isPlaying && deck.audio.readyState < 2;
+      if (
+        Math.abs(deck.audio.currentTime - anchorTime) < 0.2 &&
+        (!deck.audio.paused || stuckAtStartup)
+      ) {
         void this.attemptDeckRecovery(deck, expectedDeckGen, expectedReqId);
       }
     }, stallTimeoutMs);
@@ -1703,6 +1759,7 @@ class AudioEngine {
 
     this.cancelActiveTransition(false);
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
     this._onBufferingChange?.(false);
     this._onError?.(normalizedCode);
@@ -2240,6 +2297,7 @@ class AudioEngine {
     const reqId = ++this._playRequestId;
     const wasPlayingBeforeSwitch = this._isPlaying;
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
 
     // On iOS Direct Mode, initialize synchronously BEFORE any await so activeDeck.audio.play()
@@ -2322,6 +2380,8 @@ class AudioEngine {
       }
 
       try {
+        this._isLoadingPlayRequest = true;
+        this.armStallGuard(activeDeck, activeDeckGen);
         await activeDeck.audio.play();
         if (
           reqId !== this._playRequestId ||
@@ -2332,6 +2392,8 @@ class AudioEngine {
           activeDeck.isPlaying = false;
           return;
         }
+        this._isLoadingPlayRequest = false;
+        this._iosAudioUnlocked = true;
         activeDeck.isPlaying = true;
         this._isPlaying = true;
         this.syncPlaybackTicker();
@@ -2339,6 +2401,9 @@ class AudioEngine {
         this._onTelemetryChange?.();
         this.emitDeckSwitchedEvent();
       } catch (err: any) {
+        if (reqId === this._playRequestId) {
+          this._isLoadingPlayRequest = false;
+        }
         if (
           err?.name === 'AbortError' ||
           reqId !== this._playRequestId ||
@@ -2591,6 +2656,8 @@ class AudioEngine {
     }
 
     try {
+      this._isLoadingPlayRequest = true;
+      this.armStallGuard(activeDeck, activeDeckGen);
       this.rampAntiClickGain(0, 0);
       await activeDeck.audio.play();
       if (
@@ -2602,6 +2669,7 @@ class AudioEngine {
         activeDeck.isPlaying = false;
         return;
       }
+      this._isLoadingPlayRequest = false;
       activeDeck.isPlaying = true;
       this._isPlaying = true;
       this.syncPlaybackTicker();
@@ -2609,6 +2677,9 @@ class AudioEngine {
       this.emitDeckDurationIfKnown(activeDeck.audio);
       this._onTelemetryChange?.();
     } catch (err: any) {
+      if (reqId === this._playRequestId) {
+        this._isLoadingPlayRequest = false;
+      }
       if (
         err?.name === 'AbortError' ||
         reqId !== this._playRequestId ||
@@ -2750,6 +2821,7 @@ class AudioEngine {
 
     const wasPlaying = this._isPlaying;
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
 
     const performHardPause = () => {
@@ -2885,6 +2957,7 @@ class AudioEngine {
     this._preloadTriggered = false;
     this._isCrossfading = false;
     this._isPlaying = false;
+    this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
     this.rampAntiClickGain(1, 0);
     this._onTelemetryChange?.();

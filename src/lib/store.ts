@@ -3393,6 +3393,19 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const startAtSec = Math.max(0, options?.startAtSec || 0);
     const autoAdvancing = isAutoAdvancingOnError;
     isAutoAdvancingOnError = false;
+    // On iOS Safari/PWA, synchronously unlock the single deckA <audio> element inside the tap gesture
+    // whenever an async step (catalog resolve, IndexedDB lookup, or burst debounce) precedes playURL().
+    if (isIOS()) {
+      const sNow = get();
+      const willAwaitBeforePlay =
+        isRapidBurst ||
+        isCatalogTrackRequiringResolve(activeTrack) ||
+        sNow.offlineTrackIds.includes(activeTrack.id) ||
+        sNow.autoOfflineIds.includes(activeTrack.id);
+      if (willAwaitBeforePlay) {
+        audioEngine.unlockIosAudioElement();
+      }
+    }
     if (!autoAdvancing) {
       cancelErrorAutoSkip(true);
       offlineSkipVisitedIds.clear();
@@ -7650,11 +7663,15 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     });
 
     audioEngine.setOnAutoplayBlocked(() => {
+      const s = get();
       set({
         isPlaying: false,
         isBuffering: false,
-        ...(get().jamRoom ? { jamAutoplayBlocked: true } : {}),
+        ...(s.jamRoom ? { jamAutoplayBlocked: true } : {}),
       });
+      if (!s.jamRoom && s.currentTrack?.title) {
+        s.showPlaylistToast(formatAutoplayBlockedToast(s.locale, s.currentTrack.title));
+      }
     });
 
     audioEngine.setOnUserSeek((timeSec) => {

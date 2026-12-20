@@ -325,7 +325,7 @@ function buildBufferAudioResponse(
   const bodyBytes = sliced.body || buf;
   const headers = new Headers(corsHeaders);
   headers.set('Accept-Ranges', 'bytes');
-  headers.set('Content-Length', String(bodyBytes.byteLength));
+  setKnownStreamContentLength(headers, bodyBytes.byteLength);
   headers.set('X-Audio-Bytes', String(sliced.totalSize));
   headers.set('Content-Type', contentType || 'audio/mp4');
   headers.set('Content-Encoding', 'identity');
@@ -836,10 +836,28 @@ async function downloadAndCacheYtAudio(
 
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
 const MAX_UPSTREAM_RANGE_CHUNK_BYTES = 524_288; // 512 KB max chunk (1 MB gets HTTP 403 on WEB_CREATOR)
-const FAST_START_MAX_END_BYTES = 1_048_576; // 1 MB (~64s AAC 128 kbps) served via WEB_CREATOR in <= 512 KB chunks
+// Byte-identical WEB_CREATOR fastStartUrl serves all offsets in <= 512 KB chunks at t+0s
+// while TVHTML5 completes its ~3.5s googlevideo edge activation (8s window gives safe margin).
+const FAST_START_WINDOW_MS = 8_000;
 const FULL_STREAM_CHUNK_BYTES = MAX_UPSTREAM_RANGE_CHUNK_BYTES; // 512 KB sequential chunks for full 200 OK downloads
 const CHUNK_TRANSIENT_RETRY_DELAY_MS = 250;
 const MAX_CHUNKED_FULL_STREAM_BYTES = 100 * 1024 * 1024; // 100 MB safety guard
+
+/**
+ * Sets both standard `Content-Length` and internal `X-Stream-Content-Length` mirror so
+ * `scripts/server-entry.mjs` can restore exact fixed-length framing after Next.js 16's
+ * App Router `sendResponse` strips `Content-Length` (required by iOS AppleCoreMedia on 206).
+ */
+function setKnownStreamContentLength(
+  headers: Headers,
+  byteLength: number | string | null | undefined
+): void {
+  if (byteLength === null || byteLength === undefined) return;
+  const str = typeof byteLength === 'number' ? String(byteLength) : byteLength.trim();
+  if (!/^\d+$/.test(str)) return;
+  headers.set('Content-Length', str);
+  headers.set('X-Stream-Content-Length', str);
+}
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -965,16 +983,70 @@ async function tryChunkedFullAudioResponse(
   const canUseFastStartForRange = (rangeStart: number, rangeEnd: number): boolean => {
     if (!fastStartStrictlyMatchesPrimary || !stream.fastStartUrl) return false;
     if (stream.source !== 'yt-dlp') return false;
-    if (resolvedAt > 0 && Date.now() - resolvedAt >= 5_000) return false;
-    return rangeStart >= 0 && rangeEnd >= rangeStart && rangeStart < FAST_START_MAX_END_BYTES;
+    if (resolvedAt > 0 && Date.now() - resolvedAt >= FAST_START_WINDOW_MS) return false;
+    return rangeStart >= 0 && rangeEnd >= rangeStart;
+  };
+
+  const tryFastStartChunkOnce = async (
+    chunkStart: number,
+    chunkEnd: number,
+    expectedTotal: number | null,
+    fetchSignal: AbortSignal
+  ): Promise<Response | null> => {
+    if (!fastStartStrictlyMatchesPrimary || !stream.fastStartUrl) return null;
+    const fastChunkEnd = Math.min(chunkEnd, chunkStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1);
+    const fastRangeStr = `bytes=${chunkStart}-${fastChunkEnd}`;
+    try {
+      const fastRes = await ytFetch(
+        stream.fastStartUrl,
+        {
+          method: 'GET',
+          headers: buildYtUpstreamRequestHeaders(stream.headers, fastRangeStr),
+          redirect: 'follow',
+          signal: fetchSignal,
+        },
+        { useProxy: Boolean(stream.viaProxy) }
+      );
+      const fastParsedRange = parseContentRangeHeader(fastRes.headers.get('content-range'));
+      const fastRawMime = fastRes.headers.get('content-type');
+      const fastNormMime = fastRawMime?.split(';')[0].trim().toLowerCase();
+      const fastMimeOk =
+        isAcceptedAudioContentType(fastRawMime) &&
+        (!preferMp4 ||
+          !fastNormMime ||
+          fastNormMime === 'application/octet-stream' ||
+          isIosCompatibleAudio(fastNormMime, null));
+      const fastRangeOk = Boolean(
+        fastRes.status === 206 &&
+          fastRes.body &&
+          fastParsedRange &&
+          fastParsedRange.start === chunkStart &&
+          fastParsedRange.total <= MAX_CHUNKED_FULL_STREAM_BYTES &&
+          (expectedTotal === null || fastParsedRange.total === expectedTotal)
+      );
+      if (fastMimeOk && fastRangeOk) {
+        return fastRes;
+      }
+      fastRes.body?.cancel().catch(() => {});
+    } catch (fastErr) {
+      if (fetchSignal.aborted) {
+        throw fastErr;
+      }
+    }
+    return null;
   };
 
   const fetchPrimaryRangeWithActivationRetry = async (
-    rangeStr: string,
-    fetchSignal: AbortSignal
+    chunkStart: number,
+    chunkEnd: number,
+    expectedTotal: number | null,
+    fetchSignal: AbortSignal,
+    alreadyTriedFastStart: boolean
   ): Promise<Response> => {
+    const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
     const maxActivationRetries =
       stream.source === 'yt-dlp' && resolvedAt > 0 && Date.now() - resolvedAt < 6500 ? 3 : 0;
+    let fastFallbackTried = alreadyTriedFastStart;
 
     for (let activationAttempt = 0; ; activationAttempt++) {
       const res = await ytFetch(
@@ -987,6 +1059,22 @@ async function tryChunkedFullAudioResponse(
         },
         { useProxy: Boolean(stream.viaProxy) }
       );
+
+      // If TVHTML5 returns 403 and we have a byte-identical WEB_CREATOR URL not yet tried for this chunk,
+      // serve immediately from WEB_CREATOR instead of sleeping 3.65s for TVHTML5 activation.
+      if (res.status === 403 && !fastFallbackTried && !fetchSignal.aborted) {
+        fastFallbackTried = true;
+        const fastFallback = await tryFastStartChunkOnce(
+          chunkStart,
+          chunkEnd,
+          expectedTotal,
+          fetchSignal
+        );
+        if (fastFallback) {
+          res.body?.cancel().catch(() => {});
+          return fastFallback;
+        }
+      }
 
       // Fresh TVHTML5 URLs take ~3.0-3.7s to activate on googlevideo edge nodes.
       const isFreshActivation403 =
@@ -1018,54 +1106,27 @@ async function tryChunkedFullAudioResponse(
     expectedTotal: number | null,
     fetchSignal: AbortSignal
   ): Promise<Response> => {
+    let triedFastStart = false;
     if (canUseFastStartForRange(chunkStart, chunkEnd) && stream.fastStartUrl) {
-      const fastChunkEnd = Math.min(
+      triedFastStart = true;
+      const fastHit = await tryFastStartChunkOnce(
+        chunkStart,
         chunkEnd,
-        chunkStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1,
-        FAST_START_MAX_END_BYTES - 1
+        expectedTotal,
+        fetchSignal
       );
-      const fastRangeStr = `bytes=${chunkStart}-${fastChunkEnd}`;
-      try {
-        const fastRes = await ytFetch(
-          stream.fastStartUrl,
-          {
-            method: 'GET',
-            headers: buildYtUpstreamRequestHeaders(stream.headers, fastRangeStr),
-            redirect: 'follow',
-            signal: fetchSignal,
-          },
-          { useProxy: Boolean(stream.viaProxy) }
-        );
-        const fastParsedRange = parseContentRangeHeader(fastRes.headers.get('content-range'));
-        const fastRawMime = fastRes.headers.get('content-type');
-        const fastNormMime = fastRawMime?.split(';')[0].trim().toLowerCase();
-        const fastMimeOk =
-          isAcceptedAudioContentType(fastRawMime) &&
-          (!preferMp4 ||
-            !fastNormMime ||
-            fastNormMime === 'application/octet-stream' ||
-            isIosCompatibleAudio(fastNormMime, null));
-        const fastRangeOk = Boolean(
-          fastRes.status === 206 &&
-            fastRes.body &&
-            fastParsedRange &&
-            fastParsedRange.start === chunkStart &&
-            fastParsedRange.total <= MAX_CHUNKED_FULL_STREAM_BYTES &&
-            (expectedTotal === null || fastParsedRange.total === expectedTotal)
-        );
-        if (fastMimeOk && fastRangeOk) {
-          return fastRes;
-        }
-        fastRes.body?.cancel().catch(() => {});
-      } catch (fastErr) {
-        if (fetchSignal.aborted) {
-          throw fastErr;
-        }
+      if (fastHit) {
+        return fastHit;
       }
     }
 
-    const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
-    return await fetchPrimaryRangeWithActivationRetry(rangeStr, fetchSignal);
+    return await fetchPrimaryRangeWithActivationRetry(
+      chunkStart,
+      chunkEnd,
+      expectedTotal,
+      fetchSignal,
+      triedFastStart
+    );
   };
 
   let finalContentType: string;
@@ -1509,7 +1570,7 @@ async function tryChunkedFullAudioResponse(
   responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
   responseHeaders.set('Content-Type', finalContentType);
   responseHeaders.set('Content-Encoding', 'identity');
-  responseHeaders.set('Content-Length', expectedResponseLength.toString());
+  setKnownStreamContentLength(responseHeaders, expectedResponseLength);
   if (isPartialRangeMode) {
     responseHeaders.set('Content-Range', `bytes ${startByte}-${targetEnd}/${totalSize}`);
   } else {
@@ -1605,7 +1666,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
     const headers = new Headers(corsHeaders);
     headers.set('Content-Range', `bytes ${start}-${chunkEnd}/${fileSize}`);
     headers.set('Accept-Ranges', 'bytes');
-    headers.set('Content-Length', chunkSize.toString());
+    setKnownStreamContentLength(headers, chunkSize);
     headers.set('X-Audio-Bytes', fileSize.toString());
     headers.set('Content-Type', contentType);
     headers.set('Content-Encoding', 'identity');
@@ -1623,7 +1684,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
 
   const headers = new Headers(corsHeaders);
   headers.set('Accept-Ranges', 'bytes');
-  headers.set('Content-Length', fileSize.toString());
+  setKnownStreamContentLength(headers, fileSize);
   headers.set('X-Audio-Bytes', fileSize.toString());
   headers.set('Content-Type', contentType);
   headers.set('Content-Encoding', 'identity');
@@ -2003,10 +2064,15 @@ async function prepareValidatedAudioProxyResponse(
   const upstreamEncoding = upstreamRes.headers.get('content-encoding')?.trim().toLowerCase();
   if (!upstreamEncoding || upstreamEncoding === 'identity') {
     responseHeaders.set('Content-Encoding', 'identity');
-    if (contentLengthHeader) {
-      responseHeaders.set('Content-Length', contentLengthHeader);
+    const exactKnownLen =
+      contentLengthHeader ||
+      (upstreamRes.status === 206 && parsedRangeHeader
+        ? String(parsedRangeHeader.end - parsedRangeHeader.start + 1)
+        : null);
+    if (exactKnownLen) {
+      setKnownStreamContentLength(responseHeaders, exactKnownLen);
       if (upstreamRes.status === 200) {
-        responseHeaders.set('X-Audio-Bytes', contentLengthHeader);
+        responseHeaders.set('X-Audio-Bytes', exactKnownLen);
       }
     }
   }
@@ -2721,7 +2787,7 @@ export async function GET(req: NextRequest) {
                     hitHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
                     hitHeaders.set('Content-Type', cachedHead.contentType);
                     hitHeaders.set('Content-Encoding', 'identity');
-                    hitHeaders.set('Content-Length', String(slice.byteLength));
+                    setKnownStreamContentLength(hitHeaders, slice.byteLength);
                     hitHeaders.set('Content-Range', `bytes ${rStart}-${rEnd}/${cachedHead.totalSize}`);
                     if (cachedHead.durationSec && cachedHead.durationSec > 0) {
                       hitHeaders.set('X-Track-Duration', String(cachedHead.durationSec));
@@ -2793,7 +2859,8 @@ export async function GET(req: NextRequest) {
             const rangeStart = closedRangeMatch ? Number.parseInt(closedRangeMatch[1], 10) : null;
             const rangeEnd = closedRangeMatch ? Number.parseInt(closedRangeMatch[2], 10) : null;
             const isFreshYtDlpStream =
-              stream.source === 'yt-dlp' && (resolvedAt === 0 || Date.now() - resolvedAt < 5_000);
+              stream.source === 'yt-dlp' &&
+              (resolvedAt === 0 || Date.now() - resolvedAt < FAST_START_WINDOW_MS);
             const primaryUrlMeta = extractYtStreamItagAndClen(stream.url);
             const fastStartStrictlyMatchesPrimary = isByteIdenticalFastStartUrl(
               stream.url,
@@ -2806,18 +2873,17 @@ export async function GET(req: NextRequest) {
               rangeEnd !== null &&
               Number.isSafeInteger(rangeStart) &&
               Number.isSafeInteger(rangeEnd) &&
-              rangeStart < FAST_START_MAX_END_BYTES &&
+              rangeStart >= 0 &&
               rangeEnd >= rangeStart;
 
-            // Instant t+0s playback up to 1 MB (<= 512 KB chunks) ONLY when fastStartUrl (WEB_CREATOR)
+            // Instant t+0s playback across all offsets (<= 512 KB chunks) ONLY when fastStartUrl (WEB_CREATOR)
             // has strictly identical itag + clen to stream.url (TVHTML5), preventing MP4 moov/stco corruption.
             // Never return synthetic/placeholder bytes for Range: bytes=0-1; always serve real upstream bytes.
             if (useFastStart && stream.fastStartUrl && rangeStart !== null && rangeEnd !== null) {
               try {
                 const fastEnd = Math.min(
                   rangeEnd,
-                  rangeStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1,
-                  FAST_START_MAX_END_BYTES - 1
+                  rangeStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1
                 );
                 const fastRange = `bytes=${rangeStart}-${fastEnd}`;
                 const fastFetchHeaders =

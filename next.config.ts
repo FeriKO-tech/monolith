@@ -56,6 +56,7 @@ const nextConfig: NextConfig = {
       }
     : {
         output: 'standalone',
+        compress: false,
         cacheComponents: true,
         partialPrefetching: true,
         serverExternalPackages: ['yt-search', 'cheerio', 'youtubei.js', 'undici'],

@@ -44,6 +44,7 @@ COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/scripts/ytdlp-daemon.py ./scripts/ytdlp-daemon.py
 COPY --from=builder /app/scripts/recognize_audio.py ./scripts/recognize_audio.py
 COPY --from=builder /app/scripts/transcribe_audio.py ./scripts/transcribe_audio.py
+COPY --from=builder /app/scripts/server-entry.mjs ./scripts/server-entry.mjs
 
 RUN mkdir -p /tmp/yts /app/data \
     && chmod 777 /app/data \
@@ -53,4 +54,4 @@ RUN mkdir -p /tmp/yts /app/data \
 
 EXPOSE 3000
 
-CMD ["node", "server.js"]
+CMD ["node", "scripts/server-entry.mjs"]
