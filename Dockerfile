@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
     && python3 -m venv /opt/ytdlp \
     && /opt/ytdlp/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/ytdlp/bin/pip install --no-cache-dir "yt-dlp[default]" bgutil-ytdlp-pot-provider shazamio \
+    && /opt/ytdlp/bin/pip install --no-cache-dir "yt-dlp[default]" bgutil-ytdlp-pot-provider shazamio SpeechRecognition \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /tmp/yt-dlp-cache \
     && printf '%s\n' \
@@ -43,6 +43,7 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/scripts/ytdlp-daemon.py ./scripts/ytdlp-daemon.py
 COPY --from=builder /app/scripts/recognize_audio.py ./scripts/recognize_audio.py
+COPY --from=builder /app/scripts/transcribe_audio.py ./scripts/transcribe_audio.py
 
 RUN mkdir -p /tmp/yts /app/data \
     && chmod 777 /app/data \

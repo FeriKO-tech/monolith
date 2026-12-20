@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 import {
   Mic,
-  MicOff,
   AudioLines,
   Upload,
   X,
@@ -20,8 +20,11 @@ import {
 import { useMonolithStore, type TrackItem } from '@/lib/store';
 import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
 import {
+  classifyNativeSpeechError,
   classifyVoiceTranscript,
   getSpeechRecognitionLocale,
+  normalizeSttLanguage,
+  parseTranscribeApiResponse,
   type VoiceSearchRouteDecision,
 } from '@/lib/voiceSearchHeuristic';
 import { pickBestTrackMatch } from '@/lib/trackMatchScore';
@@ -45,17 +48,56 @@ interface RecognizedTrackState {
   playableTrack: TrackItem | null;
 }
 
-type RecognizeFailureReason =
+interface SpeechErrorState {
+  message: string;
+  tone: 'error' | 'hint';
+  suggestRecognizeTab?: boolean;
+}
+
+type RecognizeFailureKind =
   | 'not_found'
   | 'engine_unavailable'
   | 'busy'
   | 'too_large'
   | 'node_offline'
+  | 'mic_insecure_context'
   | 'mic_denied'
-  | 'mic_unavailable';
+  | 'mic_not_found'
+  | 'mic_busy'
+  | 'mic_unavailable'
+  | 'mic_other';
+
+interface RecognizeErrorState {
+  kind: RecognizeFailureKind;
+  detail?: string;
+}
 
 const MAX_UPLOAD_BYTES = Math.floor(2.5 * 1024 * 1024);
 const RECORD_MAX_SECONDS = 7;
+const PCM_FALLBACK_TARGET_RATE = 16_000;
+const NATIVE_SPEECH_BROKEN_STORAGE_KEY = 'monolith_native_speech_broken_v1';
+
+let nativeSpeechBrokenInMemory = false;
+
+function isNativeSpeechBroken(): boolean {
+  if (nativeSpeechBrokenInMemory) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (sessionStorage.getItem(NATIVE_SPEECH_BROKEN_STORAGE_KEY) === '1') {
+      nativeSpeechBrokenInMemory = true;
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function markNativeSpeechBroken(): void {
+  nativeSpeechBrokenInMemory = true;
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(NATIVE_SPEECH_BROKEN_STORAGE_KEY, '1');
+  } catch {}
+}
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -93,14 +135,103 @@ function pickRecorderMimeType(): string {
   const ua = navigator.userAgent || '';
   const isSafariLike = /Safari/i.test(ua) && !/Chrome|Chromium|Android/i.test(ua);
   const candidates = isSafariLike
-    ? ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
-    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    ? ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   for (const mime of candidates) {
     try {
       if (MediaRecorder.isTypeSupported(mime)) return mime;
     } catch {}
   }
   return '';
+}
+
+function downsampleMonoFloat32(
+  chunks: Float32Array[],
+  inputSampleRate: number,
+  targetSampleRate: number
+): Float32Array {
+  let totalLength = 0;
+  for (const c of chunks) totalLength += c.length;
+  if (totalLength === 0) return new Float32Array(0);
+
+  const merged = new Float32Array(totalLength);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  if (!Number.isFinite(inputSampleRate) || inputSampleRate <= targetSampleRate) {
+    return merged;
+  }
+
+  const ratio = inputSampleRate / targetSampleRate;
+  const outLength = Math.max(1, Math.floor(merged.length / ratio));
+  const out = new Float32Array(outLength);
+
+  let outIdx = 0;
+  let inOffset = 0;
+  while (outIdx < outLength) {
+    const nextOffset = Math.min(merged.length, Math.round((outIdx + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let i = inOffset; i < nextOffset; i++) {
+      sum += merged[i];
+      count += 1;
+    }
+    out[outIdx] = count > 0 ? sum / count : merged[Math.min(inOffset, merged.length - 1)];
+    outIdx += 1;
+    inOffset = nextOffset;
+  }
+  return out;
+}
+
+/**
+ * Lightweight 16-bit mono PCM -> WAV encoder (~224 KB for 7s @ 16 kHz)
+ * used as automatic fallback when MediaRecorder is unavailable on a device/WebView.
+ */
+function encodeMonoPcmToWavBlob(
+  chunks: Float32Array[],
+  inputSampleRate: number,
+  targetSampleRate = PCM_FALLBACK_TARGET_RATE
+): Blob {
+  const effectiveRate =
+    Number.isFinite(inputSampleRate) && inputSampleRate > 0
+      ? Math.min(inputSampleRate, targetSampleRate)
+      : targetSampleRate;
+  const samples = downsampleMonoFloat32(chunks, inputSampleRate, effectiveRate);
+  const dataSize = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(pos + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, Math.round(effectiveRate), true);
+  view.setUint32(28, Math.round(effectiveRate) * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let pos = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    pos += 2;
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
@@ -115,39 +246,47 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [activeTab, setActiveTab] = useState<VoiceModalTab>('speak');
-  const [speechSupported, setSpeechSupported] = useState(true);
 
-  // Tab 1: Voice-to-Text state
+  // Tab 1: Voice-to-Text state (native Web Speech API OR seamless server /api/music/transcribe)
   const [isListeningSpeech, setIsListeningSpeech] = useState(false);
+  const [isRecordingSpeakFallback, setIsRecordingSpeakFallback] = useState(false);
+  const [isTranscribingSpeech, setIsTranscribingSpeech] = useState(false);
+  const [speakElapsedSec, setSpeakElapsedSec] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [speechDecision, setSpeechDecision] = useState<VoiceSearchRouteDecision | null>(null);
-  const [speechError, setSpeechError] = useState<string | null>(null);
+  const [speechError, setSpeechError] = useState<SpeechErrorState | null>(null);
 
-  // Tab 2: Audio Recognition / Voice Note state
+  // Tab 2: Audio Recognition / Voice Note state (completely isolated from Tab 1)
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
   const [isAnalyzingAudio, setIsAnalyzingAudio] = useState(false);
   const [recognized, setRecognized] = useState<RecognizedTrackState | null>(null);
-  const [recognizeError, setRecognizeError] = useState<RecognizeFailureReason | null>(null);
+  const [recognizeError, setRecognizeError] = useState<RecognizeErrorState | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const manualSpeechStopRef = useRef(false);
   const autoRouteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const micAudioCtxRef = useRef<AudioContext | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const pcmProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const pcmSinkGainRef = useRef<GainNode | null>(null);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const pcmActiveRef = useRef(false);
+  const pcmSampleRateRef = useRef(44_100);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordAutoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
-  const recognizeAbortRef = useRef<AbortController | null>(null);
+  const requestAbortRef = useRef<AbortController | null>(null);
   const shouldUploadOnStopRef = useRef(true);
+  const recordingPurposeRef = useRef<'speak' | 'recognize'>('recognize');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
     const mq = window.matchMedia('(max-width: 767px)');
     const update = () => setIsMobileViewport(mq.matches);
     update();
@@ -155,7 +294,8 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     return () => mq.removeEventListener?.('change', update);
   }, []);
 
-  const stopSpeechRecognition = useCallback(() => {
+  const stopNativeSpeechRecognition = useCallback(() => {
+    manualSpeechStopRef.current = true;
     if (autoRouteTimerRef.current) {
       clearTimeout(autoRouteTimerRef.current);
       autoRouteTimerRef.current = null;
@@ -180,6 +320,20 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       clearTimeout(recordAutoStopRef.current);
       recordAutoStopRef.current = null;
     }
+    if (pcmProcessorRef.current) {
+      try {
+        pcmProcessorRef.current.onaudioprocess = null;
+        pcmProcessorRef.current.disconnect();
+      } catch {}
+      pcmProcessorRef.current = null;
+    }
+    if (pcmSinkGainRef.current) {
+      try {
+        pcmSinkGainRef.current.disconnect();
+      } catch {}
+      pcmSinkGainRef.current = null;
+    }
+    pcmActiveRef.current = false;
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((tr) => {
         try {
@@ -196,7 +350,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   }, []);
 
   const abortAllActivity = useCallback(() => {
-    stopSpeechRecognition();
+    stopNativeSpeechRecognition();
     shouldUploadOnStopRef.current = false;
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
@@ -204,12 +358,16 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       } catch {}
     }
     mediaRecorderRef.current = null;
+    pcmChunksRef.current = [];
+    recordChunksRef.current = [];
     cleanupMicResources();
-    recognizeAbortRef.current?.abort();
-    recognizeAbortRef.current = null;
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+    setIsRecordingSpeakFallback(false);
+    setIsTranscribingSpeech(false);
     setIsRecordingAudio(false);
     setIsAnalyzingAudio(false);
-  }, [cleanupMicResources, stopSpeechRecognition]);
+  }, [cleanupMicResources, stopNativeSpeechRecognition]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -219,6 +377,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       setSpeechError(null);
       setRecognized(null);
       setRecognizeError(null);
+      setSpeakElapsedSec(0);
       setRecordElapsedSec(0);
     }
     return () => {
@@ -226,123 +385,161 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     };
   }, [isOpen, abortAllActivity]);
 
+  const handleSwitchTab = useCallback(
+    (nextTab: VoiceModalTab) => {
+      abortAllActivity();
+      setSpeechError(null);
+      setRecognizeError(null);
+      setSpeakElapsedSec(0);
+      setRecordElapsedSec(0);
+      setActiveTab(nextTab);
+    },
+    [abortAllActivity]
+  );
+
   const handleClose = () => {
     abortAllActivity();
     onClose();
   };
 
-  // --- TAB 1: Web Speech API Voice-to-Text ---
-  const startSpeechListening = () => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setSpeechSupported(false);
-      return;
-    }
-
-    stopSpeechRecognition();
-    setSpeechError(null);
-    setSpeechDecision(null);
-    setLiveTranscript('');
-
-    try {
-      const rec = new Ctor();
-      rec.lang = getSpeechRecognitionLocale(locale);
-      rec.interimResults = true;
-      rec.continuous = false;
-      rec.maxAlternatives = 1;
-      recognitionRef.current = rec;
-
-      let latestFinal = '';
-      let latestAny = '';
-
-      rec.onstart = () => {
-        setIsListeningSpeech(true);
-        triggerHaptic('light');
-      };
-
-      rec.onresult = (event) => {
-        let interim = '';
-        let finalStr = '';
-        for (let i = 0; i < event.results.length; i++) {
-          const item = event.results[i];
-          const text = item?.[0]?.transcript || '';
-          if (item?.isFinal) {
-            finalStr += text;
-          } else {
-            interim += text;
-          }
-        }
-        const combined = (finalStr || interim).trim();
-        if (combined) {
-          latestAny = combined;
-          setLiveTranscript(combined);
-        }
-        if (finalStr.trim()) {
-          latestFinal = finalStr.trim();
-        }
-      };
-
-      rec.onerror = (event) => {
-        setIsListeningSpeech(false);
-        const code = event?.error || '';
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setSpeechError(t('voiceSearch.micPermissionDenied'));
-        } else if (code !== 'aborted' && code !== 'no-speech') {
-          setSpeechError(t('voiceSearch.micUnavailableError'));
-        }
-      };
-
-      rec.onend = () => {
-        setIsListeningSpeech(false);
-        const chosen = (latestFinal || latestAny).trim();
-        if (!chosen) return;
-        const decision = classifyVoiceTranscript(chosen);
-        setSpeechDecision(decision);
-        if (decision.normalizedQuery) {
-          triggerHaptic('medium');
-          autoRouteTimerRef.current = setTimeout(() => {
-            onSubmitQuery(decision.normalizedQuery, decision.mode);
-            onClose();
-          }, 700);
-        }
-      };
-
-      rec.start();
-    } catch {
-      setIsListeningSpeech(false);
-      setSpeechError(t('voiceSearch.micUnavailableError'));
-    }
-  };
-
-  const handleManualSpeechRoute = (mode: 'search' | 'lyrics') => {
-    if (autoRouteTimerRef.current) {
-      clearTimeout(autoRouteTimerRef.current);
-      autoRouteTimerRef.current = null;
-    }
-    const q = (speechDecision?.normalizedQuery || liveTranscript).trim();
-    if (!q) return;
-    onSubmitQuery(q, mode);
-    handleClose();
-  };
-
-  // --- TAB 2: Audio Recognition (Mic 7s + Voice Note Upload) ---
-  const sendAudioBlobForRecognition = useCallback(
-    async (blob: Blob, filename: string) => {
-      if (blob.size <= 0) {
-        setRecognizeError('not_found');
+  const applyFinalTranscript = useCallback(
+    (rawText: string) => {
+      const cleaned = rawText.replace(/\s+/g, ' ').trim();
+      if (!cleaned) {
+        setSpeechError({
+          message: t('voiceSearch.speechNoSpeechError'),
+          tone: 'hint',
+        });
         return;
       }
-      if (blob.size > MAX_UPLOAD_BYTES) {
-        setRecognizeError('too_large');
+      setLiveTranscript(cleaned);
+      const decision = classifyVoiceTranscript(cleaned);
+      setSpeechDecision(decision);
+      if (decision.normalizedQuery) {
+        triggerHaptic('medium');
+        autoRouteTimerRef.current = setTimeout(() => {
+          onSubmitQuery(decision.normalizedQuery, decision.mode);
+          onClose();
+        }, 700);
+      }
+    },
+    [onClose, onSubmitQuery, t]
+  );
+
+  // --- Server STT for Universal Speak Fallback (Brave / Opera / Firefox / WebView2 / Android) ---
+  const sendAudioBlobForTranscription = useCallback(
+    async (blob: Blob, filename: string) => {
+      if (blob.size <= 0) {
+        setSpeechError({
+          message: t('voiceSearch.speechNoSpeechError'),
+          tone: 'hint',
+        });
         return;
       }
       if (!isLocalOrigin() && streamNodeStatus === 'offline') {
-        setRecognizeError('node_offline');
+        setSpeechError({
+          message: t('voiceSearch.nodeOfflineError'),
+          tone: 'error',
+        });
         return;
       }
 
       const controller = new AbortController();
-      recognizeAbortRef.current = controller;
+      requestAbortRef.current = controller;
+      setIsTranscribingSpeech(true);
+      setSpeechError(null);
+
+      try {
+        const form = new FormData();
+        form.append('audio', blob, filename);
+        form.append('lang', normalizeSttLanguage(locale));
+
+        const res = await fetch(resolveApiUrl('/api/music/transcribe'), {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
+
+        if (res.status === 413) {
+          setSpeechError({
+            message: t('voiceSearch.fileTooLargeError'),
+            tone: 'error',
+          });
+          return;
+        }
+
+        const rawJson = await res.json().catch(() => null);
+        const parsed = parseTranscribeApiResponse(rawJson);
+
+        if (controller.signal.aborted) return;
+
+        if (parsed.ok && parsed.text) {
+          applyFinalTranscript(parsed.text);
+          return;
+        }
+
+        if (parsed.reason === 'empty') {
+          setSpeechError({
+            message: t('voiceSearch.speechNoSpeechError'),
+            tone: 'hint',
+          });
+          return;
+        }
+        if (parsed.reason === 'engine_unavailable') {
+          setSpeechError({
+            message: t('voiceSearch.speechServerUnavailable'),
+            tone: 'hint',
+            suggestRecognizeTab: true,
+          });
+          return;
+        }
+        if (parsed.reason === 'timeout') {
+          setSpeechError({
+            message: t('voiceSearch.speechTimeoutError'),
+            tone: 'hint',
+          });
+          return;
+        }
+        setSpeechError({
+          message: t('voiceSearch.speechStartFailedError', { code: 'transcribe_error' }),
+          tone: 'error',
+          suggestRecognizeTab: true,
+        });
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setSpeechError({
+            message: t('voiceSearch.speechTimeoutError'),
+            tone: 'hint',
+          });
+        }
+      } finally {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
+        }
+        setIsTranscribingSpeech(false);
+      }
+    },
+    [applyFinalTranscript, locale, streamNodeStatus, t]
+  );
+
+  // --- TAB 2: Server Music Fingerprinting (/api/music/recognize) ---
+  const sendAudioBlobForRecognition = useCallback(
+    async (blob: Blob, filename: string) => {
+      if (blob.size <= 0) {
+        setRecognizeError({ kind: 'not_found' });
+        return;
+      }
+      if (blob.size > MAX_UPLOAD_BYTES) {
+        setRecognizeError({ kind: 'too_large' });
+        return;
+      }
+      if (!isLocalOrigin() && streamNodeStatus === 'offline') {
+        setRecognizeError({ kind: 'node_offline' });
+        return;
+      }
+
+      const controller = new AbortController();
+      requestAbortRef.current = controller;
       setIsAnalyzingAudio(true);
       setRecognized(null);
       setRecognizeError(null);
@@ -358,7 +555,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         });
 
         if (res.status === 413) {
-          setRecognizeError('too_large');
+          setRecognizeError({ kind: 'too_large' });
           return;
         }
 
@@ -373,11 +570,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
         if (!data?.matched || !data.title) {
           if (data?.reason === 'engine_unavailable') {
-            setRecognizeError('engine_unavailable');
+            setRecognizeError({ kind: 'engine_unavailable' });
           } else if (data?.reason === 'busy') {
-            setRecognizeError('busy');
+            setRecognizeError({ kind: 'busy' });
           } else {
-            setRecognizeError('not_found');
+            setRecognizeError({ kind: 'not_found' });
           }
           return;
         }
@@ -386,7 +583,6 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         const artist = (data.artist || 'Unknown Artist').trim();
         const searchQuery = `${artist} - ${title}`;
 
-        // Resolve best playable track via unified search
         let playableTrack: TrackItem | null = null;
         try {
           const searchRes = await fetch(
@@ -409,9 +605,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                 ) || tracks[0];
             }
           }
-        } catch {
-          // Non-fatal: user can still open in search
-        }
+        } catch {}
 
         if (controller.signal.aborted) return;
 
@@ -425,11 +619,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         });
       } catch (err) {
         if ((err as { name?: string })?.name !== 'AbortError') {
-          setRecognizeError('not_found');
+          setRecognizeError({ kind: 'not_found' });
         }
       } finally {
-        if (recognizeAbortRef.current === controller) {
-          recognizeAbortRef.current = null;
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
         }
         setIsAnalyzingAudio(false);
       }
@@ -481,7 +675,18 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     rafRef.current = requestAnimationFrame(renderFrame);
   }, []);
 
-  const stopAudioRecordingNow = useCallback(() => {
+  const dispatchRecordedBlob = useCallback(
+    (purpose: 'speak' | 'recognize', blob: Blob, filename: string) => {
+      if (purpose === 'speak') {
+        void sendAudioBlobForTranscription(blob, filename);
+      } else {
+        void sendAudioBlobForRecognition(blob, filename);
+      }
+    },
+    [sendAudioBlobForRecognition, sendAudioBlobForTranscription]
+  );
+
+  const stopMicCaptureNow = useCallback(() => {
     if (recordTimerRef.current) {
       clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
@@ -490,114 +695,367 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       clearTimeout(recordAutoStopRef.current);
       recordAutoStopRef.current = null;
     }
+
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
       } catch {}
-    }
-  }, []);
-
-  const startAudioRecording = async () => {
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      setRecognizeError('mic_unavailable');
       return;
     }
 
-    setRecognizeError(null);
-    setRecognized(null);
-    setRecordElapsedSec(0);
-    recordChunksRef.current = [];
-    shouldUploadOnStopRef.current = true;
+    if (pcmActiveRef.current) {
+      const capturedChunks = pcmChunksRef.current;
+      const sampleRate = pcmSampleRateRef.current;
+      const purpose = recordingPurposeRef.current;
+      pcmChunksRef.current = [];
+      pcmActiveRef.current = false;
+      setIsRecordingSpeakFallback(false);
+      setIsRecordingAudio(false);
+      cleanupMicResources();
+
+      if (!shouldUploadOnStopRef.current || capturedChunks.length === 0) return;
+      const wavBlob = encodeMonoPcmToWavBlob(capturedChunks, sampleRate, PCM_FALLBACK_TARGET_RATE);
+      dispatchRecordedBlob(purpose, wavBlob, 'recording.wav');
+    }
+  }, [cleanupMicResources, dispatchRecordedBlob]);
+
+  const startUniversalMicRecording = useCallback(
+    async (purpose: 'speak' | 'recognize') => {
+      recordingPurposeRef.current = purpose;
+      shouldUploadOnStopRef.current = true;
+      recordChunksRef.current = [];
+      pcmChunksRef.current = [];
+
+      if (purpose === 'speak') {
+        setSpeechError(null);
+        setSpeechDecision(null);
+        setLiveTranscript('');
+        setSpeakElapsedSec(0);
+      } else {
+        setRecognizeError(null);
+        setRecognized(null);
+        setRecordElapsedSec(0);
+      }
+
+      const reportMicFailure = (kind: RecognizeFailureKind, detail?: string) => {
+        if (purpose === 'speak') {
+          let message = t('voiceSearch.speechStartFailedError', { code: detail || kind });
+          if (kind === 'mic_insecure_context') message = t('voiceSearch.micInsecureContextError');
+          else if (kind === 'mic_denied') message = t('voiceSearch.speechPermissionDenied');
+          else if (kind === 'mic_not_found') message = t('voiceSearch.micNotFoundError');
+          else if (kind === 'mic_busy') message = t('voiceSearch.micBusyError');
+          else if (kind === 'mic_unavailable') message = t('voiceSearch.speechAudioCaptureError');
+          setSpeechError({ message, tone: 'error' });
+        } else {
+          setRecognizeError({ kind, detail });
+        }
+      };
+
+      if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        reportMicFailure('mic_insecure_context');
+        return;
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        reportMicFailure('mic_unavailable');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio:
+            purpose === 'speak'
+              ? {
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true,
+                }
+              : {
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                },
+        });
+        mediaStreamRef.current = stream;
+
+        let micCtx: AudioContext | null = null;
+        let micSource: MediaStreamAudioSourceNode | null = null;
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            micCtx = new AudioCtx();
+            if (micCtx.state === 'suspended') {
+              await micCtx.resume().catch(() => {});
+            }
+            micSource = micCtx.createMediaStreamSource(stream);
+            const analyser = micCtx.createAnalyser();
+            analyser.fftSize = 128;
+            micSource.connect(analyser);
+            micAudioCtxRef.current = micCtx;
+            micAnalyserRef.current = analyser;
+            pcmSampleRateRef.current = micCtx.sampleRate || 44_100;
+          }
+        } catch {}
+
+        let startedMediaRecorder = false;
+        if (typeof MediaRecorder !== 'undefined') {
+          try {
+            const mimeType = pickRecorderMimeType();
+            const recorder = mimeType
+              ? new MediaRecorder(stream, { mimeType })
+              : new MediaRecorder(stream);
+            mediaRecorderRef.current = recorder;
+
+            recorder.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) {
+                recordChunksRef.current.push(ev.data);
+              }
+            };
+
+            recorder.onstop = () => {
+              setIsRecordingSpeakFallback(false);
+              setIsRecordingAudio(false);
+              const chunks = recordChunksRef.current;
+              recordChunksRef.current = [];
+              const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+              cleanupMicResources();
+
+              if (!shouldUploadOnStopRef.current || chunks.length === 0) return;
+              const ext = finalMime.includes('mp4')
+                ? 'm4a'
+                : finalMime.includes('ogg')
+                ? 'ogg'
+                : 'webm';
+              const blob = new Blob(chunks, { type: finalMime });
+              dispatchRecordedBlob(purpose, blob, `recording.${ext}`);
+            };
+
+            recorder.start(250);
+            startedMediaRecorder = true;
+          } catch {
+            mediaRecorderRef.current = null;
+            startedMediaRecorder = false;
+          }
+        }
+
+        if (!startedMediaRecorder) {
+          if (!micCtx || !micSource) {
+            cleanupMicResources();
+            reportMicFailure('mic_unavailable');
+            return;
+          }
+          const processor = micCtx.createScriptProcessor(4096, 1, 1);
+          const silentSink = micCtx.createGain();
+          silentSink.gain.value = 0;
+
+          pcmChunksRef.current = [];
+          pcmActiveRef.current = true;
+          processor.onaudioprocess = (ev) => {
+            if (!pcmActiveRef.current) return;
+            const inputData = ev.inputBuffer.getChannelData(0);
+            if (inputData && inputData.length > 0) {
+              pcmChunksRef.current.push(new Float32Array(inputData));
+            }
+          };
+
+          micSource.connect(processor);
+          processor.connect(silentSink);
+          silentSink.connect(micCtx.destination);
+          pcmProcessorRef.current = processor;
+          pcmSinkGainRef.current = silentSink;
+        }
+
+        if (purpose === 'speak') {
+          setIsRecordingSpeakFallback(true);
+        } else {
+          setIsRecordingAudio(true);
+          requestAnimationFrame(() => drawLiveMicVisualizer());
+        }
+        triggerHaptic('medium');
+
+        const startedAt = Date.now();
+        recordTimerRef.current = setInterval(() => {
+          const elapsed = Math.min(
+            RECORD_MAX_SECONDS,
+            Math.floor((Date.now() - startedAt) / 1000)
+          );
+          if (purpose === 'speak') {
+            setSpeakElapsedSec(elapsed);
+          } else {
+            setRecordElapsedSec(elapsed);
+          }
+        }, 250);
+
+        recordAutoStopRef.current = setTimeout(() => {
+          stopMicCaptureNow();
+        }, RECORD_MAX_SECONDS * 1000);
+      } catch (err) {
+        cleanupMicResources();
+        const name = ((err as { name?: string })?.name || '').trim();
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          reportMicFailure('mic_denied');
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          reportMicFailure('mic_not_found');
+        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+          reportMicFailure('mic_busy');
+        } else {
+          reportMicFailure('mic_other', name || 'UnknownError');
+        }
+      }
+    },
+    [cleanupMicResources, dispatchRecordedBlob, drawLiveMicVisualizer, stopMicCaptureNow, t]
+  );
+
+  // --- TAB 1: Smart Speak Controller (Native Web Speech API -> Seamless Server STT Fallback) ---
+  const startSpeakFlow = () => {
+    stopNativeSpeechRecognition();
+    setSpeechError(null);
+    setSpeechDecision(null);
+    setLiveTranscript('');
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || isNativeSpeechBroken()) {
+      void startUniversalMicRecording('speak');
+      return;
+    }
+
+    manualSpeechStopRef.current = false;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      mediaStreamRef.current = stream;
+      const rec = new Ctor();
+      rec.lang = getSpeechRecognitionLocale(locale);
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      recognitionRef.current = rec;
 
-      // Setup live mic-only AudioContext visualizer (independent of playback audioEngine)
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 128;
-          source.connect(analyser);
-          micAudioCtxRef.current = ctx;
-          micAnalyserRef.current = analyser;
+      let latestFinal = '';
+      let latestAny = '';
+      let switchedToFallback = false;
+
+      rec.onstart = () => {
+        setIsListeningSpeech(true);
+        triggerHaptic('light');
+      };
+
+      rec.onresult = (event) => {
+        let interim = '';
+        let finalStr = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const item = event.results[i];
+          const text = item?.[0]?.transcript || '';
+          if (item?.isFinal) {
+            finalStr += text;
+          } else {
+            interim += text;
+          }
         }
-      } catch {}
-
-      const mimeType = pickRecorderMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordChunksRef.current.push(ev.data);
+        const combined = (finalStr || interim).trim();
+        if (combined) {
+          latestAny = combined;
+          setLiveTranscript(combined);
+        }
+        if (finalStr.trim()) {
+          latestFinal = finalStr.trim();
         }
       };
 
-      recorder.onstop = () => {
-        setIsRecordingAudio(false);
-        const chunks = recordChunksRef.current;
-        recordChunksRef.current = [];
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        cleanupMicResources();
+      rec.onerror = (event) => {
+        setIsListeningSpeech(false);
+        if (manualSpeechStopRef.current) return;
 
-        if (!shouldUploadOnStopRef.current || chunks.length === 0) return;
-        const ext = finalMime.includes('mp4') ? 'm4a' : finalMime.includes('ogg') ? 'ogg' : 'webm';
-        const blob = new Blob(chunks, { type: finalMime });
-        void sendAudioBlobForRecognition(blob, `recording.${ext}`);
+        const classified = classifyNativeSpeechError(event?.error);
+        if (classified.action === 'ignore') return;
+
+        if (classified.markNativeBroken) {
+          markNativeSpeechBroken();
+          switchedToFallback = true;
+          recognitionRef.current = null;
+          // Seamlessly switch the exact same mic button to universal server STT (zero dead-end wall!)
+          void startUniversalMicRecording('speak');
+          return;
+        }
+
+        if (classified.action === 'permission_denied') {
+          setSpeechError({
+            message: t('voiceSearch.speechPermissionDenied'),
+            tone: 'error',
+          });
+          return;
+        }
+
+        if (classified.action === 'audio_capture') {
+          setSpeechError({
+            message: t('voiceSearch.speechAudioCaptureError'),
+            tone: 'error',
+          });
+          return;
+        }
+
+        if (classified.action === 'no_speech') {
+          setSpeechError({
+            message: t('voiceSearch.speechNoSpeechError'),
+            tone: 'hint',
+          });
+          return;
+        }
+
+        // Any unexpected native error -> remember & seamlessly try universal recording
+        markNativeSpeechBroken();
+        switchedToFallback = true;
+        recognitionRef.current = null;
+        void startUniversalMicRecording('speak');
       };
 
-      recorder.start(250);
-      setIsRecordingAudio(true);
-      triggerHaptic('medium');
-      requestAnimationFrame(() => drawLiveMicVisualizer());
+      rec.onend = () => {
+        setIsListeningSpeech(false);
+        if (manualSpeechStopRef.current || switchedToFallback) return;
+        const chosen = (latestFinal || latestAny).trim();
+        if (!chosen) return;
+        applyFinalTranscript(chosen);
+      };
 
-      const startedAt = Date.now();
-      recordTimerRef.current = setInterval(() => {
-        const elapsed = Math.min(
-          RECORD_MAX_SECONDS,
-          Math.floor((Date.now() - startedAt) / 1000)
-        );
-        setRecordElapsedSec(elapsed);
-      }, 250);
-
-      recordAutoStopRef.current = setTimeout(() => {
-        stopAudioRecordingNow();
-      }, RECORD_MAX_SECONDS * 1000);
-    } catch (err) {
-      cleanupMicResources();
-      const name = (err as { name?: string })?.name || '';
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setRecognizeError('mic_denied');
-      } else {
-        setRecognizeError('mic_unavailable');
-      }
+      rec.start();
+    } catch {
+      markNativeSpeechBroken();
+      setIsListeningSpeech(false);
+      void startUniversalMicRecording('speak');
     }
+  };
+
+  const handleSpeakMicButtonClick = () => {
+    if (isTranscribingSpeech) return;
+    if (isListeningSpeech) {
+      stopNativeSpeechRecognition();
+      return;
+    }
+    if (isRecordingSpeakFallback) {
+      stopMicCaptureNow();
+      return;
+    }
+    startSpeakFlow();
+  };
+
+  const handleManualSpeechRoute = (mode: 'search' | 'lyrics') => {
+    if (autoRouteTimerRef.current) {
+      clearTimeout(autoRouteTimerRef.current);
+      autoRouteTimerRef.current = null;
+    }
+    const q = (speechDecision?.normalizedQuery || liveTranscript).trim();
+    if (!q) return;
+    onSubmitQuery(q, mode);
+    handleClose();
   };
 
   const handleVoiceNoteFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setRecognizeError(null);
     if (file.size > MAX_UPLOAD_BYTES) {
-      setRecognizeError('too_large');
+      setRecognizeError({ kind: 'too_large' });
       return;
     }
     void sendAudioBlobForRecognition(file, file.name || 'voice-note.ogg');
@@ -619,18 +1077,51 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     handleClose();
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  const remainingSec = Math.max(0, RECORD_MAX_SECONDS - recordElapsedSec);
+  const isSpeakActive = isListeningSpeech || isRecordingSpeakFallback;
+  const speakRemainingSec = Math.max(0, RECORD_MAX_SECONDS - speakElapsedSec);
+  const recognizeRemainingSec = Math.max(0, RECORD_MAX_SECONDS - recordElapsedSec);
 
-  return (
+  const renderRecognizeErrorTitle = (err: RecognizeErrorState): string => {
+    switch (err.kind) {
+      case 'engine_unavailable':
+        return t('voiceSearch.engineUnavailableTitle');
+      case 'not_found':
+        return t('voiceSearch.notFoundTitle');
+      case 'busy':
+        return t('voiceSearch.busyError');
+      case 'too_large':
+        return t('voiceSearch.fileTooLargeError');
+      case 'node_offline':
+        return t('voiceSearch.nodeOfflineError');
+      case 'mic_insecure_context':
+        return t('voiceSearch.micInsecureContextError');
+      case 'mic_denied':
+        return t('voiceSearch.micPermissionDenied');
+      case 'mic_not_found':
+        return t('voiceSearch.micNotFoundError');
+      case 'mic_busy':
+        return t('voiceSearch.micBusyError');
+      case 'mic_other':
+        return t('voiceSearch.micDetailedError', { reason: err.detail || 'Error' });
+      case 'mic_unavailable':
+      default:
+        return t('voiceSearch.micUnavailableError');
+    }
+  };
+
+  return createPortal(
     <AnimatePresence>
-      <div
-        className="fixed inset-0 z-[85] flex items-end md:items-center justify-center md:p-4 bg-black/80 backdrop-blur-md"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) handleClose();
-        }}
-      >
+      <div className="fixed inset-0 z-[140] flex items-end md:items-center justify-center p-0 md:p-4">
+        {/* Layer 1: Dedicated Backdrop */}
+        <div
+          className="fixed inset-0 z-0 bg-black/75 backdrop-blur-sm"
+          onClick={handleClose}
+          aria-hidden="true"
+        />
+
+        {/* Layer 2: Opaque Solid Bottom Sheet / Modal Card */}
         <motion.div
           initial={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
           animate={isMobileViewport ? { y: 0 } : { scale: 1, opacity: 1 }}
@@ -646,7 +1137,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
               handleClose();
             }
           }}
-          className="w-full md:max-w-md rounded-t-3xl md:rounded-[var(--radius-lg)] bg-[#0b0b12]/95 border-t md:border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden flex flex-col max-h-[88dvh] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-0"
+          className="relative z-10 w-full md:max-w-md bg-[#12121a] border border-white/15 rounded-t-[24px] md:rounded-2xl shadow-2xl text-white opacity-100 overflow-hidden flex flex-col max-h-[88dvh] pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-0"
         >
           {/* Mobile Drag Handle */}
           <div
@@ -655,11 +1146,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
             }}
             className="md:hidden flex justify-center pt-2.5 pb-1 cursor-grab active:cursor-grabbing touch-none"
           >
-            <div className="w-11 h-1.5 rounded-full bg-white/20" />
+            <div className="w-11 h-1.5 rounded-full bg-white/25" />
           </div>
 
           {/* Header */}
-          <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+          <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <Mic className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <h2 className="font-display font-bold text-base text-white truncate">
@@ -669,45 +1160,39 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
             <button
               type="button"
               onClick={handleClose}
-              className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+              className="p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors"
               aria-label={t('common.close')}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* 2 Tabs: Speak vs Recognize / Voice Note */}
-          <div className="px-5 pt-3.5 shrink-0">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/50 border border-[var(--border-subtle)]">
+          {/* 2 Tabs: Speak vs Recognize / Audio (sized to never truncate at 360px+) */}
+          <div className="px-4 sm:px-5 pt-3.5 shrink-0">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/55 border border-white/10">
               <button
                 type="button"
-                onClick={() => {
-                  abortAllActivity();
-                  setActiveTab('speak');
-                }}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-mono transition-all ${
+                onClick={() => handleSwitchTab('speak')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-mono whitespace-nowrap transition-all ${
                   activeTab === 'speak'
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                    : 'text-white/60 hover:text-white'
+                    : 'text-white/65 hover:text-white'
                 }`}
               >
                 <Mic className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{t('voiceSearch.tabSpeak')}</span>
+                <span>{t('voiceSearch.tabSpeak')}</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  abortAllActivity();
-                  setActiveTab('recognize');
-                }}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-mono transition-all ${
+                onClick={() => handleSwitchTab('recognize')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-mono whitespace-nowrap transition-all ${
                   activeTab === 'recognize'
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                    : 'text-white/60 hover:text-white'
+                    : 'text-white/65 hover:text-white'
                 }`}
               >
                 <AudioLines className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{t('voiceSearch.tabRecognize')}</span>
+                <span>{t('voiceSearch.tabRecognize')}</span>
               </button>
             </div>
           </div>
@@ -715,142 +1200,159 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-5 py-5">
             {activeTab === 'speak' ? (
-              !speechSupported ? (
-                <div className="py-4 text-center space-y-4">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-white/50">
-                    <MicOff className="w-6 h-6" />
+              <div className="flex flex-col items-center text-center space-y-4">
+                {isTranscribingSpeech ? (
+                  <div className="w-full py-7 flex flex-col items-center gap-3 rounded-2xl bg-[var(--accent)]/12 border border-[var(--border-active)]">
+                    <Loader2 className="w-8 h-8 text-[var(--accent)] animate-spin" />
+                    <span className="text-xs font-mono text-white">
+                      {t('voiceSearch.transcribingSpeech')}
+                    </span>
                   </div>
-                  <div className="space-y-1.5">
-                    <h3 className="text-sm font-bold text-white">
-                      {t('voiceSearch.speechUnsupportedTitle')}
-                    </h3>
-                    <p className="text-xs font-mono text-white/55 leading-relaxed">
-                      {t('voiceSearch.speechUnsupportedDesc')}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('recognize')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)]"
-                  >
-                    <AudioLines className="w-4 h-4" />
-                    <span>{t('voiceSearch.switchToRecognizeBtn')}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center text-center space-y-4">
-                  {/* Pulsing Neon Mic Button */}
-                  <div className="relative py-2">
-                    {isListeningSpeech && (
-                      <>
-                        <span className="absolute inset-0 rounded-full bg-[var(--accent)]/25 animate-ping" />
-                        <span className="absolute -inset-2 rounded-full border border-[var(--accent)]/40 animate-pulse" />
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isListeningSpeech) {
-                          stopSpeechRecognition();
-                        } else {
-                          startSpeechListening();
-                        }
-                      }}
-                      className={`relative w-20 h-20 rounded-full flex items-center justify-center transition-all active:scale-95 ${
-                        isListeningSpeech
-                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[0_0_32px_rgba(var(--accent-rgb),0.65)]'
-                          : 'bg-white/[0.07] hover:bg-white/[0.12] border border-[var(--border-active)] text-white'
-                      }`}
-                      aria-label={t('voiceSearch.tabSpeak')}
-                    >
-                      {isListeningSpeech ? (
-                        <Square className="w-7 h-7 fill-current" />
-                      ) : (
-                        <Mic className="w-8 h-8 text-[var(--accent)]" />
+                ) : (
+                  <>
+                    {/* Pulsing Neon Mic Button (works seamlessly in every browser via native or server STT) */}
+                    <div className="relative py-2">
+                      {isSpeakActive && (
+                        <>
+                          <span className="absolute inset-0 rounded-full bg-[var(--accent)]/30 animate-ping" />
+                          <span className="absolute -inset-2 rounded-full border border-[var(--accent)]/50 animate-pulse" />
+                        </>
                       )}
-                    </button>
-                  </div>
-
-                  {/* Animated Voice Waveform Bars */}
-                  {isListeningSpeech && (
-                    <div className="flex items-center justify-center gap-1 h-6" aria-hidden="true">
-                      {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-                        <motion.span
-                          key={i}
-                          animate={{ height: ['20%', '100%', '30%'] }}
-                          transition={{
-                            duration: 0.65 + (i % 3) * 0.14,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                            delay: i * 0.08,
-                          }}
-                          className="w-1 rounded-full bg-[var(--accent)]"
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  <p className="text-xs font-mono text-white/70">
-                    {isListeningSpeech
-                      ? t('voiceSearch.listeningNow')
-                      : t('voiceSearch.tapToSpeak')}
-                  </p>
-
-                  {/* Live Transcript Preview */}
-                  {liveTranscript && (
-                    <div className="w-full p-3.5 rounded-2xl bg-black/50 border border-[var(--border-active)] space-y-2.5 text-left">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-white leading-snug">
-                          &quot;{liveTranscript}&quot;
-                        </span>
-                        {speechDecision && (
-                          <span className="shrink-0 px-2 py-0.5 rounded-full bg-[var(--accent)]/20 border border-[var(--border-active)] text-[10px] font-mono font-bold text-[var(--accent)]">
-                            {speechDecision.mode === 'lyrics'
-                              ? t('voiceSearch.routedToLyrics')
-                              : t('voiceSearch.routedToSearch')}
-                          </span>
+                      <button
+                        type="button"
+                        onClick={handleSpeakMicButtonClick}
+                        className={`relative w-20 h-20 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                          isSpeakActive
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[0_0_32px_rgba(var(--accent-rgb),0.65)]'
+                            : 'bg-white/[0.08] hover:bg-white/[0.14] border border-[var(--border-active)] text-white'
+                        }`}
+                        aria-label={t('voiceSearch.tabSpeak')}
+                      >
+                        {isSpeakActive ? (
+                          <Square className="w-7 h-7 fill-current" />
+                        ) : (
+                          <Mic className="w-8 h-8 text-[var(--accent)]" />
                         )}
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleManualSpeechRoute('search')}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-mono text-white transition-colors"
-                        >
-                          <Search className="w-3.5 h-3.5" />
-                          <span className="truncate">{t('voiceSearch.searchByTitleBtn')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleManualSpeechRoute('lyrics')}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[var(--accent)]/20 hover:bg-[var(--accent)]/30 border border-[var(--border-active)] text-xs font-mono text-white transition-colors"
-                        >
-                          <Quote className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          <span className="truncate">{t('voiceSearch.searchByLyricsBtn')}</span>
-                        </button>
-                      </div>
+                      </button>
                     </div>
-                  )}
 
-                  {speechError && (
-                    <div className="w-full p-3 rounded-xl bg-rose-500/12 border border-rose-500/35 flex items-start gap-2 text-xs text-rose-200 text-left">
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                      <span>{speechError}</span>
+                    {/* Animated Voice Waveform Bars while listening */}
+                    {isSpeakActive && (
+                      <div className="flex items-center justify-center gap-1 h-6" aria-hidden="true">
+                        {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                          <motion.span
+                            key={i}
+                            animate={{ height: ['20%', '100%', '30%'] }}
+                            transition={{
+                              duration: 0.65 + (i % 3) * 0.14,
+                              repeat: Infinity,
+                              ease: 'easeInOut',
+                              delay: i * 0.08,
+                            }}
+                            className="w-1 rounded-full bg-[var(--accent)]"
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    <p className="text-xs font-mono text-white/80">
+                      {isRecordingSpeakFallback
+                        ? t('voiceSearch.speechRecordingCountdown', { sec: speakRemainingSec })
+                        : isListeningSpeech
+                        ? t('voiceSearch.listeningNow')
+                        : t('voiceSearch.tapToSpeak')}
+                    </p>
+
+                    {/* Done / Stop button when recording in universal server STT fallback mode */}
+                    {isRecordingSpeakFallback && (
+                      <button
+                        type="button"
+                        onClick={stopMicCaptureNow}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] active:scale-95 transition-transform"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>{t('voiceSearch.stopSpeechBtn')}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+
+                {/* Live / Transcribed Text Preview */}
+                {liveTranscript && (
+                  <div className="w-full p-3.5 rounded-2xl bg-black/55 border border-[var(--border-active)] space-y-2.5 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-white leading-snug">
+                        &quot;{liveTranscript}&quot;
+                      </span>
+                      {speechDecision && (
+                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[var(--accent)]/20 border border-[var(--border-active)] text-[10px] font-mono font-bold text-[var(--accent)]">
+                          {speechDecision.mode === 'lyrics'
+                            ? t('voiceSearch.routedToLyrics')
+                            : t('voiceSearch.routedToSearch')}
+                        </span>
+                      )}
                     </div>
-                  )}
 
-                  <p className="text-[11px] font-mono text-white/45 leading-relaxed">
-                    {t('voiceSearch.speakHint')}
-                  </p>
-                </div>
-              )
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleManualSpeechRoute('search')}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-mono text-white transition-colors"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        <span className="truncate">{t('voiceSearch.searchByTitleBtn')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleManualSpeechRoute('lyrics')}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[var(--accent)]/20 hover:bg-[var(--accent)]/30 border border-[var(--border-active)] text-xs font-mono text-white transition-colors"
+                      >
+                        <Quote className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span className="truncate">{t('voiceSearch.searchByLyricsBtn')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {speechError && !isSpeakActive && !isTranscribingSpeech && (
+                  <div
+                    className={`w-full p-3.5 rounded-xl border text-xs text-left space-y-2.5 ${
+                      speechError.tone === 'hint'
+                        ? 'bg-amber-500/12 border-amber-400/35 text-amber-100'
+                        : 'bg-rose-500/15 border-rose-500/40 text-rose-100'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          speechError.tone === 'hint' ? 'text-amber-400' : 'text-rose-400'
+                        }`}
+                      />
+                      <span className="leading-relaxed">{speechError.message}</span>
+                    </div>
+                    {speechError.suggestRecognizeTab && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab('recognize')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.12] hover:bg-white/[0.18] text-white font-mono text-[11px] font-bold transition-colors"
+                      >
+                        <AudioLines className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>{t('voiceSearch.switchToRecognizeBtn')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <p className="text-[11px] font-mono text-white/55 leading-relaxed">
+                  {t('voiceSearch.speakHint')}
+                </p>
+              </div>
             ) : (
               /* TAB 2: Audio Recognition / Voice Note Upload */
               <div className="space-y-4">
                 {recognized ? (
                   <div className="space-y-4">
-                    <div className="p-4 rounded-2xl bg-[var(--accent)]/12 border border-[var(--border-active)] space-y-3">
+                    <div className="p-4 rounded-2xl bg-[var(--accent)]/14 border border-[var(--border-active)] space-y-3">
                       <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent)]/20 text-[10px] font-mono font-bold text-[var(--accent)] uppercase tracking-wider">
                         <Sparkles className="w-3 h-3" />
                         <span>{t('voiceSearch.matchFoundBadge')}</span>
@@ -867,11 +1369,11 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                           <div className="text-base font-display font-black text-white truncate">
                             {recognized.title}
                           </div>
-                          <div className="text-xs font-medium text-white/75 truncate mt-0.5">
+                          <div className="text-xs font-medium text-white/80 truncate mt-0.5">
                             {recognized.artist}
                           </div>
                           {recognized.album && (
-                            <div className="text-[10px] font-mono text-white/45 truncate mt-1">
+                            <div className="text-[10px] font-mono text-white/50 truncate mt-1">
                               {recognized.album}
                             </div>
                           )}
@@ -893,7 +1395,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                       <button
                         type="button"
                         onClick={handleOpenRecognizedInSearch}
-                        className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-xs font-mono font-bold text-white transition-colors"
+                        className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-mono font-bold text-white transition-colors"
                       >
                         <Search className="w-3.5 h-3.5" />
                         <span>{t('voiceSearch.openInSearchBtn')}</span>
@@ -906,7 +1408,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                         setRecognized(null);
                         setRecognizeError(null);
                       }}
-                      className="w-full py-2 text-xs font-mono text-white/55 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
+                      className="w-full py-2 text-xs font-mono text-white/60 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>{t('voiceSearch.tryAgainBtn')}</span>
@@ -918,14 +1420,14 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                       <h3 className="text-sm font-bold text-white">
                         {t('voiceSearch.recognizeTitle')}
                       </h3>
-                      <p className="text-[11px] font-mono text-white/55 leading-relaxed">
+                      <p className="text-[11px] font-mono text-white/60 leading-relaxed">
                         {t('voiceSearch.recognizeHint')}
                       </p>
                     </div>
 
                     {/* Live Recording / Analyzing Area */}
                     {isAnalyzingAudio ? (
-                      <div className="w-full py-6 flex flex-col items-center gap-3 rounded-2xl bg-[var(--accent)]/10 border border-[var(--border-active)]">
+                      <div className="w-full py-6 flex flex-col items-center gap-3 rounded-2xl bg-[var(--accent)]/12 border border-[var(--border-active)]">
                         <Loader2 className="w-8 h-8 text-[var(--accent)] animate-spin" />
                         <span className="text-xs font-mono text-white">
                           {t('voiceSearch.analyzingAudio')}
@@ -940,12 +1442,12 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                           className="w-full h-14 block"
                         />
                         <div className="text-xs font-mono font-bold text-[var(--accent)]">
-                          {t('voiceSearch.recordingCountdown', { sec: remainingSec })}
+                          {t('voiceSearch.recordingCountdown', { sec: recognizeRemainingSec })}
                         </div>
                         <button
                           type="button"
                           disabled={recordElapsedSec < 2}
-                          onClick={stopAudioRecordingNow}
+                          onClick={stopMicCaptureNow}
                           className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs disabled:opacity-40 transition-all"
                         >
                           <Square className="w-3.5 h-3.5 fill-current" />
@@ -953,62 +1455,51 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                         </button>
                       </div>
                     ) : (
-                      <div className="w-full space-y-3">
-                        <button
-                          type="button"
-                          onClick={() => void startAudioRecording()}
-                          className="w-full py-4 px-5 rounded-2xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-sm shadow-[var(--glow-shadow)] hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2.5"
-                        >
-                          <AudioLines className="w-5 h-5" />
-                          <span>{t('voiceSearch.recordBtn')}</span>
-                        </button>
+                      <button
+                        type="button"
+                        onClick={() => void startUniversalMicRecording('recognize')}
+                        className="w-full py-4 px-5 rounded-2xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-sm shadow-[var(--glow-shadow)] hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2.5"
+                      >
+                        <AudioLines className="w-5 h-5" />
+                        <span>{t('voiceSearch.recordBtn')}</span>
+                      </button>
+                    )}
 
-                        <label className="w-full py-3.5 px-4 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-dashed border-white/20 hover:border-[var(--border-active)] text-xs font-mono text-white/85 cursor-pointer transition-colors flex flex-col items-center gap-1">
-                          <span className="flex items-center gap-2 font-bold">
-                            <Upload className="w-4 h-4 text-[var(--accent)]" />
-                            <span>{t('voiceSearch.uploadVoiceNoteBtn')}</span>
-                          </span>
-                          <span className="text-[10px] text-white/45">
-                            {t('voiceSearch.uploadHint')}
-                          </span>
-                          <input
-                            type="file"
-                            accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav"
-                            onChange={handleVoiceNoteFileChange}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
+                    {/* Upload Audio / Voice Note button: ALWAYS visible and active regardless of mic state */}
+                    {!isAnalyzingAudio && (
+                      <label className="w-full py-3.5 px-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] border border-dashed border-white/25 hover:border-[var(--border-active)] text-xs font-mono text-white cursor-pointer transition-colors flex flex-col items-center gap-1">
+                        <span className="flex items-center gap-2 font-bold">
+                          <Upload className="w-4 h-4 text-[var(--accent)]" />
+                          <span>{t('voiceSearch.uploadVoiceNoteBtn')}</span>
+                        </span>
+                        <span className="text-[10px] text-white/55">
+                          {t('voiceSearch.uploadHint')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav"
+                          onChange={handleVoiceNoteFileChange}
+                          className="hidden"
+                        />
+                      </label>
                     )}
 
                     {/* Clean Error / Fallback Cards */}
                     {recognizeError && !isAnalyzingAudio && !isRecordingAudio && (
-                      <div className="w-full p-3.5 rounded-2xl bg-white/[0.04] border border-amber-400/30 text-left space-y-1.5">
-                        <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
-                          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                          <span>
-                            {recognizeError === 'engine_unavailable'
-                              ? t('voiceSearch.engineUnavailableTitle')
-                              : recognizeError === 'not_found'
-                              ? t('voiceSearch.notFoundTitle')
-                              : recognizeError === 'busy'
-                              ? t('voiceSearch.busyError')
-                              : recognizeError === 'too_large'
-                              ? t('voiceSearch.fileTooLargeError')
-                              : recognizeError === 'node_offline'
-                              ? t('voiceSearch.nodeOfflineError')
-                              : recognizeError === 'mic_denied'
-                              ? t('voiceSearch.micPermissionDenied')
-                              : t('voiceSearch.micUnavailableError')}
+                      <div className="w-full p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/35 text-left space-y-1.5">
+                        <div className="flex items-start gap-2 text-xs font-bold text-amber-100">
+                          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span className="leading-relaxed">
+                            {renderRecognizeErrorTitle(recognizeError)}
                           </span>
                         </div>
-                        {recognizeError === 'engine_unavailable' && (
-                          <p className="text-[11px] font-mono text-white/60 leading-relaxed pl-6">
+                        {recognizeError.kind === 'engine_unavailable' && (
+                          <p className="text-[11px] font-mono text-white/65 leading-relaxed pl-6">
                             {t('voiceSearch.engineUnavailableDesc')}
                           </p>
                         )}
-                        {recognizeError === 'not_found' && (
-                          <p className="text-[11px] font-mono text-white/60 leading-relaxed pl-6">
+                        {recognizeError.kind === 'not_found' && (
+                          <p className="text-[11px] font-mono text-white/65 leading-relaxed pl-6">
                             {t('voiceSearch.notFoundDesc')}
                           </p>
                         )}
@@ -1021,6 +1512,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           </div>
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

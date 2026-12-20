@@ -15,10 +15,91 @@ const EXPLICIT_LYRIC_PREFIX_RE =
 const LEADING_VOICE_COMMAND_RE =
   /^(?:(?:найди|поищи|ищи|включи|поставь|сыграй|знайди|увімкни|ввімкни|find|search(?:\s+for)?|play)\s+(?:мне\s+|мені\s+|me\s+)?(?:песню|трек|пісню|song|track|music)?\s*)/i;
 
+export type SttLanguage = 'ru' | 'uk' | 'en';
+
+export type TranscribeFailureReason = 'empty' | 'engine_unavailable' | 'timeout' | 'error';
+
+export interface ParsedTranscribeResponse {
+  ok: boolean;
+  text?: string;
+  engine?: string;
+  reason?: TranscribeFailureReason;
+}
+
+export interface NativeSpeechErrorAction {
+  action: 'ignore' | 'fallback_server' | 'permission_denied' | 'audio_capture' | 'no_speech' | 'other';
+  markNativeBroken: boolean;
+}
+
+export function normalizeSttLanguage(raw?: string | null): SttLanguage {
+  const clean = (raw || '').trim().toLowerCase();
+  if (clean.startsWith('ru')) return 'ru';
+  if (clean.startsWith('uk') || clean.startsWith('ua')) return 'uk';
+  return 'en';
+}
+
 export function getSpeechRecognitionLocale(locale: 'ru' | 'uk' | 'en' | string): string {
-  if (locale === 'ru') return 'ru-RU';
-  if (locale === 'uk') return 'uk-UA';
+  const norm = normalizeSttLanguage(locale);
+  if (norm === 'ru') return 'ru-RU';
+  if (norm === 'uk') return 'uk-UA';
   return 'en-US';
+}
+
+export function parseTranscribeApiResponse(raw: unknown): ParsedTranscribeResponse {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, reason: 'error' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const text = typeof obj.text === 'string' ? obj.text.replace(/\s+/g, ' ').trim() : '';
+  const engine = typeof obj.engine === 'string' ? obj.engine.trim() : undefined;
+
+  if (obj.ok === true && text.length > 0) {
+    return { ok: true, text, ...(engine ? { engine } : {}) };
+  }
+
+  const rawReason = typeof obj.reason === 'string' ? obj.reason.trim().toLowerCase() : '';
+  if (
+    rawReason === 'empty' ||
+    rawReason === 'engine_unavailable' ||
+    rawReason === 'timeout' ||
+    rawReason === 'error'
+  ) {
+    return { ok: false, reason: rawReason };
+  }
+
+  if (obj.ok === true && text.length === 0) {
+    return { ok: false, reason: 'empty' };
+  }
+
+  return { ok: false, reason: 'error' };
+}
+
+/**
+ * Classifies Web Speech API recognition.onerror codes:
+ * - 'aborted' -> ignore cleanly (manual stop)
+ * - 'network' / 'service-not-allowed' -> mark nativeSpeechBroken = true & seamlessly switch to server STT
+ * - 'not-allowed' -> real microphone permission error
+ * - 'audio-capture' -> missing/busy hardware microphone
+ * - 'no-speech' -> soft retry hint
+ */
+export function classifyNativeSpeechError(rawCode?: string | null): NativeSpeechErrorAction {
+  const code = (rawCode || '').trim().toLowerCase();
+  if (!code || code === 'aborted') {
+    return { action: 'ignore', markNativeBroken: false };
+  }
+  if (code === 'network' || code === 'service-not-allowed') {
+    return { action: 'fallback_server', markNativeBroken: true };
+  }
+  if (code === 'not-allowed') {
+    return { action: 'permission_denied', markNativeBroken: false };
+  }
+  if (code === 'audio-capture') {
+    return { action: 'audio_capture', markNativeBroken: false };
+  }
+  if (code === 'no-speech') {
+    return { action: 'no_speech', markNativeBroken: false };
+  }
+  return { action: 'other', markNativeBroken: false };
 }
 
 export function countTranscriptWords(text: string): number {

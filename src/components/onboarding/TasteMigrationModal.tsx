@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -716,21 +717,26 @@ export const TasteMigrationModal: React.FC = () => {
     void launchMyWave({ forceRefresh: false });
   };
 
-  if (!isTasteMigrationOpen) return null;
+  if (!isTasteMigrationOpen || typeof document === 'undefined') return null;
 
   const canSubmitArtists =
     selectedArtists.length > 0 ||
     parsedPasteInput.tracks.length > 0 ||
     parsedPasteInput.artistNames.length > 0;
 
-  return (
+  return createPortal(
     <AnimatePresence>
-      <div
-        className="fixed inset-0 z-[80] flex items-end md:items-center justify-center md:p-4 bg-black/80 backdrop-blur-md"
-        onClick={(e) => {
-          if (e.target === e.currentTarget && !isRunning) handleClose();
-        }}
-      >
+      <div className="fixed inset-0 z-[140] flex items-end md:items-center justify-center p-0 md:p-4">
+        {/* Layer 1: Dedicated Backdrop */}
+        <div
+          className="fixed inset-0 z-0 bg-black/75 backdrop-blur-sm"
+          onClick={() => {
+            if (!isRunning) handleClose();
+          }}
+          aria-hidden="true"
+        />
+
+        {/* Layer 2: Opaque Solid Bottom Sheet / Modal Card */}
         <motion.div
           initial={isMobileViewport ? { y: '100%' } : { scale: 0.95, opacity: 0 }}
           animate={isMobileViewport ? { y: 0 } : { scale: 1, opacity: 1 }}
@@ -746,7 +752,7 @@ export const TasteMigrationModal: React.FC = () => {
               handleClose();
             }
           }}
-          className="w-full md:max-w-xl rounded-t-3xl md:rounded-[var(--radius-lg)] bg-[#0b0b12]/95 border-t md:border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden flex flex-col max-h-[90dvh] pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-0"
+          className="relative z-10 w-full md:max-w-xl rounded-t-[24px] md:rounded-2xl bg-[#12121a] border border-white/15 shadow-2xl text-white opacity-100 overflow-hidden flex flex-col max-h-[90dvh] pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-0"
         >
           {/* Mobile Drag Handle */}
           <div
@@ -1133,6 +1139,7 @@ export const TasteMigrationModal: React.FC = () => {
           )}
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };
