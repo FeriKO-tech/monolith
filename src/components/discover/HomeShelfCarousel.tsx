@@ -97,7 +97,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
 
       <div
         ref={scrollRef}
-        className="flex items-stretch gap-3 overflow-x-auto pb-1.5 scrollbar-none scroll-smooth"
+        className="flex items-stretch gap-3 overflow-x-auto pb-1.5 scrollbar-none scroll-smooth snap-x snap-mandatory"
       >
         {children}
       </div>
@@ -122,7 +122,7 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
       <button
         type="button"
         onClick={onPlay}
-        className="group shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-all duration-200 text-left flex flex-col gap-2.5"
+        className="group snap-start shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-all duration-200 text-left flex flex-col gap-2.5"
       >
         <div className="relative w-full aspect-square rounded-[var(--radius-md)] overflow-hidden bg-black/60 border border-white/10">
           {covers.length >= 4 ? (
@@ -209,7 +209,7 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
             onPlay(track);
           }
         }}
-        className={`group shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-all duration-200 cursor-pointer flex flex-col gap-2 ${
+        className={`group snap-start shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-all duration-200 cursor-pointer flex flex-col gap-2 ${
           isCurrent
             ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
             : 'bg-[var(--bg-surface)]/90 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05]'
@@ -279,7 +279,7 @@ export const ShelfArtistCircleCard: React.FC<ShelfArtistCircleCardProps> = React
       <button
         type="button"
         onClick={() => onOpen(artist)}
-        className="group shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all duration-200 flex flex-col items-center justify-center text-center gap-2.5"
+        className="group snap-start shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all duration-200 flex flex-col items-center justify-center text-center gap-2.5"
       >
         <div className="relative">
           <CoverArt

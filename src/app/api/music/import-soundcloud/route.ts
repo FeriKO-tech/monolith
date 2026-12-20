@@ -22,7 +22,7 @@ export interface SoundCloudTrackEntry {
   needsYoutubeMatch?: boolean;
 }
 
-const MAX_SOUNDCLOUD_TRACKS = 100;
+const MAX_SOUNDCLOUD_TRACKS = 500;
 const YTDLP_TIMEOUT_MS = 45_000;
 const YTDLP_MAX_BUFFER_BYTES = 12 * 1024 * 1024;
 const SHORT_LINK_TIMEOUT_MS = 8_000;
@@ -239,7 +239,7 @@ export async function POST(req: NextRequest) {
   // matches full-length versions on YouTube instead of playing 30s previews.
   try {
     const nativeResolved = await resolveSoundCloudUrl(normalizedUrl, {
-      timeoutMs: 7000,
+      timeoutMs: 15_000,
       signal: req.signal,
     });
 

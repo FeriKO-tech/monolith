@@ -106,6 +106,13 @@ const TasteOnboardingModal = dynamic(
     ),
   { ssr: false }
 );
+const TasteMigrationModal = dynamic(
+  () =>
+    import('@/components/onboarding/TasteMigrationModal').then(
+      (m) => m.TasteMigrationModal
+    ),
+  { ssr: false }
+);
 const MonolitikGuideModal = dynamic(
   () =>
     import('@/components/onboarding/MonolitikGuideModal').then(
@@ -1352,6 +1359,7 @@ function MonolithMainApp() {
     isScrobbleModalOpen,
     isCarModeOpen,
     edgeModeOpen,
+    isTasteMigrationOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -1378,6 +1386,7 @@ function MonolithMainApp() {
       isScrobbleModalOpen: s.isScrobbleModalOpen,
       isCarModeOpen: s.isCarModeOpen,
       edgeModeOpen: s.edgeModeOpen,
+      isTasteMigrationOpen: s.isTasteMigrationOpen,
     }))
   );
 
@@ -1868,12 +1877,12 @@ function MonolithMainApp() {
         {/* Global Offline Mode Banner (mobile & desktop) with quick jump to Offline Vault */}
         <OfflineBanner />
 
-        {/* Scrollable Center Body Area (adapts padding to DockPlayer presence) */}
+        {/* Scrollable Center Body Area (adapts padding to DockPlayer & raised mobile Wave button) */}
         <main
           className={`flex-1 overflow-y-auto overscroll-y-contain px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
             hasCurrentTrack
-              ? 'pb-[calc(10.5rem+env(safe-area-inset-bottom))] md:pb-28'
-              : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10'
+              ? 'pb-[calc(11.5rem+env(safe-area-inset-bottom))] md:pb-28'
+              : 'pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-10'
           }`}
         >
           {/* Active Dynamic Route */}
@@ -1974,6 +1983,7 @@ function MonolithMainApp() {
       {isShareCardModalOpen && <ShareCardModal />}
       {isJamModalOpen && <JamModal />}
       {showTasteOnboarding && <TasteOnboardingModal />}
+      {isTasteMigrationOpen && <TasteMigrationModal />}
       {isGuideModalOpen && <MonolitikGuideModal />}
       {isFriendsModalOpen && <FriendsModal />}
       {isSupportModalOpen && <SupportModal />}

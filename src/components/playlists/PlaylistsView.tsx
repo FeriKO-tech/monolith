@@ -50,7 +50,7 @@ import {
 } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import {
-  matchImportedTrack,
+  matchImportedTracksBatch,
   SpotifyImportPreviewData,
   SpotifyTrackPreviewItem,
 } from '@/lib/spotifyMatch';
@@ -219,6 +219,8 @@ export const PlaylistsView: React.FC = () => {
   const [showImportModal, setShowImportModal] = useState(false);
   const [importTab, setImportTab] = useState<'youtube' | 'spotify' | 'soundcloud' | 'text'>('youtube');
   const [importAutoSync, setImportAutoSync] = useState(true);
+  const [trainTasteOnImport, setTrainTasteOnImport] = useState(true);
+  const [keepRareAsCatalog, setKeepRareAsCatalog] = useState(true);
   const [universalRawText, setUniversalRawText] = useState('');
   const [universalPlaylistName, setUniversalPlaylistName] = useState('');
   const [universalError, setUniversalError] = useState<string | null>(null);
@@ -229,6 +231,7 @@ export const PlaylistsView: React.FC = () => {
     playlistName: string;
     tracks: TrackItem[];
     sourceUrl: string;
+    skippedUnavailableCount?: number;
   } | null>(null);
   const [previewEditableName, setPreviewEditableName] = useState('');
 
@@ -260,9 +263,11 @@ export const PlaylistsView: React.FC = () => {
     sourceLabel: string;
     loaded: number;
     totalTracks?: number;
+    truncatedBySpotifyLimit?: boolean;
     matched: number;
     matchedYoutube: number;
     matchedSoundcloud: number;
+    matchedCatalog: number;
     unmatched: SpotifyTrackPreviewItem[];
   } | null>(null);
   const [showUnmatchedTracks, setShowUnmatchedTracks] = useState(false);
@@ -675,6 +680,7 @@ export const PlaylistsView: React.FC = () => {
         playlistName: resolvedName,
         tracks: data.tracks,
         sourceUrl: trimmed,
+        skippedUnavailableCount: data.skippedUnavailableCount,
       });
       setPreviewEditableName(resolvedName);
     } catch (err: any) {
@@ -689,6 +695,7 @@ export const PlaylistsView: React.FC = () => {
     if (!importPreview || importPreview.tracks.length === 0) return;
     const finalName = previewEditableName.trim() || importPreview.playlistName;
     const createdId = addImportedPlaylist(finalName, importPreview.tracks, {
+      trainTaste: trainTasteOnImport,
       importSource: {
         provider: 'youtube',
         url: importPreview.sourceUrl,
@@ -762,6 +769,7 @@ export const PlaylistsView: React.FC = () => {
   const handleMatchAndImportExternal = async (opts: {
     tracks: SpotifyTrackPreviewItem[];
     totalTracks?: number;
+    truncatedBySpotifyLimit?: boolean;
     finalName: string;
     coverUrl?: string;
     descriptionPrefix: string;
@@ -791,61 +799,26 @@ export const PlaylistsView: React.FC = () => {
     setShowUnmatchedTracks(false);
 
     const total = opts.tracks.length;
-    const resolvedSlots: Array<TrackItem | null> = new Array(total).fill(null);
-    const pendingIndices: number[] = [];
-    let resolvedDone = 0;
-    let resolvedMatched = 0;
-
-    // Fast-path: accept ready-to-play native SoundCloud tracks immediately without re-searching
-    for (let idx = 0; idx < total; idx++) {
-      const st = opts.tracks[idx];
-      if (st?.nativeTrack) {
-        resolvedSlots[idx] = st.nativeTrack;
-        resolvedDone += 1;
-        resolvedMatched += 1;
-      } else {
-        pendingIndices.push(idx);
-      }
-    }
-
-    setExternalMatchProgress({ done: resolvedDone, total, matched: resolvedMatched });
-
-    const BATCH_SIZE = 3;
 
     try {
-      for (let i = 0; i < pendingIndices.length; i += BATCH_SIZE) {
-        if (controller.signal.aborted) break;
-        const batchIndices = pendingIndices.slice(i, i + BATCH_SIZE);
-
-        const batchHits = await Promise.all(
-          batchIndices.map(async (origIdx) => {
-            const st = opts.tracks[origIdx];
-            if (controller.signal.aborted) return { origIdx, hit: null as TrackItem | null };
-            const hit = await matchImportedTrack(st, controller.signal);
-            return { origIdx, hit };
-          })
-        );
-
-        for (const { origIdx, hit } of batchHits) {
-          resolvedDone += 1;
-          if (hit) {
-            resolvedSlots[origIdx] = hit;
-            resolvedMatched += 1;
-          }
-        }
-
-        setExternalMatchProgress({
-          done: Math.min(total, resolvedDone),
-          total,
-          matched: resolvedMatched,
-        });
-      }
+      const resolvedSlots = await matchImportedTracksBatch(opts.tracks, {
+        signal: controller.signal,
+        keepUnmatchedAsCatalog: keepRareAsCatalog,
+        onItemComplete: (done, batchTotal, matchedCount) => {
+          setExternalMatchProgress({
+            done,
+            total: batchTotal,
+            matched: matchedCount,
+          });
+        },
+      });
 
       const matched: TrackItem[] = [];
       const unmatched: SpotifyTrackPreviewItem[] = [];
       const seenTrackIds = new Set<string>();
       let matchedYoutube = 0;
       let matchedSoundcloud = 0;
+      let matchedCatalog = 0;
 
       for (let idx = 0; idx < total; idx++) {
         const hit = resolvedSlots[idx];
@@ -854,7 +827,9 @@ export const PlaylistsView: React.FC = () => {
           if (!seenTrackIds.has(hit.id)) {
             seenTrackIds.add(hit.id);
             matched.push(hit);
-            if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
+            if (hit.catalogMeta) {
+              matchedCatalog += 1;
+            } else if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
               matchedSoundcloud += 1;
             } else {
               matchedYoutube += 1;
@@ -881,6 +856,7 @@ export const PlaylistsView: React.FC = () => {
 
       const newId = addImportedPlaylist(opts.finalName, matched, {
         coverUrl: opts.coverUrl,
+        trainTaste: trainTasteOnImport,
         description: t('playlists.externalMatchedDesc', {
           prefix: opts.descriptionPrefix,
           matched: matched.length,
@@ -912,9 +888,11 @@ export const PlaylistsView: React.FC = () => {
         sourceLabel: opts.sourceLabel,
         loaded: total,
         totalTracks: opts.totalTracks,
+        truncatedBySpotifyLimit: opts.truncatedBySpotifyLimit,
         matched: matched.length,
         matchedYoutube,
         matchedSoundcloud,
+        matchedCatalog,
         unmatched,
       });
     } catch (err) {
@@ -956,38 +934,31 @@ export const PlaylistsView: React.FC = () => {
     let addedCount = 0;
     let addedYoutube = 0;
     let addedSoundcloud = 0;
-    const BATCH_SIZE = 3;
+    let addedCatalog = 0;
 
     try {
-      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
-        if (controller.signal.aborted) break;
-        const batch = targets.slice(i, i + BATCH_SIZE);
-        const results = await Promise.all(
-          batch.map(async (st) => {
-            if (controller.signal.aborted) return { st, hit: null as TrackItem | null };
-            try {
-              const hit = await matchImportedTrack(st, controller.signal);
-              return { st, hit };
-            } catch {
-              return { st, hit: null as TrackItem | null };
-            }
-          })
-        );
+      const results = await matchImportedTracksBatch(targets, {
+        signal: controller.signal,
+        keepUnmatchedAsCatalog: keepRareAsCatalog,
+      });
 
-        for (const { st, hit } of results) {
-          if (hit) {
-            const appended = addTrackToPlaylist(externalImportSummary.playlistId, hit);
-            if (appended) {
-              addedCount += 1;
-              if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
-                addedSoundcloud += 1;
-              } else {
-                addedYoutube += 1;
-              }
+      for (let i = 0; i < targets.length; i++) {
+        const st = targets[i];
+        const hit = results[i];
+        if (hit) {
+          const appended = addTrackToPlaylist(externalImportSummary.playlistId, hit);
+          if (appended) {
+            addedCount += 1;
+            if (hit.catalogMeta) {
+              addedCatalog += 1;
+            } else if (hit.source === 'soundcloud' || hit.id.startsWith('sc-')) {
+              addedSoundcloud += 1;
+            } else {
+              addedYoutube += 1;
             }
-          } else {
-            stillUnmatched.push(st);
           }
+        } else {
+          stillUnmatched.push(st);
         }
       }
 
@@ -998,6 +969,7 @@ export const PlaylistsView: React.FC = () => {
               matched: prev.matched + addedCount,
               matchedYoutube: prev.matchedYoutube + addedYoutube,
               matchedSoundcloud: prev.matchedSoundcloud + addedSoundcloud,
+              matchedCatalog: prev.matchedCatalog + addedCatalog,
               unmatched: stillUnmatched,
             }
           : null
@@ -1015,6 +987,7 @@ export const PlaylistsView: React.FC = () => {
     return handleMatchAndImportExternal({
       tracks: spotifyPreview.tracks,
       totalTracks: spotifyPreview.totalTracks,
+      truncatedBySpotifyLimit: spotifyPreview.truncatedBySpotifyLimit,
       finalName: spotifyEditableName.trim() || spotifyPreview.title,
       coverUrl: spotifyPreview.coverUrl,
       descriptionPrefix: t('playlists.importedFromSpotifyPrefix', {
@@ -2673,15 +2646,54 @@ export const PlaylistsView: React.FC = () => {
                               </div>
                             </div>
                           </div>
-                          {externalImportSummary.matchedSoundcloud > 0 && (
+                          {(externalImportSummary.matchedSoundcloud > 0 ||
+                            externalImportSummary.matchedCatalog > 0) && (
                             <div className="pt-1 text-[11px] font-mono text-white/65">
-                              {t('playlists.externalMatchedBreakdown', {
-                                yt: externalImportSummary.matchedYoutube,
-                                sc: externalImportSummary.matchedSoundcloud,
-                              })}
+                              {externalImportSummary.matchedCatalog > 0
+                                ? t('playlists.externalMatchedBreakdownCatalog', {
+                                    yt: externalImportSummary.matchedYoutube,
+                                    sc: externalImportSummary.matchedSoundcloud,
+                                    cat: externalImportSummary.matchedCatalog,
+                                  })
+                                : t('playlists.externalMatchedBreakdown', {
+                                    yt: externalImportSummary.matchedYoutube,
+                                    sc: externalImportSummary.matchedSoundcloud,
+                                  })}
                             </div>
                           )}
                         </div>
+
+                        {externalImportSummary.truncatedBySpotifyLimit && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-400/35 space-y-2 text-xs text-amber-200">
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                              <span>
+                                {externalImportSummary.totalTracks &&
+                                externalImportSummary.totalTracks > externalImportSummary.loaded
+                                  ? t('playlists.spotifyTruncatedNotice', {
+                                      fetched: externalImportSummary.loaded,
+                                      total: externalImportSummary.totalTracks,
+                                    })
+                                  : t('playlists.spotifyTruncatedNoticeCap', {
+                                      fetched: externalImportSummary.loaded,
+                                    })}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExternalImportSummary(null);
+                                setShowUnmatchedTracks(false);
+                                setSpotifyPreview(null);
+                                setImportTab('text');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-mono font-bold text-amber-100 transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{t('playlists.switchToCsvImportBtn')}</span>
+                            </button>
+                          </div>
+                        )}
 
                         {externalImportSummary.unmatched.length > 0 && (
                           <div className="flex flex-col min-h-0 space-y-2">
@@ -2816,6 +2828,44 @@ export const PlaylistsView: React.FC = () => {
                             {t('playlists.universalHint')}
                           </p>
                         </div>
+
+                        <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={keepRareAsCatalog}
+                            onChange={(e) => setKeepRareAsCatalog(e.target.checked)}
+                            disabled={isMatchingExternal}
+                            className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                              <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                              <span>{t('playlists.keepRareTracksLabel')}</span>
+                            </div>
+                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                              {t('playlists.keepRareTracksDesc')}
+                            </div>
+                          </div>
+                        </label>
+
+                        <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={trainTasteOnImport}
+                            onChange={(e) => setTrainTasteOnImport(e.target.checked)}
+                            disabled={isMatchingExternal}
+                            className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                              <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                              <span>{t('playlists.trainWaveCheckboxLabel')}</span>
+                            </div>
+                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                              {t('playlists.trainWaveCheckboxDesc')}
+                            </div>
+                          </div>
+                        </label>
 
                         {isMatchingExternal && (
                           <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent)]/10 border border-[var(--border-active)] space-y-2">
@@ -2980,6 +3030,17 @@ export const PlaylistsView: React.FC = () => {
                             />
                           </div>
 
+                          {(importPreview.skippedUnavailableCount || 0) > 0 && (
+                            <div className="p-2.5 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-400/30 flex items-start gap-2 text-xs text-amber-200 shrink-0">
+                              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                              <span>
+                                {t('playlists.ytSkippedUnavailableNotice', {
+                                  count: importPreview.skippedUnavailableCount || 0,
+                                })}
+                              </span>
+                            </div>
+                          )}
+
                           <div className="flex-1 min-h-0 max-h-64 overflow-y-auto space-y-1.5 pr-1">
                             {importPreview.tracks.map((t, idx) => (
                               <div
@@ -3012,23 +3073,42 @@ export const PlaylistsView: React.FC = () => {
                             ))}
                           </div>
 
-                          <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors shrink-0">
-                            <input
-                              type="checkbox"
-                              checked={importAutoSync}
-                              onChange={(e) => setImportAutoSync(e.target.checked)}
-                              className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                                <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
-                                <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                          <div className="space-y-2 shrink-0">
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={importAutoSync}
+                                onChange={(e) => setImportAutoSync(e.target.checked)}
+                                className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                  <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                  <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                  {t('playlists.autoSyncCheckboxDesc')}
+                                </div>
                               </div>
-                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
-                                {t('playlists.autoSyncCheckboxDesc')}
+                            </label>
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={trainTasteOnImport}
+                                onChange={(e) => setTrainTasteOnImport(e.target.checked)}
+                                className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                  <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                  <span>{t('playlists.trainWaveCheckboxLabel')}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                  {t('playlists.trainWaveCheckboxDesc')}
+                                </div>
                               </div>
-                            </div>
-                          </label>
+                            </label>
+                          </div>
 
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
                             <button
@@ -3246,6 +3326,37 @@ export const PlaylistsView: React.FC = () => {
                         )}
 
                         {/* External Tracklist Preview */}
+                        {!isSoundcloudTab && spotifyPreview?.truncatedBySpotifyLimit && !isMatchingExternal && (
+                          <div className="p-3 rounded-[var(--radius-md)] bg-amber-500/10 border border-amber-400/35 space-y-2 text-xs text-amber-200 shrink-0">
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                              <span>
+                                {spotifyPreview.totalTracks &&
+                                spotifyPreview.totalTracks > spotifyPreview.tracks.length
+                                  ? t('playlists.spotifyTruncatedNotice', {
+                                      fetched: spotifyPreview.tracks.length,
+                                      total: spotifyPreview.totalTracks,
+                                    })
+                                  : t('playlists.spotifyTruncatedNoticeCap', {
+                                      fetched: spotifyPreview.tracks.length,
+                                    })}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSpotifyPreview(null);
+                                setSpotifyError(null);
+                                setImportTab('text');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-mono font-bold text-amber-100 transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{t('playlists.switchToCsvImportBtn')}</span>
+                            </button>
+                          </div>
+                        )}
+
                         <div className="flex-1 min-h-0 max-h-56 overflow-y-auto space-y-1.5 pr-1">
                           {activeExternalPreview.tracks.map((st, idx) => (
                             <div
@@ -3287,23 +3398,59 @@ export const PlaylistsView: React.FC = () => {
                         </div>
 
                         {!isMatchingExternal && (
-                          <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors shrink-0">
-                            <input
-                              type="checkbox"
-                              checked={importAutoSync}
-                              onChange={(e) => setImportAutoSync(e.target.checked)}
-                              className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                                <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
-                                <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                          <div className="space-y-2 shrink-0">
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={importAutoSync}
+                                onChange={(e) => setImportAutoSync(e.target.checked)}
+                                className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                  <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                  <span>{t('playlists.autoSyncCheckboxLabel')}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                  {t('playlists.autoSyncCheckboxDesc')}
+                                </div>
                               </div>
-                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
-                                {t('playlists.autoSyncCheckboxDesc')}
+                            </label>
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={keepRareAsCatalog}
+                                onChange={(e) => setKeepRareAsCatalog(e.target.checked)}
+                                className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                  <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                  <span>{t('playlists.keepRareTracksLabel')}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                  {t('playlists.keepRareTracksDesc')}
+                                </div>
                               </div>
-                            </div>
-                          </label>
+                            </label>
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] hover:border-[var(--border-active)] cursor-pointer transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={trainTasteOnImport}
+                                onChange={(e) => setTrainTasteOnImport(e.target.checked)}
+                                className="mt-0.5 accent-[var(--accent)] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                  <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                                  <span>{t('playlists.trainWaveCheckboxLabel')}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                  {t('playlists.trainWaveCheckboxDesc')}
+                                </div>
+                              </div>
+                            </label>
+                          </div>
                         )}
 
                         {/* Footer Actions */}

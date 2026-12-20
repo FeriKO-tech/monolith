@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
+  Mic,
   Radio,
   Flame,
   HardDrive,
@@ -89,6 +91,11 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { TrackTable } from './TrackTable';
 import { useTranslation } from '@/lib/i18n';
 import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
+
+const VoiceSearchModal = dynamic(
+  () => import('./VoiceSearchModal').then((m) => m.VoiceSearchModal),
+  { ssr: false }
+);
 
 export type ProviderTab = 'foryou' | 'trending' | 'all' | 'vault';
 export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
@@ -205,6 +212,7 @@ export const DiscoverSearch: React.FC = () => {
     setAutoRadio,
     addImportedPlaylist,
     setNodeModalOpen,
+    setTasteMigrationOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
@@ -232,6 +240,7 @@ export const DiscoverSearch: React.FC = () => {
       setAutoRadio: s.setAutoRadio,
       addImportedPlaylist: s.addImportedPlaylist,
       setNodeModalOpen: s.setNodeModalOpen,
+      setTasteMigrationOpen: s.setTasteMigrationOpen,
     }))
   );
 
@@ -275,6 +284,7 @@ export const DiscoverSearch: React.FC = () => {
   const [isLyricLoading, setIsLyricLoading] = useState(false);
   const [resolvingLyricId, setResolvingLyricId] = useState<string | null>(null);
   const [lyricStatusNotice, setLyricStatusNotice] = useState<string | null>(null);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -343,13 +353,30 @@ export const DiscoverSearch: React.FC = () => {
     const handleTasteUpdated = () => {
       setTasteRevision((v) => v + 1);
     };
+    const handleFocusSearch = () => {
+      try {
+        sessionStorage.removeItem('monolith_focus_search_pending');
+      } catch {}
+      searchBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        setIsDropdownOpen(true);
+      });
+    };
+    try {
+      if (sessionStorage.getItem('monolith_focus_search_pending') === '1') {
+        handleFocusSearch();
+      }
+    } catch {}
     window.addEventListener('monolith-search-artist', handleArtistSearch);
     window.addEventListener('monolith-search-query', handleQuerySearch);
     window.addEventListener('monolith-taste-updated', handleTasteUpdated);
+    window.addEventListener('monolith-focus-search', handleFocusSearch);
     return () => {
       window.removeEventListener('monolith-search-artist', handleArtistSearch);
       window.removeEventListener('monolith-search-query', handleQuerySearch);
       window.removeEventListener('monolith-taste-updated', handleTasteUpdated);
+      window.removeEventListener('monolith-focus-search', handleFocusSearch);
     };
   }, [openArtistPage]);
 
@@ -1538,41 +1565,55 @@ export const DiscoverSearch: React.FC = () => {
                     : t('discover.searchPlaceholder')
                 }
                 className={`w-full pl-10 ${
-                  searchQuery ? 'pr-20' : 'pr-3.5'
+                  searchQuery ? 'pr-[104px]' : 'pr-12'
                 } py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
               />
-              {searchQuery && (
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      isComposingRef.current = false;
-                      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-                      if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
-                      searchAbortRef.current?.abort();
-                      suggestAbortRef.current?.abort();
-                      activeRequestKeyRef.current = null;
-                      setSearchQuery('');
-                      setDebouncedQuery('');
-                      setHasSearched(false);
-                      setIsLoading(false);
-                      setSuggestions([]);
-                      setActiveDropdownIdx(-1);
-                    }}
-                    className="p-1.5 text-white/40 hover:text-white transition-colors"
-                    aria-label={t('discover.clearSearch')}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="submit"
-                    className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors"
-                    aria-label={t('common.find')}
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {searchQuery && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        isComposingRef.current = false;
+                        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                        if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+                        searchAbortRef.current?.abort();
+                        suggestAbortRef.current?.abort();
+                        activeRequestKeyRef.current = null;
+                        setSearchQuery('');
+                        setDebouncedQuery('');
+                        setHasSearched(false);
+                        setIsLoading(false);
+                        setSuggestions([]);
+                        setActiveDropdownIdx(-1);
+                      }}
+                      className="p-1.5 text-white/40 hover:text-white transition-colors"
+                      aria-label={t('discover.clearSearch')}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="submit"
+                      className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors"
+                      aria-label={t('common.find')}
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDropdownOpen(false);
+                    setIsVoiceModalOpen(true);
+                  }}
+                  title={t('discover.voiceSearchTooltip')}
+                  aria-label={t('discover.voiceSearchBtn')}
+                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-white/65 hover:text-[var(--accent)] hover:bg-white/[0.08] active:scale-95 transition-all"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              </div>
             </form>
 
             {/* Live Suggest / Recent Searches Dropdown */}
@@ -1680,7 +1721,7 @@ export const DiscoverSearch: React.FC = () => {
             }}
             title={t('discover.byLyricsTooltip')}
             aria-label={t('discover.byLyricsBtn')}
-            className={`inline-flex items-center justify-center gap-1.5 h-[38px] w-[38px] sm:h-auto sm:w-auto sm:px-3 sm:py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-auto sm:w-auto sm:px-3 sm:py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
               lyricSearchMode
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
                 : 'bg-white/[0.04] text-white/70 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
@@ -1783,6 +1824,15 @@ export const DiscoverSearch: React.FC = () => {
                     <Play className="w-3 h-3 fill-current" />
                   )}
                   <span>{t('discover.playMyWave')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTasteMigrationOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-[var(--accent)]/14 hover:bg-[var(--accent)]/24 text-white border border-[var(--border-active)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                  <span>{t('discover.transferTasteBtn')}</span>
                 </button>
 
                 <button
@@ -2358,7 +2408,7 @@ export const DiscoverSearch: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-flow-col auto-cols-[84%] grid-rows-4 gap-2 overflow-x-auto pb-1.5 scrollbar-none sm:grid-flow-row sm:grid-rows-none sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible">
+              <div className="grid grid-flow-col auto-cols-[84%] grid-rows-4 gap-2 overflow-x-auto pb-1.5 scrollbar-none snap-x snap-mandatory sm:grid-flow-row sm:grid-rows-none sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible">
                 {quickPicksTracks.map((tr) => {
                   const isActive = currentTrackId === tr.id;
                   const isSc = tr.source === 'soundcloud' || tr.id.startsWith('sc-');
@@ -2374,7 +2424,7 @@ export const DiscoverSearch: React.FC = () => {
                           handlePlayShelfTrack(tr);
                         }
                       }}
-                      className={`group flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all duration-150 ${
+                      className={`group snap-start flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all duration-150 ${
                         isActive
                           ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
                           : 'bg-[var(--bg-surface)]/85 border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)]'
@@ -2498,6 +2548,29 @@ export const DiscoverSearch: React.FC = () => {
         !(loadError && displayedTracks.length === 0 && activeTab !== 'vault') && (
           <TrackTable tracks={displayedTracks} title={tableTitle} />
         )}
+
+      {/* Voice Search & Audio / Voice-Note Recognition Modal */}
+      {isVoiceModalOpen && (
+        <VoiceSearchModal
+          isOpen={isVoiceModalOpen}
+          onClose={() => setIsVoiceModalOpen(false)}
+          onSubmitQuery={(query, mode) => {
+            const clean = query.trim();
+            if (!clean) return;
+            setIsDropdownOpen(false);
+            if (mode === 'lyrics') {
+              setLyricSearchMode(true);
+              setSearchQuery(clean);
+              setDebouncedQuery(clean);
+              setLyricStatusNotice(null);
+            } else {
+              setLyricSearchMode(false);
+              setActiveTab('all');
+              executeImmediateSearch(clean);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

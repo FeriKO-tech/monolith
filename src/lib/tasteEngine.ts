@@ -1017,6 +1017,99 @@ export function recordDislike(track: {
 }
 
 /**
+ * Ingest migrated taste signals (top artists + resolved YouTube/SoundCloud seed tracks)
+ * from external platforms (Spotify / YouTube / SoundCloud / CSV) or user playlists.
+ * Immediately boosts artistWeights, recentPlays, listeningHistory & recentSeeds so
+ * "For You" and "My Wave" personalize without waiting for manual listens.
+ */
+export function ingestMigratedTaste(params: {
+  topArtists: Array<{ name: string; weight: number }>;
+  seedTracks?: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    genre?: string;
+    source?: string;
+    coverUrl?: string;
+    streamUrl?: string;
+    duration?: number;
+  }>;
+}): TasteProfile {
+  const profile = loadTasteProfile();
+  const now = Date.now();
+
+  for (const artistEntry of params.topArtists || []) {
+    const norm = normalizeArtistName(artistEntry?.name);
+    if (!norm) continue;
+    const boost = Math.max(4, Math.min(20, Number(artistEntry.weight) || 8));
+    updateArtistWeight(profile, artistEntry.name, boost, now);
+    delete profile.dislikeArtistCounts[norm];
+    profile.dislikedArtists = profile.dislikedArtists.filter((a) => a !== norm);
+  }
+
+  const seeds = Array.isArray(params.seedTracks) ? params.seedTracks : [];
+  for (let i = 0; i < seeds.length; i++) {
+    const tr = seeds[i];
+    if (!tr?.id) continue;
+    const ts = now - i * 1500;
+    updateArtistWeight(profile, tr.artist, 4.5, ts);
+
+    upsertListeningHistoryEntry(profile, tr, (entry) => ({
+      ...entry,
+      playCount: Math.max(2, entry.playCount + 1),
+      completedCount: Math.max(1, entry.completedCount + 1),
+      lastPlayedAt: ts,
+    }));
+
+    const videoId = extractYtVideoId(tr.id, tr.source);
+    if (videoId) {
+      upsertRecentPlay(profile, videoId, tr.title, tr.artist, (entry) => ({
+        ...entry,
+        playCount: Math.max(2, entry.playCount + 1),
+        completedCount: Math.max(1, entry.completedCount + 1),
+        lastPlayedAt: ts,
+      }));
+      profile.dislikedIds = profile.dislikedIds.filter((id) => id !== videoId);
+      delete profile.recentlySkipped[videoId];
+    }
+    delete profile.recentlySkipped[tr.id];
+
+    profile.recentSeeds = [
+      {
+        id: tr.id,
+        title: tr.title,
+        artist: tr.artist,
+        genre: tr.genre || 'Migrated Taste',
+        timestamp: ts,
+      },
+      ...profile.recentSeeds.filter((s) => s.id !== tr.id),
+    ].slice(0, MAX_RECENT_SEEDS);
+  }
+
+  saveTasteProfile(profile);
+  return profile;
+}
+
+/**
+ * Returns true if the user already has calibrated listening signals (migrated taste,
+ * likes, followed artists, plays, or populated playlists).
+ */
+export function hasCalibratedTasteProfile(context?: {
+  likedIds?: Record<string, boolean>;
+  followedArtistsCount?: number;
+  playlistsTrackCount?: number;
+}): boolean {
+  const profile = loadTasteProfile();
+  const weightedArtists = Object.values(profile.artistWeights || {}).filter((w) => w >= 2).length;
+  if (weightedArtists >= 2) return true;
+  if (profile.recentPlays.length >= 2 || profile.recentSeeds.length >= 2) return true;
+  if (context?.likedIds && Object.values(context.likedIds).filter(Boolean).length >= 2) return true;
+  if ((context?.followedArtistsCount || 0) >= 2) return true;
+  if ((context?.playlistsTrackCount || 0) >= 3) return true;
+  return false;
+}
+
+/**
  * Update selected genres for cold-start calibration fallback.
  */
 export function setSelectedGenres(genres: string[]): void {

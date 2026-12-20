@@ -1,8 +1,14 @@
 import { NextRequest } from 'next/server';
-import { Readable } from 'stream';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import {
+  createSafeStreamController,
+  parseContinuousRangeRequest,
+  wrapNodeReadStreamSafely,
+  type ContinuousRangeRequest,
+  type SafeStreamController,
+} from '@/lib/safeReadableStream';
 import { corsJson, corsOptionsResponse, enforceCors, getCorsHeaders } from '@/lib/cors';
 import { getClientIp, guardApiRequest, peekRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
 import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
@@ -153,29 +159,45 @@ function buildSoundCloudHlsStreamingResponse(
     }
   };
 
+  let safe: SafeStreamController<Uint8Array> | null = null;
+
   const onAbort = () => {
+    cancelled = true;
     cleanupAbort();
     cancelReader();
     if (!streamAbort.signal.aborted) {
       streamAbort.abort(signal.reason);
     }
+    safe?.close();
   };
 
   if (!signal.aborted) {
     signal.addEventListener('abort', onAbort, { once: true });
     abortAttached = true;
   } else {
+    cancelled = true;
     streamAbort.abort(signal.reason);
   }
 
   const stream = new ReadableStream<Uint8Array>({
-    async pull(controller) {
+    start(controller) {
+      safe = createSafeStreamController(controller, () => {
+        cleanupAbort();
+        cancelReader();
+        if (!streamAbort.signal.aborted) {
+          streamAbort.abort();
+        }
+      });
+      if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+        safe.close();
+      }
+    },
+    async pull() {
+      if (!safe || safe.isClosed()) return;
       try {
         while (true) {
-          if (cancelled || signal.aborted || streamAbort.signal.aborted) {
-            cleanupAbort();
-            cancelReader();
-            if (!cancelled) controller.error(new Error('Client aborted SoundCloud HLS stream'));
+          if (cancelled || signal.aborted || streamAbort.signal.aborted || safe.isClosed()) {
+            safe.close();
             return;
           }
 
@@ -183,7 +205,7 @@ function buildSoundCloudHlsStreamingResponse(
             const { done, value } = await activeReader.read();
             if (!done) {
               if (value && value.byteLength > 0) {
-                controller.enqueue(value);
+                safe.enqueue(value);
                 return;
               }
               continue;
@@ -192,8 +214,7 @@ function buildSoundCloudHlsStreamingResponse(
           }
 
           if (segIndex >= segments.length) {
-            cleanupAbort();
-            controller.close();
+            safe.close();
             return;
           }
 
@@ -228,26 +249,32 @@ function buildSoundCloudHlsStreamingResponse(
           }
 
           if (!segRes?.body) {
-            cleanupAbort();
-            controller.error(new Error(`Failed to fetch SoundCloud HLS segment ${segIndex}`));
+            safe.error(new Error(`Failed to fetch SoundCloud HLS segment ${segIndex}`));
+            return;
+          }
+
+          if (cancelled || signal.aborted || streamAbort.signal.aborted || safe.isClosed()) {
+            segRes.body.cancel().catch(() => {});
+            safe.close();
             return;
           }
 
           activeReader = segRes.body.getReader();
         }
       } catch (err) {
-        cleanupAbort();
-        cancelReader();
-        if (!cancelled) {
-          controller.error(err);
+        if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+          safe?.close();
+          return;
         }
+        safe?.error(err);
       }
     },
     cancel(reason) {
       cancelled = true;
-      cleanupAbort();
       const r = activeReader;
       activeReader = null;
+      safe?.markClosed();
+      cleanupAbort();
       if (!streamAbort.signal.aborted) {
         streamAbort.abort(reason);
       }
@@ -393,7 +420,7 @@ async function serveSoundCloudTrackStream(
         upstreamRes,
         resolved.mimeType || 'audio/mpeg',
         corsHeaders,
-        { requestedRange: options.isDownload ? null : options.clientRange }
+        { requestedRange: options.isDownload ? null : options.clientRange, signal: req.signal }
       );
       if ('response' in prepared) {
         return applyExtraHeaders(prepared.response, resolved.durationSec);
@@ -801,25 +828,6 @@ async function downloadAndCacheYtAudio(
   return attachWaiter(sharedJob);
 }
 
-function attachAbortCleanup(fileStream: fs.ReadStream, signal: AbortSignal): void {
-  const onAbort = () => {
-    try {
-      fileStream.destroy();
-    } catch {}
-  };
-  if (signal.aborted) {
-    onAbort();
-    return;
-  }
-  signal.addEventListener('abort', onAbort, { once: true });
-  const cleanup = () => {
-    signal.removeEventListener('abort', onAbort);
-  };
-  fileStream.once('close', cleanup);
-  fileStream.once('end', cleanup);
-  fileStream.once('error', cleanup);
-}
-
 const FIRST_CHUNK_READ_TIMEOUT_MS = 15_000;
 const MAX_UPSTREAM_RANGE_CHUNK_BYTES = 524_288; // 512 KB max chunk (1 MB gets HTTP 403 on WEB_CREATOR)
 const FAST_START_MAX_END_BYTES = 1_048_576; // 1 MB (~64s AAC 128 kbps) served via WEB_CREATOR in <= 512 KB chunks
@@ -901,19 +909,27 @@ function parseContentRangeHeader(
 }
 
 /**
- * Stream a complete `200 OK` audio file by sequentially fetching closed 512 KB byte ranges
- * (`bytes=0-524287`, `bytes=524288-1048575`, ...) with zero full-file RAM buffering and
- * exact `Content-Length` from the initial `Content-Range`. Avoids YouTube's ~20 KB/s
- * un-ranged `200 OK` throttling and handles fresh TVHTML5 activation windows + transient chunk retries.
+ * Stream a complete `200 OK` audio file OR a continuous `206 Partial Content` range (`bytes=<start>-`
+ * or oversized closed range `> 512 KB`) by sequentially fetching closed 512 KB byte ranges
+ * (`bytes=0-524287`, `bytes=524288-1048575`, ...) with zero full-file RAM buffering and exact
+ * `Content-Length` / `Content-Range`. Avoids both YouTube's ~20 KB/s un-ranged `200 OK` throttling
+ * and iOS AVFoundation stalls caused by truncating open-ended Range responses at 512 KB.
  */
 async function tryChunkedFullAudioResponse(
   stream: ResolvedYtStream,
   corsHeaders: Record<string, string>,
   signal: AbortSignal,
-  preferMp4 = false
+  preferMp4 = false,
+  rangeSpec?: ContinuousRangeRequest | null
 ): Promise<
   | { response: Response }
-  | { is403: boolean; canFallbackUnranged: boolean; invalidReason: string }
+  | {
+      is403: boolean;
+      canFallbackUnranged: boolean;
+      invalidReason: string;
+      status?: number;
+      contentRange?: string | null;
+    }
 > {
   if (signal.aborted) {
     return {
@@ -922,6 +938,10 @@ async function tryChunkedFullAudioResponse(
       invalidReason: 'Client aborted before chunked stream',
     };
   }
+
+  const isPartialRangeMode = Boolean(rangeSpec);
+  const startByte = rangeSpec ? rangeSpec.start : 0;
+  const requestedEndByte = rangeSpec ? rangeSpec.requestedEnd : null;
 
   const resolvedAt = stream.resolvedAt ?? 0;
   const primaryUrlMeta = extractYtStreamItagAndClen(stream.url);
@@ -938,8 +958,8 @@ async function tryChunkedFullAudioResponse(
   const canUseFastStartForRange = (rangeStart: number, rangeEnd: number): boolean => {
     if (!fastStartStrictlyMatchesPrimary || !stream.fastStartUrl) return false;
     if (stream.source !== 'yt-dlp') return false;
-    if (resolvedAt > 0 && Date.now() - resolvedAt >= 4_200) return false;
-    return rangeStart >= 0 && rangeEnd >= rangeStart && rangeEnd < FAST_START_MAX_END_BYTES;
+    if (resolvedAt > 0 && Date.now() - resolvedAt >= 5_000) return false;
+    return rangeStart >= 0 && rangeEnd >= rangeStart && rangeStart < FAST_START_MAX_END_BYTES;
   };
 
   const fetchPrimaryRangeWithActivationRetry = async (
@@ -991,15 +1011,19 @@ async function tryChunkedFullAudioResponse(
     expectedTotal: number | null,
     fetchSignal: AbortSignal
   ): Promise<Response> => {
-    const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
-
     if (canUseFastStartForRange(chunkStart, chunkEnd) && stream.fastStartUrl) {
+      const fastChunkEnd = Math.min(
+        chunkEnd,
+        chunkStart + MAX_UPSTREAM_RANGE_CHUNK_BYTES - 1,
+        FAST_START_MAX_END_BYTES - 1
+      );
+      const fastRangeStr = `bytes=${chunkStart}-${fastChunkEnd}`;
       try {
         const fastRes = await ytFetch(
           stream.fastStartUrl,
           {
             method: 'GET',
-            headers: buildYtUpstreamRequestHeaders(stream.headers, rangeStr),
+            headers: buildYtUpstreamRequestHeaders(stream.headers, fastRangeStr),
             redirect: 'follow',
             signal: fetchSignal,
           },
@@ -1033,23 +1057,41 @@ async function tryChunkedFullAudioResponse(
       }
     }
 
+    const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
     return await fetchPrimaryRangeWithActivationRetry(rangeStr, fetchSignal);
   };
 
+  const firstChunkEnd =
+    requestedEndByte !== null
+      ? Math.min(startByte + FULL_STREAM_CHUNK_BYTES - 1, requestedEndByte)
+      : startByte + FULL_STREAM_CHUNK_BYTES - 1;
+
   const firstRes = await fetchRangeChunk(
-    0,
-    FULL_STREAM_CHUNK_BYTES - 1,
+    startByte,
+    firstChunkEnd,
     hasExpectedPrimaryClen ? expectedPrimaryClen : null,
     signal
   );
 
-  // If upstream ignored Range and served a full 200 OK payload directly, validate & return as-is
-  if (firstRes.status === 200) {
+  if (firstRes.status === 416) {
+    const contentRange = firstRes.headers.get('content-range');
+    firstRes.body?.cancel().catch(() => {});
+    return {
+      is403: false,
+      canFallbackUnranged: false,
+      status: 416,
+      contentRange,
+      invalidReason: 'Upstream status 416',
+    };
+  }
+
+  // If upstream ignored Range and served a full 200 OK payload directly (only valid for startByte === 0)
+  if (firstRes.status === 200 && !isPartialRangeMode) {
     const preparedFull = await prepareValidatedAudioProxyResponse(
       firstRes,
       stream.mimeType || 'audio/mp4',
       corsHeaders,
-      { preferMp4 }
+      { preferMp4, signal }
     );
     if ('response' in preparedFull) {
       return { response: preparedFull.response };
@@ -1066,7 +1108,7 @@ async function tryChunkedFullAudioResponse(
     const is403 = firstRes.status === 403;
     return {
       is403,
-      canFallbackUnranged: !is403,
+      canFallbackUnranged: !is403 && !isPartialRangeMode,
       invalidReason: `Chunked stream upstream status ${firstRes.status}`,
     };
   }
@@ -1096,11 +1138,16 @@ async function tryChunkedFullAudioResponse(
   }
 
   const parsedRange = parseContentRangeHeader(firstRes.headers.get('content-range'));
-  if (!parsedRange || parsedRange.start !== 0 || parsedRange.total > MAX_CHUNKED_FULL_STREAM_BYTES) {
+  if (
+    !parsedRange ||
+    parsedRange.start !== startByte ||
+    startByte >= parsedRange.total ||
+    parsedRange.total > MAX_CHUNKED_FULL_STREAM_BYTES
+  ) {
     firstRes.body?.cancel().catch(() => {});
     return {
       is403: false,
-      canFallbackUnranged: true,
+      canFallbackUnranged: !isPartialRangeMode,
       invalidReason: `Chunked stream invalid Content-Range: ${firstRes.headers.get('content-range') || 'missing'}`,
     };
   }
@@ -1108,7 +1155,7 @@ async function tryChunkedFullAudioResponse(
   if (!firstRes.body) {
     return {
       is403: false,
-      canFallbackUnranged: true,
+      canFallbackUnranged: !isPartialRangeMode,
       invalidReason: 'Chunked stream response has no body stream',
     };
   }
@@ -1151,25 +1198,42 @@ async function tryChunkedFullAudioResponse(
     };
   }
 
+  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
+  const finalContentType =
+    normalizedMime && normalizedMime !== 'application/octet-stream'
+      ? normalizedMime
+      : stream.mimeType || 'audio/mp4';
+
   const totalSize = parsedRange.total;
+  const targetEnd =
+    requestedEndByte !== null ? Math.min(requestedEndByte, totalSize - 1) : totalSize - 1;
+  const bytesTargetOffset = targetEnd + 1;
+  const expectedResponseLength = bytesTargetOffset - startByte;
+
   let leadingChunk = initialChunk;
-  if (leadingChunk.byteLength < totalSize) {
-    leadingChunk = await bufferLeadingMp4MoovIfNeeded(leadingChunk, firstReader);
+  let extractedTrackDurationSec: number | null = null;
+  if (startByte === 0 && finalContentType.includes('mp4')) {
+    if (leadingChunk.byteLength < expectedResponseLength) {
+      leadingChunk = await bufferLeadingMp4MoovIfNeeded(leadingChunk, firstReader);
+    }
+    const mp4Norm = normalizeLeadingYoutubeMp4Chunk(leadingChunk, preferMp4);
+    leadingChunk = mp4Norm.chunk;
+    extractedTrackDurationSec = mp4Norm.durationSec;
   }
-  const mp4Norm = normalizeLeadingYoutubeMp4Chunk(leadingChunk, preferMp4);
   const firstBytes =
-    mp4Norm.chunk.byteLength > totalSize
-      ? mp4Norm.chunk.subarray(0, totalSize)
-      : mp4Norm.chunk;
+    leadingChunk.byteLength > expectedResponseLength
+      ? leadingChunk.subarray(0, expectedResponseLength)
+      : leadingChunk;
 
   const streamAbort = new AbortController();
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = firstReader;
-  let bytesEmitted = 0;
-  let currentChunkStart = 0;
+  let currentOffset = startByte;
+  let currentChunkStart = startByte;
   let retryOffset = -1;
   let retryAttemptsAtOffset = 0;
   let cancelled = false;
   let abortListenerAttached = false;
+  let safe: SafeStreamController<Uint8Array> | null = null;
 
   const cancelActiveReader = () => {
     const r = activeReader;
@@ -1187,11 +1251,13 @@ async function tryChunkedFullAudioResponse(
   };
 
   const onExternalAbort = () => {
+    cancelled = true;
     cleanupAbortListener();
     cancelActiveReader();
     if (!streamAbort.signal.aborted) {
       streamAbort.abort(signal.reason);
     }
+    safe?.close();
   };
 
   if (signal.aborted) {
@@ -1207,19 +1273,32 @@ async function tryChunkedFullAudioResponse(
 
   const chunkedStream = new ReadableStream<Uint8Array>({
     start(controller) {
-      bytesEmitted += firstBytes.byteLength;
-      controller.enqueue(firstBytes);
-      if (bytesEmitted >= totalSize) {
+      safe = createSafeStreamController(controller, () => {
         cleanupAbortListener();
         cancelActiveReader();
-        controller.close();
+        if (!streamAbort.signal.aborted) {
+          streamAbort.abort();
+        }
+      });
+      if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+        safe.close();
+        return;
+      }
+      currentOffset += firstBytes.byteLength;
+      if (!safe.enqueue(firstBytes)) return;
+      if (currentOffset >= bytesTargetOffset) {
+        safe.close();
       }
     },
-    async pull(controller) {
+    async pull() {
+      if (!safe || safe.isClosed()) return;
+
       const canRetryCurrentOffset = (): boolean => {
-        if (cancelled || signal.aborted || streamAbort.signal.aborted) return false;
-        if (retryOffset !== bytesEmitted) {
-          retryOffset = bytesEmitted;
+        if (cancelled || signal.aborted || streamAbort.signal.aborted || safe?.isClosed()) {
+          return false;
+        }
+        if (retryOffset !== currentOffset) {
+          retryOffset = currentOffset;
           retryAttemptsAtOffset = 0;
         }
         return retryAttemptsAtOffset < 1;
@@ -1232,19 +1311,13 @@ async function tryChunkedFullAudioResponse(
 
       try {
         while (true) {
-          if (cancelled || signal.aborted || streamAbort.signal.aborted) {
-            cleanupAbortListener();
-            cancelActiveReader();
-            if (!cancelled) {
-              controller.error(new Error('Client aborted chunked stream'));
-            }
+          if (cancelled || signal.aborted || streamAbort.signal.aborted || safe.isClosed()) {
+            safe.close();
             return;
           }
 
-          if (bytesEmitted >= totalSize) {
-            cleanupAbortListener();
-            cancelActiveReader();
-            controller.close();
+          if (currentOffset >= bytesTargetOffset) {
+            safe.close();
             return;
           }
 
@@ -1264,40 +1337,41 @@ async function tryChunkedFullAudioResponse(
             if (!readResult.done) {
               const value = readResult.value;
               if (value && value.byteLength > 0) {
-                const remaining = totalSize - bytesEmitted;
+                const remaining = bytesTargetOffset - currentOffset;
                 const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-                bytesEmitted += slice.byteLength;
-                if (retryOffset !== -1 && bytesEmitted > retryOffset) {
+                currentOffset += slice.byteLength;
+                if (retryOffset !== -1 && currentOffset > retryOffset) {
                   retryOffset = -1;
                   retryAttemptsAtOffset = 0;
                 }
-                controller.enqueue(slice);
+                if (!safe.enqueue(slice)) return;
+                if (currentOffset >= bytesTargetOffset) {
+                  safe.close();
+                }
                 return;
               }
               continue;
             }
 
             activeReader = null;
-            if (bytesEmitted >= totalSize) {
-              cleanupAbortListener();
-              controller.close();
+            if (currentOffset >= bytesTargetOffset) {
+              safe.close();
               return;
             }
-            if (bytesEmitted === currentChunkStart) {
+            if (currentOffset === currentChunkStart) {
               if (canRetryCurrentOffset()) {
                 await waitBeforeRetry();
                 continue;
               }
-              cleanupAbortListener();
-              controller.error(
-                new Error(`Chunked upstream returned empty chunk at offset ${bytesEmitted}`)
+              safe.error(
+                new Error(`Chunked upstream returned empty chunk at offset ${currentOffset}`)
               );
               return;
             }
           }
 
-          const chunkStart = bytesEmitted;
-          const chunkEnd = Math.min(chunkStart + FULL_STREAM_CHUNK_BYTES - 1, totalSize - 1);
+          const chunkStart = currentOffset;
+          const chunkEnd = Math.min(chunkStart + FULL_STREAM_CHUNK_BYTES - 1, targetEnd);
           const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
           currentChunkStart = chunkStart;
 
@@ -1318,8 +1392,7 @@ async function tryChunkedFullAudioResponse(
               await waitBeforeRetry();
               continue;
             }
-            cleanupAbortListener();
-            controller.error(
+            safe.error(
               new Error(`Chunked upstream failed for ${rangeStr}: status ${nextRes.status}`)
             );
             return;
@@ -1335,8 +1408,7 @@ async function tryChunkedFullAudioResponse(
               await waitBeforeRetry();
               continue;
             }
-            cleanupAbortListener();
-            controller.error(
+            safe.error(
               new Error(
                 `Chunked upstream misaligned Content-Range: expected ${chunkStart}/${totalSize}, got ${nextRangeMeta.start}/${nextRangeMeta.total}`
               )
@@ -1344,21 +1416,28 @@ async function tryChunkedFullAudioResponse(
             return;
           }
 
+          if (cancelled || signal.aborted || streamAbort.signal.aborted || safe.isClosed()) {
+            nextRes.body.cancel().catch(() => {});
+            safe.close();
+            return;
+          }
+
           activeReader = nextRes.body.getReader();
         }
       } catch (err) {
-        cleanupAbortListener();
-        cancelActiveReader();
-        if (!cancelled) {
-          controller.error(err);
+        if (cancelled || signal.aborted || streamAbort.signal.aborted) {
+          safe?.close();
+          return;
         }
+        safe?.error(err);
       }
     },
     cancel(reason) {
       cancelled = true;
-      cleanupAbortListener();
       const r = activeReader;
       activeReader = null;
+      safe?.markClosed();
+      cleanupAbortListener();
       if (!streamAbort.signal.aborted) {
         streamAbort.abort(reason);
       }
@@ -1366,27 +1445,25 @@ async function tryChunkedFullAudioResponse(
     },
   });
 
-  const normalizedMime = rawContentType?.split(';')[0].trim().toLowerCase();
-  const finalContentType =
-    normalizedMime && normalizedMime !== 'application/octet-stream'
-      ? normalizedMime
-      : stream.mimeType || 'audio/mp4';
-
   const responseHeaders = new Headers(corsHeaders);
   responseHeaders.set('Accept-Ranges', 'bytes');
   responseHeaders.set('Cache-Control', 'public, max-age=3600, no-transform');
   responseHeaders.set('Content-Type', finalContentType);
   responseHeaders.set('Content-Encoding', 'identity');
-  responseHeaders.set('Content-Length', totalSize.toString());
-  responseHeaders.set('X-Audio-Bytes', totalSize.toString());
-  if (mp4Norm.durationSec && mp4Norm.durationSec > 0) {
-    responseHeaders.set('X-Track-Duration', mp4Norm.durationSec.toString());
+  responseHeaders.set('Content-Length', expectedResponseLength.toString());
+  if (isPartialRangeMode) {
+    responseHeaders.set('Content-Range', `bytes ${startByte}-${targetEnd}/${totalSize}`);
+  } else {
+    responseHeaders.set('X-Audio-Bytes', totalSize.toString());
+  }
+  if (extractedTrackDurationSec && extractedTrackDurationSec > 0) {
+    responseHeaders.set('X-Track-Duration', extractedTrackDurationSec.toString());
   }
   mergeVaryRange(responseHeaders, preferMp4);
 
   return {
     response: new Response(chunkedStream, {
-      status: 200,
+      status: isPartialRangeMode ? 206 : 200,
       headers: responseHeaders,
     }),
   };
@@ -1465,7 +1542,6 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
     const { start, end: chunkEnd } = parsedRange;
     const chunkSize = chunkEnd - start + 1;
     const fileStream = fs.createReadStream(filePath, { start, end: chunkEnd });
-    attachAbortCleanup(fileStream, req.signal);
 
     const headers = new Headers(corsHeaders);
     headers.set('Content-Range', `bytes ${start}-${chunkEnd}/${fileSize}`);
@@ -1477,7 +1553,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
     headers.set('Cache-Control', 'public, max-age=86400, no-transform');
     mergeVaryRange(headers);
 
-    return new Response(Readable.toWeb(fileStream) as ReadableStream, {
+    return new Response(wrapNodeReadStreamSafely(fileStream, req.signal), {
       status: 206,
       headers,
     });
@@ -1485,7 +1561,6 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
 
   // Full file request (status 200) — streamed via ReadStream (zero full-file RAM buffering)
   const fileStream = fs.createReadStream(filePath);
-  attachAbortCleanup(fileStream, req.signal);
 
   const headers = new Headers(corsHeaders);
   headers.set('Accept-Ranges', 'bytes');
@@ -1496,7 +1571,7 @@ async function streamFile(filePath: string, req: NextRequest): Promise<Response>
   headers.set('Cache-Control', 'public, max-age=86400, no-transform');
   mergeVaryRange(headers);
 
-  return new Response(Readable.toWeb(fileStream) as ReadableStream, {
+  return new Response(wrapNodeReadStreamSafely(fileStream, req.signal), {
     status: 200,
     headers,
   });
@@ -1631,7 +1706,7 @@ async function prepareValidatedAudioProxyResponse(
   upstreamRes: Response,
   fallbackContentType: string,
   corsHeaders: Record<string, string>,
-  options?: { requestedRange?: string | null; preferMp4?: boolean }
+  options?: { requestedRange?: string | null; preferMp4?: boolean; signal?: AbortSignal }
 ): Promise<
   | { response: Response }
   | { invalidReason: string; status?: number; contentRange?: string | null }
@@ -1781,29 +1856,82 @@ async function prepareValidatedAudioProxyResponse(
     extractedTrackDurationSec = mp4Norm.durationSec;
   }
 
+  const abortSignal = options?.signal;
+  let safe: SafeStreamController<Uint8Array> | null = null;
+  let readerReleased = false;
+  let abortAttached = false;
+
+  const cancelUpstreamReader = (reason?: unknown) => {
+    if (readerReleased) return Promise.resolve();
+    readerReleased = true;
+    return reader.cancel(reason).catch(() => {});
+  };
+
+  const cleanupAbort = () => {
+    if (abortAttached && abortSignal) {
+      abortSignal.removeEventListener('abort', onSignalAbort);
+      abortAttached = false;
+    }
+  };
+
+  const onSignalAbort = () => {
+    cleanupAbort();
+    void cancelUpstreamReader(abortSignal?.reason);
+    safe?.close();
+  };
+
+  if (abortSignal) {
+    if (abortSignal.aborted) {
+      void cancelUpstreamReader(abortSignal.reason);
+    } else {
+      abortSignal.addEventListener('abort', onSignalAbort, { once: true });
+      abortAttached = true;
+    }
+  }
+
   const validatedStream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(initialChunk);
+      safe = createSafeStreamController(controller, () => {
+        cleanupAbort();
+        void cancelUpstreamReader();
+      });
+      if (abortSignal?.aborted) {
+        safe.close();
+        return;
+      }
+      safe.enqueue(initialChunk);
     },
-    async pull(controller) {
+    async pull() {
+      if (!safe || safe.isClosed()) return;
       try {
         while (true) {
+          if (abortSignal?.aborted || safe.isClosed()) {
+            safe.close();
+            return;
+          }
           const { done, value } = await reader.read();
           if (done) {
-            controller.close();
+            readerReleased = true;
+            safe.close();
             return;
           }
           if (value && value.byteLength > 0) {
-            controller.enqueue(value);
+            safe.enqueue(value);
             return;
           }
         }
       } catch (err) {
-        controller.error(err);
+        if (abortSignal?.aborted || safe.isClosed()) {
+          safe.close();
+          return;
+        }
+        safe.error(err);
       }
     },
     cancel(reason) {
-      return reader.cancel(reason).catch(() => {});
+      safe?.markClosed();
+      cleanupAbort();
+      return cancelUpstreamReader(reason);
     },
   });
 
@@ -2063,7 +2191,8 @@ export async function GET(req: NextRequest) {
       const prepared = await prepareValidatedAudioProxyResponse(
         upstreamRes,
         'audio/mpeg',
-        corsHeaders
+        corsHeaders,
+        { signal: req.signal }
       );
       if ('response' in prepared) {
         return prepared.response;
@@ -2296,7 +2425,7 @@ export async function GET(req: NextRequest) {
               upstreamRes,
               stream.mimeType || 'audio/mp4',
               corsHeaders,
-              { preferMp4 }
+              { preferMp4, signal: req.signal }
             );
             if ('response' in prepared && prepared.response.status === 200) {
               return { response: prepared.response };
@@ -2489,23 +2618,38 @@ export async function GET(req: NextRequest) {
           const fetchHeaders = buildYtUpstreamRequestHeaders(stream.headers, upstreamRange);
 
           try {
-            // Any un-ranged YouTube GET (!upstreamRange) immediately uses sequential closed 512 KB chunks
-            // to bypass YouTube's ~20 KB/s un-ranged 200 OK throttling and expose exact Content-Length.
-            if (!upstreamRange && !req.signal.aborted) {
+            // Un-ranged GET (!upstreamRange) OR open-ended / oversized Range (`bytes=<start>-` or >512 KB)
+            // uses a single continuous stream stitched from safe 512 KB upstream chunks:
+            // - Avoids YouTube's ~20 KB/s un-ranged throttling
+            // - Eliminates iOS AVFoundation stalls caused by artificially closing open-ended 206 at 512 KB
+            // - Keeps short closed probes (`bytes=0-1`, `bytes=0-65535`, `bytes=0-524287`) on the exact fast path
+            const continuousRangeSpec = upstreamRange
+              ? parseContinuousRangeRequest(clientRange, MAX_UPSTREAM_RANGE_CHUNK_BYTES)
+              : null;
+            if ((!upstreamRange || continuousRangeSpec) && !req.signal.aborted) {
               const chunked = await tryChunkedFullAudioResponse(
                 stream,
                 corsHeaders,
                 req.signal,
-                preferMp4
+                preferMp4,
+                continuousRangeSpec
               );
               if ('response' in chunked) {
                 return { response: chunked.response };
+              }
+              if (chunked.status === 416) {
+                const rangeErrHeaders = new Headers(corsHeaders);
+                if (chunked.contentRange) {
+                  rangeErrHeaders.set('Content-Range', chunked.contentRange);
+                }
+                mergeVaryRange(rangeErrHeaders, preferMp4);
+                return { response: new Response(null, { status: 416, headers: rangeErrHeaders }) };
               }
               if (!chunked.canFallbackUnranged) {
                 const invalidReason = chunked.invalidReason;
                 const is403 = chunked.is403;
                 console.warn(
-                  `[YT STREAM] Rejected chunked full stream for ${targetId} (source=${stream.source}, cached=${Boolean(stream.cached)}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${invalidReason}`
+                  `[YT STREAM] Rejected chunked ${continuousRangeSpec ? 'range' : 'full'} stream for ${targetId} (source=${stream.source}, cached=${Boolean(stream.cached)}, proxy=${Boolean(stream.viaProxy)}, cookies=${Boolean(stream.usedCookies)}): ${invalidReason}`
                 );
                 if (stream.usedCookies === true && is403) {
                   pendingCookieAlertReason = `googlevideo 403 on cookie stream ${targetId}: ${invalidReason}`;
@@ -2534,7 +2678,7 @@ export async function GET(req: NextRequest) {
             const rangeStart = closedRangeMatch ? Number.parseInt(closedRangeMatch[1], 10) : null;
             const rangeEnd = closedRangeMatch ? Number.parseInt(closedRangeMatch[2], 10) : null;
             const isFreshYtDlpStream =
-              stream.source === 'yt-dlp' && (resolvedAt === 0 || Date.now() - resolvedAt < 4_200);
+              stream.source === 'yt-dlp' && (resolvedAt === 0 || Date.now() - resolvedAt < 5_000);
             const primaryUrlMeta = extractYtStreamItagAndClen(stream.url);
             const fastStartStrictlyMatchesPrimary = isByteIdenticalFastStartUrl(
               stream.url,
@@ -2594,7 +2738,7 @@ export async function GET(req: NextRequest) {
                     fastRes,
                     stream.mimeType || 'audio/mp4',
                     corsHeaders,
-                    { requestedRange: fastRange, preferMp4 }
+                    { requestedRange: fastRange, preferMp4, signal: req.signal }
                   );
                   if ('response' in fastPrepared) {
                     return { response: fastPrepared.response };
@@ -2628,7 +2772,7 @@ export async function GET(req: NextRequest) {
                 upstreamRes,
                 stream.mimeType || 'audio/mp4',
                 corsHeaders,
-                { requestedRange: upstreamRange, preferMp4 }
+                { requestedRange: upstreamRange, preferMp4, signal: req.signal }
               );
               if ('response' in candidate) {
                 return { response: candidate.response };

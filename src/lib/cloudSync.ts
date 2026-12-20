@@ -3,6 +3,7 @@
 
 import {
   doc,
+  getDoc,
   setDoc,
   onSnapshot,
   serverTimestamp,
@@ -25,6 +26,8 @@ import {
   loadSettingsFromStorage,
   saveSettingsToStorage,
   loadPlaylistsFromStorage,
+  loadDeletedPlaylistIdsFromStorage,
+  saveDeletedPlaylistIdsToStorage,
   loadFollowedArtistsFromStorage,
   saveFollowedArtistsToStorage,
   loadFriendUidsFromStorage,
@@ -53,10 +56,15 @@ import {
 } from './themeEngine';
 import { Locale, normalizeLocale } from './i18n/core';
 import {
-  mergePlaylistImportSources,
   normalizePlaylistImportSource,
   type PlaylistImportSource,
 } from './playlistSync';
+import {
+  isPlaylistTombstoned,
+  mergeDeletedPlaylistIds,
+  mergeSyncedPlaylists,
+  normalizeDeletedPlaylistIds,
+} from './playlistTombstones';
 
 export interface CloudPlaylistRef {
   id: string;
@@ -66,6 +74,8 @@ export interface CloudPlaylistRef {
   collabPlaylistId?: string;
   importSource?: PlaylistImportSource;
   trackIds: string[];
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export interface HandoffTrackSnapshot {
@@ -101,6 +111,7 @@ export interface CloudPlaybackState {
 export interface CloudProfileData {
   likedIds: Record<string, boolean>;
   playlists: CloudPlaylistRef[];
+  deletedPlaylistIds?: Record<string, number>;
   savedOnlineTracks: Omit<StoredOnlineTrack, 'waveform'>[];
   customDspPresets: CustomDSPPreset[];
   followedArtists?: FollowedArtist[];
@@ -415,11 +426,18 @@ function mergeTasteProfiles(
   });
 }
 
-function mergeLocalAndCloud(
+export function mergeLocalAndCloud(
   cloud: Partial<CloudProfileData> | undefined,
   local: CloudProfileData
 ): CloudProfileData {
-  if (!cloud) return local;
+  if (!cloud) {
+    const cleanDeleted = normalizeDeletedPlaylistIds(local.deletedPlaylistIds);
+    return {
+      ...local,
+      playlists: (local.playlists || []).filter((pl) => !isPlaylistTombstoned(pl, cleanDeleted)),
+      deletedPlaylistIds: cleanDeleted,
+    };
+  }
 
   // 1. Merge Liked IDs (union of positive likes, excluding legacy demo IDs)
   const mergedLiked: Record<string, boolean> = {};
@@ -456,88 +474,15 @@ function mergeLocalAndCloud(
   }
   const mergedTracks = stripWaveforms(Array.from(tracksMap.values()));
 
-  // 3. Merge Playlists by ID, normalized name, or identical non-empty track composition
-  const normalizePlaylistNameKey = (name?: string) =>
-    (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const buildTrackCompositionKey = (ids: string[]) => {
-    const unique = Array.from(new Set(ids)).sort();
-    return unique.length > 0 ? unique.join('|') : '';
-  };
-
-  const playlistMap = new Map<string, CloudPlaylistRef>();
-  const playlistIdByName = new Map<string, string>();
-  const playlistIdByComposition = new Map<string, string>();
-
-  const registerPlaylistIndexes = (ref: CloudPlaylistRef) => {
-    const nameKey = normalizePlaylistNameKey(ref.name);
-    if (nameKey && !playlistIdByName.has(nameKey)) {
-      playlistIdByName.set(nameKey, ref.id);
-    }
-    const compKey = buildTrackCompositionKey(ref.trackIds);
-    if (compKey && !playlistIdByComposition.has(compKey)) {
-      playlistIdByComposition.set(compKey, ref.id);
-    }
-  };
-
-  for (const pl of cloud.playlists || []) {
-    if (pl?.id) {
-      const cleanSource = normalizePlaylistImportSource(pl.importSource);
-      const ref: CloudPlaylistRef = {
-        id: pl.id,
-        name: pl.name,
-        ...(pl.description ? { description: pl.description } : {}),
-        ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-        ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-        ...(cleanSource ? { importSource: cleanSource } : {}),
-        trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
-      };
-      playlistMap.set(pl.id, ref);
-      registerPlaylistIndexes(ref);
-    }
-  }
-  for (const pl of local.playlists || []) {
-    if (pl?.id) {
-      const cleanLocalIds = (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id));
-      const cleanLocalSource = normalizePlaylistImportSource(pl.importSource);
-      const localNameKey = normalizePlaylistNameKey(pl.name);
-      const localCompKey = buildTrackCompositionKey(cleanLocalIds);
-      const matchedId =
-        (playlistMap.has(pl.id) ? pl.id : undefined) ||
-        (localNameKey ? playlistIdByName.get(localNameKey) : undefined) ||
-        (localCompKey ? playlistIdByComposition.get(localCompKey) : undefined);
-      const existing = matchedId ? playlistMap.get(matchedId) : undefined;
-      if (existing) {
-        const mergedIds = [...existing.trackIds];
-        cleanLocalIds.forEach((id) => {
-          if (!mergedIds.includes(id)) mergedIds.push(id);
-        });
-        existing.trackIds = mergedIds;
-        if (pl.id === existing.id && pl.name) existing.name = pl.name;
-        if (pl.description && !existing.description) existing.description = pl.description;
-        if (pl.coverUrl && !existing.coverUrl) existing.coverUrl = pl.coverUrl;
-        if (pl.collabPlaylistId && !existing.collabPlaylistId) {
-          existing.collabPlaylistId = pl.collabPlaylistId;
-        }
-        const mergedSource = mergePlaylistImportSources(existing.importSource, cleanLocalSource);
-        if (mergedSource) {
-          existing.importSource = mergedSource;
-        }
-        registerPlaylistIndexes(existing);
-      } else {
-        const created: CloudPlaylistRef = {
-          id: pl.id,
-          name: pl.name,
-          ...(pl.description ? { description: pl.description } : {}),
-          ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
-          ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
-          ...(cleanLocalSource ? { importSource: cleanLocalSource } : {}),
-          trackIds: cleanLocalIds,
-        };
-        playlistMap.set(pl.id, created);
-        registerPlaylistIndexes(created);
-      }
-    }
-  }
+  // 3. Merge Playlists with tombstones (deleted playlists stay deleted; newer updatedAt wins)
+  const { playlists: mergedPlaylists, deletedPlaylistIds: mergedDeletedPlaylistIds } =
+    mergeSyncedPlaylists({
+      cloudPlaylists: cloud.playlists || [],
+      localPlaylists: local.playlists || [],
+      cloudDeleted: cloud.deletedPlaylistIds,
+      localDeleted: local.deletedPlaylistIds,
+      filterTrackId: (id) => !isLegacyDemoTrackId(id),
+    });
 
   // 4. Merge Custom DSP Presets by ID
   const presetMap = new Map<string, CustomDSPPreset>();
@@ -609,7 +554,8 @@ function mergeLocalAndCloud(
 
   return {
     likedIds: mergedLiked,
-    playlists: Array.from(playlistMap.values()),
+    playlists: mergedPlaylists,
+    deletedPlaylistIds: mergedDeletedPlaylistIds,
     savedOnlineTracks: mergedTracks,
     customDspPresets: Array.from(presetMap.values()),
     followedArtists: mergedFollowedArtists,
@@ -685,9 +631,12 @@ function collectFallbackFromStorage(): CloudProfileData {
         ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
         ...(p.collabPlaylistId ? { collabPlaylistId: p.collabPlaylistId } : {}),
         ...(cleanSource ? { importSource: cleanSource } : {}),
+        ...(p.createdAt ? { createdAt: p.createdAt } : {}),
+        ...(p.updatedAt ? { updatedAt: p.updatedAt } : p.createdAt ? { updatedAt: p.createdAt } : {}),
         trackIds: p.trackIds || [],
       };
     }),
+    deletedPlaylistIds: loadDeletedPlaylistIdsFromStorage(),
     savedOnlineTracks: stripWaveforms(loadOnlineTracksFromStorage()),
     customDspPresets: loadCustomDSPPresetsFromStorage(),
     followedArtists: loadFollowedArtistsFromStorage(),
@@ -710,9 +659,14 @@ function collectFallbackFromStorage(): CloudProfileData {
 }
 
 function buildCanonicalProfileSnapshot(payload: CloudProfileData) {
+  const cleanDeleted = normalizeDeletedPlaylistIds(payload.deletedPlaylistIds);
+  const cleanPlaylists = (payload.playlists || []).filter(
+    (pl) => !isPlaylistTombstoned(pl, cleanDeleted)
+  );
   return sanitizeForFirestore({
     likedIds: payload.likedIds,
-    playlists: payload.playlists,
+    playlists: cleanPlaylists,
+    deletedPlaylistIds: cleanDeleted,
     savedOnlineTracks: stripWaveforms(payload.savedOnlineTracks as StoredOnlineTrack[]),
     customDspPresets: payload.customDspPresets,
     followedArtists: Array.isArray(payload.followedArtists) ? payload.followedArtists.slice(0, 120) : [],
@@ -786,15 +740,14 @@ export async function writePlaybackStateNow(playbackState: CloudPlaybackState): 
 
   const profileRef = doc(db, 'users', activeUid, 'profile', 'main');
   try {
-    await setDoc(
-      profileRef,
-      sanitizeForFirestore({
-        playbackState,
-        clientId: CLIENT_ID,
-        updatedAt: serverTimestamp(),
-      }),
-      { merge: true }
-    );
+    const playbackWrite = sanitizeForFirestore({
+      playbackState,
+      clientId: CLIENT_ID,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(profileRef, playbackWrite, {
+      mergeFields: ['playbackState', 'clientId', 'updatedAt'],
+    });
     lastSyncedPlaybackFingerprint = playbackFingerprint;
   } catch (err) {
     console.warn('[CLOUD SYNC] Playback handoff write error:', err);
@@ -834,6 +787,137 @@ function hasMeaningfulLocalLibraryData(data: CloudProfileData): boolean {
   );
 }
 
+const RESUME_PULL_THROTTLE_MS = 15_000;
+let lastResumePullAt = 0;
+let resumePullInFlight = false;
+let resumePullCleanup: (() => void) | null = null;
+
+function buildNormalizedRemoteProfile(
+  cloudData: CloudProfileData,
+  localState: CloudProfileData
+): CloudProfileData {
+  const cleanLiked: Record<string, boolean> = {};
+  for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
+    if (liked && !isLegacyDemoTrackId(id)) cleanLiked[id] = true;
+  }
+  const mergedDeleted = mergeDeletedPlaylistIds(
+    cloudData.deletedPlaylistIds,
+    localState.deletedPlaylistIds
+  );
+  const filteredPlaylists = (cloudData.playlists || [])
+    .filter((pl) => pl?.id && !isPlaylistTombstoned(pl, mergedDeleted))
+    .map((pl) => {
+      const cleanSource = normalizePlaylistImportSource(pl.importSource);
+      const { importSource: _omitSource, ...restPl } = pl;
+      return {
+        ...restPl,
+        ...(cleanSource ? { importSource: cleanSource } : {}),
+        trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
+      };
+    });
+
+  return {
+    likedIds: cleanLiked,
+    playlists: filteredPlaylists,
+    deletedPlaylistIds: mergedDeleted,
+    savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
+    customDspPresets: cloudData.customDspPresets || [],
+    followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],
+    friendUids: normalizeIdList(cloudData.friendUids),
+    tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
+    dspPreset: cloudData.dspPreset || 'original',
+    eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    crossfadeDuration: cloudData.crossfadeDuration ?? 0,
+    autoRadio: cloudData.autoRadio ?? true,
+    autoGain: cloudData.autoGain ?? false,
+    preservesPitch: cloudData.preservesPitch ?? true,
+    audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
+    autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
+    tasteOnboardingDone: Boolean(cloudData.tasteOnboardingDone),
+    shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
+    ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
+    hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
+    themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
+  };
+}
+
+function attachResumePullListeners(uid: string): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !db) return;
+  if (resumePullCleanup) {
+    resumePullCleanup();
+    resumePullCleanup = null;
+  }
+
+  const triggerPull = () => {
+    if (
+      activeUid !== uid ||
+      !db ||
+      !hasCompletedInitialMerge ||
+      isApplyingRemote ||
+      syncDebounceTimer !== null ||
+      resumePullInFlight
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastResumePullAt < RESUME_PULL_THROTTLE_MS) return;
+
+    lastResumePullAt = now;
+    resumePullInFlight = true;
+    const profileRef = doc(db, 'users', uid, 'profile', 'main');
+    void getDoc(profileRef)
+      .then((snap) => {
+        if (activeUid !== uid || !snap.exists() || syncDebounceTimer !== null) return;
+        const cloudData = snap.data() as CloudProfileData | undefined;
+        if (!cloudData || cloudData.clientId === CLIENT_ID) return;
+
+        if (cloudData.playbackState?.track?.id) {
+          handoffListener?.(cloudData.playbackState);
+        }
+
+        const localState = stateCollectorCallback?.() || collectFallbackFromStorage();
+        const normalized = buildNormalizedRemoteProfile(cloudData, localState);
+        const incomingFingerprint = computeProfileFingerprint(normalized);
+        if (lastSyncedUid === uid && lastSyncedProfileFingerprint === incomingFingerprint) {
+          return;
+        }
+
+        isApplyingRemote = true;
+        try {
+          persistMergedLocally(normalized);
+          lastSyncedUid = uid;
+          lastSyncedProfileFingerprint = incomingFingerprint;
+          remoteApplyCallback?.(normalized);
+          emitStatus('synced');
+        } finally {
+          isApplyingRemote = false;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        resumePullInFlight = false;
+      });
+  };
+
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      triggerPull();
+    }
+  };
+  const onFocus = () => {
+    triggerPull();
+  };
+
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('focus', onFocus);
+  resumePullCleanup = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('focus', onFocus);
+  };
+}
+
 export function startCloudSync(
   uid: string,
   options?: {
@@ -864,6 +948,7 @@ export function startCloudSync(
   };
 
   const profileRef = doc(db, 'users', uid, 'profile', 'main');
+  attachResumePullListeners(uid);
 
   unsubscribeSnapshot = onSnapshot(
     profileRef,
@@ -929,40 +1014,7 @@ export function startCloudSync(
         return;
       }
 
-      const cleanLiked: Record<string, boolean> = {};
-      for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
-        if (liked && !isLegacyDemoTrackId(id)) cleanLiked[id] = true;
-      }
-      const normalized: CloudProfileData = {
-        likedIds: cleanLiked,
-        playlists: (cloudData.playlists || []).map((pl) => {
-          const cleanSource = normalizePlaylistImportSource(pl.importSource);
-          const { importSource: _omitSource, ...restPl } = pl;
-          return {
-            ...restPl,
-            ...(cleanSource ? { importSource: cleanSource } : {}),
-            trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoTrackId(id)),
-          };
-        }),
-        savedOnlineTracks: (cloudData.savedOnlineTracks || []).filter((t) => !isLegacyDemoTrack(t)),
-        customDspPresets: cloudData.customDspPresets || [],
-        followedArtists: Array.isArray(cloudData.followedArtists) ? cloudData.followedArtists : [],
-        friendUids: normalizeIdList(cloudData.friendUids),
-        tasteProfile: normalizeTasteProfile(cloudData.tasteProfile || loadTasteProfile()),
-        dspPreset: cloudData.dspPreset || 'original',
-        eqGains: cloudData.eqGains || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        crossfadeDuration: cloudData.crossfadeDuration ?? 0,
-        autoRadio: cloudData.autoRadio ?? true,
-        autoGain: cloudData.autoGain ?? false,
-        preservesPitch: cloudData.preservesPitch ?? true,
-        audioQuality: cloudData.audioQuality === 'saver' ? 'saver' : 'high',
-        autoCacheLikesWifi: Boolean(cloudData.autoCacheLikesWifi),
-        tasteOnboardingDone: Boolean(cloudData.tasteOnboardingDone),
-        shareActivityPublicly: cloudData.shareActivityPublicly ?? true,
-        ...(cloudData.locale ? { locale: normalizeLocale(cloudData.locale) } : {}),
-        hiddenSystemPlaylistIds: normalizeIdList(cloudData.hiddenSystemPlaylistIds),
-        themeConfig: normalizeThemeConfig(cloudData.themeConfig || loadThemeFromStorage()),
-      };
+      const normalized = buildNormalizedRemoteProfile(cloudData, localState);
 
       // Skip profile overwrite if only playbackState / metadata changed on another device
       const incomingFingerprint = computeProfileFingerprint(normalized);
@@ -990,6 +1042,7 @@ export function startCloudSync(
 
 function persistMergedLocally(data: CloudProfileData) {
   saveLikedToStorage(data.likedIds);
+  saveDeletedPlaylistIdsToStorage(data.deletedPlaylistIds || {});
   saveOnlineTracksToStorage(data.savedOnlineTracks as StoredOnlineTrack[]);
   saveCustomDSPPresetsToStorage(data.customDspPresets);
   if (Array.isArray(data.followedArtists)) {
@@ -1034,10 +1087,30 @@ export function scheduleCloudSync(): void {
   }, 4500);
 }
 
+/**
+ * Immediately flush profile state to Firestore bypassing the 4.5s debounce.
+ * Used for destructive actions like deleting a playlist so closing the tab/PWA right after never drops the deletion.
+ */
+export async function flushCloudSyncNow(): Promise<boolean> {
+  if (syncDebounceTimer) {
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = null;
+  }
+  if (!activeUid || !db || !isFirebaseConfigured || isApplyingRemote || !hasCompletedInitialMerge) {
+    return false;
+  }
+  const payload = stateCollectorCallback?.() || collectFallbackFromStorage();
+  return await writeProfileToFirestore(activeUid, payload, true);
+}
+
 export function stopCloudSync(): void {
   if (syncDebounceTimer) {
     clearTimeout(syncDebounceTimer);
     syncDebounceTimer = null;
+  }
+  if (resumePullCleanup) {
+    resumePullCleanup();
+    resumePullCleanup = null;
   }
   if (unsubscribeSnapshot) {
     unsubscribeSnapshot();
@@ -1050,5 +1123,7 @@ export function stopCloudSync(): void {
   lastSyncedUid = null;
   lastSyncedProfileFingerprint = null;
   lastSyncedPlaybackFingerprint = null;
+  lastResumePullAt = 0;
+  resumePullInFlight = false;
   emitStatus('idle');
 }

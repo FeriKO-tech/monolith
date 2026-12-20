@@ -10,6 +10,7 @@ import {
   type PlaylistImportProvider,
   type PlaylistImportSource,
 } from './playlistSync';
+import { normalizeDeletedPlaylistIds } from './playlistTombstones';
 
 export type { PlaylistImportProvider, PlaylistImportSource };
 
@@ -59,6 +60,7 @@ export interface StoredOnlineTrack {
   waveform?: number[];
   streamUrl?: string;
   source?: 'audius' | 'youtube' | 'soundcloud' | 'spotify' | 'demo' | 'local';
+  catalogMeta?: boolean;
   externalUrl?: string;
   bitrate?: string;
   sampleRate?: string;
@@ -75,6 +77,7 @@ export interface SerializedPlaylist {
   trackIds: string[];
   cachedTracks?: Omit<StoredOnlineTrack, 'waveform'>[];
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface CustomDSPPreset {
@@ -474,6 +477,7 @@ export function clearAccountSessionStorage(): void {
     cancelPendingStorageWrites();
     localStorage.removeItem(LIKED_KEY);
     localStorage.removeItem(PLAYLISTS_KEY);
+    localStorage.removeItem(DELETED_PLAYLISTS_KEY);
     localStorage.removeItem(ONLINE_SAVED_KEY);
     localStorage.removeItem(CUSTOM_DSP_PRESETS_KEY);
     localStorage.removeItem(TASTE_PROFILE_KEY);
@@ -502,7 +506,7 @@ export function clearAccountSessionStorage(): void {
 export function hasValidAudioStreamUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
-  return /^(\/api\/music\/stream|https?:\/\/|blob:|data:audio\/)/i.test(trimmed);
+  return /^(\/api\/music\/(?:stream|resolve-track)|https?:\/\/|blob:|data:audio\/)/i.test(trimmed);
 }
 
 export function isLegacyDemoTrackId(id?: string | null): boolean {
@@ -555,7 +559,13 @@ export function isLegacyDemoTrack(
   if (
     !isLocalTrack &&
     !hasValidAudioStreamUrl(track.streamUrl) &&
+    source !== 'soundcloud' &&
+    source !== 'spotify' &&
     !id.startsWith('yt-') &&
+    !id.startsWith('sc-') &&
+    !id.startsWith('sp-') &&
+    !id.startsWith('dz-') &&
+    !id.startsWith('it-') &&
     !id.startsWith('audius-')
   ) {
     return true;
@@ -896,13 +906,34 @@ export function savePlaylistsToStorage(
     coverUrl?: string;
     collabPlaylistId?: string;
     importSource?: PlaylistImportSource;
+    createdAt?: number;
+    updatedAt?: number;
     tracks: any[];
-  }[]
+  }[],
+  options?: { immediate?: boolean }
 ): void {
   if (typeof window === 'undefined') return;
   const now = Date.now();
+  const prevById = new Map<string, SerializedPlaylist>();
+  const existing = cachedPlaylists ?? loadPlaylistsFromStorage();
+  for (const prev of existing) {
+    if (prev?.id) prevById.set(prev.id, prev);
+  }
   const serialized: SerializedPlaylist[] = playlists.map((pl) => {
     const cleanImportSource = normalizePlaylistImportSource(pl.importSource);
+    const prev = prevById.get(pl.id);
+    const createdAt =
+      typeof pl.createdAt === 'number' && Number.isFinite(pl.createdAt) && pl.createdAt > 0
+        ? pl.createdAt
+        : prev?.createdAt && Number.isFinite(prev.createdAt) && prev.createdAt > 0
+        ? prev.createdAt
+        : now;
+    const updatedAt =
+      typeof pl.updatedAt === 'number' && Number.isFinite(pl.updatedAt) && pl.updatedAt > 0
+        ? pl.updatedAt
+        : prev?.updatedAt && Number.isFinite(prev.updatedAt) && prev.updatedAt > 0
+        ? prev.updatedAt
+        : createdAt;
     return {
       id: pl.id,
       name: pl.name,
@@ -913,12 +944,22 @@ export function savePlaylistsToStorage(
       trackIds: pl.tracks.map((t) => t.id),
       // Store compact representation of tracks without waveform/buffer for fast offline recovery
       cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
-      createdAt: now,
+      createdAt,
+      updatedAt,
     };
   });
   cachedPlaylists = serialized;
-  pendingPlaylists = serialized;
   ensureStorageFlushListeners();
+  if (options?.immediate) {
+    if (playlistsSaveTimer !== null) {
+      clearTimeout(playlistsSaveTimer);
+      playlistsSaveTimer = null;
+    }
+    pendingPlaylists = null;
+    writePlaylistsImmediate(serialized);
+    return;
+  }
+  pendingPlaylists = serialized;
   if (playlistsSaveTimer !== null) {
     clearTimeout(playlistsSaveTimer);
   }
@@ -930,6 +971,30 @@ export function savePlaylistsToStorage(
       writePlaylistsImmediate(toWrite);
     }
   }, STORAGE_SAVE_DEBOUNCE_MS);
+}
+
+const DELETED_PLAYLISTS_KEY = 'monolith_deleted_playlists';
+
+export function loadDeletedPlaylistIdsFromStorage(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(DELETED_PLAYLISTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return normalizeDeletedPlaylistIds(parsed);
+  } catch {
+    return {};
+  }
+}
+
+export function saveDeletedPlaylistIdsToStorage(map: Record<string, number>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const normalized = normalizeDeletedPlaylistIds(map);
+    localStorage.setItem(DELETED_PLAYLISTS_KEY, JSON.stringify(normalized));
+  } catch (err) {
+    console.error('Failed to save deleted playlist tombstones to localStorage:', err);
+  }
 }
 
 const DEVICE_ID_KEY = 'monolith_device_id';

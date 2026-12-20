@@ -1,53 +1,70 @@
 'use client';
 
-import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
-import { Play, Pause, Sparkles, Activity, Radio, Globe, HardDrive, Loader2 } from 'lucide-react';
-import { useMonolithStore, TrackItem } from '@/lib/store';
+import {
+  Play,
+  Pause,
+  Sparkles,
+  Activity,
+  Radio,
+  HardDrive,
+  Loader2,
+  Compass,
+  Disc3,
+  Sliders,
+  Moon,
+  Headphones,
+  Flame,
+  Star,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import {
+  useMonolithStore,
+  buildForYouPayloadFromStore,
+  type TrackItem,
+} from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { formatTime } from '@/lib/utils';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { fetchAudiusMoodDirect } from '@/lib/directProviders';
+import { triggerHaptic } from '@/lib/haptics';
+import { isIOS } from '@/lib/platform';
+import {
+  RADAR_PRESETS,
+  classifyRadarQuadrant,
+  estimateTrackRadarCoords,
+  getAutoVibeDspProfile,
+  getRadarVectorProfile,
+  isValidRadarTrack,
+  scoreTrackForRadarVector,
+  type RadarQuadrantId,
+  type RadarScopeMode,
+} from '@/lib/sonicRadarEngine';
 import { useTranslation } from '@/lib/i18n';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
-const MAX_RADAR_TRACK_DURATION_SEC = 5400;
+const RADAR_FETCH_DEBOUNCE_MS = 350;
+const MAX_VISIBLE_BLIPS = 8;
 
-function isValidRadarTrack(track: TrackItem): boolean {
-  return (
-    typeof track.duration === 'number' &&
-    Number.isFinite(track.duration) &&
-    track.duration > 0 &&
-    track.duration <= MAX_RADAR_TRACK_DURATION_SEC
-  );
-}
-
-const MOOD_ZONE_KEY_MAP: Record<string, string> = {
-  'melodic cybernetic': 'radar.zoneMelodicCybernetic',
-  'high intensity / dark': 'radar.zoneHighIntensityDark',
-  'calm / melancholic noir': 'radar.zoneCalmMelancholicNoir',
-  'ambient / euphoric dream': 'radar.zoneAmbientEuphoricDream',
-  'high intensity / bright outrun': 'radar.zoneHighIntensityBrightOutrun',
-  'intense electronic': 'radar.zoneIntenseElectronic',
-  'deep ambient space': 'radar.zoneDeepAmbientSpace',
-  'bright retro wave': 'radar.zoneBrightRetroWave',
-  'sub-zero darkwave': 'radar.zoneSubZeroDarkwave',
-  'dark industrial': 'radar.zoneDarkIndustrial',
+const QUADRANT_GLOW_MAP: Record<RadarQuadrantId, string> = {
+  'dark-energetic': 'rgba(244, 63, 94, 0.24)',
+  'bright-energetic': 'rgba(34, 211, 238, 0.24)',
+  'dark-calm': 'rgba(139, 92, 246, 0.26)',
+  'bright-calm': 'rgba(16, 185, 129, 0.22)',
+  balanced: 'rgba(var(--accent-rgb), 0.22)',
 };
 
-function getMoodZoneKeyFromCoords(x: number, y: number): string {
-  if (x > 0.25 && y < -0.2) return 'radar.zoneHighIntensityDark';
-  if (x < -0.25 && y < -0.2) return 'radar.zoneCalmMelancholicNoir';
-  if (x < -0.25 && y > 0.2) return 'radar.zoneAmbientEuphoricDream';
-  if (x > 0.25 && y > 0.2) return 'radar.zoneHighIntensityBrightOutrun';
-  if (x > 0.3) return 'radar.zoneIntenseElectronic';
-  if (x < -0.3) return 'radar.zoneDeepAmbientSpace';
-  if (y > 0.3) return 'radar.zoneBrightRetroWave';
-  if (y < -0.3) return 'radar.zoneSubZeroDarkwave';
-  return 'radar.zoneMelodicCybernetic';
-}
+const PRESET_ICON_MAP = {
+  'night-drift': Moon,
+  'focus-coding': Headphones,
+  'gym-overdrive': Flame,
+  nostalgia: Star,
+} as const;
 
 export const MoodMatrix: React.FC = () => {
   const { t } = useTranslation();
@@ -56,73 +73,187 @@ export const MoodMatrix: React.FC = () => {
     currentTrack,
     isPlaying,
     setIsPlaying,
-    playTrack,
-    queue,
-    queueIndex,
+    launchRadarStream,
     startRadioForTrack,
     streamNodeStatus,
+    radarCoords,
+    setRadarCoords,
+    radarAutoVibeEnabled,
+    radarAutoVibeActiveProfile,
+    setRadarAutoVibeEnabled,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       setIsPlaying: s.setIsPlaying,
-      playTrack: s.playTrack,
-      queue: s.queue,
-      queueIndex: s.queueIndex,
+      launchRadarStream: s.launchRadarStream,
       startRadioForTrack: s.startRadioForTrack,
       streamNodeStatus: s.streamNodeStatus,
+      radarCoords: s.radarCoords,
+      setRadarCoords: s.setRadarCoords,
+      radarAutoVibeEnabled: s.radarAutoVibeEnabled,
+      radarAutoVibeActiveProfile: s.radarAutoVibeActiveProfile,
+      setRadarAutoVibeEnabled: s.setRadarAutoVibeEnabled,
     }))
   );
 
   const matrixRef = useRef<HTMLDivElement | null>(null);
+  const moodDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastQuadrantRef = useRef<RadarQuadrantId>(
+    classifyRadarQuadrant(radarCoords.x, radarCoords.y)
+  );
 
-  // Radar Mode: Online Real-Time Radar vs Local Vault Library
-  const [radarMode, setRadarMode] = useState<'online' | 'vault'>('online');
-  const [onlineMoodTracks, setOnlineMoodTracks] = useState<TrackItem[]>([]);
-  const [isMoodLoading, setIsMoodLoading] = useState(false);
-  const [moodLabel, setMoodLabel] = useState('Melodic Cybernetic');
-
-  // Radar White Seeker Point Coordinates (-1 to 1)
-  const [seeker, setSeeker] = useState<{ x: number; y: number }>({ x: 0.1, y: -0.1 });
+  const [isIosClient, setIsIosClient] = useState(false);
+  const [radarScope, setRadarScope] = useState<RadarScopeMode>('taste');
+  const [seeker, setSeeker] = useState<{ x: number; y: number }>(() => ({
+    x: radarCoords.x,
+    y: radarCoords.y,
+  }));
   const [isDragging, setIsDragging] = useState(false);
-  const [hoveredTrack, setHoveredTrack] = useState<TrackItem | null>(null);
+  const [onlineTracks, setOnlineTracks] = useState<TrackItem[]>([]);
+  const [sourceMix, setSourceMix] = useState<{ youtube: number; soundcloud: number }>({
+    youtube: 0,
+    soundcloud: 0,
+  });
+  const [isRadarLoading, setIsRadarLoading] = useState(false);
+  const [inspectedBlipId, setInspectedBlipId] = useState<string | null>(null);
+  const [showAllPreview, setShowAllPreview] = useState(false);
 
-  const moodDebounceRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Debounced fetch for Online Radar Mode (450ms debounce + AbortController race guard)
   useEffect(() => {
-    if (radarMode !== 'online') return;
+    setIsIosClient(isIOS());
+  }, []);
 
-    if (moodDebounceRef.current) clearTimeout(moodDebounceRef.current);
+  // Anchor track ID only triggers refetch when scope === 'track'
+  const anchoredTrackId = radarScope === 'track' ? currentTrack?.id ?? null : null;
+
+  const vectorProfile = useMemo(
+    () => getRadarVectorProfile(seeker.x, seeker.y),
+    [seeker.x, seeker.y]
+  );
+
+  const localizedZoneLabel = useMemo(
+    () => t(vectorProfile.zoneKey as Parameters<typeof t>[0]),
+    [vectorProfile.zoneKey, t]
+  );
+
+  const activeAutoVibeLabel = useMemo(() => {
+    if (!radarAutoVibeEnabled) return t('radar.autoVibeSub');
+    const profile = getAutoVibeDspProfile(seeker.x, seeker.y);
+    if (!profile || !radarAutoVibeActiveProfile) return t('radar.autoVibeNeutral');
+    return t(profile.labelKey as Parameters<typeof t>[0]);
+  }, [radarAutoVibeEnabled, radarAutoVibeActiveProfile, seeker.x, seeker.y, t]);
+
+  // If user switches to "From Track" while nothing plays, gently fall back to "My Taste"
+  useEffect(() => {
+    if (radarScope === 'track' && !currentTrack) {
+      setRadarScope('taste');
+    }
+  }, [radarScope, currentTrack]);
+
+  // Debounced personalized dual-graph fetch (350ms debounce + AbortController race guard)
+  useEffect(() => {
+    if (radarScope === 'vault') {
+      setIsRadarLoading(false);
+      return;
+    }
+
+    if (moodDebounceRef.current) {
+      clearTimeout(moodDebounceRef.current);
+      moodDebounceRef.current = null;
+    }
 
     let isCancelled = false;
     const controller = new AbortController();
 
     moodDebounceRef.current = setTimeout(async () => {
       if (isCancelled || controller.signal.aborted) return;
-      setIsMoodLoading(true);
+      setIsRadarLoading(true);
+      setInspectedBlipId(null);
+
       try {
         if (streamNodeStatus === 'offline') {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
           if (isCancelled || controller.signal.aborted) return;
-          setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
-          setMoodLabel(direct.moodLabel);
-        } else {
-          const res = await fetch(
-            resolveApiUrl(
-              `/api/music/recommend?mode=mood&x=${seeker.x}&y=${seeker.y}&qHint=${encodeURIComponent('official audio')}`
-            ),
-            { signal: controller.signal }
-          );
+          const valid = direct.tracks.filter(isValidRadarTrack).map((tr, idx, arr) => ({
+            ...tr,
+            mood: estimateTrackRadarCoords(tr, seeker.x, seeker.y, idx, arr.length),
+          }));
+          setOnlineTracks(valid);
+          setSourceMix({ youtube: 0, soundcloud: 0 });
+          return;
+        }
+
+        const s = useMonolithStore.getState();
+        const tastePayload = buildForYouPayloadFromStore();
+        const familiarIds = Array.from(
+          new Set([
+            ...s.library.map((tr) => tr.id),
+            ...s.history.map((tr) => tr.id),
+            ...Object.keys(s.likedIds).filter((id) => s.likedIds[id]),
+          ])
+        ).slice(0, 60);
+        const familiarArtists = Array.from(
+          new Set([
+            ...(tastePayload.favoriteArtists || []),
+            ...s.followedArtists.map((a) => a.name),
+            ...s.history.slice(0, 15).map((tr) => tr.artist),
+          ])
+        ).slice(0, 20);
+
+        const activeTrack = s.currentTrack;
+        const res = await fetch(resolveApiUrl('/api/music/recommend'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            mode: 'radar',
+            radarScope,
+            x: seeker.x,
+            y: seeker.y,
+            seeds: tastePayload.seeds.slice(0, 5),
+            currentTrack:
+              radarScope === 'track' && activeTrack
+                ? {
+                    id: activeTrack.id,
+                    title: activeTrack.title,
+                    artist: activeTrack.artist,
+                    genre: activeTrack.genre,
+                    source: activeTrack.source || 'youtube',
+                  }
+                : null,
+            favoriteArtists: tastePayload.favoriteArtists || [],
+            familiarIds,
+            familiarArtists,
+            dislikedIds: tastePayload.dislikedIds || [],
+            dislikedArtists: tastePayload.dislikedArtists || [],
+            excludeIds: tastePayload.excludeIds || [],
+            limit: 18,
+          }),
+        });
+
+        if (isCancelled || controller.signal.aborted) return;
+
+        if (res.ok) {
+          const data = await res.json();
           if (isCancelled || controller.signal.aborted) return;
-          if (res.ok) {
-            const data = await res.json();
-            if (isCancelled || controller.signal.aborted) return;
-            if (data?.tracks && Array.isArray(data.tracks)) {
-              setOnlineMoodTracks(data.tracks.filter(isValidRadarTrack));
-              if (data.moodLabel) setMoodLabel(data.moodLabel);
-            }
+          if (Array.isArray(data?.tracks)) {
+            const cleaned: TrackItem[] = data.tracks
+              .filter(isValidRadarTrack)
+              .map((tr: TrackItem, idx: number, arr: TrackItem[]) => ({
+                ...tr,
+                mood:
+                  tr.mood &&
+                  Number.isFinite(tr.mood.x) &&
+                  Number.isFinite(tr.mood.y)
+                    ? tr.mood
+                    : estimateTrackRadarCoords(tr, seeker.x, seeker.y, idx, arr.length),
+              }));
+            setOnlineTracks(cleaned);
+            setSourceMix({
+              youtube: Number(data?.sourceMix?.youtube) || 0,
+              soundcloud: Number(data?.sourceMix?.soundcloud) || 0,
+            });
           }
         }
       } catch (err) {
@@ -133,19 +264,22 @@ export const MoodMatrix: React.FC = () => {
         ) {
           return;
         }
-        console.warn('[RADAR] Failed to load online mood tracks, trying Audius direct:', err);
         try {
           const direct = await fetchAudiusMoodDirect(seeker.x, seeker.y);
           if (isCancelled || controller.signal.aborted) return;
-          setOnlineMoodTracks(direct.tracks.filter(isValidRadarTrack));
-          setMoodLabel(direct.moodLabel);
+          const valid = direct.tracks.filter(isValidRadarTrack).map((tr, idx, arr) => ({
+            ...tr,
+            mood: estimateTrackRadarCoords(tr, seeker.x, seeker.y, idx, arr.length),
+          }));
+          setOnlineTracks(valid);
+          setSourceMix({ youtube: 0, soundcloud: 0 });
         } catch {}
       } finally {
         if (!isCancelled && !controller.signal.aborted) {
-          setIsMoodLoading(false);
+          setIsRadarLoading(false);
         }
       }
-    }, 450);
+    }, RADAR_FETCH_DEBOUNCE_MS);
 
     return () => {
       isCancelled = true;
@@ -154,83 +288,91 @@ export const MoodMatrix: React.FC = () => {
         clearTimeout(moodDebounceRef.current);
         moodDebounceRef.current = null;
       }
-      setIsMoodLoading(false);
     };
-  }, [radarMode, seeker.x, seeker.y, streamNodeStatus]);
+  }, [radarScope, seeker.x, seeker.y, streamNodeStatus, anchoredTrackId]);
 
-  // Calculate coordinates from click / drag
+  const commitSeekerCoords = (rawX: number, rawY: number, isPreset = false) => {
+    const nextX = Number(Math.max(-1, Math.min(1, rawX)).toFixed(3));
+    const nextY = Number(Math.max(-1, Math.min(1, rawY)).toFixed(3));
+    const nextQuad = classifyRadarQuadrant(nextX, nextY);
+
+    if (isPreset || nextQuad !== lastQuadrantRef.current) {
+      lastQuadrantRef.current = nextQuad;
+      triggerHaptic('light');
+    }
+
+    setSeeker({ x: nextX, y: nextY });
+    setRadarCoords({ x: nextX, y: nextY });
+  };
+
   const updateSeekerFromPointer = (clientX: number, clientY: number) => {
     const el = matrixRef.current;
     if (!el) return;
 
     const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const rawX = (clientX - rect.left) / rect.width;
     const rawY = (clientY - rect.top) / rect.height;
 
-    // Map 0..1 to -1..1 (Y inverted so top is +1 Bright, bottom is -1 Dark)
+    // X: -1 (Dark / Underground) .. +1 (Bright / Melodic)
+    // Y: +1 (Energetic / Drive at top) .. -1 (Calm / Night at bottom)
     const normX = Math.max(-1, Math.min(1, rawX * 2 - 1));
     const normY = Math.max(-1, Math.min(1, (1 - rawY) * 2 - 1));
 
-    setSeeker({ x: Number(normX.toFixed(3)), y: Number(normY.toFixed(3)) });
+    commitSeekerCoords(normX, normY, false);
   };
 
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     setIsDragging(true);
+    setInspectedBlipId(null);
     updateSeekerFromPointer(e.clientX, e.clientY);
     try {
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    } catch {
-      // Ignored
-    }
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (isDragging) {
-      updateSeekerFromPointer(e.clientX, e.clientY);
-    }
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    updateSeekerFromPointer(e.clientX, e.clientY);
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (isDragging) {
-      setIsDragging(false);
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {
-        // Ignored
-      }
-    }
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
   };
 
-  // Active pool of tracks (Online radar streams vs Local Vault)
-  const activePool = useMemo(
-    () => (radarMode === 'online' ? onlineMoodTracks.filter(isValidRadarTrack) : library),
-    [radarMode, onlineMoodTracks, library]
+  // Active pool: online personalized dual-graph tracks vs local vault ranked by vector
+  const rankedTracks = useMemo<TrackItem[]>(() => {
+    if (radarScope !== 'vault') {
+      return onlineTracks.filter(isValidRadarTrack);
+    }
+    const validVault = library.filter(isValidRadarTrack);
+    const scored = [...validVault]
+      .map((tr) => ({
+        track: tr,
+        score: scoreTrackForRadarVector(tr, vectorProfile, { radarScope: 'vault' }),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 20);
+
+    return scored.map((entry, idx, arr) => ({
+      ...entry.track,
+      mood: estimateTrackRadarCoords(entry.track, seeker.x, seeker.y, idx, arr.length),
+    }));
+  }, [radarScope, onlineTracks, library, vectorProfile, seeker.x, seeker.y]);
+
+  const liveBlips = useMemo(() => rankedTracks.slice(0, MAX_VISIBLE_BLIPS), [rankedTracks]);
+  const previewTracks = useMemo(
+    () => (showAllPreview ? rankedTracks : rankedTracks.slice(0, 5)),
+    [rankedTracks, showAllPreview]
   );
 
-  // Sort active pool by Euclidean distance to seeker point
-  const sortedTracks = useMemo(() => {
-    return [...activePool]
-      .map((t) => {
-        const dx = t.mood.x - seeker.x;
-        const dy = t.mood.y - seeker.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        return { track: t, distance };
-      })
-      .sort((a, b) => a.distance - b.distance);
-  }, [activePool, seeker]);
-
-  const handlePlayTrack = async (track: TrackItem) => {
-    const playlist = sortedTracks.map((st) => st.track);
-    const idx = playlist.findIndex((t) => t.id === track.id);
-    const isSameContextPrefix =
-      idx >= 0 &&
-      playlist.length > 0 &&
-      queueIndex === idx &&
-      queue[idx]?.id === track.id &&
-      queue.length >= playlist.length &&
-      playlist.every((t, i) => queue[i]?.id === t.id);
-
-    if (currentTrack?.id === track.id && isSameContextPrefix) {
+  const handlePlayRadarTrack = async (track: TrackItem) => {
+    const idx = rankedTracks.findIndex((tr) => tr.id === track.id);
+    if (currentTrack?.id === track.id) {
       if (isPlaying) {
         audioEngine.pause();
         setIsPlaying(false);
@@ -239,330 +381,722 @@ export const MoodMatrix: React.FC = () => {
         await audioEngine.resume(track.buffer, useMonolithStore.getState().currentTime);
         setIsPlaying(true);
       }
-    } else {
-      playTrack(track, idx >= 0 ? idx : 0, playlist.length > 0 ? playlist : [track]);
+      return;
     }
+
+    triggerHaptic('medium');
+    await launchRadarStream(
+      rankedTracks.length > 0 ? rankedTracks : [track],
+      idx >= 0 ? idx : 0,
+      {
+        title: `${t('radar.title')} · ${localizedZoneLabel}`,
+        radioFilter: vectorProfile.radioFilter,
+      }
+    );
   };
 
-  const handlePlayRadarMix = () => {
-    if (sortedTracks.length === 0) return;
-    const playlist = sortedTracks.map((st) => st.track);
-    playTrack(playlist[0], 0, playlist);
+  const handleLaunchFullStream = async () => {
+    if (rankedTracks.length === 0) return;
+    triggerHaptic('medium');
+    await launchRadarStream(rankedTracks, 0, {
+      title: `${t('radar.title')} · ${localizedZoneLabel}`,
+      radioFilter: vectorProfile.radioFilter,
+    });
   };
 
-  const localizedMoodLabel = useMemo(() => {
-    const normalized = moodLabel.trim().toLowerCase();
-    const mappedKey = MOOD_ZONE_KEY_MAP[normalized] || getMoodZoneKeyFromCoords(seeker.x, seeker.y);
-    return t(mappedKey as Parameters<typeof t>[0]);
-  }, [moodLabel, seeker.x, seeker.y, t]);
+  const handleToggleAutoVibe = () => {
+    if (isIosClient) return;
+    triggerHaptic('light');
+    setRadarAutoVibeEnabled(!radarAutoVibeEnabled, seeker);
+  };
+
+  const activePresetId = useMemo(() => {
+    for (const preset of RADAR_PRESETS) {
+      const dist = Math.hypot(seeker.x - preset.x, seeker.y - preset.y);
+      if (dist < 0.14) return preset.id;
+    }
+    return null;
+  }, [seeker.x, seeker.y]);
+
+  const seekerLeftPct = ((seeker.x + 1) / 2) * 100;
+  const seekerTopPct = ((1 - seeker.y) / 2) * 100;
 
   return (
-    <div className="p-6 pb-28 max-w-6xl mx-auto space-y-8 select-none">
-      {/* Header Info & Radar Mode Toggle */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="p-1 rounded bg-white text-black font-bold text-xs">
-              <Activity className="w-3.5 h-3.5" />
+    <div className="px-0 sm:px-2 lg:px-4 pt-1 pb-10 max-w-6xl mx-auto space-y-5 sm:space-y-6 select-none">
+      {/* Header Row + Auto-Vibe DSP Toggle */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="p-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] shrink-0">
+              <Activity className="w-4 h-4" />
             </span>
-            <h2 className="font-display font-black text-2xl tracking-tight text-white flex items-center gap-2.5">
+            <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2">
               <span>{t('radar.title')}</span>
-              {isMoodLoading && (
-                <Loader2 className="w-4 h-4 animate-spin text-white/50" />
+              {isRadarLoading && (
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
               )}
             </h2>
             <MonolitikHelpButton topicId="sonic-radar" />
           </div>
-          <p className="text-xs text-white/50 max-w-xl">
+          <p className="text-xs text-white/55 max-w-2xl leading-relaxed">
             {t('radar.subtitle')}
           </p>
         </div>
 
-        {/* Mode Selector & Vector Readout */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          {/* ONLINE RADAR / LOCAL VAULT TOGGLE */}
-          <div className="flex items-center p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-            <button
-              onClick={() => setRadarMode('online')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono transition-all ${
-                radarMode === 'online'
-                  ? 'bg-white text-black font-bold shadow-sm'
-                  : 'text-white/50 hover:text-white'
+        {/* Auto-Vibe DSP Toggle Card */}
+        <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleAutoVibe}
+            disabled={isIosClient}
+            aria-pressed={radarAutoVibeEnabled}
+            className={`group flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border transition-all text-left w-full sm:w-auto ${
+              isIosClient
+                ? 'bg-white/[0.03] border-white/[0.08] opacity-60 cursor-not-allowed'
+                : radarAutoVibeEnabled
+                ? 'bg-[var(--accent)]/16 border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                : 'bg-[var(--bg-surface)]/90 border-[var(--border-subtle)] hover:border-[var(--border-active)]'
+            }`}
+          >
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                radarAutoVibeEnabled && !isIosClient
+                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                  : 'bg-white/[0.06] text-[var(--accent)]'
               }`}
             >
-              <Globe className="w-3 h-3" />
-              <span>{t('radar.modeOnline')}</span>
-            </button>
-            <button
-              onClick={() => setRadarMode('vault')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono transition-all ${
-                radarMode === 'vault'
-                  ? 'bg-white text-black font-bold shadow-sm'
-                  : 'text-white/50 hover:text-white'
-              }`}
-            >
-              <HardDrive className="w-3 h-3" />
-              <span>{t('radar.modeLocal')}</span>
-            </button>
-          </div>
+              <Sliders className="w-4 h-4" />
+            </div>
 
-          {/* Current Vector Readout */}
-          <div className="flex items-center gap-4 bg-white/[0.04] px-4 py-2 rounded-xl border border-white/[0.08] font-mono text-xs">
+            <div className="min-w-0 flex-1 sm:max-w-[205px]">
+              <div className="text-xs font-display font-bold text-white leading-tight truncate">
+                {t('radar.autoVibeTitle')}
+              </div>
+              <div className="text-[10px] font-mono text-white/60 truncate mt-0.5">
+                {isIosClient ? t('radar.autoVibeIosNote') : activeAutoVibeLabel}
+              </div>
+            </div>
+
+            {!isIosClient && (
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                  radarAutoVibeEnabled
+                    ? 'bg-[var(--accent)] border-[var(--accent)]'
+                    : 'bg-white/10 border-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform mt-[1px] ${
+                    radarAutoVibeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Switcher Bar + Active Zone Readout */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="grid grid-cols-4 sm:inline-flex items-center p-1 gap-1 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)]">
+          {(
+            [
+              { id: 'taste' as const, label: t('radar.scopeTaste'), icon: Sparkles, disabled: false },
+              {
+                id: 'track' as const,
+                label: t('radar.scopeTrack'),
+                icon: Disc3,
+                disabled: !currentTrack,
+              },
+              {
+                id: 'discover' as const,
+                label: t('radar.scopeDiscover'),
+                icon: Compass,
+                disabled: false,
+              },
+              {
+                id: 'vault' as const,
+                label: t('radar.scopeVault'),
+                icon: HardDrive,
+                disabled: false,
+              },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = radarScope === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={item.disabled}
+                title={item.disabled ? t('radar.scopeTrackHint') : item.label}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setRadarScope(item.id);
+                }}
+                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] font-mono transition-all truncate disabled:opacity-35 disabled:cursor-not-allowed ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
+                    : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Zone + Vector Telemetry */}
+        <div className="flex items-center justify-between md:justify-end gap-3 px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] font-mono">
+          <div className="min-w-0">
+            <span className="text-[9px] uppercase tracking-widest text-white/40 block">
+              {t('radar.activeZoneLabel')}
+            </span>
+            <span className="text-xs font-bold text-[var(--accent)] truncate block">
+              {radarScope === 'vault' ? t('radar.modeLocal') : localizedZoneLabel}
+            </span>
+          </div>
+          <div className="w-[1px] h-6 bg-white/[0.1] shrink-0" />
+          <div className="flex items-center gap-3 shrink-0 text-[11px]">
             <div>
-              <span className="text-white/40 block text-[9px]">{t('radar.energyAxis')}</span>
-              <span className="text-white font-bold">
-                {seeker.x > 0 ? `+${seeker.x.toFixed(2)}` : seeker.x.toFixed(2)}
+              <span className="text-[9px] text-white/40 block">{t('radar.energyAxis')}</span>
+              <span className="text-white font-bold tabular-nums">
+                {seeker.x >= 0 ? `+${seeker.x.toFixed(2)}` : seeker.x.toFixed(2)}
               </span>
             </div>
-            <div className="w-[1px] h-6 bg-white/[0.1]" />
             <div>
-              <span className="text-white/40 block text-[9px]">{t('radar.euphoriaAxis')}</span>
-              <span className="text-white font-bold">
-                {seeker.y > 0 ? `+${seeker.y.toFixed(2)}` : seeker.y.toFixed(2)}
+              <span className="text-[9px] text-white/40 block">{t('radar.euphoriaAxis')}</span>
+              <span className="text-white font-bold tabular-nums">
+                {seeker.y >= 0 ? `+${seeker.y.toFixed(2)}` : seeker.y.toFixed(2)}
               </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 2D Interactive Grid & Proximity List */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* RADAR CANVAS FIELD (7 cols) */}
-        <div className="lg:col-span-7 flex flex-col items-center">
-          {/* Top Horizontal Axis Label (Outside square) */}
-          <div className="mb-2.5 text-[10px] font-mono tracking-widest text-white/60 uppercase flex items-center justify-center gap-2">
-            <span>{t('radar.axisAmbient')}</span>
-            <span className="text-white/30">← &nbsp; →</span>
-            <span>{t('radar.axisIntense')}</span>
+      {/* Anchored Current Track Strip when "From Track" scope is active */}
+      {radarScope === 'track' && currentTrack && (
+        <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[var(--accent)]/12 border border-[var(--border-active)] text-xs font-mono text-white/90">
+          <CoverArt
+            seed={currentTrack.coverSeed}
+            coverUrl={currentTrack.coverUrl}
+            size={26}
+            className="rounded-md shrink-0"
+          />
+          <span className="truncate">
+            {t('radar.scopeTrackAnchored', {
+              track: `${currentTrack.artist} - ${currentTrack.title}`,
+            })}
+          </span>
+        </div>
+      )}
+
+      {/* Main 2-Column Stage: Interactive Radar + Presets (Left) & Stream Preview + Launch CTA (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
+        {/* LEFT: 2D RADAR CANVAS + 4 QUICK PRESETS */}
+        <div className="lg:col-span-7 flex flex-col items-center space-y-4">
+          {/* Top Horizontal X-Axis Label */}
+          <div className="w-full max-w-[520px] flex items-center justify-between px-6 sm:px-9 text-[9px] sm:text-[10px] font-mono tracking-wider text-white/55 uppercase">
+            <span className="truncate">{t('radar.axisAmbient')}</span>
+            <span className="text-white/30 px-2 shrink-0">← · →</span>
+            <span className="truncate text-right">{t('radar.axisIntense')}</span>
           </div>
 
-          <div className="flex items-center justify-center w-full max-w-[540px]">
-            {/* Left Vertical Axis Label (Outside square) */}
-            <div className="shrink-0 w-8 flex items-center justify-center">
-              <span className="-rotate-90 whitespace-nowrap text-[9px] font-mono tracking-widest text-white/50 uppercase select-none">
+          <div className="flex items-center justify-center w-full max-w-[520px]">
+            {/* Left Vertical Y-Axis Label */}
+            <div className="shrink-0 w-5 sm:w-7 flex items-center justify-center">
+              <span className="-rotate-90 whitespace-nowrap text-[8px] sm:text-[9px] font-mono tracking-wider text-white/45 uppercase select-none">
                 {t('radar.axisVerticalHint')}
               </span>
             </div>
 
-            {/* Matrix Square */}
+            {/* Interactive Square Radar Field */}
             <div
               ref={matrixRef}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className="relative flex-1 max-w-[500px] aspect-square rounded-2xl bg-[#080808] border border-white/[0.12] shadow-2xl overflow-hidden cursor-crosshair touch-none"
+              style={{ touchAction: 'none' }}
+              className="relative flex-1 max-w-[490px] aspect-square rounded-3xl bg-[#07070c] border border-[var(--border-active)]/75 shadow-[0_18px_48px_rgba(0,0,0,0.75)] overflow-hidden cursor-crosshair touch-none"
             >
-              {/* Background Grid Lines */}
+              {/* Reactive Ambient Nebula Tracking Cursor */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+                style={{
+                  background: `radial-gradient(circle 220px at ${seekerLeftPct}% ${seekerTopPct}%, ${
+                    QUADRANT_GLOW_MAP[vectorProfile.quadrant]
+                  }, transparent 72%)`,
+                }}
+              />
+
+              {/* Concentric Sonar Range Rings */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[14%] rounded-full border border-white/[0.06]"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[32%] rounded-full border border-white/[0.07]"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[43%] rounded-full border border-dashed border-[var(--accent)]/25"
+              />
+
+              {/* 4x4 Grid + Center Crosshair */}
               <div className="absolute inset-0 grid grid-cols-4 grid-rows-4 pointer-events-none opacity-20">
                 {Array.from({ length: 16 }).map((_, i) => (
                   <div key={i} className="border border-white/[0.1]" />
                 ))}
               </div>
+              <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-white/[0.18] pointer-events-none" />
+              <div className="absolute top-1/2 left-0 right-0 h-[1px] bg-white/[0.18] pointer-events-none" />
 
-              {/* Axis Center Cross */}
-              <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-white/[0.2] pointer-events-none" />
-              <div className="absolute top-1/2 left-0 right-0 h-[1px] bg-white/[0.2] pointer-events-none" />
+              {/* 4 Localized Quadrant Labels */}
+              <div className="absolute top-2.5 left-3 pointer-events-none max-w-[44%]">
+                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                  {t('radar.quadrantDarkEnergetic')}
+                </div>
+                <div className="text-[8px] font-mono text-white/25 truncate">
+                  {t('radar.quadrantDarkEnergeticSub')}
+                </div>
+              </div>
 
-              {/* Quadrant Labels */}
-              <span className="absolute top-3 left-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                {t('radar.quadrantBrightAmbient')}
-              </span>
-              <span className="absolute top-3 right-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                {t('radar.quadrantEuphoricHyper')}
-              </span>
-              <span className="absolute bottom-3 left-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                {t('radar.quadrantDarkAmbient')}
-              </span>
-              <span className="absolute bottom-3 right-4 text-[9px] font-mono tracking-widest text-white/30 uppercase pointer-events-none">
-                {t('radar.quadrantDarkAggressive')}
-              </span>
+              <div className="absolute top-2.5 right-3 pointer-events-none text-right max-w-[44%]">
+                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                  {t('radar.quadrantBrightEnergetic')}
+                </div>
+                <div className="text-[8px] font-mono text-white/25 truncate">
+                  {t('radar.quadrantBrightEnergeticSub')}
+                </div>
+              </div>
 
-              {/* Active Track Dots */}
-              {activePool.map((track) => {
-                const leftPercent = ((track.mood.x + 1) / 2) * 100;
-                const topPercent = ((1 - track.mood.y) / 2) * 100;
-                const isCurrent = currentTrack?.id === track.id;
+              <div className="absolute bottom-2.5 left-3 pointer-events-none max-w-[44%]">
+                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                  {t('radar.quadrantDarkCalm')}
+                </div>
+                <div className="text-[8px] font-mono text-white/25 truncate">
+                  {t('radar.quadrantDarkCalmSub')}
+                </div>
+              </div>
 
+              <div className="absolute bottom-2.5 right-3 pointer-events-none text-right max-w-[44%]">
+                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                  {t('radar.quadrantBrightCalm')}
+                </div>
+                <div className="text-[8px] font-mono text-white/25 truncate">
+                  {t('radar.quadrantBrightCalmSub')}
+                </div>
+              </div>
+
+              {/* 6-8 Live Glowing Cover-Art Star Blips */}
+              <AnimatePresence mode="popLayout">
+                {liveBlips.map((track, idx) => {
+                  const coords = track.mood || { x: seeker.x, y: seeker.y };
+                  const leftPercent = Math.max(8, Math.min(92, ((coords.x + 1) / 2) * 100));
+                  const topPercent = Math.max(10, Math.min(90, ((1 - coords.y) / 2) * 100));
+                  const isCurrent = currentTrack?.id === track.id;
+                  const isInspected = inspectedBlipId === track.id;
+                  const isSc = track.source === 'soundcloud' || track.id.startsWith('sc-');
+                  const showTooltipBelow = topPercent < 30;
+                  const alignTooltipLeft = leftPercent < 26;
+                  const alignTooltipRight = leftPercent > 74;
+
+                  return (
+                    <motion.div
+                      key={track.id}
+                      initial={{ scale: 0.35, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0.35, opacity: 0 }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 320,
+                        damping: 24,
+                        delay: Math.min(0.18, idx * 0.025),
+                      }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                        isInspected || isCurrent ? 'z-30' : 'z-10 hover:z-30'
+                      }`}
+                      style={{ left: `${leftPercent}%`, top: `${topPercent}%` }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onPointerEnter={(e) => {
+                          if (e.pointerType === 'mouse') setInspectedBlipId(track.id);
+                        }}
+                        onPointerLeave={(e) => {
+                          if (e.pointerType === 'mouse') {
+                            setInspectedBlipId((prev) => (prev === track.id ? null : prev));
+                          }
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const isTouchLike =
+                            typeof window !== 'undefined' &&
+                            window.matchMedia?.('(pointer: coarse)').matches;
+                          if (isTouchLike && inspectedBlipId !== track.id) {
+                            triggerHaptic('light');
+                            setInspectedBlipId(track.id);
+                            return;
+                          }
+                          void handlePlayRadarTrack(track);
+                        }}
+                        className="group relative flex items-center justify-center focus:outline-none"
+                        aria-label={`${track.title} - ${track.artist}`}
+                      >
+                        {/* Outer Neon Star Halo */}
+                        <span
+                          className={`absolute -inset-1 rounded-full transition-all duration-300 ${
+                            isCurrent
+                              ? 'bg-[var(--accent)]/45 animate-pulse'
+                              : isInspected
+                              ? 'bg-[var(--accent)]/35 scale-110'
+                              : 'bg-[var(--accent)]/18 group-hover:bg-[var(--accent)]/35 group-hover:scale-110'
+                          }`}
+                        />
+
+                        {/* Circular Cover Art Blip */}
+                        <div
+                          className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden border-2 shadow-lg transition-transform duration-200 ${
+                            isCurrent
+                              ? 'border-[var(--accent)] scale-110 shadow-[0_0_20px_rgba(var(--accent-rgb),0.75)]'
+                              : isInspected
+                              ? 'border-white scale-110'
+                              : 'border-white/55 group-hover:border-white group-hover:scale-110'
+                          }`}
+                        >
+                          <CoverArt
+                            seed={track.coverSeed}
+                            coverUrl={track.coverUrl}
+                            coverFallbacks={track.coverFallbacks}
+                            size={40}
+                            className="w-full h-full object-cover"
+                            alt={track.title}
+                          />
+                          {isCurrent && (
+                            <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+                              <MiniEqualizer isPlaying={isPlaying} />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Mini Provider Indicator Badge (SC / YT) */}
+                        <span
+                          className={`absolute -bottom-1 -right-1 px-1 py-[1px] rounded-full text-[7px] font-mono font-bold uppercase border shadow ${
+                            isSc
+                              ? 'bg-orange-500/90 border-black text-black'
+                              : 'bg-black/90 border-white/25 text-white/90'
+                          }`}
+                        >
+                          {isSc ? 'SC' : 'YT'}
+                        </span>
+                      </button>
+
+                      {/* Floating HUD Chip on Hover / Tap */}
+                      {isInspected && (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handlePlayRadarTrack(track);
+                          }}
+                          className={`absolute ${
+                            showTooltipBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+                          } ${
+                            alignTooltipLeft
+                              ? 'left-0 translate-x-0'
+                              : alignTooltipRight
+                              ? 'right-0 translate-x-0'
+                              : 'left-1/2 -translate-x-1/2'
+                          } z-40 min-w-[175px] max-w-[225px] p-2 rounded-xl bg-[#0c0d16]/95 border border-[var(--border-active)] shadow-2xl cursor-pointer backdrop-blur-md`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-display font-bold text-white truncate">
+                                {track.title}
+                              </div>
+                              <div className="text-[10px] font-mono text-white/60 truncate">
+                                {track.artist}
+                              </div>
+                            </div>
+                            <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
+                              <Play className="w-3 h-3 fill-current ml-0.5" />
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1.5 text-[9px] font-mono">
+                            <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-white/80 font-bold">
+                              {isSc ? 'SC' : 'YT'}
+                            </span>
+                            {track.bpm > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] font-bold">
+                                {Math.round(track.bpm)} BPM
+                              </span>
+                            )}
+                            <span className="text-white/45 truncate ml-auto">
+                              {t('radar.blipTapToPlay')}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+
+              {/* Draggable Seeker Orb */}
+              <motion.div
+                animate={{ left: `${seekerLeftPct}%`, top: `${seekerTopPct}%` }}
+                transition={
+                  isDragging
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 320, damping: 28 }
+                }
+                className="absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-1/2"
+              >
+                <div
+                  className={`w-12 h-12 rounded-full border border-[var(--accent)]/70 opacity-45 ${
+                    isRadarLoading ? 'animate-ping' : ''
+                  }`}
+                />
+                <div className="absolute inset-0 m-auto w-5 h-5 rounded-full bg-white shadow-[0_0_24px_rgba(var(--accent-rgb),0.9)] flex items-center justify-center ring-2 ring-[var(--accent)]">
+                  <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+                </div>
+              </motion.div>
+            </div>
+          </div>
+
+          {/* 4 Quick 1-Tap Vibe Presets */}
+          <div className="w-full max-w-[520px] space-y-2 pt-1">
+            <div className="flex items-center justify-between px-1 text-[10px] font-mono uppercase tracking-widest text-white/45">
+              <span>{t('radar.presetsHeading')}</span>
+              <span className="hidden sm:inline text-white/35">{t('radar.hintClickPlay')}</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {RADAR_PRESETS.map((preset) => {
+                const Icon = PRESET_ICON_MAP[preset.id];
+                const isSelected = activePresetId === preset.id;
                 return (
                   <button
-                    key={track.id}
+                    key={preset.id}
                     type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handlePlayTrack(track);
-                    }}
-                    onMouseEnter={() => setHoveredTrack(track)}
-                    onMouseLeave={() => setHoveredTrack(null)}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 group focus:outline-none z-10"
-                    style={{ left: `${leftPercent}%`, top: `${topPercent}%` }}
+                    onClick={() => commitSeekerCoords(preset.x, preset.y, true)}
+                    className={`flex flex-col items-start gap-1 p-2.5 rounded-2xl border text-left transition-all active:scale-[0.98] ${
+                      isSelected
+                        ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                        : 'bg-[var(--bg-surface)]/85 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05]'
+                    }`}
                   >
-                    <span
-                      className={`block rounded-full transition-all duration-300 ${
-                        isCurrent
-                          ? 'w-4 h-4 bg-white shadow-lg shadow-white animate-ping'
-                          : 'w-2.5 h-2.5 bg-white/40 group-hover:bg-white group-hover:scale-150 group-hover:shadow-md'
-                      }`}
-                    />
-
-                    {/* Hover Tooltip */}
-                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center pointer-events-none whitespace-nowrap z-30">
-                      <div className="bg-black/95 border border-white/[0.2] px-2.5 py-1 rounded shadow-xl text-center">
-                        <div className="text-xs font-bold text-white">{track.title}</div>
-                        <div className="text-[10px] text-white/60">{track.artist}</div>
-                      </div>
-                      <div className="w-1.5 h-1.5 bg-black rotate-45 border-r border-b border-white/[0.2] -mt-1" />
+                    <div className="flex items-center gap-1.5 text-white min-w-0 w-full">
+                      <Icon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isSelected ? 'text-[var(--accent)]' : 'text-white/65'
+                        }`}
+                      />
+                      <span className="text-xs font-display font-bold truncate">
+                        {t(preset.labelKey as Parameters<typeof t>[0])}
+                      </span>
                     </div>
+                    <span className="text-[10px] font-mono text-white/45 truncate w-full">
+                      {t(preset.descKey as Parameters<typeof t>[0])}
+                    </span>
                   </button>
                 );
               })}
-
-              {/* Seeker / Draggable White Dot */}
-              <div
-                className="absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-1/2 transition-transform duration-75"
-                style={{
-                  left: `${((seeker.x + 1) / 2) * 100}%`,
-                  top: `${((1 - seeker.y) / 2) * 100}%`,
-                }}
-              >
-                {/* Outer Pulse Ring */}
-                <div className={`w-10 h-10 rounded-full border border-white/50 opacity-30 ${isMoodLoading ? 'animate-ping' : ''}`} />
-                <div className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-white shadow-2xl shadow-white flex items-center justify-center">
-                  <span className="w-1.5 h-1.5 rounded-full bg-black" />
-                </div>
-              </div>
             </div>
-          </div>
-
-          {/* Bottom Guidance Label (Outside square) */}
-          <div className="mt-3 text-[9px] font-mono text-white/40 uppercase tracking-widest text-center">
-            {t('radar.cursorTitle')} // {radarMode === 'online' ? localizedMoodLabel : t('radar.modeLocal')}
           </div>
         </div>
 
-        {/* PROXIMITY PLAYLIST LIST (5 cols) */}
-        <div className="lg:col-span-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-            <div>
-              <span className="font-mono text-xs uppercase tracking-wider text-white/70 font-semibold block">
-                {t('radar.nearestTitle')} ({sortedTracks.length})
-              </span>
-              <span className="text-[10px] font-mono text-white/40">
-                {radarMode === 'online' ? t('radar.subtitleOnline') : t('radar.subtitleLocal')}
-              </span>
+        {/* RIGHT: LAUNCH RADAR STREAM CTA + LIVE PREVIEW OF FIRST 5 TRACKS */}
+        <div className="lg:col-span-5 space-y-4">
+          {/* Primary Launch Stream CTA Card */}
+          <div className="p-4 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-active)]/70 shadow-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-display font-bold text-white truncate">
+                  {t('radar.previewHeading')} ({rankedTracks.length})
+                </div>
+                <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                  {radarScope === 'vault'
+                    ? t('radar.subtitleLocal')
+                    : t('radar.subtitleOnline')}
+                </div>
+              </div>
+              {radarScope !== 'vault' && (sourceMix.youtube > 0 || sourceMix.soundcloud > 0) && (
+                <div className="flex items-center gap-1 text-[9px] font-mono shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-white/75">
+                    YT {sourceMix.youtube}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/30 text-orange-200">
+                    SC {sourceMix.soundcloud}
+                  </span>
+                </div>
+              )}
             </div>
 
             <button
-              onClick={handlePlayRadarMix}
-              disabled={sortedTracks.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-black font-bold text-xs hover:bg-white/90 shadow-sm transition-all disabled:opacity-40"
-              title={t('radar.playMix')}
+              type="button"
+              onClick={() => void handleLaunchFullStream()}
+              disabled={rankedTracks.length === 0 || isRadarLoading}
+              className="w-full h-11 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-display font-extrabold text-sm shadow-[var(--glow-shadow)] hover:opacity-95 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-45"
             >
-              <Play className="w-3 h-3 fill-black ml-0.5" />
-              <span>{t('radar.playMix')}</span>
+              {isRadarLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+              <span>{t('radar.launchStreamBtn')}</span>
             </button>
           </div>
 
-          <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
-            {sortedTracks.length === 0 && (
-              <div className="p-6 text-center text-xs font-mono text-white/40 rounded-xl border border-white/[0.06] bg-white/[0.02]">
-                {isMoodLoading && radarMode === 'online'
+          {/* Live Preview Track List (Top 5 by default, expandable) */}
+          <div className="space-y-2">
+            {rankedTracks.length === 0 ? (
+              <div className="p-6 text-center text-xs font-mono text-white/45 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
+                {isRadarLoading && radarScope !== 'vault'
                   ? t('radar.onlineScanning')
-                  : radarMode === 'online'
-                  ? t('radar.emptyOnline')
-                  : t('radar.emptyLocal')}
+                  : radarScope === 'vault'
+                  ? t('radar.emptyLocal')
+                  : t('radar.emptyOnline')}
               </div>
-            )}
-            {sortedTracks.map(({ track, distance }, index) => {
-              const isCurrent = currentTrack?.id === track.id;
+            ) : (
+              previewTracks.map((track, index) => {
+                const isCurrent = currentTrack?.id === track.id;
+                const isSc = track.source === 'soundcloud' || track.id.startsWith('sc-');
 
-              return (
-                <motion.div
-                  key={track.id}
-                  layout
-                  transition={{ duration: 0.2 }}
-                  onClick={() => handlePlayTrack(track)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all ${
-                    isCurrent
-                      ? 'bg-white text-black border-white shadow-lg'
-                      : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.06] hover:border-white/[0.15] text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`font-mono text-xs w-5 text-center ${
-                        isCurrent ? 'text-black font-bold' : 'text-white/40'
-                      }`}
-                    >
-                      {index + 1}
-                    </span>
-
-                    <CoverArt
-                      seed={track.coverSeed}
-                      coverUrl={track.coverUrl}
-                      coverFallbacks={track.coverFallbacks}
-                      size={36}
-                      className="rounded-md shrink-0"
-                    />
-
-                    <div className="min-w-0">
-                      <div className="font-display text-xs font-bold truncate">
-                        {track.title}
-                      </div>
-                      <div
-                        className={`text-[11px] truncate ${
-                          isCurrent ? 'text-black/70' : 'text-white/50'
+                return (
+                  <motion.div
+                    key={track.id}
+                    layout
+                    transition={{ duration: 0.18 }}
+                    onClick={() => void handlePlayRadarTrack(track)}
+                    onMouseEnter={() => setInspectedBlipId(track.id)}
+                    onMouseLeave={() =>
+                      setInspectedBlipId((prev) => (prev === track.id ? null : prev))
+                    }
+                    className={`flex items-center justify-between gap-2.5 p-2.5 rounded-2xl border cursor-pointer transition-all ${
+                      isCurrent
+                        ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)] text-white'
+                        : 'bg-[var(--bg-surface)]/80 border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)] text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        className={`font-mono text-[11px] w-4 text-center shrink-0 ${
+                          isCurrent ? 'text-[var(--accent)] font-bold' : 'text-white/40'
                         }`}
                       >
-                        {track.artist}
+                        {index + 1}
+                      </span>
+
+                      <div className="relative shrink-0">
+                        <CoverArt
+                          seed={track.coverSeed}
+                          coverUrl={track.coverUrl}
+                          coverFallbacks={track.coverFallbacks}
+                          size={40}
+                          className="rounded-lg"
+                          alt={track.title}
+                        />
+                        {isCurrent && (
+                          <div className="absolute inset-0 bg-black/45 rounded-lg flex items-center justify-center">
+                            <MiniEqualizer isPlaying={isPlaying} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-display text-xs font-bold truncate">
+                            {track.title}
+                          </span>
+                          <span
+                            className={`text-[8px] font-mono font-bold px-1 py-0.2 rounded shrink-0 ${
+                              isSc
+                                ? 'bg-orange-500/20 text-orange-200 border border-orange-400/30'
+                                : 'bg-white/[0.08] text-white/65'
+                            }`}
+                          >
+                            {isSc ? 'SC' : 'YT'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/50 truncate mt-0.5">
+                          <span className="truncate">{track.artist}</span>
+                          {track.bpm > 0 && (
+                            <span className="text-[var(--accent)]/90 shrink-0">
+                              · {Math.round(track.bpm)} BPM
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {/* Instant Radio button */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startRadioForTrack(track);
-                      }}
-                      className={`p-1.5 rounded transition-colors ${
-                        isCurrent ? 'text-black/60 hover:text-black' : 'text-white/40 hover:text-white'
-                      }`}
-                      title={t('radar.startRadioTooltip')}
-                    >
-                      <Radio className="w-3 h-3" />
-                    </button>
-
-                    <span
-                      className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
-                        isCurrent
-                          ? 'bg-black/10 text-black'
-                          : 'bg-white/[0.06] text-white/50'
-                      }`}
-                    >
-                      Δ {distance.toFixed(2)}
-                    </span>
-
-                    <button
-                      className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
-                        isCurrent
-                          ? 'bg-black text-white'
-                          : 'bg-white/10 hover:bg-white hover:text-black text-white'
-                      }`}
-                    >
-                      {isCurrent && isPlaying ? (
-                        <Pause className="w-3 h-3 fill-current" />
-                      ) : (
-                        <Play className="w-3 h-3 fill-current ml-0.5" />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {track.duration > 0 && (
+                        <span className="text-[10px] font-mono text-white/40 tabular-nums hidden sm:inline">
+                          {formatTime(track.duration)}
+                        </span>
                       )}
-                    </button>
-                  </div>
-                </motion.div>
-              );
-            })}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void startRadioForTrack(track, vectorProfile.radioFilter);
+                        }}
+                        className="p-1.5 rounded-lg text-white/45 hover:text-[var(--accent)] hover:bg-white/[0.08] transition-colors"
+                        title={t('radar.startRadioTooltip')}
+                        aria-label={t('radar.startRadioTooltip')}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handlePlayRadarTrack(track);
+                        }}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
+                          isCurrent
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                            : 'bg-white/10 hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] text-white'
+                        }`}
+                        aria-label={isCurrent && isPlaying ? t('player.pause') : t('player.play')}
+                      >
+                        {isCurrent && isPlaying ? (
+                          <Pause className="w-3 h-3 fill-current" />
+                        ) : (
+                          <Play className="w-3 h-3 fill-current ml-0.5" />
+                        )}
+                      </button>
+                    </div>
+                  </motion.div>
+                );
+              })
+            )}
+
+            {rankedTracks.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllPreview((v) => !v)}
+                className="w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] text-[11px] font-mono text-white/70 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {showAllPreview ? (
+                  <>
+                    <ChevronUp className="w-3.5 h-3.5" />
+                    <span>{t('radar.showTop5Tracks')}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    <span>{t('radar.showAllTracks', { count: rankedTracks.length })}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

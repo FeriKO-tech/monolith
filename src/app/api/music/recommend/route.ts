@@ -19,7 +19,16 @@ import { fetchArtistProfile, ArtistSummary } from '@/lib/yt-music-helpers';
 import {
   getSoundCloudRelatedTracks,
   isValidSoundCloudTrackId,
+  searchSoundCloudTracks,
 } from '@/lib/soundcloud';
+import {
+  clampCoord,
+  estimateTrackRadarCoords,
+  getRadarVectorProfile,
+  isValidRadarTrack,
+  scoreTrackForRadarVector,
+  type RadarScopeMode,
+} from '@/lib/sonicRadarEngine';
 import {
   normalizeRadioFilter,
   RadioFilter,
@@ -531,6 +540,441 @@ async function handleDualGraphRecommend(req: NextRequest, input: DualGraphReques
   );
 }
 
+interface PersonalizedRadarInput {
+  radarScope: Exclude<RadarScopeMode, 'vault'>;
+  x: number;
+  y: number;
+  seeds: Array<{ id: string; title?: string; artist?: string; weight?: number }>;
+  currentTrack: {
+    id: string;
+    title: string;
+    artist: string;
+    genre: string;
+    source: string;
+  } | null;
+  favoriteArtists: string[];
+  familiarIds: string[];
+  familiarArtists: string[];
+  dislikedIds: string[];
+  dislikedArtists: string[];
+  excludeIds: string[];
+  limit: number;
+}
+
+async function handlePersonalizedRadarRecommend(
+  req: NextRequest,
+  input: PersonalizedRadarInput
+) {
+  const x = clampCoord(input.x);
+  const y = clampCoord(input.y);
+  const vector = getRadarVectorProfile(x, y);
+  const effectiveScope: Exclude<RadarScopeMode, 'vault'> =
+    input.radarScope === 'track' && !input.currentTrack ? 'taste' : input.radarScope;
+
+  const favoriteArtistSet = new Set(
+    input.favoriteArtists
+      .map((a) => normalizePrimaryArtistKey(a))
+      .filter(Boolean)
+  );
+  const familiarArtistSet = new Set(
+    input.familiarArtists
+      .map((a) => normalizePrimaryArtistKey(a))
+      .filter(Boolean)
+  );
+  const familiarIdSet = new Set<string>();
+  for (const rawId of input.familiarIds) {
+    familiarIdSet.add(rawId);
+    const clean = extractCleanVideoId(rawId);
+    if (clean) {
+      familiarIdSet.add(clean);
+      familiarIdSet.add(`yt-${clean}`);
+    }
+  }
+  const dislikedIdSet = new Set<string>();
+  for (const rawId of input.dislikedIds) {
+    dislikedIdSet.add(rawId);
+    const clean = extractCleanVideoId(rawId);
+    if (clean) {
+      dislikedIdSet.add(clean);
+      dislikedIdSet.add(`yt-${clean}`);
+    }
+  }
+  const dislikedArtistSet = new Set(
+    input.dislikedArtists
+      .map((a) => normalizePrimaryArtistKey(a))
+      .filter(Boolean)
+  );
+  const excludeIdSet = new Set<string>();
+  for (const rawId of input.excludeIds) {
+    excludeIdSet.add(rawId);
+    const clean = extractCleanVideoId(rawId);
+    if (clean) {
+      excludeIdSet.add(clean);
+      excludeIdSet.add(`yt-${clean}`);
+    }
+  }
+  if (input.currentTrack?.id && effectiveScope === 'track') {
+    excludeIdSet.add(input.currentTrack.id);
+    const cleanCur = extractCleanVideoId(input.currentTrack.id);
+    if (cleanCur) {
+      excludeIdSet.add(cleanCur);
+      excludeIdSet.add(`yt-${cleanCur}`);
+    }
+  }
+
+  const cacheKey = `rec:radar:v4:${hashCacheKey({
+    scope: effectiveScope,
+    x: Number(x.toFixed(1)),
+    y: Number(y.toFixed(1)),
+    seeds: input.seeds.slice(0, 3).map((s) => s.id),
+    cur: effectiveScope === 'track' ? input.currentTrack?.id || '' : '',
+    fav: input.favoriteArtists.slice(0, 4).map((a) => a.toLowerCase()),
+    disliked: [...dislikedIdSet].slice(0, 20).sort(),
+    limit: input.limit,
+  })}`;
+
+  const { data: payload, cacheStatus } = await getCachedOrCoalesce(
+    'recommend',
+    cacheKey,
+    async () => {
+      const targetScRatio =
+        effectiveScope === 'discover'
+          ? Math.max(0.45, vector.soundcloudRatio)
+          : vector.soundcloudRatio;
+      const scFetchLimit = Math.max(6, Math.min(14, Math.round(input.limit * targetScRatio) + 5));
+
+      const topFavArtist =
+        input.favoriteArtists.find(
+          (a) => a.trim().length >= 2 && !dislikedArtistSet.has(normalizePrimaryArtistKey(a))
+        ) ||
+        input.seeds.find((s) => s.artist && s.artist.trim().length >= 2)?.artist ||
+        '';
+
+      const tasks: Array<Promise<{ origin: 'seed' | 'yt-vibe' | 'sc-vibe' | 'sc-rel'; tracks: any[] }>> = [];
+
+      if (effectiveScope === 'track' && input.currentTrack) {
+        const cur = input.currentTrack;
+        const scCandidate = cur.id.replace(/^sc-(?:cat-)?/, '');
+        const isScCur =
+          (cur.source === 'soundcloud' || cur.id.startsWith('sc-')) &&
+          isValidSoundCloudTrackId(scCandidate);
+        const ytCurId = !isScCur ? extractCleanVideoId(cur.id) : null;
+
+        if (ytCurId) {
+          tasks.push(
+            withSoftTimeout(getRelatedTracks(ytCurId), 2300, []).then((tracks) => ({
+              origin: 'seed' as const,
+              tracks,
+            }))
+          );
+        } else if (isScCur) {
+          tasks.push(
+            withSoftTimeout(
+              getSoundCloudRelatedTracks(scCandidate, { limit: 14, timeoutMs: 2200 }),
+              2300,
+              []
+            ).then((tracks) => ({ origin: 'sc-rel' as const, tracks }))
+          );
+        }
+
+        const shiftQuery =
+          vector.quadrant === 'balanced'
+            ? `${cur.artist} ${cur.title}`.trim()
+            : `${cur.artist} ${vector.artistShiftToken}`.trim();
+        tasks.push(
+          withSoftTimeout(
+            searchRecommendedTracksFast(shiftQuery || vector.ytKeywords, 14, {
+              album: 'Sonic Radar',
+              tags: ['youtube', 'radar'],
+              budgetMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
+        );
+
+        const scShiftQuery = `${cur.artist} ${vector.scKeywords.split(' ').slice(0, 2).join(' ')}`.trim();
+        tasks.push(
+          withSoftTimeout(
+            searchSoundCloudTracks(scShiftQuery || vector.scKeywords, {
+              limit: scFetchLimit,
+              timeoutMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
+        );
+      } else if (effectiveScope === 'discover') {
+        // Maximize unfamiliar tracks + SoundCloud underground in the chosen quadrant
+        const ytSeed = input.seeds.find((s) => Boolean(extractCleanVideoId(s.id)));
+        const ytSeedId = ytSeed ? extractCleanVideoId(ytSeed.id) : null;
+        if (ytSeedId) {
+          tasks.push(
+            withSoftTimeout(getRelatedTracks(ytSeedId), 2100, []).then((tracks) => ({
+              origin: 'seed' as const,
+              tracks,
+            }))
+          );
+        }
+        tasks.push(
+          withSoftTimeout(
+            searchRecommendedTracksFast(vector.ytKeywords, 16, {
+              album: 'Sonic Radar',
+              tags: ['youtube', 'radar', 'discover'],
+              budgetMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
+        );
+        tasks.push(
+          withSoftTimeout(
+            searchSoundCloudTracks(vector.scKeywords, {
+              limit: Math.max(10, scFetchLimit),
+              timeoutMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
+        );
+      } else {
+        // Default: 'taste' ("My Taste") - anchor on user's top tasteEngine seeds + quadrant bias
+        const activeSeeds = input.seeds.slice(0, 2);
+        for (const seed of activeSeeds) {
+          const scSeedId = seed.id.replace(/^sc-(?:cat-)?/, '');
+          if (seed.id.startsWith('sc-') && isValidSoundCloudTrackId(scSeedId)) {
+            tasks.push(
+              withSoftTimeout(
+                getSoundCloudRelatedTracks(scSeedId, { limit: 10, timeoutMs: 2100 }),
+                2300,
+                []
+              ).then((tracks) => ({ origin: 'sc-rel' as const, tracks }))
+            );
+          } else {
+            const cleanYt = extractCleanVideoId(seed.id);
+            if (cleanYt) {
+              tasks.push(
+                withSoftTimeout(getRelatedTracks(cleanYt), 2100, []).then((tracks) => ({
+                  origin: 'seed' as const,
+                  tracks,
+                }))
+              );
+            }
+          }
+        }
+
+        // Personalized quadrant shift query: combine user's favorite artist with quadrant vibe when shifted
+        const ytVibeQuery =
+          topFavArtist && vector.quadrant !== 'balanced'
+            ? `${topFavArtist} ${vector.artistShiftToken}`
+            : vector.ytKeywords;
+        tasks.push(
+          withSoftTimeout(
+            searchRecommendedTracksFast(ytVibeQuery, 14, {
+              album: 'Sonic Radar',
+              tags: ['youtube', 'radar'],
+              budgetMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
+        );
+
+        // Also pull pure quadrant tracks when shifted far from center so extreme corners always transform the sound
+        if (Math.abs(x) > 0.45 || Math.abs(y) > 0.45) {
+          tasks.push(
+            withSoftTimeout(
+              searchRecommendedTracksFast(vector.ytKeywords, 10, {
+                album: 'Sonic Radar',
+                tags: ['youtube', 'radar'],
+                budgetMs: 2100,
+              }),
+              2300,
+              []
+            ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
+          );
+        }
+
+        const scVibeQuery =
+          topFavArtist && (vector.quadrant === 'dark-energetic' || vector.quadrant === 'dark-calm')
+            ? `${topFavArtist} ${vector.scKeywords.split(' ').slice(0, 2).join(' ')}`
+            : vector.scKeywords;
+        tasks.push(
+          withSoftTimeout(
+            searchSoundCloudTracks(scVibeQuery, {
+              limit: scFetchLimit,
+              timeoutMs: 2200,
+            }),
+            2400,
+            []
+          ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
+        );
+      }
+
+      const settled = await Promise.all(tasks);
+      const rawPool: Array<{ track: any; baseRank: number }> = [];
+
+      for (const bucket of settled) {
+        const originBoost =
+          bucket.origin === 'seed' || bucket.origin === 'sc-rel'
+            ? effectiveScope === 'discover'
+              ? 8
+              : 13
+            : bucket.origin === 'sc-vibe'
+            ? vector.soundcloudRatio >= 0.4 || effectiveScope === 'discover'
+              ? 12
+              : 9.5
+            : 11;
+        bucket.tracks.forEach((tr, idx) => {
+          rawPool.push({
+            track: tr,
+            baseRank: originBoost - idx * 0.25,
+          });
+        });
+      }
+
+      // Enrich cached durations & BPMs BEFORE strict radar filtering and vector scoring
+      const enrichedTracks = enrichTracksFromMetaCache(rawPool.map((p) => p.track));
+      const seedArtistNorm = input.currentTrack?.artist
+        ? normalizePrimaryArtistKey(input.currentTrack.artist)
+        : undefined;
+
+      const dedupedScored: Array<{ track: any; score: number; isSc: boolean }> = [];
+      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
+
+      for (let i = 0; i < enrichedTracks.length; i++) {
+        const tr = enrichedTracks[i];
+        const baseRank = rawPool[i]?.baseRank ?? 10;
+        if (!tr?.id || seenIds.has(tr.id)) continue;
+
+        const cleanYtId = extractCleanVideoId(tr.id);
+        if (
+          dislikedIdSet.has(tr.id) ||
+          (cleanYtId && dislikedIdSet.has(cleanYtId)) ||
+          excludeIdSet.has(tr.id) ||
+          (cleanYtId && excludeIdSet.has(cleanYtId))
+        ) {
+          continue;
+        }
+
+        const primaryArtistNorm = normalizePrimaryArtistKey(tr.artist || '');
+        if (primaryArtistNorm && dislikedArtistSet.has(primaryArtistNorm)) continue;
+
+        if (!isValidRadarTrack(tr)) continue;
+        if (isJunkRecommendationTrack(tr.title, tr.duration)) continue;
+
+        const isSc = tr.source === 'soundcloud' || String(tr.id).startsWith('sc-');
+        if (
+          !isSc &&
+          !isLikelyMusicTrack(
+            { title: tr.title, artist: tr.artist, duration: tr.duration },
+            { origin: 'ytmusic-song' }
+          )
+        ) {
+          continue;
+        }
+
+        const dedupeKey = normalizeTrackDedupeKey(tr.artist, tr.title);
+        if (dedupeKey && seenKeys.has(dedupeKey)) continue;
+
+        seenIds.add(tr.id);
+        if (cleanYtId) seenIds.add(cleanYtId);
+        if (dedupeKey) seenKeys.add(dedupeKey);
+
+        const score = scoreTrackForRadarVector(tr, vector, {
+          radarScope: effectiveScope,
+          favoriteArtists: favoriteArtistSet,
+          familiarArtists: familiarArtistSet,
+          familiarIds: familiarIdSet,
+          seedArtistNorm,
+          baseRankScore: baseRank,
+        });
+
+        dedupedScored.push({ track: tr, score, isSc });
+      }
+
+      // Balance YouTube vs SoundCloud according to quadrant + scope ratio
+      const ytRanked = dedupedScored.filter((c) => !c.isSc).sort((a, b) => b.score - a.score);
+      const scRanked = dedupedScored.filter((c) => c.isSc).sort((a, b) => b.score - a.score);
+
+      const desiredSc = Math.min(
+        scRanked.length,
+        Math.max(scRanked.length > 0 ? 2 : 0, Math.round(input.limit * targetScRatio))
+      );
+      const desiredYt = Math.min(ytRanked.length, input.limit - desiredSc);
+
+      const mergedOrdered: any[] = [];
+      let yi = 0;
+      let si = 0;
+      while (mergedOrdered.length < input.limit + 6 && (yi < ytRanked.length || si < scRanked.length)) {
+        const scQuotaLeft = desiredSc - si;
+        const ytQuotaLeft = desiredYt - yi;
+        const pickSc =
+          si < scRanked.length &&
+          (yi >= ytRanked.length ||
+            (scQuotaLeft > 0 &&
+              (ytQuotaLeft <= 0 ||
+                (mergedOrdered.length % 2 === 1 && targetScRatio >= 0.4) ||
+                (mergedOrdered.length % 3 === 2 && targetScRatio < 0.4))));
+        if (pickSc) {
+          mergedOrdered.push(scRanked[si++].track);
+        } else if (yi < ytRanked.length) {
+          mergedOrdered.push(ytRanked[yi++].track);
+        } else if (si < scRanked.length) {
+          mergedOrdered.push(scRanked[si++].track);
+        }
+      }
+
+      const spaced = spaceTracksByArtist(mergedOrdered, {
+        minGap: DEFAULT_MIN_ARTIST_GAP,
+        maxPerArtist: 2,
+        limit: input.limit,
+      });
+
+      let ytCount = 0;
+      let scCount = 0;
+      const mappedTracks = spaced.map((tr, idx) => {
+        const isSc = tr.source === 'soundcloud' || String(tr.id).startsWith('sc-');
+        if (isSc) scCount += 1;
+        else ytCount += 1;
+        const coords = estimateTrackRadarCoords(tr, x, y, idx, spaced.length);
+        return {
+          ...tr,
+          mood: coords,
+          recommendReason: `Sonic Radar · ${vector.quadrant}`,
+        };
+      });
+
+      return {
+        mode: 'radar',
+        radarScope: effectiveScope,
+        x,
+        y,
+        quadrant: vector.quadrant,
+        zoneKey: vector.zoneKey,
+        radioFilter: vector.radioFilter,
+        sourceMix: { youtube: ytCount, soundcloud: scCount },
+        tracks: mappedTracks,
+        count: mappedTracks.length,
+      };
+    },
+    {
+      shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+    }
+  );
+
+  return corsJson(
+    payload,
+    {
+      headers: {
+        'X-Cache': cacheStatus,
+      },
+    },
+    req
+  );
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
@@ -551,6 +995,72 @@ export async function POST(req: NextRequest) {
 
   const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   const rawMode = typeof obj.mode === 'string' ? obj.mode.trim().toLowerCase() : 'radio';
+
+  if (rawMode === 'radar') {
+    const rawScope = typeof obj.radarScope === 'string' ? obj.radarScope.trim().toLowerCase() : 'taste';
+    const radarScope: Exclude<RadarScopeMode, 'vault'> =
+      rawScope === 'track' || rawScope === 'discover' ? rawScope : 'taste';
+    const x = Number(obj.x ?? 0);
+    const y = Number(obj.y ?? 0);
+    const rawLimit = Number(obj.limit);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(8, Math.min(24, Math.round(rawLimit)))
+      : 18;
+
+    const rawSeeds = Array.isArray(obj.seeds) ? obj.seeds : [];
+    const seeds: PersonalizedRadarInput['seeds'] = [];
+    for (const item of rawSeeds) {
+      if (!item || typeof item !== 'object') continue;
+      const sObj = item as Record<string, unknown>;
+      const id = typeof sObj.id === 'string' ? sObj.id.trim() : '';
+      if (!id) continue;
+      seeds.push({
+        id,
+        title: typeof sObj.title === 'string' ? sObj.title.trim().slice(0, 140) : undefined,
+        artist: typeof sObj.artist === 'string' ? sObj.artist.trim().slice(0, 100) : undefined,
+        weight: Number.isFinite(Number(sObj.weight)) ? Number(sObj.weight) : 1,
+      });
+      if (seeds.length >= 6) break;
+    }
+
+    let currentTrack: PersonalizedRadarInput['currentTrack'] = null;
+    if (obj.currentTrack && typeof obj.currentTrack === 'object') {
+      const ct = obj.currentTrack as Record<string, unknown>;
+      const ctId = typeof ct.id === 'string' ? ct.id.trim() : '';
+      const ctTitle = typeof ct.title === 'string' ? ct.title.trim().slice(0, 160) : '';
+      const ctArtist = typeof ct.artist === 'string' ? ct.artist.trim().slice(0, 160) : '';
+      if (ctId || ctTitle || ctArtist) {
+        currentTrack = {
+          id: ctId,
+          title: ctTitle,
+          artist: ctArtist,
+          genre: typeof ct.genre === 'string' ? ct.genre.trim().slice(0, 80) : '',
+          source: typeof ct.source === 'string' ? ct.source.trim().toLowerCase() : 'youtube',
+        };
+      }
+    }
+
+    try {
+      return await handlePersonalizedRadarRecommend(req, {
+        radarScope,
+        x,
+        y,
+        seeds,
+        currentTrack,
+        favoriteArtists: sanitizeStringList(obj.favoriteArtists, 20),
+        familiarIds: sanitizeStringList(obj.familiarIds, 60),
+        familiarArtists: sanitizeStringList(obj.familiarArtists, 20),
+        dislikedIds: sanitizeStringList(obj.dislikedIds, 80),
+        dislikedArtists: sanitizeStringList(obj.dislikedArtists, 40),
+        excludeIds: sanitizeStringList(obj.excludeIds, 60),
+        limit,
+      });
+    } catch (err) {
+      console.error('[RADAR POST ERROR]', err);
+      return corsJson({ error: 'Internal Radar Engine Error' }, { status: 500 }, req);
+    }
+  }
+
   const mode: 'radio' | 'related' = rawMode === 'related' ? 'related' : 'radio';
   const seedId =
     typeof obj.seedId === 'string'
@@ -805,76 +1315,59 @@ export async function GET(req: NextRequest) {
     }
 
     /* ===================================================================== */
-    /* 3. MODE: MOOD (Sonic Radar Online Explorer — ZERO yt-dlp)             */
+    /* 3. MODE: MOOD (Legacy GET Sonic Radar - aligned axes & <= 720s guard) */
     /* ===================================================================== */
     if (mode === 'mood') {
-      const x = parseFloat(searchParams.get('x') || '0');
-      const y = parseFloat(searchParams.get('y') || '0');
+      const x = clampCoord(parseFloat(searchParams.get('x') || '0'));
+      const y = clampCoord(parseFloat(searchParams.get('y') || '0'));
+      const vector = getRadarVectorProfile(x, y);
 
-      let moodKeywords = 'dark synthwave phonk electronic';
-      let moodLabel = 'Melodic Cybernetic';
-
-      if (x > 0.25 && y < -0.2) {
-        moodKeywords = 'aggressive drift phonk dark industrial cyberpunk';
-        moodLabel = 'High Intensity / Dark';
-      } else if (x < -0.25 && y < -0.2) {
-        moodKeywords = 'dark ambient drone atmospheric deep melancholic';
-        moodLabel = 'Calm / Melancholic Noir';
-      } else if (x < -0.25 && y > 0.2) {
-        moodKeywords = 'lofi chill study dreamy ambient aesthetic';
-        moodLabel = 'Ambient / Euphoric Dream';
-      } else if (x > 0.25 && y > 0.2) {
-        moodKeywords = 'fast drum and bass euphoric melodic synthwave dance';
-        moodLabel = 'High Intensity / Bright Outrun';
-      } else if (x > 0.3) {
-        moodKeywords = 'hardwave cyber techno electro bass';
-        moodLabel = 'Intense Electronic';
-      } else if (x < -0.3) {
-        moodKeywords = 'serene ambient chillout synthesizer meditative';
-        moodLabel = 'Deep Ambient Space';
-      } else if (y > 0.3) {
-        moodKeywords = 'retro 80s outrun synthwave bright neon';
-        moodLabel = 'Bright Retro Wave';
-      } else if (y < -0.3) {
-        moodKeywords = 'witch house darkwave gothic coldwave';
-        moodLabel = 'Sub-Zero Darkwave';
-      }
-
-      const searchKeywords = moodKeywords.trim();
-
-      const cacheKey = `rec:mood:${RECOMMEND_ROUTE_CACHE_VERSION}:${hashCacheKey({
+      const cacheKey = `rec:mood:v4:${hashCacheKey({
         x: Number(x.toFixed(1)),
         y: Number(y.toFixed(1)),
-        moodKeywords: searchKeywords,
+        quadrant: vector.quadrant,
       })}`;
 
       const { data: payload, cacheStatus } = await getCachedOrCoalesce(
         'recommend',
         cacheKey,
         async () => {
-          const ytTracks = filterMusicOnlyTracks(
-            await searchRecommendedTracksFast(searchKeywords, 18, {
-              album: `Radar: ${moodLabel}`,
-              tags: ['youtube', 'radar'],
-            }),
-            { origin: 'ytmusic-song' }
-          );
-          const spacedTracks = spaceTracksByArtist(ytTracks, {
+          const [ytRaw, scRaw] = await Promise.all([
+            withSoftTimeout(
+              searchRecommendedTracksFast(vector.ytKeywords, 18, {
+                album: 'Sonic Radar',
+                tags: ['youtube', 'radar'],
+                budgetMs: 2200,
+              }),
+              2400,
+              []
+            ),
+            withSoftTimeout(
+              searchSoundCloudTracks(vector.scKeywords, {
+                limit: 8,
+                timeoutMs: 2200,
+              }),
+              2400,
+              []
+            ),
+          ]);
+
+          const combined = enrichTracksFromMetaCache([
+            ...filterMusicOnlyTracks(ytRaw, { origin: 'ytmusic-song' }),
+            ...scRaw,
+          ]).filter((tr) => isValidRadarTrack(tr) && !isJunkRecommendationTrack(tr.title, tr.duration));
+
+          const spacedTracks = spaceTracksByArtist(combined, {
             minGap: DEFAULT_MIN_ARTIST_GAP,
             maxPerArtist: 2,
-            limit: 14,
+            limit: 16,
           });
           const mappedTracks = spacedTracks.map((t, idx) => {
-            const scatterX = Math.sin(idx * 1.7) * 0.18;
-            const scatterY = Math.cos(idx * 2.3) * 0.18;
-            const finalX = Math.max(-1, Math.min(1, x + scatterX));
-            const finalY = Math.max(-1, Math.min(1, y + scatterY));
-
+            const coords = estimateTrackRadarCoords(t, x, y, idx, spacedTracks.length);
             return {
               ...t,
-              mood: { x: Number(finalX.toFixed(3)), y: Number(finalY.toFixed(3)) },
-              album: `Radar: ${moodLabel}`,
-              recommendReason: `Sonic Radar • ${Math.round(((finalX + 1) / 2) * 100)}% Intensity • ${Math.round(((finalY + 1) / 2) * 100)}% Valence`,
+              mood: coords,
+              recommendReason: `Sonic Radar · ${vector.quadrant}`,
             };
           });
 
@@ -882,8 +1375,9 @@ export async function GET(req: NextRequest) {
             mode: 'mood',
             x,
             y,
-            moodLabel,
-            query: moodKeywords,
+            quadrant: vector.quadrant,
+            zoneKey: vector.zoneKey,
+            radioFilter: vector.radioFilter,
             tracks: mappedTracks,
             count: mappedTracks.length,
           };
@@ -893,12 +1387,8 @@ export async function GET(req: NextRequest) {
         }
       );
 
-      const enrichedMoodPayload = payload?.tracks
-        ? { ...payload, tracks: enrichTracksFromMetaCache(payload.tracks) }
-        : payload;
-
       return corsJson(
-        enrichedMoodPayload,
+        payload,
         {
           headers: {
             'X-Cache': cacheStatus,

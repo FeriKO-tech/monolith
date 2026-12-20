@@ -29,6 +29,7 @@ export const RATE_LIMITS = {
   metadataBatch: 30,
   shareOgOembed: 30,
   videoClip: 30,
+  recognize: 10,
 } as const;
 
 interface RateLimitEntry {

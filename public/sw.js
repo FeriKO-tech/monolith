@@ -1,6 +1,6 @@
 // ECHOLITH: Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
-const CACHE_NAME = 'monolith-shell-v16';
+const CACHE_NAME = 'monolith-shell-v17';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 4500;
@@ -149,6 +149,8 @@ function shouldBypassCache(req, url) {
     href.includes('lrclib.net') ||
     href.includes('audius.co') ||
     url.hostname.endsWith('googlevideo.com') ||
+    url.hostname === 'monolith-node.duckdns.org' ||
+    url.hostname.endsWith('.duckdns.org') ||
     href.includes('googlevideo.com') ||
     href.includes('trycloudflare.com') ||
     href.includes('/stream')

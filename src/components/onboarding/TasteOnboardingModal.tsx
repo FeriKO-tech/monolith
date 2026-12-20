@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
-import { Sparkles, Search, Check, Loader2, X, Music } from 'lucide-react';
+import { Sparkles, Search, Check, Loader2, X, Music, ArrowRight } from 'lucide-react';
 import { useMonolithStore, buildForYouPayloadFromStore } from '@/lib/store';
 import { recordLike } from '@/lib/tasteEngine';
 import { resolveApiUrl } from '@/lib/streamNode';
@@ -45,6 +45,7 @@ export const TasteOnboardingModal: React.FC = () => {
     followedArtists,
     setForYouFeed,
     setActivePage,
+    setTasteMigrationOpen,
   } = useMonolithStore(
     useShallow((s) => ({
       authUser: s.authUser,
@@ -54,6 +55,7 @@ export const TasteOnboardingModal: React.FC = () => {
       followedArtists: s.followedArtists,
       setForYouFeed: s.setForYouFeed,
       setActivePage: s.setActivePage,
+      setTasteMigrationOpen: s.setTasteMigrationOpen,
     }))
   );
 
@@ -235,8 +237,22 @@ export const TasteOnboardingModal: React.FC = () => {
             </button>
           </div>
 
-          {/* Search Bar */}
-          <div className="px-5 sm:px-6 pt-4 pb-2">
+          {/* Search Bar & Fast Taste Migration Link */}
+          <div className="px-5 sm:px-6 pt-4 pb-2 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setTasteOnboardingDone(true);
+                setTasteMigrationOpen(true);
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--accent)]/12 hover:bg-[var(--accent)]/20 border border-[var(--border-active)] text-xs font-mono text-white transition-colors"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="truncate">{t('onboarding.transferFromPlatformBtn')}</span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            </button>
             <div className="relative">
               <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input

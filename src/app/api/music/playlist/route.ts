@@ -5,11 +5,14 @@ import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { isYtDlpBusyError, runYtDlp, getDefaultYtDlpTimeoutMs } from '@/lib/ytdlp';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
+import { fetchYoutubePlaylistPaginated } from '@/lib/yt-music-helpers';
 import {
   extractSoundCloudUrl,
   fetchSoundCloudPlaylistByIdOrUrl,
   parseSoundCloudNumericId,
 } from '@/lib/soundcloud';
+
+const MAX_YT_PLAYLIST_TRACKS = 600;
 
 function cleanTitle(raw: string): string {
   return raw
@@ -130,18 +133,36 @@ export async function GET(req: NextRequest) {
       'entity',
       playlistCacheKey,
       async () => {
+        // 1. Primary path: fast anonymous Innertube pagination up to 600 tracks (zero yt-dlp CPU)
+        const innertubeResult = await fetchYoutubePlaylistPaginated(listId, {
+          maxTracks: MAX_YT_PLAYLIST_TRACKS,
+          maxPages: 6,
+          signal: req.signal,
+        });
+        if (innertubeResult && innertubeResult.tracks.length > 0) {
+          return {
+            playlistName: innertubeResult.playlistName,
+            playlistId: listId,
+            ...(innertubeResult.coverUrl ? { coverUrl: innertubeResult.coverUrl } : {}),
+            trackCount: innertubeResult.tracks.length,
+            skippedUnavailableCount: innertubeResult.skippedUnavailableCount,
+            tracks: innertubeResult.tracks,
+          };
+        }
+
+        // 2. Fallback: yt-dlp flat-playlist up to 600 tracks
         const { stdout } = await runYtDlp(
           [
             '--force-ipv4',
             '--flat-playlist',
             '--dump-json',
             '--playlist-end',
-            '100',
+            String(MAX_YT_PLAYLIST_TRACKS),
             '--no-warnings',
             playlistUrl,
           ],
           {
-            maxBuffer: 20 * 1024 * 1024,
+            maxBuffer: 24 * 1024 * 1024,
             timeoutMs: getDefaultYtDlpTimeoutMs(),
             signal: req.signal,
             skipYouTubeExtras: true,
@@ -152,23 +173,20 @@ export async function GET(req: NextRequest) {
         let detectedTitle = 'Imported YouTube Playlist';
         const tracks: any[] = [];
         const seenIds = new Set<string>();
+        let skippedUnavailableCount = 0;
 
         for (const line of lines) {
           if (!line.trim()) continue;
           try {
             const item = JSON.parse(line);
-            if (!item.id || !item.title) continue;
-            if (seenIds.has(item.id)) continue;
+            if (!item.title) continue;
 
             if (
-              item.title === '[Deleted video]' ||
-              item.title === '[Private video]' ||
-              (item.duration !== undefined && item.duration <= 0)
+              /^\[(?:deleted|private|unavailable)\s+video\]$/i.test(String(item.title).trim())
             ) {
+              skippedUnavailableCount += 1;
               continue;
             }
-
-            seenIds.add(item.id);
 
             if (item.playlist_title && detectedTitle === 'Imported YouTube Playlist') {
               detectedTitle = item.playlist_title;
@@ -176,11 +194,52 @@ export async function GET(req: NextRequest) {
               detectedTitle = item.playlist;
             }
 
+            const uploader = item.uploader || item.channel || item.artist || 'YouTube Creator';
             const duration =
               typeof item.duration === 'number' && item.duration > 0
                 ? Math.round(item.duration)
                 : 0;
-            const uploader = item.uploader || item.channel || item.artist || 'YouTube Creator';
+
+            if (!item.id) {
+              const cleanedTitle = cleanTitle(item.title);
+              const cleanedUploader = cleanArtist(uploader);
+              if (cleanedTitle && cleanedUploader && cleanedUploader !== 'YouTube Creator') {
+                const catKey = `yt-cat-${hashString(`${cleanedUploader.toLowerCase()}::${cleanedTitle.toLowerCase()}`).toString(36)}`;
+                if (seenIds.has(catKey)) continue;
+                seenIds.add(catKey);
+                const resolveParams = new URLSearchParams({
+                  title: cleanedTitle.slice(0, 140),
+                  artist: cleanedUploader.slice(0, 140),
+                });
+                if (duration > 0) resolveParams.set('duration', String(duration));
+                tracks.push({
+                  id: catKey,
+                  title: cleanedTitle,
+                  artist: cleanedUploader,
+                  album: detectedTitle,
+                  genre: 'YouTube Import',
+                  bpm: 0,
+                  duration,
+                  mood: { x: 0, y: 0.1 },
+                  tags: ['youtube', 'playlist', 'online', 'catalog'],
+                  coverSeed: hashString(catKey) || 42,
+                  waveform: generateSyntheticWaveform(catKey, 100),
+                  streamUrl: `/api/music/resolve-track?${resolveParams.toString()}`,
+                  source: 'youtube',
+                  catalogMeta: true,
+                  bitrate: 'Catalog Auto',
+                  sampleRate: '48.0 kHz',
+                  recommendReason: `From playlist: ${detectedTitle}`,
+                });
+              } else {
+                skippedUnavailableCount += 1;
+              }
+              continue;
+            }
+
+            if (seenIds.has(item.id)) continue;
+            seenIds.add(item.id);
+
             const coverUrl =
               item.thumbnails?.[item.thumbnails.length - 1]?.url ||
               `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
@@ -218,6 +277,7 @@ export async function GET(req: NextRequest) {
           playlistName: detectedTitle,
           playlistId: listId,
           trackCount: tracks.length,
+          skippedUnavailableCount,
           tracks,
         };
       },

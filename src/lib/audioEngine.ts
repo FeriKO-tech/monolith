@@ -261,8 +261,39 @@ class AudioEngine {
     }
   }
 
+  private initDirectElementSync() {
+    if (this._initialized || this.ctx) return;
+    this._directElementMode = true;
+    this.activeDeckId = 'deckA';
+    this.initDecks();
+    this._initialized = true;
+    if (!this._visibilityListenerAttached && typeof document !== 'undefined') {
+      this._visibilityListenerAttached = true;
+      document.addEventListener('visibilitychange', () => {
+        // Never pause playback or resume/touch AudioContext on iOS background/foreground switches
+        if (this._isPlaying) {
+          this.syncPlaybackTicker();
+          if (!document.hidden && this.deckA?.isPlaying && this.deckA.audio) {
+            this.maybeCompleteIosSilentTail(
+              this.deckA,
+              this.deckA.audio.currentTime || 0,
+              this.deckA.audio.duration || 0
+            );
+          }
+        }
+      });
+    }
+    this.attachOnlineRecoveryListener();
+    this.syncPlaybackTicker();
+    this._onTelemetryChange?.();
+  }
+
   async init() {
     if (this._initialized || this.ctx) return;
+    if (isIOS()) {
+      this.initDirectElementSync();
+      return;
+    }
     if (this._initPromise) return this._initPromise;
 
     this._initPromise = Promise.resolve().then(() => {
@@ -270,28 +301,7 @@ class AudioEngine {
       this._directElementMode = isIOS();
 
       if (this._directElementMode) {
-        this.activeDeckId = 'deckA';
-        this.initDecks();
-        this._initialized = true;
-        if (!this._visibilityListenerAttached && typeof document !== 'undefined') {
-          this._visibilityListenerAttached = true;
-          document.addEventListener('visibilitychange', () => {
-            // Never pause playback or resume/touch AudioContext on iOS background/foreground switches
-            if (this._isPlaying) {
-              this.syncPlaybackTicker();
-              if (!document.hidden && this.deckA?.isPlaying && this.deckA.audio) {
-                this.maybeCompleteIosSilentTail(
-                  this.deckA,
-                  this.deckA.audio.currentTime || 0,
-                  this.deckA.audio.duration || 0
-                );
-              }
-            }
-          });
-        }
-        this.attachOnlineRecoveryListener();
-        this.syncPlaybackTicker();
-        this._onTelemetryChange?.();
+        this.initDirectElementSync();
         return;
       }
 
@@ -1372,6 +1382,26 @@ class AudioEngine {
     this._onTelemetryChange?.();
   }
 
+  private getAudioBufferedEnd(audio: HTMLAudioElement): number {
+    try {
+      const ranges = audio.buffered;
+      if (!ranges || ranges.length === 0) return 0;
+      const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      let maxEnd = 0;
+      for (let i = 0; i < ranges.length; i++) {
+        const start = ranges.start(i);
+        const end = ranges.end(i);
+        if (cur >= start - 1 && cur <= end + 1) {
+          return end;
+        }
+        if (end > maxEnd) maxEnd = end;
+      }
+      return maxEnd;
+    } catch {
+      return 0;
+    }
+  }
+
   private armStallGuard(deck: DeckInstance, expectedDeckGen: number) {
     if (
       deck.stallTimer ||
@@ -1395,8 +1425,13 @@ class AudioEngine {
     }
 
     const anchorTime = deck.audio.currentTime;
+    const initialBufferedEnd = this.getAudioBufferedEnd(deck.audio);
     const expectedReqId = this._playRequestId;
-    const stallTimeoutMs = deck.audio.readyState === 0 ? 15_000 : 10_000;
+    const stallTimeoutMs = this._directElementMode
+      ? Math.max(9_000, deck.audio.readyState === 0 ? 15_000 : 10_000)
+      : deck.audio.readyState === 0
+      ? 15_000
+      : 10_000;
     deck.stallTimer = setTimeout(() => {
       deck.stallTimer = null;
       if (
@@ -1408,6 +1443,13 @@ class AudioEngine {
         this._playRequestId !== expectedReqId
       ) {
         return;
+      }
+      // On iOS Safari / PWA never tear down an actively buffering or ready deck
+      if (this._directElementMode) {
+        const currentBufferedEnd = this.getAudioBufferedEnd(deck.audio);
+        if (deck.audio.readyState >= 2 || currentBufferedEnd > initialBufferedEnd + 0.5) {
+          return;
+        }
       }
       if (Math.abs(deck.audio.currentTime - anchorTime) < 0.2 && !deck.audio.paused) {
         void this.attemptDeckRecovery(deck, expectedDeckGen, expectedReqId);
@@ -1892,6 +1934,7 @@ class AudioEngine {
   }
 
   private syncDeckPlaybackProps(audio: HTMLAudioElement) {
+    audio.preload = 'auto';
     audio.playbackRate = this._playbackRate;
     audio.preservesPitch = this._preservesPitch;
     (audio as any).webkitPreservesPitch = this._preservesPitch;
@@ -2199,7 +2242,15 @@ class AudioEngine {
     this._isPlaying = false;
     this.syncPlaybackTicker();
 
-    if (!this.isInitialized) await this.init();
+    // On iOS Direct Mode, initialize synchronously BEFORE any await so activeDeck.audio.play()
+    // stays inside the user's synchronous tap gesture without losing Safari's autoplay unlock.
+    if (!this.isInitialized) {
+      if (isIOS()) {
+        this.initDirectElementSync();
+      } else {
+        await this.init();
+      }
+    }
     if (reqId !== this._playRequestId) return;
     if (!this._directElementMode && this.ctx && this.ctx.state === 'suspended') {
       await this.ctx.resume();

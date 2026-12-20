@@ -1,12 +1,25 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Play, Activity, Radio, Loader2, WifiOff, HardDriveDownload, Download } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Activity,
+  Radio,
+  Loader2,
+  WifiOff,
+  HardDriveDownload,
+  Download,
+  Sparkles,
+  ArrowRight,
+} from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
+import { hasCalibratedTasteProfile } from '@/lib/tasteEngine';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
+import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { triggerHaptic } from '@/lib/haptics';
 import { isDesktopApp } from '@/lib/platform';
 import { useTranslation } from '@/lib/i18n';
@@ -16,7 +29,18 @@ export const HeroSection: React.FC = () => {
     library,
     discoverFeedTracks,
     forYouTracks,
+    forYouBasedOn,
+    forYouColdStart,
+    currentTrack,
+    isPlaying,
+    radioContext,
+    isLaunchingMyWave,
+    likedIds,
+    followedArtists,
+    playlists,
     playTrack,
+    toggleMyWave,
+    setTasteMigrationOpen,
     setActivePage,
     setLibraryFilterTab,
     setCommandPaletteOpen,
@@ -27,7 +51,18 @@ export const HeroSection: React.FC = () => {
       library: s.library,
       discoverFeedTracks: s.discoverFeedTracks,
       forYouTracks: s.forYouTracks,
+      forYouBasedOn: s.forYouBasedOn,
+      forYouColdStart: s.forYouColdStart,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      radioContext: s.radioContext,
+      isLaunchingMyWave: s.isLaunchingMyWave,
+      likedIds: s.likedIds,
+      followedArtists: s.followedArtists,
+      playlists: s.playlists,
       playTrack: s.playTrack,
+      toggleMyWave: s.toggleMyWave,
+      setTasteMigrationOpen: s.setTasteMigrationOpen,
       setActivePage: s.setActivePage,
       setLibraryFilterTab: s.setLibraryFilterTab,
       setCommandPaletteOpen: s.setCommandPaletteOpen,
@@ -38,9 +73,44 @@ export const HeroSection: React.FC = () => {
   const { t } = useTranslation();
   const [isLaunching, setIsLaunching] = useState(false);
   const [isDesktopShell, setIsDesktopShell] = useState(false);
+  const [tasteCalibrated, setTasteCalibrated] = useState(true);
   const [greetingKey, setGreetingKey] = useState<
     'discover.greetingMorning' | 'discover.greetingAfternoon' | 'discover.greetingEvening' | 'discover.greetingNight'
   >('discover.greetingEvening');
+
+  const playlistsTrackCount = useMemo(
+    () => playlists.reduce((sum, pl) => sum + (pl.tracks?.length || 0), 0),
+    [playlists]
+  );
+
+  useEffect(() => {
+    const syncCalibrated = () => {
+      setTasteCalibrated(
+        hasCalibratedTasteProfile({
+          likedIds,
+          followedArtistsCount: followedArtists.length,
+          playlistsTrackCount,
+        })
+      );
+    };
+    syncCalibrated();
+    window.addEventListener('monolith-taste-updated', syncCalibrated);
+    return () => window.removeEventListener('monolith-taste-updated', syncCalibrated);
+  }, [likedIds, followedArtists.length, playlistsTrackCount]);
+
+  const isWavePlaying = Boolean(
+    isPlaying &&
+      currentTrack &&
+      (radioContext?.isActive || forYouTracks.some((tr) => tr.id === currentTrack.id))
+  );
+
+  const mobileWaveSubtitle = !isOnline
+    ? t('header.offlineMode')
+    : !forYouColdStart && forYouBasedOn.length > 0
+    ? t('discover.mobileWaveBasedOn', { artists: forYouBasedOn.slice(0, 3).join(', ') })
+    : t('discover.mobileWaveAutoSub');
+
+  const showEmptyTasteNudge = isOnline && !tasteCalibrated && forYouBasedOn.length === 0;
 
   useEffect(() => {
     setIsDesktopShell(isDesktopApp());
@@ -101,74 +171,139 @@ export const HeroSection: React.FC = () => {
 
   return (
     <>
-      {/* MOBILE NATIVE QUICK-START BAR (< md, ~68px so tracks & search sit immediately above the fold) */}
+      {/* MOBILE SIGNATURE "MY WAVE" HERO CARD (< md, compact ~155px obsidian glass with accent aura) */}
       <div
         data-mobile-quick-hero="true"
-        className="md:hidden relative w-full min-h-[66px] rounded-[var(--radius-md)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 select-none overflow-hidden"
+        className="md:hidden relative w-full rounded-2xl border border-[var(--border-active)]/75 p-4 select-none overflow-hidden shadow-[0_14px_38px_rgba(0,0,0,0.65)] space-y-3"
         style={{
           background:
-            'linear-gradient(135deg, rgba(var(--accent-rgb), 0.14) 0%, var(--surface-2) 55%, var(--bg-base) 100%)',
+            'radial-gradient(circle at 18% 12%, rgba(var(--accent-rgb), 0.28) 0%, rgba(var(--accent-rgb), 0.08) 38%, rgba(10, 10, 16, 0.96) 78%)',
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-full bg-[var(--accent)]/15 border border-[var(--accent)]/35 flex items-center justify-center text-[var(--accent)] shrink-0">
-            <Radio className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="font-display font-bold text-sm text-white leading-tight truncate">
+        {/* Subtle animated aura glow while My Wave is playing */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -top-12 -right-12 w-40 h-40 rounded-full blur-3xl transition-opacity duration-700 ${
+            isWavePlaying ? 'opacity-45 animate-pulse' : 'opacity-20'
+          }`}
+          style={{ background: 'var(--accent)' }}
+        />
+
+        {/* Top Header: Wave Badge + Title + Subtitle */}
+        <div className="relative z-10 flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>ECHOLITH WAVE</span>
+            </div>
+            <h1 className="font-display font-black text-xl text-white tracking-tight leading-tight truncate">
               {t('discover.mobileWaveTitle')}
-            </div>
-            <div className="text-[10px] font-mono text-white/50 truncate mt-0.5">
-              {isOnline ? t('discover.mobileWaveSub') : t('header.offlineMode')}
-            </div>
+            </h1>
+            <p className="text-[11px] font-mono text-white/65 truncate">
+              {mobileWaveSubtitle}
+            </p>
+          </div>
+
+          <div className="shrink-0 w-10 h-10 rounded-full bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
+            {isWavePlaying ? (
+              <MiniEqualizer isPlaying />
+            ) : (
+              <Radio className="w-4 h-4" />
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!isOnline ? (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                setLibraryFilterTab('offline');
-                setActivePage('library');
-              }}
-              className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-90 transition-transform"
-              aria-label={t('header.offlineMode')}
-              title={t('header.offlineMode')}
-            >
-              <WifiOff className="w-4 h-4" />
-            </button>
+        {/* Primary Pill CTA: Play / Pause My Wave */}
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('medium');
+            void toggleMyWave();
+          }}
+          disabled={isLaunchingMyWave}
+          className="relative z-10 w-full h-11 rounded-2xl bg-[var(--accent)] text-[var(--accent-foreground)] font-display font-extrabold text-sm tracking-tight shadow-[var(--glow-shadow)] flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-75"
+        >
+          {isLaunchingMyWave ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{t('discover.mobileWaveLaunching')}</span>
+            </>
+          ) : isWavePlaying ? (
+            <>
+              <Pause className="w-4 h-4 fill-current" />
+              <span>{t('discover.mobileWavePlaying')}</span>
+            </>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                setActivePage('sonic-radar');
-              }}
-              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-white/80 flex items-center justify-center active:scale-90 transition-transform"
-              aria-label={t('nav.sonicRadar')}
-              title={t('nav.sonicRadar')}
-            >
-              <Activity className="w-4 h-4" />
-            </button>
+            <>
+              <Play className="w-4 h-4 fill-current" />
+              <span>{t('discover.mobileWaveTitle')}</span>
+            </>
           )}
+        </button>
+
+        {/* Empty-Taste Newcomer Nudge (direct 1-tap Taste Migration) */}
+        {showEmptyTasteNudge && (
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              setTasteMigrationOpen(true);
+            }}
+            className="relative z-10 w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.06] active:bg-white/[0.12] border border-[var(--border-active)]/60 text-[11px] font-mono text-white/90 transition-colors"
+          >
+            <span className="flex items-center gap-1.5 min-w-0 truncate">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="truncate">{t('discover.mobileEmptyTasteNudge')}</span>
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          </button>
+        )}
+
+        {/* 3 Compact Glass Action Chips */}
+        <div className="relative z-10 grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              setTasteMigrationOpen(true);
+            }}
+            className="flex items-center justify-center gap-1.5 h-9 px-2 rounded-xl bg-white/[0.05] active:bg-white/[0.12] border border-white/[0.09] text-[10px] font-mono font-semibold text-white/85 truncate transition-colors"
+          >
+            <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
+            <span className="truncate">{t('discover.mobileChipTransferTaste')}</span>
+          </button>
 
           <button
             type="button"
             onClick={() => {
               triggerHaptic('light');
-              void handleStartRadio();
+              setActivePage('sonic-radar');
             }}
-            disabled={isLaunching}
-            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs shadow-[var(--glow-shadow)] active:scale-95 transition-transform disabled:opacity-70 whitespace-nowrap"
+            className="flex items-center justify-center gap-1.5 h-9 px-2 rounded-xl bg-white/[0.05] active:bg-white/[0.12] border border-white/[0.09] text-[10px] font-mono font-semibold text-white/85 truncate transition-colors"
           >
-            {isLaunching ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-foreground)]" />
+            <Activity className="w-3 h-3 text-[var(--accent)] shrink-0" />
+            <span className="truncate">{t('discover.mobileChipRadar')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              setLibraryFilterTab('offline');
+              setActivePage('library');
+            }}
+            className={`flex items-center justify-center gap-1.5 h-9 px-2 rounded-xl border text-[10px] font-mono font-semibold truncate transition-colors ${
+              !isOnline
+                ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                : 'bg-white/[0.05] active:bg-white/[0.12] border-white/[0.09] text-white/85'
+            }`}
+          >
+            {!isOnline ? (
+              <WifiOff className="w-3 h-3 shrink-0" />
             ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Download className="w-3 h-3 text-[var(--accent)] shrink-0" />
             )}
-            <span>{isLaunching ? t('discover.connectingStream') : t('discover.quickLaunch')}</span>
+            <span className="truncate">{t('discover.mobileChipOffline')}</span>
           </button>
         </div>
       </div>

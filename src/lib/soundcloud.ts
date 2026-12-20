@@ -752,8 +752,11 @@ function toSnipEntry(raw: RawSoundCloudTrack): SoundCloudSnipEntry | null {
     cleanText(raw.user?.username) ||
     'SoundCloud Artist';
   const title = cleanSoundCloudTitle(rawTitle, artist);
-  const fullMs = Number(raw.full_duration || raw.duration || 0);
-  const durationSec = fullMs > 0 ? Math.max(1, Math.round(fullMs / 1000)) : 0;
+  const rawFullMs = Number(raw.full_duration || 0);
+  const rawDurMs = Number(raw.duration || 0);
+  // On Go+ SNIP tracks, `duration` is often the 30s preview while `full_duration` holds the real length
+  const effectiveMs = rawFullMs > 0 ? rawFullMs : rawDurMs > 35_000 ? rawDurMs : 0;
+  const durationSec = effectiveMs > 0 ? Math.max(1, Math.round(effectiveMs / 1000)) : 0;
   const coverUrl =
     upgradeSoundCloudArtworkUrl(raw.artwork_url) ||
     upgradeSoundCloudArtworkUrl(raw.user?.avatar_url);
@@ -1006,6 +1009,27 @@ async function scApiFetchJsonDetailed<T>(
         continue;
       }
 
+      if (res.status === 429 && attempt === 0 && !options.signal?.aborted) {
+        try {
+          await res.body?.cancel();
+        } catch {}
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 700);
+          options.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+        if (options.signal?.aborted) {
+          return { data: null, status: 429 };
+        }
+        continue;
+      }
+
       if (!res.ok) {
         try {
           await res.body?.cancel();
@@ -1162,22 +1186,42 @@ export async function expandSoundCloudShortUrl(
   return current.toString();
 }
 
+const MAX_SOUNDCLOUD_PLAYLIST_TRACKS = 500;
+
 async function fetchSoundCloudTracksByIds(
   ids: string[],
   options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<RawSoundCloudTrack[]> {
-  const cleanIds = Array.from(new Set(ids.filter(isValidSoundCloudTrackId))).slice(0, 100);
+  const cleanIds = Array.from(new Set(ids.filter(isValidSoundCloudTrackId))).slice(
+    0,
+    MAX_SOUNDCLOUD_PLAYLIST_TRACKS
+  );
   if (cleanIds.length === 0) return [];
 
   const results: RawSoundCloudTrack[] = [];
   for (let i = 0; i < cleanIds.length; i += 50) {
+    if (options?.signal?.aborted) break;
+    if (i >= 100) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 80);
+        options?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true }
+        );
+      });
+      if (options?.signal?.aborted) break;
+    }
     const chunk = cleanIds.slice(i, i + 50);
     const batch = await scApiFetchJson<RawSoundCloudTrack[]>(
       (clientId) =>
         `${SC_API_BASE}/tracks?ids=${encodeURIComponent(chunk.join(','))}&client_id=${encodeURIComponent(
           clientId
         )}`,
-      { timeoutMs: options?.timeoutMs ?? 3500, signal: options?.signal }
+      { timeoutMs: options?.timeoutMs ?? 4000, signal: options?.signal }
     );
     if (Array.isArray(batch)) {
       results.push(...batch);
@@ -1244,7 +1288,7 @@ export async function resolveSoundCloudUrl(
   }
 
   if (resolved.kind === 'playlist' && Array.isArray(resolved.tracks)) {
-    const rawItems = resolved.tracks.slice(0, 100);
+    const rawItems = resolved.tracks.slice(0, MAX_SOUNDCLOUD_PLAYLIST_TRACKS);
     const stubIds: string[] = [];
     for (const item of rawItems) {
       const hasMedia = Array.isArray(item?.media?.transcodings) && item.media.transcodings.length > 0;
@@ -1256,7 +1300,7 @@ export async function resolveSoundCloudUrl(
     const hydratedById = new Map<string, RawSoundCloudTrack>();
     if (stubIds.length > 0) {
       const fetched = await fetchSoundCloudTracksByIds(stubIds, {
-        timeoutMs: 3000,
+        timeoutMs: 4000,
         signal: options?.signal,
       });
       for (const item of fetched) {
@@ -2204,7 +2248,9 @@ export async function fetchSoundCloudPlaylistByIdOrUrl(
       : numericId || '';
   if (!/^\d{3,16}$/.test(pid)) return null;
 
-  const rawItems = Array.isArray(rawPlaylist.tracks) ? rawPlaylist.tracks.slice(0, 100) : [];
+  const rawItems = Array.isArray(rawPlaylist.tracks)
+    ? rawPlaylist.tracks.slice(0, MAX_SOUNDCLOUD_PLAYLIST_TRACKS)
+    : [];
   const stubIds: string[] = [];
   for (const item of rawItems) {
     const hasMedia =
@@ -2219,7 +2265,7 @@ export async function fetchSoundCloudPlaylistByIdOrUrl(
   const hydratedById = new Map<string, RawSoundCloudTrack>();
   if (stubIds.length > 0) {
     const fetched = await fetchSoundCloudTracksByIds(stubIds, {
-      timeoutMs: 3000,
+      timeoutMs: 4000,
       signal: options?.signal,
     });
     for (const item of fetched) {

@@ -1281,6 +1281,7 @@ export interface SoundCloudImportPreviewData {
 export interface YouTubePlaylistPreviewData {
   playlistName: string;
   tracks: TrackItem[];
+  skippedUnavailableCount?: number;
 }
 
 export async function fetchYoutubePlaylist(
@@ -1300,6 +1301,9 @@ export async function fetchYoutubePlaylist(
   return {
     playlistName: String(data.playlistName || 'Imported Playlist'),
     tracks: data.tracks as TrackItem[],
+    ...(typeof data.skippedUnavailableCount === 'number' && data.skippedUnavailableCount > 0
+      ? { skippedUnavailableCount: Math.floor(data.skippedUnavailableCount) }
+      : {}),
   };
 }
 
@@ -1321,6 +1325,7 @@ export interface SpotifyPlaylistFetchData {
   coverUrl?: string;
   totalTracks?: number;
   fetchedTracks?: number;
+  truncatedBySpotifyLimit?: boolean;
   tracks: SpotifyPlaylistFetchTrack[];
 }
 
@@ -1352,6 +1357,7 @@ export async function fetchSpotifyPlaylist(
     totalTracks: typeof data.totalTracks === 'number' ? data.totalTracks : data.tracks.length,
     fetchedTracks:
       typeof data.fetchedTracks === 'number' ? data.fetchedTracks : data.tracks.length,
+    truncatedBySpotifyLimit: Boolean(data.truncatedBySpotifyLimit),
     tracks: data.tracks,
   };
 }

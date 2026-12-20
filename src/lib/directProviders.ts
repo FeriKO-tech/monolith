@@ -4,6 +4,11 @@
 import type { TrackItem } from './store';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { setActiveAudiusHost } from './streamNode';
+import {
+  estimateTrackRadarCoords,
+  getRadarVectorProfile,
+  isValidRadarTrack,
+} from './sonicRadarEngine';
 
 const DEFAULT_AUDIUS_HOSTS = [
   'https://discoveryprovider.audius.co',
@@ -202,46 +207,16 @@ export async function fetchAudiusForYouDirect(
 export async function fetchAudiusMoodDirect(
   x: number,
   y: number
-): Promise<{ tracks: TrackItem[]; moodLabel: string }> {
-  let keywords = 'electronic synthwave';
-  let moodLabel = 'Melodic Cybernetic';
+): Promise<{ tracks: TrackItem[]; zoneKey: string }> {
+  const vector = getRadarVectorProfile(x, y);
+  const rawTracks = (await searchAudiusDirect(vector.ytKeywords, 18)).filter(isValidRadarTrack);
+  const mappedTracks = rawTracks.slice(0, 14).map((t, idx, arr) => ({
+    ...t,
+    mood: estimateTrackRadarCoords(t, vector.x, vector.y, idx, arr.length),
+    recommendReason: `Sonic Radar · ${vector.quadrant}`,
+  }));
 
-  if (x > 0.25 && y < -0.2) {
-    keywords = 'phonk dark bass trap';
-    moodLabel = 'High Intensity / Dark';
-  } else if (x < -0.25 && y < -0.2) {
-    keywords = 'dark ambient drone';
-    moodLabel = 'Calm / Melancholic Noir';
-  } else if (x < -0.25 && y > 0.2) {
-    keywords = 'lofi chill ambient';
-    moodLabel = 'Ambient / Euphoric Dream';
-  } else if (x > 0.25 && y > 0.2) {
-    keywords = 'drum and bass synthwave';
-    moodLabel = 'High Intensity / Bright Outrun';
-  } else if (x > 0.3) {
-    keywords = 'techno electro bass';
-    moodLabel = 'Intense Electronic';
-  } else if (x < -0.3) {
-    keywords = 'ambient chillout';
-    moodLabel = 'Deep Ambient Space';
-  }
-
-  const rawTracks = await searchAudiusDirect(keywords, 14);
-  const mappedTracks = rawTracks.map((t, idx) => {
-    const scatterX = Math.sin(idx * 1.7) * 0.18;
-    const scatterY = Math.cos(idx * 2.3) * 0.18;
-    const finalX = Math.max(-1, Math.min(1, x + scatterX));
-    const finalY = Math.max(-1, Math.min(1, y + scatterY));
-
-    return {
-      ...t,
-      mood: { x: Number(finalX.toFixed(3)), y: Number(finalY.toFixed(3)) },
-      album: `Radar: ${moodLabel}`,
-      recommendReason: `Direct Audius Radar • ${Math.round(((finalX + 1) / 2) * 100)}% Intensity`,
-    };
-  });
-
-  return { tracks: mappedTracks, moodLabel };
+  return { tracks: mappedTracks, zoneKey: vector.zoneKey };
 }
 
 /* ========================================================================= */

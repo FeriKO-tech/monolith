@@ -95,6 +95,65 @@ export function simplifyTrackTitleForFallback(title: string): string {
     .trim();
 }
 
+const CYRILLIC_TO_LATIN_MAP: Record<string, string> = {
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  ґ: 'g',
+  д: 'd',
+  е: 'e',
+  ё: 'e',
+  є: 'ye',
+  ж: 'zh',
+  з: 'z',
+  и: 'i',
+  і: 'i',
+  ї: 'yi',
+  й: 'y',
+  к: 'k',
+  л: 'l',
+  м: 'm',
+  н: 'n',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  у: 'u',
+  ф: 'f',
+  х: 'kh',
+  ц: 'ts',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'shch',
+  ъ: '',
+  ы: 'y',
+  ь: '',
+  э: 'e',
+  ю: 'yu',
+  я: 'ya',
+};
+
+export function transliterateCyrillicToLatin(raw: string): string {
+  if (!raw) return '';
+  let out = '';
+  for (const ch of raw.toLowerCase()) {
+    out += ch in CYRILLIC_TO_LATIN_MAP ? CYRILLIC_TO_LATIN_MAP[ch] : ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+export function buildTransliteratedSearchQuery(track: MatchTargetTrack): string | null {
+  const mainArtist = extractPrimaryArtistName(track.artist);
+  const simpleTitle = simplifyTrackTitleForFallback(track.title) || track.title;
+  const combined = `${mainArtist} ${simpleTitle}`.replace(/\s+/g, ' ').trim();
+  if (!/[а-яёіїєґ]/i.test(combined)) return null;
+  const translit = transliterateCyrillicToLatin(combined);
+  if (!translit || translit.toLowerCase() === combined.toLowerCase()) return null;
+  return translit;
+}
+
 export function buildMultiProviderSearchQueries(track: MatchTargetTrack): {
   primary: string;
   fallback: string | null;
@@ -222,8 +281,8 @@ export function scoreTrackCandidate(
     const diff = Math.abs(candidate.duration - targetDur);
     if (isRelaxed) {
       if (diff <= 10) score += 40;
-      else if (diff <= 25) score += 28;
-      else if (diff <= 45) score += 0;
+      else if (diff <= 30) score += 28;
+      else if (diff <= 50) score += 5;
       else if (diff <= 90) score -= 25;
       else score -= 60;
     } else {

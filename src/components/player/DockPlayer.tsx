@@ -783,7 +783,7 @@ export const DockPlayer: React.FC = () => {
           contain: 'layout style paint',
           backfaceVisibility: 'hidden',
         }}
-        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+6px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
+        className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+18px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
           isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
         }`}
       >

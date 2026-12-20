@@ -222,7 +222,11 @@ async function fetchPaginatedSpotifyTracks(opts: {
   declaredTotal: number;
   initialAccessToken?: string;
   fallbackArtist: string;
-}): Promise<{ tracks: SpotifyTrackEntry[]; reportedTotal: number }> {
+}): Promise<{
+  tracks: SpotifyTrackEntry[];
+  reportedTotal: number;
+  truncatedBySpotifyLimit: boolean;
+}> {
   const initialCount = opts.initialTracks.length;
   const needsMore =
     (opts.declaredTotal > initialCount || initialCount >= 100) &&
@@ -232,28 +236,33 @@ async function fetchPaginatedSpotifyTracks(opts: {
     return {
       tracks: opts.initialTracks,
       reportedTotal: Math.max(opts.declaredTotal, initialCount),
+      truncatedBySpotifyLimit: false,
     };
   }
 
   const controller = new AbortController();
   const budgetTimer = setTimeout(() => controller.abort(), PAGINATION_TOTAL_BUDGET_MS);
+  const collected = [...opts.initialTracks];
+  let knownTotal = Math.max(opts.declaredTotal, initialCount);
+  let paginationBlocked = false;
 
   try {
     let token = opts.initialAccessToken || (await fetchAnonymousSpotifyToken(controller.signal));
     if (!token) {
       return {
-        tracks: opts.initialTracks,
-        reportedTotal: Math.max(opts.declaredTotal, initialCount),
+        tracks: collected,
+        reportedTotal: knownTotal,
+        truncatedBySpotifyLimit:
+          opts.declaredTotal > initialCount || (opts.kind === 'playlist' && initialCount >= 100),
       };
     }
 
-    const collected = [...opts.initialTracks];
     const limit = opts.kind === 'playlist' ? 100 : 50;
     let offset = initialCount;
-    let knownTotal = opts.declaredTotal > initialCount ? opts.declaredTotal : initialCount + 1;
+    let loopTarget = opts.declaredTotal > initialCount ? opts.declaredTotal : initialCount + 1;
     let refreshedAnonToken = !opts.initialAccessToken;
 
-    while (collected.length < MAX_SPOTIFY_TRACKS && offset < knownTotal) {
+    while (collected.length < MAX_SPOTIFY_TRACKS && offset < loopTarget) {
       const apiUrl =
         opts.kind === 'playlist'
           ? `https://api.spotify.com/v1/playlists/${opts.spotifyId}/tracks?offset=${offset}&limit=${limit}`
@@ -276,10 +285,12 @@ async function fetchPaginatedSpotifyTracks(opts: {
           token = fresh;
           continue;
         }
+        paginationBlocked = true;
         break;
       }
 
       if (!pageRes.ok) {
+        paginationBlocked = true;
         break;
       }
 
@@ -294,7 +305,8 @@ async function fetchPaginatedSpotifyTracks(opts: {
       }
 
       if (typeof pageData.total === 'number' && Number.isFinite(pageData.total) && pageData.total > 0) {
-        knownTotal = pageData.total;
+        knownTotal = Math.max(knownTotal, pageData.total);
+        loopTarget = pageData.total;
       }
 
       for (const entry of pageData.items) {
@@ -337,14 +349,25 @@ async function fetchPaginatedSpotifyTracks(opts: {
       }
     }
 
+    const reportedTotal = Math.max(knownTotal, collected.length);
+    const truncatedBySpotifyLimit = Boolean(
+      (reportedTotal > collected.length && collected.length < MAX_SPOTIFY_TRACKS) ||
+        (paginationBlocked && opts.kind === 'playlist' && collected.length >= 100 && collected.length < MAX_SPOTIFY_TRACKS)
+    );
+
     return {
       tracks: collected,
-      reportedTotal: Math.max(knownTotal, collected.length),
+      reportedTotal,
+      truncatedBySpotifyLimit,
     };
   } catch {
+    const reportedTotal = Math.max(knownTotal, collected.length);
     return {
-      tracks: opts.initialTracks,
-      reportedTotal: Math.max(opts.declaredTotal, initialCount),
+      tracks: collected,
+      reportedTotal,
+      truncatedBySpotifyLimit:
+        reportedTotal > collected.length ||
+        (opts.kind === 'playlist' && collected.length >= 100 && collected.length < MAX_SPOTIFY_TRACKS),
     };
   } finally {
     clearTimeout(budgetTimer);
@@ -529,6 +552,7 @@ export async function POST(req: NextRequest) {
         coverUrl: parsed.coverUrl,
         totalTracks: paginated.reportedTotal,
         fetchedTracks: paginated.tracks.length,
+        truncatedBySpotifyLimit: paginated.truncatedBySpotifyLimit,
         tracks: paginated.tracks,
       },
       {

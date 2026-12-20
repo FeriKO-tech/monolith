@@ -2,13 +2,16 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import {
+  buildYtUpstreamRequestHeaders,
+  getCachedYtStream,
   hasCachedYtStream,
   isInnertubeReady,
   isValidYtVideoId,
+  type ResolvedYtStream,
   resolveYtStream,
 } from '@/lib/yt-stream-resolver';
 import { getYtDlpPoolTelemetry } from '@/lib/ytdlp';
-import { isYtProxyEnabled } from '@/lib/ytProxy';
+import { isYtProxyEnabled, ytFetch } from '@/lib/ytProxy';
 import { isValidSoundCloudTrackId } from '@/lib/soundcloud';
 import { findCachedScFile, prewarmSoundCloudTrack } from '@/lib/soundcloudHlsCache';
 import { resolveCatalogTrackAudio } from '@/lib/spotifyCatalog';
@@ -32,12 +35,89 @@ function detectPreferMp4(req: NextRequest, searchParams: URLSearchParams): boole
   );
 }
 
+const IOS_EDGE_PROBE_TTL_MS = 10 * 60 * 1000;
+const IOS_EDGE_PROBE_MAX_ENTRIES = 200;
+const IOS_EDGE_PROBE_TIMEOUT_MS = 4_000;
+const iosEdgeProbeCache = new Map<string, number>();
+
+function trimIosEdgeProbeCache(now: number): void {
+  for (const [key, ts] of iosEdgeProbeCache) {
+    if (now - ts > IOS_EDGE_PROBE_TTL_MS) {
+      iosEdgeProbeCache.delete(key);
+    }
+  }
+  while (iosEdgeProbeCache.size > IOS_EDGE_PROBE_MAX_ENTRIES) {
+    const oldest = iosEdgeProbeCache.keys().next().value;
+    if (!oldest) break;
+    iosEdgeProbeCache.delete(oldest);
+  }
+}
+
+/**
+ * Fires a lightweight, deduplicated 2-byte Range probe (`bytes=0-1`) against the resolved
+ * TVHTML5 URL in the background for iOS (`preferMp4=true`) so googlevideo edge nodes activate
+ * before the user taps Play (eliminating the 3.4s cold TVHTML5 403 wait on iPhone).
+ */
+function triggerIosEdgeActivationProbe(stream: ResolvedYtStream | null | undefined): void {
+  if (!stream?.url) return;
+  const now = Date.now();
+  trimIosEdgeProbeCache(now);
+  const existingTs = iosEdgeProbeCache.get(stream.url);
+  if (existingTs && now - existingTs < IOS_EDGE_PROBE_TTL_MS) {
+    return;
+  }
+  iosEdgeProbeCache.set(stream.url, now);
+
+  void (async () => {
+    const probeOnce = async (): Promise<number> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), IOS_EDGE_PROBE_TIMEOUT_MS);
+      try {
+        const res = await ytFetch(
+          stream.url,
+          {
+            method: 'GET',
+            headers: buildYtUpstreamRequestHeaders(stream.headers, 'bytes=0-1'),
+            redirect: 'follow',
+            signal: controller.signal,
+          },
+          { useProxy: Boolean(stream.viaProxy) }
+        );
+        try {
+          await res.body?.cancel();
+        } catch {}
+        return res.status;
+      } catch {
+        return 0;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const status = await probeOnce();
+    // Fresh TVHTML5 URLs take ~3.0-3.7s to activate on googlevideo edge nodes:
+    // perform one quiet follow-up 2-byte probe after the activation window so it lands warm.
+    if (status === 403 && stream.source === 'yt-dlp') {
+      const resolvedAt = stream.resolvedAt ?? now;
+      const ageMs = Date.now() - resolvedAt;
+      const waitMs = Math.max(450, Math.min(3650, 3650 - ageMs));
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      await probeOnce();
+    }
+  })().catch(() => {});
+}
+
 function fireBackgroundYoutubePrewarm(
   ytId: string,
   meta: { title?: string; artist?: string; quality: 'high' | 'low'; preferMp4: boolean }
 ): void {
   if (!isValidYtVideoId(ytId)) return;
-  if (hasCachedYtStream(ytId, meta.quality, meta.preferMp4)) return;
+  if (hasCachedYtStream(ytId, meta.quality, meta.preferMp4)) {
+    if (meta.preferMp4) {
+      triggerIosEdgeActivationProbe(getCachedYtStream(ytId, meta.quality, true));
+    }
+    return;
+  }
 
   let allowIdleYtDlp = false;
   if (!isYtProxyEnabled()) {
@@ -58,7 +138,13 @@ function fireBackgroundYoutubePrewarm(
     allowYtDlp: allowIdleYtDlp,
     onlyIfInnertubeReady: !allowIdleYtDlp,
     preferMp4: meta.preferMp4,
-  }).catch(() => {});
+  })
+    .then((resolved) => {
+      if (meta.preferMp4 && resolved?.url) {
+        triggerIosEdgeActivationProbe(resolved);
+      }
+    })
+    .catch(() => {});
 }
 
 export async function GET(req: NextRequest) {
@@ -195,6 +281,9 @@ export async function GET(req: NextRequest) {
 
   // Instant hit if stream URL is already cached
   if (hasCachedYtStream(cleanYtId, quality, preferMp4)) {
+    if (preferMp4) {
+      triggerIosEdgeActivationProbe(getCachedYtStream(cleanYtId, quality, true));
+    }
     return corsJson({ ok: true, source: 'innertube', cached: true }, { status: 200 }, req);
   }
 
@@ -226,6 +315,9 @@ export async function GET(req: NextRequest) {
     });
     if (!resolved?.url) {
       return new Response(null, { status: 204, headers: corsHeaders });
+    }
+    if (preferMp4) {
+      triggerIosEdgeActivationProbe(resolved);
     }
     return corsJson(
       {

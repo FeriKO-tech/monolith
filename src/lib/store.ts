@@ -19,6 +19,8 @@ import {
   loadLikedFromStorage,
   savePlaylistsToStorage,
   loadPlaylistsFromStorage,
+  loadDeletedPlaylistIdsFromStorage,
+  saveDeletedPlaylistIdsToStorage,
   saveSettingsToStorage,
   loadSettingsFromStorage,
   type EdgeColorMode,
@@ -89,6 +91,13 @@ import {
 } from './shareUtils';
 import audioEngine, { VisualizerMode, DSPPreset, StreamSourceType } from './audioEngine';
 export type { VisualizerMode, DSPPreset, EdgeColorMode, EdgeVisualizerStyle };
+import ambienceEngine from './ambienceEngine';
+import { isIOS } from './platform';
+import {
+  resolveAutoVibeDspTransition,
+  type AutoVibeProfileId,
+  type RadarDspSnapshot,
+} from './sonicRadarEngine';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   recordPlayStart,
@@ -99,14 +108,17 @@ import {
   recordQuickSkip,
   recordLike,
   recordDislike,
+  ingestMigratedTaste,
   loadTasteProfile,
   resetTasteProfile,
   getRecommendationPayload,
+  getTopSeeds,
   extractYtVideoId,
   getListenAgainShelf,
   getForgottenFavoritesShelf,
   ShelfTrackItem,
 } from './tasteEngine';
+import { extractTasteProfileFromTracks } from './tasteMigration';
 import type { RadioFilter } from './radioRanker';
 export type { RadioFilter };
 import {
@@ -145,6 +157,7 @@ import {
   startCloudSync,
   stopCloudSync,
   scheduleCloudSync,
+  flushCloudSyncNow,
   registerCloudSyncHooks,
   setCloudSyncStatusListener,
   setHandoffCandidateListener,
@@ -154,6 +167,10 @@ import {
   CloudPlaybackState,
   HandoffTrackSnapshot,
 } from './cloudSync';
+import {
+  isPlaylistTombstoned,
+  normalizeDeletedPlaylistIds,
+} from './playlistTombstones';
 import {
   StreamNodeStatus,
   initStreamNodeRouter,
@@ -200,6 +217,7 @@ export function hasSupporterPerks(tier?: SupporterTier | null): boolean {
 }
 import {
   fetchAudiusRelatedDirect,
+  fetchAudiusForYouDirect,
   searchAudiusDirect,
   getHealthyAudiusHost,
 } from './directProviders';
@@ -368,6 +386,8 @@ export interface Playlist {
   coverUrl?: string;
   collabPlaylistId?: string;
   importSource?: PlaylistImportSource;
+  createdAt?: number;
+  updatedAt?: number;
   tracks: TrackItem[];
 }
 
@@ -447,6 +467,7 @@ interface MonolithState {
   // Library & Playlists
   library: TrackItem[];
   playlists: Playlist[];
+  deletedPlaylistIds: Record<string, number>;
   syncingPlaylistIds: string[];
   hiddenSystemPlaylistIds: string[];
   likedIds: Record<string, boolean>;
@@ -520,6 +541,10 @@ interface MonolithState {
   loopB: number | null;
   isAbLoopActive: boolean;
   customDSPPresets: CustomDSPPreset[];
+  radarCoords: { x: number; y: number };
+  radarAutoVibeEnabled: boolean;
+  radarAutoVibeBaseline: RadarDspSnapshot | null;
+  radarAutoVibeActiveProfile: AutoVibeProfileId | null;
 
   // Sleep Timer
   sleepTimerMode: SleepTimerMode;
@@ -543,6 +568,8 @@ interface MonolithState {
   isPulseModalOpen: boolean;
   isShortcutsModalOpen: boolean;
   isGuideModalOpen: boolean;
+  isTasteMigrationOpen: boolean;
+  isLaunchingMyWave: boolean;
   guideTopicId: string | null;
   isAdminModalOpen: boolean;
   isShareCardModalOpen: boolean;
@@ -653,6 +680,9 @@ interface MonolithState {
   setRadioFilter: (filter: RadioFilter) => Promise<void>;
   saveCurrentRadioAsPlaylist: () => string | null;
   playAutoMix: (kind: 'replay' | 'archive') => Promise<void>;
+  launchMyWave: (options?: { forceRefresh?: boolean }) => Promise<void>;
+  toggleMyWave: () => Promise<void>;
+  setTasteMigrationOpen: (open: boolean) => void;
   fetchRelatedForCurrentTrack: (force?: boolean) => Promise<void>;
   dislikeTrack: (track: TrackItem) => void;
   autoFillRadioQueue: (track: TrackItem) => Promise<void>;
@@ -713,6 +743,7 @@ interface MonolithState {
       description?: string;
       coverUrl?: string;
       importSource?: PlaylistImportSource;
+      trainTaste?: boolean;
     }
   ) => string;
   syncPlaylistFromSource: (
@@ -772,6 +803,14 @@ interface MonolithState {
   saveCustomDSPPreset: (name: string) => void;
   deleteCustomDSPPreset: (id: string) => void;
   applyCustomDSPPreset: (preset: CustomDSPPreset) => void;
+  setRadarCoords: (coords: { x: number; y: number }) => void;
+  setRadarAutoVibeEnabled: (enabled: boolean, coords?: { x: number; y: number }) => void;
+  syncRadarAutoVibeCoords: (coords: { x: number; y: number }) => void;
+  launchRadarStream: (
+    tracks: TrackItem[],
+    startIndex?: number,
+    options?: { title?: string; radioFilter?: RadioFilter }
+  ) => Promise<void>;
   setVisualizerMode: (mode: VisualizerMode) => void;
 
   // Sleep Timer Actions
@@ -3031,6 +3070,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   // Library & Playlists
   library: [],
   playlists: [],
+  deletedPlaylistIds: {},
   syncingPlaylistIds: [],
   hiddenSystemPlaylistIds: [],
   likedIds: {},
@@ -3103,6 +3143,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   loopB: null,
   isAbLoopActive: false,
   customDSPPresets: [],
+  radarCoords: { x: 0, y: 0 },
+  radarAutoVibeEnabled: false,
+  radarAutoVibeBaseline: null,
+  radarAutoVibeActiveProfile: null,
 
   // Sleep Timer
   sleepTimerMode: 'off',
@@ -3126,6 +3170,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   isPulseModalOpen: false,
   isShortcutsModalOpen: false,
   isGuideModalOpen: false,
+  isTasteMigrationOpen: false,
+  isLaunchingMyWave: false,
   guideTopicId: null,
   isAdminModalOpen: false,
   isShareCardModalOpen: false,
@@ -5351,11 +5397,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       radioContext?.title ||
       (seed?.artist && seed?.title ? `${seed.artist} - ${seed.title}` : seed?.title || 'ECHOLITH');
     const name = t(locale, 'queue.savedRadioPlaylistName', { title: baseLabel });
-    const newId = `playlist-${Date.now()}`;
+    const now = Date.now();
+    const newId = `playlist-${now}`;
     const newPl: Playlist = {
       id: newId,
       name,
       ...(seed?.coverUrl ? { coverUrl: seed.coverUrl } : {}),
+      createdAt: now,
+      updatedAt: now,
       tracks: finalTracks,
     };
 
@@ -5401,6 +5450,131 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       },
     });
     await get().playTrack(mixQueue[0], 0, mixQueue, { preserveRadioContext: true });
+  },
+
+  setTasteMigrationOpen: (open) => set({ isTasteMigrationOpen: Boolean(open) }),
+
+  launchMyWave: async (options) => {
+    if (get().isLaunchingMyWave) return;
+    const forceRefresh = Boolean(options?.forceRefresh);
+    set({ autoRadio: true });
+
+    const s = get();
+    if (!forceRefresh && s.forYouTracks.length > 0) {
+      const waveQueue = [...s.forYouTracks];
+      set({
+        radioContext: {
+          seedTrack: waveQueue[0],
+          title: t(s.locale, 'discover.mobileWaveTitle'),
+          filter: s.radioFilter,
+          isActive: true,
+          isLoading: false,
+          similarArtists: [],
+        },
+      });
+      await get().playTrack(waveQueue[0], 0, waveQueue, { preserveRadioContext: true });
+      return;
+    }
+
+    set({ isLaunchingMyWave: true });
+    try {
+      const payload = buildForYouPayloadFromStore();
+      if (!isLocalOrigin() && get().streamNodeStatus === 'checking') {
+        await awaitStreamNodeResolution(4500);
+      }
+
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        if (hasReachableStreamNodeCandidate()) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 7000);
+            try {
+              const res = await fetch(resolveApiUrl('/api/music/for-you'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  ...payload,
+                  limit: 20,
+                  refresh: forceRefresh,
+                }),
+                signal: controller.signal,
+              });
+              if (res.ok) {
+                markStreamNodeOnline();
+                const data = await res.json();
+                if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+                  const tracks = (data.tracks as TrackItem[]).map((tr) =>
+                    hydrateTrackWithCachedBpm(tr)
+                  );
+                  const basedOn = Array.isArray(data.basedOn) ? data.basedOn : [];
+                  const coldStart = Boolean(data.coldStart);
+                  get().setForYouFeed({ tracks, basedOn, coldStart });
+                  set({
+                    radioContext: {
+                      seedTrack: tracks[0],
+                      title: t(get().locale, 'discover.mobileWaveTitle'),
+                      filter: get().radioFilter,
+                      isActive: true,
+                      isLoading: false,
+                      similarArtists: [],
+                    },
+                  });
+                  await get().playTrack(tracks[0], 0, tracks, { preserveRadioContext: true });
+                  return;
+                }
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          } catch {
+            // Fall through to Audius direct wave
+          }
+        }
+
+        try {
+          const { seeds, excludeIds } = getTopSeeds();
+          const directWave = await fetchAudiusForYouDirect(seeds, excludeIds);
+          if (directWave.length > 0) {
+            get().setForYouFeed({ tracks: directWave, basedOn: [], coldStart: true });
+            set({
+              radioContext: {
+                seedTrack: directWave[0],
+                title: t(get().locale, 'discover.mobileWaveTitle'),
+                filter: get().radioFilter,
+                isActive: true,
+                isLoading: false,
+                similarArtists: [],
+              },
+            });
+            await get().playTrack(directWave[0], 0, directWave, { preserveRadioContext: true });
+            return;
+          }
+        } catch {}
+      }
+
+      const fallback = get().forYouTracks.length > 0 ? get().forYouTracks : get().library;
+      if (fallback.length > 0) {
+        await get().playTrack(fallback[0], 0, fallback);
+      }
+    } catch (err) {
+      console.warn('[MY WAVE LAUNCH ERROR]', err);
+    } finally {
+      set({ isLaunchingMyWave: false });
+    }
+  },
+
+  toggleMyWave: async () => {
+    const s = get();
+    const isWavePlaying = Boolean(
+      s.currentTrack &&
+        (s.radioContext?.isActive ||
+          s.forYouTracks.some((tr) => tr.id === s.currentTrack?.id))
+    );
+    if (isWavePlaying) {
+      await get().togglePlay();
+      return;
+    }
+    await get().launchMyWave();
   },
 
   fetchRelatedForCurrentTrack: async (force = false) => {
@@ -6263,11 +6437,19 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   createPlaylist: (name, fromLiked = false) => {
     const { library, likedIds, playlists, authUser } = get();
     const tracks = fromLiked ? library.filter((t) => likedIds[t.id]) : [];
-    const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const newPl: Playlist = { id: newId, name: name.trim() || 'Untitled Playlist', tracks };
+    const now = Date.now();
+    const newId = `playlist-${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPl: Playlist = {
+      id: newId,
+      name: name.trim() || 'Untitled Playlist',
+      createdAt: now,
+      updatedAt: now,
+      tracks,
+    };
     const updated = [...playlists, newPl];
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
+
     if (!authUser) {
       markGuestMigrationPending();
     }
@@ -6277,7 +6459,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   addImportedPlaylist: (name, tracks, meta) => {
     const { playlists, library, authUser } = get();
-    const newId = `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+    const newId = `playlist-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const cleanImportSource = normalizePlaylistImportSource(meta?.importSource);
     const newPl: Playlist = {
       id: newId,
@@ -6285,6 +6468,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       ...(meta?.description ? { description: meta.description.trim() } : {}),
       ...(meta?.coverUrl ? { coverUrl: meta.coverUrl.trim() } : {}),
       ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
+      createdAt: now,
+      updatedAt: now,
       tracks,
     };
     const updatedPlaylists = [...playlists, newPl];
@@ -6317,11 +6502,44 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       coverFallbacks: t.coverFallbacks,
       streamUrl: t.streamUrl,
       source: t.source,
+      ...(t.catalogMeta ? { catalogMeta: true } : {}),
+      ...(t.externalUrl ? { externalUrl: t.externalUrl } : {}),
       bitrate: t.bitrate || '320 kbps',
       sampleRate: t.sampleRate || '48.0 kHz',
-      savedAt: Date.now(),
+      savedAt: now,
     }));
     saveOnlineTracksToStorage([...toSave, ...currentSaved]);
+    if (meta?.trainTaste && tracks.length > 0) {
+      const extracted = extractTasteProfileFromTracks(
+        tracks.map((tr) => ({
+          id: tr.id,
+          title: tr.title,
+          artist: tr.artist,
+          durationSec: tr.duration,
+          source: tr.source,
+          coverUrl: tr.coverUrl,
+          streamUrl: tr.streamUrl,
+        })),
+        { maxArtists: 20, maxTracks: 12 }
+      );
+      const seedTracks = extracted.representativeTracks
+        .filter((tr): tr is typeof tr & { id: string } => Boolean(tr.id))
+        .slice(0, 8)
+        .map((tr) => ({
+          id: tr.id,
+          title: tr.title,
+          artist: tr.artist,
+          source: tr.source,
+          coverUrl: tr.coverUrl,
+          streamUrl: tr.streamUrl,
+          duration: tr.durationSec,
+        }));
+      ingestMigratedTaste({
+        topArtists: extracted.topArtists.map((a) => ({ name: a.name, weight: a.weight })),
+        seedTracks,
+      });
+    }
+
     if (!authUser) {
       markGuestMigrationPending();
     }
@@ -6330,10 +6548,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   setPlaylistAutoSync: (playlistId, enabled) => {
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId || !pl.importSource) return pl;
       return {
         ...pl,
+        updatedAt: now,
         importSource: {
           ...pl.importSource,
           autoSync: Boolean(enabled),
@@ -6351,10 +6571,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   unlinkPlaylistImportSource: (playlistId) => {
     const target = get().playlists.find((pl) => pl.id === playlistId);
     if (!target?.importSource) return;
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       const { importSource: _omit, ...rest } = pl;
-      return rest;
+      return {
+        ...rest,
+        updatedAt: now,
+      };
     });
     deferredAutoSyncIds.delete(playlistId);
     set({ playlists: updated });
@@ -6567,6 +6791,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         if (pl.id !== playlistId || !pl.importSource) return pl;
         return {
           ...pl,
+          updatedAt: uniqueNewTracks.length > 0 ? syncedAt : pl.updatedAt || pl.createdAt || syncedAt,
           tracks: uniqueNewTracks.length > 0 ? [...pl.tracks, ...uniqueNewTracks] : pl.tracks,
           importSource: {
             ...pl.importSource,
@@ -6619,6 +6844,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             coverFallbacks: tr.coverFallbacks,
             streamUrl: tr.streamUrl,
             source: tr.source,
+            ...(tr.catalogMeta ? { catalogMeta: true } : {}),
+            ...(tr.externalUrl ? { externalUrl: tr.externalUrl } : {}),
             bitrate: tr.bitrate || '320 kbps',
             sampleRate: tr.sampleRate || '48.0 kHz',
             savedAt: syncedAt,
@@ -6695,6 +6922,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   updatePlaylistMeta: (playlistId, patch) => {
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       return {
@@ -6702,6 +6930,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         ...(patch.name !== undefined ? { name: patch.name.trim() || pl.name } : {}),
         ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
         ...(patch.coverUrl !== undefined ? { coverUrl: patch.coverUrl.trim() || undefined } : {}),
+        updatedAt: now,
       };
     });
     set({ playlists: updated });
@@ -6713,10 +6942,27 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   deletePlaylist: (id) => {
-    const updated = get().playlists.filter((p) => p.id !== id);
-    set({ playlists: updated });
-    savePlaylistsToStorage(updated);
-    scheduleCloudSync();
+    const { playlists, deletedPlaylistIds, collabPlaylists, authUser } = get();
+    const target = playlists.find((p) => p.id === id);
+    if (target?.collabPlaylistId && authUser) {
+      const collabDoc = collabPlaylists.find((c) => c.id === target.collabPlaylistId);
+      if (collabDoc && collabDoc.ownerUid === authUser.uid) {
+        void closeCollaborativePlaylist(target.collabPlaylistId).catch(() => {});
+      } else {
+        void leaveCollaborativePlaylist(target.collabPlaylistId, authUser.uid).catch(() => {});
+      }
+    }
+    const deletedAt = Date.now();
+    const updated = playlists.filter((p) => p.id !== id);
+    const nextDeleted = normalizeDeletedPlaylistIds(
+      { ...deletedPlaylistIds, [id]: deletedAt },
+      deletedAt
+    );
+    set({ playlists: updated, deletedPlaylistIds: nextDeleted });
+    savePlaylistsToStorage(updated, { immediate: true });
+    saveDeletedPlaylistIdsToStorage(nextDeleted);
+    flushPendingStorageNow();
+    void flushCloudSyncNow();
   },
 
   hideSystemPlaylist: (id) => {
@@ -6749,9 +6995,10 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       get().saveOnlineTrackToLibrary(track);
     }
 
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      return { ...pl, tracks: [...pl.tracks, track] };
+      return { ...pl, updatedAt: now, tracks: [...pl.tracks, track] };
     });
     set({
       playlists: updated,
@@ -6767,6 +7014,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   removeTrackFromPlaylist: (playlistId, trackId) => {
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       const removedTrack = pl.tracks.find((tr) => tr.id === trackId);
@@ -6780,6 +7028,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
       return {
         ...pl,
+        updatedAt: now,
         ...(nextImportSource ? { importSource: nextImportSource } : {}),
         tracks: pl.tracks.filter((t) => t.id !== trackId),
       };
@@ -6790,6 +7039,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
   },
 
   removeTrackAtIndexFromPlaylist: (playlistId, index) => {
+    const now = Date.now();
     const updated = get().playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       const removedTrack = pl.tracks[index];
@@ -6803,6 +7053,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       }
       return {
         ...pl,
+        updatedAt: now,
         ...(nextImportSource ? { importSource: nextImportSource } : {}),
         tracks: pl.tracks.filter((_, i) => i !== index),
       };
@@ -6849,7 +7100,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       const next = [...pl.tracks];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
-      return { ...pl, tracks: next };
+      return { ...pl, updatedAt: Date.now(), tracks: next };
     });
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
@@ -6900,7 +7151,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         return true;
       });
       removedCount = pl.tracks.length - deduped.length;
-      return removedCount > 0 ? { ...pl, tracks: deduped } : pl;
+      return removedCount > 0 ? { ...pl, updatedAt: Date.now(), tracks: deduped } : pl;
     });
 
     if (removedCount > 0) {
@@ -7060,7 +7311,14 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         get().saveOnlineTrackToLibrary(t);
       }
     });
-    const newPl: Playlist = { id: `playlist-${Date.now()}`, name, tracks: [...queue] };
+    const now = Date.now();
+    const newPl: Playlist = {
+      id: `playlist-${now}`,
+      name,
+      createdAt: now,
+      updatedAt: now,
+      tracks: [...queue],
+    };
     const updated = [...get().playlists, newPl];
     set({ playlists: updated });
     savePlaylistsToStorage(updated);
@@ -7072,37 +7330,48 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
 
   rebuildPlaylistsFromLibrary: () => {
     const serialized = loadPlaylistsFromStorage();
-    const { library } = get();
-    if (serialized.length === 0) return;
-
-    const rebuilt: Playlist[] = serialized.map((sp) => {
-      const cleanImportSource = normalizePlaylistImportSource(sp.importSource);
-      return {
-        id: sp.id,
-        name: sp.name,
-        ...(sp.description ? { description: sp.description } : {}),
-        ...(sp.coverUrl ? { coverUrl: sp.coverUrl } : {}),
-        ...(sp.collabPlaylistId ? { collabPlaylistId: sp.collabPlaylistId } : {}),
-        ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
-        tracks: (sp.trackIds || [])
-          .filter((id) => !isLegacyDemoTrackId(id))
-          .map((id) => {
-            const inLib = library.find((t) => t.id === id && !isLegacyDemoTrack(t));
-            if (inLib) return inLib;
-            const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
-            if (cached) {
-              return hydrateTrackWithCachedBpm({
-                ...cached,
-                tags: cached.tags as any,
-                waveform: generateSyntheticWaveform(cached.id, 100),
-              });
-            }
-            return null;
-          })
-          .filter((t): t is TrackItem => Boolean(t)),
-      };
+    const deletedIds = normalizeDeletedPlaylistIds({
+      ...loadDeletedPlaylistIdsFromStorage(),
+      ...get().deletedPlaylistIds,
     });
-    set({ playlists: rebuilt });
+    const { library } = get();
+    if (serialized.length === 0) {
+      set({ deletedPlaylistIds: deletedIds });
+      return;
+    }
+
+    const rebuilt: Playlist[] = serialized
+      .filter((sp) => !isPlaylistTombstoned(sp, deletedIds))
+      .map((sp) => {
+        const cleanImportSource = normalizePlaylistImportSource(sp.importSource);
+        return {
+          id: sp.id,
+          name: sp.name,
+          ...(sp.description ? { description: sp.description } : {}),
+          ...(sp.coverUrl ? { coverUrl: sp.coverUrl } : {}),
+          ...(sp.collabPlaylistId ? { collabPlaylistId: sp.collabPlaylistId } : {}),
+          ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
+          ...(sp.createdAt ? { createdAt: sp.createdAt } : {}),
+          ...(sp.updatedAt ? { updatedAt: sp.updatedAt } : sp.createdAt ? { updatedAt: sp.createdAt } : {}),
+          tracks: (sp.trackIds || [])
+            .filter((id) => !isLegacyDemoTrackId(id))
+            .map((id) => {
+              const inLib = library.find((t) => t.id === id && !isLegacyDemoTrack(t));
+              if (inLib) return inLib;
+              const cached = sp.cachedTracks?.find((ct) => ct.id === id && !isLegacyDemoTrack(ct));
+              if (cached) {
+                return hydrateTrackWithCachedBpm({
+                  ...cached,
+                  tags: cached.tags as any,
+                  waveform: generateSyntheticWaveform(cached.id, 100),
+                });
+              }
+              return null;
+            })
+            .filter((t): t is TrackItem => Boolean(t)),
+        };
+      });
+    set({ playlists: rebuilt, deletedPlaylistIds: deletedIds });
   },
 
   /* ========================================================================= */
@@ -7203,10 +7472,12 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     const newLib = library.filter((t) => t.id !== trackId);
     const newHistory = history.filter((t) => t.id !== trackId);
     const newForYou = forYouTracks.filter((t) => t.id !== trackId);
-    const newPlaylists = playlists.map((pl) => ({
-      ...pl,
-      tracks: pl.tracks.filter((t) => t.id !== trackId),
-    }));
+    const newPlaylists = playlists.map((pl) => {
+      const nextTracks = pl.tracks.filter((t) => t.id !== trackId);
+      return nextTracks.length !== pl.tracks.length
+        ? { ...pl, updatedAt: Date.now(), tracks: nextTracks }
+        : pl;
+    });
     const hadLike = Boolean(likedIds[trackId]);
     const newLiked = { ...likedIds };
     if (hadLike) delete newLiked[trackId];
@@ -7758,7 +8029,11 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       registerCloudSyncHooks({
         collectLocalState: (): CloudProfileData => {
           const s = get();
-          const sourcePlaylists =
+          const mergedDeleted = normalizeDeletedPlaylistIds({
+            ...loadDeletedPlaylistIdsFromStorage(),
+            ...s.deletedPlaylistIds,
+          });
+          const sourcePlaylists = (
             s.playlists.length > 0
               ? s.playlists.map((pl) => {
                   const cleanSource = normalizePlaylistImportSource(pl.importSource);
@@ -7769,6 +8044,8 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
                     ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
                     ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
                     ...(cleanSource ? { importSource: cleanSource } : {}),
+                    ...(pl.createdAt ? { createdAt: pl.createdAt } : {}),
+                    ...(pl.updatedAt ? { updatedAt: pl.updatedAt } : pl.createdAt ? { updatedAt: pl.createdAt } : {}),
                     trackIds: pl.tracks.map((t) => t.id),
                   };
                 })
@@ -7781,12 +8058,16 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
                     ...(pl.coverUrl ? { coverUrl: pl.coverUrl } : {}),
                     ...(pl.collabPlaylistId ? { collabPlaylistId: pl.collabPlaylistId } : {}),
                     ...(cleanSource ? { importSource: cleanSource } : {}),
+                    ...(pl.createdAt ? { createdAt: pl.createdAt } : {}),
+                    ...(pl.updatedAt ? { updatedAt: pl.updatedAt } : pl.createdAt ? { updatedAt: pl.createdAt } : {}),
                     trackIds: pl.trackIds || [],
                   };
-                });
+                })
+          ).filter((pl) => !isPlaylistTombstoned(pl, mergedDeleted));
           return {
             likedIds: s.likedIds,
             playlists: sourcePlaylists,
+            deletedPlaylistIds: mergedDeleted,
             savedOnlineTracks: loadOnlineTracksFromStorage().map(({ waveform, ...rest }) => rest),
             customDspPresets: s.customDSPPresets,
             followedArtists: s.followedArtists,
@@ -7828,38 +8109,44 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
           const updatedLibrary = Array.from(libMap.values());
           const existingPlaylistsMap = new Map<string, Playlist>();
           get().playlists.forEach((p) => existingPlaylistsMap.set(p.id, p));
+          const mergedDeleted = normalizeDeletedPlaylistIds(cloudData.deletedPlaylistIds);
 
-          const rebuiltPlaylists: Playlist[] = (cloudData.playlists || []).map((cp) => {
-            const oldPl = existingPlaylistsMap.get(cp.id);
-            const resolvedTracks = (cp.trackIds || [])
-              .filter((tid) => !isLegacyDemoTrackId(tid))
-              .map(
-                (tid) =>
-                  libMap.get(tid) || oldPl?.tracks.find((ot) => ot.id === tid) || null
-              )
-              .filter((t): t is TrackItem => Boolean(t));
-            const cleanImportSource = normalizePlaylistImportSource(cp.importSource);
-            return {
-              id: cp.id,
-              name: cp.name,
-              ...(cp.description !== undefined ? { description: cp.description } : oldPl?.description ? { description: oldPl.description } : {}),
-              ...(cp.coverUrl !== undefined ? { coverUrl: cp.coverUrl } : oldPl?.coverUrl ? { coverUrl: oldPl.coverUrl } : {}),
-              ...(cp.collabPlaylistId !== undefined
-                ? { collabPlaylistId: cp.collabPlaylistId }
-                : oldPl?.collabPlaylistId
-                ? { collabPlaylistId: oldPl.collabPlaylistId }
-                : {}),
-              ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
-              tracks: resolvedTracks,
-            };
-          });
+          const rebuiltPlaylists: Playlist[] = (cloudData.playlists || [])
+            .filter((cp) => cp?.id && !isPlaylistTombstoned(cp, mergedDeleted))
+            .map((cp) => {
+              const oldPl = existingPlaylistsMap.get(cp.id);
+              const resolvedTracks = (cp.trackIds || [])
+                .filter((tid) => !isLegacyDemoTrackId(tid))
+                .map(
+                  (tid) =>
+                    libMap.get(tid) || oldPl?.tracks.find((ot) => ot.id === tid) || null
+                )
+                .filter((t): t is TrackItem => Boolean(t));
+              const cleanImportSource = normalizePlaylistImportSource(cp.importSource);
+              return {
+                id: cp.id,
+                name: cp.name,
+                ...(cp.description !== undefined ? { description: cp.description } : oldPl?.description ? { description: oldPl.description } : {}),
+                ...(cp.coverUrl !== undefined ? { coverUrl: cp.coverUrl } : oldPl?.coverUrl ? { coverUrl: oldPl.coverUrl } : {}),
+                ...(cp.collabPlaylistId !== undefined
+                  ? { collabPlaylistId: cp.collabPlaylistId }
+                  : oldPl?.collabPlaylistId
+                  ? { collabPlaylistId: oldPl.collabPlaylistId }
+                  : {}),
+                ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
+                ...(cp.createdAt ? { createdAt: cp.createdAt } : oldPl?.createdAt ? { createdAt: oldPl.createdAt } : {}),
+                ...(cp.updatedAt ? { updatedAt: cp.updatedAt } : cp.createdAt ? { updatedAt: cp.createdAt } : oldPl?.updatedAt ? { updatedAt: oldPl.updatedAt } : {}),
+                tracks: resolvedTracks,
+              };
+            });
 
           const cleanLikedIds: Record<string, boolean> = {};
           for (const [id, liked] of Object.entries(cloudData.likedIds || {})) {
             if (liked && !isLegacyDemoTrackId(id)) cleanLikedIds[id] = true;
           }
 
-          savePlaylistsToStorage(rebuiltPlaylists);
+          savePlaylistsToStorage(rebuiltPlaylists, { immediate: true });
+          saveDeletedPlaylistIdsToStorage(mergedDeleted);
           flushPendingStorageNow();
 
           const cloudDislikedSet = new Set(
@@ -7888,6 +8175,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             likedIds: cleanLikedIds,
             library: updatedLibrary,
             playlists: rebuiltPlaylists,
+            deletedPlaylistIds: mergedDeleted,
             followedArtists: Array.isArray(cloudData.followedArtists)
               ? cloudData.followedArtists
               : s.followedArtists,
@@ -7972,6 +8260,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         set((s) => ({
           likedIds: {},
           playlists: [],
+          deletedPlaylistIds: {},
           syncingPlaylistIds: [],
           followedArtists: [],
           friendUids: [],
@@ -8455,6 +8744,137 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
     scheduleCloudSync();
   },
 
+  setRadarCoords: (coords) => {
+    const x = Number(Math.max(-1, Math.min(1, Number(coords.x) || 0)).toFixed(3));
+    const y = Number(Math.max(-1, Math.min(1, Number(coords.y) || 0)).toFixed(3));
+    set({ radarCoords: { x, y } });
+    if (get().radarAutoVibeEnabled) {
+      get().syncRadarAutoVibeCoords({ x, y });
+    }
+  },
+
+  setRadarAutoVibeEnabled: (enabled, coords) => {
+    if (isIOS()) {
+      set({
+        radarAutoVibeEnabled: false,
+        radarAutoVibeBaseline: null,
+        radarAutoVibeActiveProfile: null,
+      });
+      return;
+    }
+    const s = get();
+    const targetCoords = coords ?? s.radarCoords;
+    const amb = ambienceEngine.getState();
+    const currentSnapshot: RadarDspSnapshot = {
+      dspPreset: s.dspPreset,
+      eqGains: [...s.eqGains],
+      playbackRate: s.playbackRate,
+      reverbWet: s.reverbWet,
+      is8D: s.is8D,
+      preservesPitch: s.preservesPitch,
+      ambienceLayer: amb.layer,
+      ambienceVolume: amb.volume,
+    };
+
+    const transition = resolveAutoVibeDspTransition({
+      enabled,
+      current: currentSnapshot,
+      baseline: s.radarAutoVibeBaseline,
+      x: targetCoords.x,
+      y: targetCoords.y,
+    });
+
+    const next = transition.nextDsp;
+    audioEngine.setPreservesPitch(next.preservesPitch);
+    audioEngine.setPlaybackRate(next.playbackRate);
+    audioEngine.setReverbWet(next.reverbWet);
+    audioEngine.toggle8D(next.is8D);
+    next.eqGains.forEach((g, idx) => audioEngine.setEQBand(idx, g));
+    ambienceEngine.setVolume(next.ambienceVolume);
+    ambienceEngine.setLayer(next.ambienceLayer);
+
+    // Ephemeral runtime update: never overwrites user's persisted DSP settings in localStorage/Firestore
+    set({
+      radarAutoVibeEnabled: enabled,
+      radarAutoVibeBaseline: transition.baseline,
+      radarAutoVibeActiveProfile: transition.activeProfile?.id ?? null,
+      dspPreset: next.dspPreset,
+      eqGains: [...next.eqGains],
+      playbackRate: next.playbackRate,
+      reverbWet: next.reverbWet,
+      is8D: next.is8D,
+      preservesPitch: next.preservesPitch,
+    });
+  },
+
+  syncRadarAutoVibeCoords: (coords) => {
+    const s = get();
+    if (!s.radarAutoVibeEnabled || isIOS()) return;
+    const amb = ambienceEngine.getState();
+    const currentSnapshot: RadarDspSnapshot = {
+      dspPreset: s.dspPreset,
+      eqGains: [...s.eqGains],
+      playbackRate: s.playbackRate,
+      reverbWet: s.reverbWet,
+      is8D: s.is8D,
+      preservesPitch: s.preservesPitch,
+      ambienceLayer: amb.layer,
+      ambienceVolume: amb.volume,
+    };
+    const transition = resolveAutoVibeDspTransition({
+      enabled: true,
+      current: currentSnapshot,
+      baseline: s.radarAutoVibeBaseline,
+      x: coords.x,
+      y: coords.y,
+    });
+
+    const nextProfileId = transition.activeProfile?.id ?? null;
+    if (nextProfileId === s.radarAutoVibeActiveProfile && s.radarAutoVibeBaseline) {
+      return;
+    }
+
+    const next = transition.nextDsp;
+    audioEngine.setPreservesPitch(next.preservesPitch);
+    audioEngine.setPlaybackRate(next.playbackRate);
+    audioEngine.setReverbWet(next.reverbWet);
+    audioEngine.toggle8D(next.is8D);
+    next.eqGains.forEach((g, idx) => audioEngine.setEQBand(idx, g));
+    ambienceEngine.setVolume(next.ambienceVolume);
+    ambienceEngine.setLayer(next.ambienceLayer);
+
+    set({
+      radarAutoVibeBaseline: transition.baseline,
+      radarAutoVibeActiveProfile: nextProfileId,
+      dspPreset: next.dspPreset,
+      eqGains: [...next.eqGains],
+      playbackRate: next.playbackRate,
+      reverbWet: next.reverbWet,
+      is8D: next.is8D,
+      preservesPitch: next.preservesPitch,
+    });
+  },
+
+  launchRadarStream: async (tracks, startIndex = 0, options) => {
+    if (!Array.isArray(tracks) || tracks.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(tracks.length - 1, startIndex));
+    const seedTrack = tracks[safeIdx];
+    const nextFilter = options?.radioFilter ?? 'all';
+    set({
+      autoRadio: true,
+      radioFilter: nextFilter,
+      radioContext: {
+        seedTrack,
+        title: options?.title || `${seedTrack.artist} - ${seedTrack.title}`,
+        filter: nextFilter,
+        isActive: true,
+        isLoading: false,
+        similarArtists: [],
+      },
+    });
+    await get().playTrack(seedTrack, safeIdx, tracks, { preserveRadioContext: true });
+  },
+
   setVisualizerMode: (mode) => {
     set({ visualizerMode: mode });
     saveSettingsToStorage({ visualizerMode: mode });
@@ -8914,7 +9334,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
       });
 
       const updatedPlaylists = playlists.map((p) =>
-        p.id === playlistId ? { ...p, collabPlaylistId: created.id } : p
+        p.id === playlistId ? { ...p, collabPlaylistId: created.id, updatedAt: Date.now() } : p
       );
       set({ playlists: updatedPlaylists });
       savePlaylistsToStorage(updatedPlaylists);
@@ -8998,6 +9418,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
             p.id === linkedLocal.id && p.importSource
               ? {
                   ...p,
+                  updatedAt: Date.now(),
                   importSource: {
                     ...p.importSource,
                     knownSourceKeys: mergeKnownSourceKeys(p.importSource.knownSourceKeys, tombstones),
@@ -9029,6 +9450,7 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         const { collabPlaylistId: _, ...rest } = pl;
         return {
           ...rest,
+          updatedAt: Date.now(),
           tracks: targetDoc.tracks.map(hydrateSocialTrack),
         };
       });
