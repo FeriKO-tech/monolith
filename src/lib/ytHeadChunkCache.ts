@@ -21,7 +21,7 @@ const HEAD_FETCH_TIMEOUT_MS = 10_000;
 const MAX_STREAM_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export interface CachedYtHeadChunk {
-  data: Buffer;
+  data: Uint8Array;
   totalSize: number;
   contentType: string;
   durationSec: number | null;
@@ -213,7 +213,12 @@ async function fetchSingleHeadAttempt(
     return null;
   }
 
-  const merged = Buffer.concat(parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.byteLength)), filled);
+  const merged = new Uint8Array(filled);
+  let writeOff = 0;
+  for (const p of parts) {
+    merged.set(p, writeOff);
+    writeOff += p.byteLength;
+  }
   if (looksLikeTextPayload(merged)) {
     return null;
   }
@@ -231,15 +236,16 @@ async function fetchSingleHeadAttempt(
         ? 'audio/mp4'
         : stream.mimeType || 'audio/mp4';
 
-  let finalData: Buffer = merged;
+  let finalData: Uint8Array = merged;
   let durationSec: number | null = null;
   if (finalContentType.includes('mp4')) {
     const mp4Norm = normalizeLeadingYoutubeMp4Chunk(merged, preferMp4);
-    finalData = Buffer.from(
-      mp4Norm.chunk.buffer,
-      mp4Norm.chunk.byteOffset,
-      mp4Norm.chunk.byteLength
-    );
+    if (mp4Norm.chunk.byteLength === merged.byteLength) {
+      finalData =
+        mp4Norm.chunk instanceof Buffer
+          ? Uint8Array.from(mp4Norm.chunk)
+          : mp4Norm.chunk;
+    }
     durationSec = mp4Norm.durationSec;
   }
 

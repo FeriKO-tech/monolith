@@ -1083,6 +1083,10 @@ async function tryChunkedFullAudioResponse(
       startByte < cachedHead.totalSize
   );
 
+  const HEAD_CACHE_SLICE_BYTES = 65_536; // 64 KB progressive pacing from RAM cache (avoids speculative upstream fetch if iOS cancels at 131 KB)
+  let headCacheCursor = 0;
+  let headCacheEndExclusive = 0;
+
   if (canServeInitialFromHeadCache && cachedHead) {
     finalContentType = cachedHead.contentType;
     totalSize = cachedHead.totalSize;
@@ -1090,8 +1094,14 @@ async function tryChunkedFullAudioResponse(
       requestedEndByte !== null ? Math.min(requestedEndByte, totalSize - 1) : totalSize - 1;
     bytesTargetOffset = targetEnd + 1;
     expectedResponseLength = bytesTargetOffset - startByte;
-    const headEndExclusive = Math.min(cachedHead.data.byteLength, bytesTargetOffset);
-    firstBytes = cachedHead.data.subarray(startByte, headEndExclusive);
+    headCacheEndExclusive = Math.min(cachedHead.data.byteLength, bytesTargetOffset);
+    const initialEnd = Math.min(headCacheEndExclusive, startByte + HEAD_CACHE_SLICE_BYTES);
+    firstBytes = new Uint8Array(
+      cachedHead.data.buffer,
+      cachedHead.data.byteOffset + startByte,
+      initialEnd - startByte
+    );
+    headCacheCursor = initialEnd;
     extractedTrackDurationSec = cachedHead.durationSec;
   } else {
     const firstChunkEnd =
@@ -1351,6 +1361,22 @@ async function tryChunkedFullAudioResponse(
 
           if (currentOffset >= bytesTargetOffset) {
             safe.close();
+            return;
+          }
+
+          if (canServeInitialFromHeadCache && cachedHead && headCacheCursor < headCacheEndExclusive) {
+            const nextEnd = Math.min(headCacheEndExclusive, headCacheCursor + HEAD_CACHE_SLICE_BYTES);
+            const slice = new Uint8Array(
+              cachedHead.data.buffer,
+              cachedHead.data.byteOffset + headCacheCursor,
+              nextEnd - headCacheCursor
+            );
+            headCacheCursor = nextEnd;
+            currentOffset += slice.byteLength;
+            if (!safe.enqueue(slice)) return;
+            if (currentOffset >= bytesTargetOffset) {
+              safe.close();
+            }
             return;
           }
 

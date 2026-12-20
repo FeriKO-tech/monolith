@@ -275,7 +275,10 @@ export function normalizeLeadingYoutubeMp4Chunk(
       freeBox[7] = 0x65; // e
       rebuiltParts.push(freeBox);
     } else {
-      const copy = chunk.slice(child.off, child.end);
+      // IMPORTANT: Always allocate an independent Uint8Array copy (never `chunk.slice(...)`,
+      // because Node.js `Buffer.prototype.slice` returns a shared-memory view that gets
+      // corrupted in-place when `mvex` expands by `mehdSize` and overlaps `trak`!).
+      const copy = Uint8Array.from(chunk.subarray(child.off, child.end));
       if (child === mvhd) {
         const mvhdView = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
         const base = child.headerLen;
@@ -296,7 +299,8 @@ export function normalizeLeadingYoutubeMp4Chunk(
     return { chunk, durationSec, modified: false };
   }
 
-  const patchedChunk = chunk.slice();
+  // Independent copy so caller's Buffer/Uint8Array is never mutated in-place
+  const patchedChunk = Uint8Array.from(chunk);
   const outView = new DataView(patchedChunk.buffer, patchedChunk.byteOffset, patchedChunk.byteLength);
   outView.setUint32(moov.off, moov.size, false);
   patchedChunk[moov.off + 4] = 0x6d; // m
@@ -307,6 +311,28 @@ export function normalizeLeadingYoutubeMp4Chunk(
   for (const part of rebuiltParts) {
     patchedChunk.set(part, writePos);
     writePos += part.byteLength;
+  }
+
+  // Post-patch structural sanity check: verify every moov child box parses cleanly and matches original box counts
+  const verifiedChildren = listChildBoxes(patchedChunk, moov.off + 8, moov.end);
+  const verifiedBytes = verifiedChildren.reduce((sum, b) => sum + b.size, 0);
+  const verifiedMvex = verifiedChildren.find((b) => b.type === 'mvex');
+  const verifiedMvexHasMehd = Boolean(
+    verifiedMvex &&
+      listChildBoxes(patchedChunk, verifiedMvex.off + verifiedMvex.headerLen, verifiedMvex.end).some(
+        (b) => b.type === 'mehd'
+      )
+  );
+  const verifiedTrakCount = verifiedChildren.filter((b) => b.type === 'trak').length;
+  if (
+    patchedChunk.byteLength !== chunk.byteLength ||
+    verifiedChildren.length !== moovChildren.length ||
+    8 + verifiedBytes !== moov.size ||
+    !verifiedChildren.some((b) => b.type === 'mvhd') ||
+    !verifiedMvexHasMehd ||
+    verifiedTrakCount !== traks.length
+  ) {
+    return { chunk, durationSec, modified: false };
   }
 
   return { chunk: patchedChunk, durationSec, modified: true };
