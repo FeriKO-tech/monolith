@@ -57,6 +57,8 @@ public class AudioKeepAliveService extends Service {
     public static final String ACTION_NEXT = "${packageName}.ACTION_NEXT";
     public static final String ACTION_UPDATE_META = "${packageName}.ACTION_UPDATE_META";
     public static final String ACTION_UPDATE_STATE = "${packageName}.ACTION_UPDATE_STATE";
+    public static final String ACTION_DISMISS = "${packageName}.ACTION_DISMISS";
+    public static final String ACTION_STOP = "${packageName}.ACTION_STOP";
 
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_ARTIST = "artist";
@@ -73,13 +75,18 @@ public class AudioKeepAliveService extends Service {
 
     private static final String CHANNEL_ID = "monolith_playback";
     private static final int NOTIFICATION_ID = 1001;
+    // Automatically dismiss paused media pill & stop service after 90s idle to save battery & RAM
+    private static final long IDLE_PAUSE_SHUTDOWN_MS = 90_000L;
+    // Bounded WakeLock window (refreshed on playback events) so CPU can never stay stuck awake
+    private static final long WAKELOCK_SAFETY_TIMEOUT_MS = 15L * 60L * 1000L;
     private static final long SUPPORTED_ACTIONS =
         PlaybackState.ACTION_PLAY |
         PlaybackState.ACTION_PAUSE |
         PlaybackState.ACTION_PLAY_PAUSE |
         PlaybackState.ACTION_SKIP_TO_NEXT |
         PlaybackState.ACTION_SKIP_TO_PREVIOUS |
-        PlaybackState.ACTION_SEEK_TO;
+        PlaybackState.ACTION_SEEK_TO |
+        PlaybackState.ACTION_STOP;
 
     private static volatile MediaCommandListener commandListener;
     private static volatile boolean serviceRunning = false;
@@ -91,6 +98,15 @@ public class AudioKeepAliveService extends Service {
     private Handler mainHandler;
     private boolean foregroundStarted = false;
     private volatile boolean destroyed = false;
+
+    private final Runnable idleShutdownRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!destroyed && !currentIsPlaying) {
+                stopPlaybackServiceCleanly(false);
+            }
+        }
+    };
 
     private String currentTitle = "ECHOLITH";
     private String currentArtist = "Audio Engine Active";
@@ -122,34 +138,94 @@ public class AudioKeepAliveService extends Service {
 
         createNotificationChannel();
         initMediaSession();
-        updateMediaMetadata();
-        updatePlaybackState();
-        postMediaNotification(true);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        serviceRunning = true;
-        if (!foregroundStarted) {
-            postMediaNotification(true);
+        // Never allow Android to silently resurrect a ghost media pill with a null intent
+        if (intent == null) {
+            stopPlaybackServiceCleanly(false);
+            return START_NOT_STICKY;
         }
 
-        if (intent != null) {
-            String action = intent.getAction();
-            if (ACTION_PREV.equals(action)) {
-                dispatchCommand("prev", -1.0);
-            } else if (ACTION_TOGGLE.equals(action)) {
-                dispatchCommand("toggle", -1.0);
-            } else if (ACTION_NEXT.equals(action)) {
-                dispatchCommand("next", -1.0);
-            } else if (ACTION_UPDATE_META.equals(action)) {
-                handleUpdateMetadataIntent(intent);
-            } else if (ACTION_UPDATE_STATE.equals(action)) {
-                handleUpdateStateIntent(intent);
+        String action = intent.getAction();
+        if (ACTION_STOP.equals(action) || ACTION_DISMISS.equals(action)) {
+            if (ACTION_DISMISS.equals(action)) {
+                dispatchCommand("pause", -1.0);
             }
+            stopPlaybackServiceCleanly(false);
+            return START_NOT_STICKY;
         }
 
-        return START_STICKY;
+        serviceRunning = true;
+
+        if (ACTION_PREV.equals(action)) {
+            dispatchCommand("prev", -1.0);
+        } else if (ACTION_TOGGLE.equals(action)) {
+            dispatchCommand("toggle", -1.0);
+        } else if (ACTION_NEXT.equals(action)) {
+            dispatchCommand("next", -1.0);
+        } else if (ACTION_UPDATE_META.equals(action)) {
+            handleUpdateMetadataIntent(intent);
+        } else if (ACTION_UPDATE_STATE.equals(action)) {
+            handleUpdateStateIntent(intent);
+        } else if (!foregroundStarted) {
+            // Unknown empty start command with no active playback -> shut down cleanly
+            stopPlaybackServiceCleanly(false);
+            return START_NOT_STICKY;
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // User swiped ECHOLITH away from Recents: immediately clear pill/notification and free RAM
+        dispatchCommand("pause", -1.0);
+        stopPlaybackServiceCleanly(false);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void cancelIdleShutdown() {
+        if (mainHandler != null) {
+            mainHandler.removeCallbacks(idleShutdownRunnable);
+        }
+    }
+
+    private void scheduleIdleShutdown() {
+        if (mainHandler != null && !destroyed) {
+            mainHandler.removeCallbacks(idleShutdownRunnable);
+            mainHandler.postDelayed(idleShutdownRunnable, IDLE_PAUSE_SHUTDOWN_MS);
+        }
+    }
+
+    private void stopPlaybackServiceCleanly(boolean keepStoppedStateOnly) {
+        cancelIdleShutdown();
+        currentIsPlaying = false;
+        releaseWakeLock();
+        if (mediaSession != null) {
+            try {
+                PlaybackState stoppedState = new PlaybackState.Builder()
+                    .setActions(0L)
+                    .setState(PlaybackState.STATE_STOPPED, 0L, 0f, SystemClock.elapsedRealtime())
+                    .build();
+                mediaSession.setPlaybackState(stoppedState);
+                mediaSession.setActive(false);
+            } catch (Throwable ignored) {}
+        }
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {}
+        foregroundStarted = false;
+        if (notificationManager != null) {
+            try {
+                notificationManager.cancel(NOTIFICATION_ID);
+            } catch (Throwable ignored) {}
+        }
+        if (!keepStoppedStateOnly) {
+            serviceRunning = false;
+            stopSelf();
+        }
     }
 
     @Override
@@ -157,6 +233,9 @@ public class AudioKeepAliveService extends Service {
         destroyed = true;
         serviceRunning = false;
         foregroundStarted = false;
+        if (mainHandler != null) {
+            mainHandler.removeCallbacksAndMessages(null);
+        }
         releaseWakeLock();
         if (mediaSession != null) {
             try {
@@ -173,6 +252,11 @@ public class AudioKeepAliveService extends Service {
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {}
+        if (notificationManager != null) {
+            try {
+                notificationManager.cancel(NOTIFICATION_ID);
+            } catch (Throwable ignored) {}
+        }
         super.onDestroy();
     }
 
@@ -197,10 +281,16 @@ public class AudioKeepAliveService extends Service {
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
+                cancelIdleShutdown();
                 currentIsPlaying = true;
+                if (mediaSession != null) {
+                    try {
+                        mediaSession.setActive(true);
+                    } catch (Throwable ignored) {}
+                }
                 acquireWakeLock();
                 updatePlaybackState();
-                postMediaNotification(false);
+                postMediaNotification(true);
                 dispatchCommand("play", -1.0);
             }
 
@@ -209,7 +299,8 @@ public class AudioKeepAliveService extends Service {
                 currentIsPlaying = false;
                 releaseWakeLock();
                 updatePlaybackState();
-                postMediaNotification(false);
+                detachForegroundForPause();
+                scheduleIdleShutdown();
                 dispatchCommand("pause", -1.0);
             }
 
@@ -232,17 +323,17 @@ public class AudioKeepAliveService extends Service {
 
             @Override
             public void onStop() {
-                currentIsPlaying = false;
-                releaseWakeLock();
-                updatePlaybackState();
-                postMediaNotification(false);
                 dispatchCommand("pause", -1.0);
+                stopPlaybackServiceCleanly(false);
             }
         });
-        mediaSession.setActive(true);
+        mediaSession.setActive(false);
     }
 
-    private void handleUpdateMetadataIntent(Intent intent) {
+    private void applyMetadataExtrasIfPresent(Intent intent) {
+        if (!intent.hasExtra(EXTRA_TITLE) && !intent.hasExtra(EXTRA_ARTIST)) {
+            return;
+        }
         String title = intent.getStringExtra(EXTRA_TITLE);
         String artist = intent.getStringExtra(EXTRA_ARTIST);
         String album = intent.getStringExtra(EXTRA_ALBUM);
@@ -252,22 +343,37 @@ public class AudioKeepAliveService extends Service {
         currentTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "ECHOLITH";
         currentArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "ECHOLITH Artist";
         currentAlbum = (album != null && !album.trim().isEmpty()) ? album.trim() : "ECHOLITH Audio Lab";
-        currentDurationMs = Math.max(0L, durationMs);
+        if (durationMs >= 0L) {
+            currentDurationMs = durationMs;
+        }
 
         String normalizedCover = coverUrl != null ? coverUrl.trim() : "";
         boolean coverChanged = !normalizedCover.equals(currentCoverUrl);
         currentCoverUrl = normalizedCover;
 
         updateMediaMetadata();
-        postMediaNotification(false);
 
         if (coverChanged && !normalizedCover.isEmpty() && !normalizedCover.equals(cachedCoverUrl)) {
             fetchCoverArtAsync(normalizedCover);
         }
     }
 
+    private void handleUpdateMetadataIntent(Intent intent) {
+        applyMetadataExtrasIfPresent(intent);
+        if (currentIsPlaying || foregroundStarted) {
+            postMediaNotification(currentIsPlaying);
+        } else if (notificationManager != null) {
+            try {
+                notificationManager.notify(NOTIFICATION_ID, buildMediaNotification());
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private void handleUpdateStateIntent(Intent intent) {
-        currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying);
+        applyMetadataExtrasIfPresent(intent);
+
+        boolean nextPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying);
+        currentIsPlaying = nextPlaying;
         currentPositionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION_MS, currentPositionMs));
         long maybeDuration = intent.getLongExtra(EXTRA_DURATION_MS, -1L);
         if (maybeDuration >= 0L) {
@@ -277,13 +383,38 @@ public class AudioKeepAliveService extends Service {
         currentPlaybackRate = rate > 0f ? rate : 1.0f;
 
         if (currentIsPlaying) {
+            cancelIdleShutdown();
+            if (mediaSession != null) {
+                try {
+                    mediaSession.setActive(true);
+                } catch (Throwable ignored) {}
+            }
             acquireWakeLock();
+            updateMediaMetadata();
+            updatePlaybackState();
+            postMediaNotification(true);
         } else {
             releaseWakeLock();
+            // On Android O+ startForegroundService requires startForeground once before detaching
+            if (!foregroundStarted) {
+                postMediaNotification(true);
+            }
+            updatePlaybackState();
+            detachForegroundForPause();
+            scheduleIdleShutdown();
         }
+    }
 
-        updatePlaybackState();
-        postMediaNotification(false);
+    private void detachForegroundForPause() {
+        try {
+            if (foregroundStarted) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH);
+                foregroundStarted = false;
+            }
+            if (notificationManager != null && !destroyed) {
+                notificationManager.notify(NOTIFICATION_ID, buildMediaNotification());
+            }
+        } catch (Throwable ignored) {}
     }
 
     private Bitmap getActiveCoverBitmap() {
@@ -366,7 +497,13 @@ public class AudioKeepAliveService extends Service {
                         cachedCoverUrl = urlStr;
                         cachedCoverBitmap = readyBitmap;
                         updateMediaMetadata();
-                        postMediaNotification(false);
+                        if (currentIsPlaying || foregroundStarted) {
+                            postMediaNotification(currentIsPlaying);
+                        } else if (notificationManager != null) {
+                            try {
+                                notificationManager.notify(NOTIFICATION_ID, buildMediaNotification());
+                            } catch (Throwable ignored2) {}
+                        }
                     });
                 }
             } catch (Throwable ignored) {
@@ -445,6 +582,7 @@ public class AudioKeepAliveService extends Service {
         PendingIntent prevPi = createServiceActionIntent(ACTION_PREV, 1);
         PendingIntent togglePi = createServiceActionIntent(ACTION_TOGGLE, 2);
         PendingIntent nextPi = createServiceActionIntent(ACTION_NEXT, 3);
+        PendingIntent dismissPi = createServiceActionIntent(ACTION_DISMISS, 4);
 
         int toggleIcon = currentIsPlaying
             ? android.R.drawable.ic_media_pause
@@ -460,6 +598,7 @@ public class AudioKeepAliveService extends Service {
             .setContentTitle(currentTitle)
             .setContentText(currentArtist)
             .setContentIntent(contentIntent)
+            .setDeleteIntent(dismissPi)
             .setOngoing(currentIsPlaying)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
@@ -542,8 +681,9 @@ public class AudioKeepAliveService extends Service {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MONOLITH::AudioWakeLock");
                 wakeLock.setReferenceCounted(false);
             }
-            if (wakeLock != null && !wakeLock.isHeld()) {
-                wakeLock.acquire();
+            if (wakeLock != null) {
+                // Always acquire with a bounded safety timeout (refreshed on playback updates)
+                wakeLock.acquire(WAKELOCK_SAFETY_TIMEOUT_MS);
             }
         } catch (Throwable ignored) {}
     }
@@ -614,6 +754,12 @@ public class MainActivity extends BridgeActivity {
 
     public final class MonolithAndroidMediaBridge {
 
+        private volatile String lastMetaTitle = "";
+        private volatile String lastMetaArtist = "";
+        private volatile String lastMetaAlbum = "";
+        private volatile String lastMetaCoverUrl = "";
+        private volatile long lastMetaDurationMs = 0L;
+
         @JavascriptInterface
         public void updateMetadata(
             String title,
@@ -627,14 +773,25 @@ public class MainActivity extends BridgeActivity {
                     ? Math.round(durationSec * 1000.0)
                     : 0L;
 
+            lastMetaTitle = title != null ? title : "";
+            lastMetaArtist = artist != null ? artist : "";
+            lastMetaAlbum = album != null ? album : "";
+            lastMetaCoverUrl = coverUrl != null ? coverUrl : "";
+            lastMetaDurationMs = durationMs;
+
+            // Never start Foreground Service on metadata alone (e.g. cold app launch on pause)
+            if (!AudioKeepAliveService.isServiceRunning()) {
+                return;
+            }
+
             Intent intent = new Intent(MainActivity.this, AudioKeepAliveService.class);
             intent.setAction(AudioKeepAliveService.ACTION_UPDATE_META);
-            intent.putExtra(AudioKeepAliveService.EXTRA_TITLE, title != null ? title : "");
-            intent.putExtra(AudioKeepAliveService.EXTRA_ARTIST, artist != null ? artist : "");
-            intent.putExtra(AudioKeepAliveService.EXTRA_ALBUM, album != null ? album : "");
-            intent.putExtra(AudioKeepAliveService.EXTRA_COVER_URL, coverUrl != null ? coverUrl : "");
-            intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, durationMs);
-            sendToAudioService(intent);
+            intent.putExtra(AudioKeepAliveService.EXTRA_TITLE, lastMetaTitle);
+            intent.putExtra(AudioKeepAliveService.EXTRA_ARTIST, lastMetaArtist);
+            intent.putExtra(AudioKeepAliveService.EXTRA_ALBUM, lastMetaAlbum);
+            intent.putExtra(AudioKeepAliveService.EXTRA_COVER_URL, lastMetaCoverUrl);
+            intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, lastMetaDurationMs);
+            sendToAudioService(intent, false);
         }
 
         @JavascriptInterface
@@ -644,6 +801,11 @@ public class MainActivity extends BridgeActivity {
             double durationSec,
             double playbackRate
         ) {
+            // Never wake or spawn a background service when paused/stopped
+            if (!isPlaying && !AudioKeepAliveService.isServiceRunning()) {
+                return;
+            }
+
             long positionMs =
                 !Double.isNaN(positionSec) && !Double.isInfinite(positionSec) && positionSec >= 0
                     ? Math.round(positionSec * 1000.0)
@@ -665,21 +827,45 @@ public class MainActivity extends BridgeActivity {
                 intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, durationMs);
             }
             intent.putExtra(AudioKeepAliveService.EXTRA_PLAYBACK_RATE, rate);
-            sendToAudioService(intent);
+
+            // Attach cached track metadata when starting service on Play so notification never shows placeholder text
+            if (isPlaying && !lastMetaTitle.isEmpty()) {
+                intent.putExtra(AudioKeepAliveService.EXTRA_TITLE, lastMetaTitle);
+                intent.putExtra(AudioKeepAliveService.EXTRA_ARTIST, lastMetaArtist);
+                intent.putExtra(AudioKeepAliveService.EXTRA_ALBUM, lastMetaAlbum);
+                intent.putExtra(AudioKeepAliveService.EXTRA_COVER_URL, lastMetaCoverUrl);
+                if (durationMs < 0L && lastMetaDurationMs > 0L) {
+                    intent.putExtra(AudioKeepAliveService.EXTRA_DURATION_MS, lastMetaDurationMs);
+                }
+            }
+
+            sendToAudioService(intent, isPlaying);
+        }
+
+        @JavascriptInterface
+        public void stopPlayback() {
+            if (!AudioKeepAliveService.isServiceRunning()) {
+                return;
+            }
+            try {
+                stopService(new Intent(MainActivity.this, AudioKeepAliveService.class));
+            } catch (Throwable ignored) {}
         }
     }
 
-    private void sendToAudioService(Intent intent) {
+    private void sendToAudioService(Intent intent, boolean allowStartForeground) {
         try {
             if (AudioKeepAliveService.isServiceRunning()) {
                 startService(intent);
-            } else {
+            } else if (allowStartForeground) {
                 ContextCompat.startForegroundService(this, intent);
             }
         } catch (Throwable ignored) {
-            try {
-                startService(intent);
-            } catch (Throwable ignored2) {}
+            if (allowStartForeground || AudioKeepAliveService.isServiceRunning()) {
+                try {
+                    startService(intent);
+                } catch (Throwable ignored2) {}
+            }
         }
     }
 
@@ -973,11 +1159,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         requestNotificationPermissionIfNeeded();
-
-        try {
-            Intent serviceIntent = new Intent(this, AudioKeepAliveService.class);
-            ContextCompat.startForegroundService(this, serviceIntent);
-        } catch (Throwable ignored) {}
+        // AudioKeepAliveService starts lazily ONLY when real playback begins (zero idle battery/pill overhead)
 
         try {
             if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -1123,6 +1305,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        AudioKeepAliveService.setMediaCommandListener(null);
+        if (isFinishing() && AudioKeepAliveService.isServiceRunning()) {
+            try {
+                stopService(new Intent(this, AudioKeepAliveService.class));
+            } catch (Throwable ignored) {}
+        }
         mainHandler.removeCallbacksAndMessages(null);
         if (networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
@@ -1959,10 +2147,16 @@ function patchAndroidManifest(manifestPath, packageName) {
       `        <service\n` +
       `            android:name="${serviceClassName}"\n` +
       `            android:foregroundServiceType="mediaPlayback"\n` +
+      `            android:stopWithTask="true"\n` +
       `            android:exported="false" />`;
     if (xml.includes('</application>')) {
       xml = xml.replace('</application>', `\n${serviceTag}\n    </application>`);
     }
+  } else if (!xml.includes('android:stopWithTask')) {
+    xml = xml.replace(
+      /(<service\b[^>]*AudioKeepAliveService[^>]*?)(\/?>)/,
+      '$1\n            android:stopWithTask="true" $2'
+    );
   }
 
   const hasFileProvider = /<provider\b[^>]*android:name=["']androidx\.core\.content\.FileProvider["'][^>]*>/i.test(

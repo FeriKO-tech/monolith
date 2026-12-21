@@ -143,6 +143,21 @@ export function buildLockscreenArtworkList(
  * - Clamps `position` strictly into `[0, duration]` (mapping NaN / negative -> 0, > duration -> duration).
  * - Clamps `playbackRate` strictly into `[0.25, 4]` (defaulting invalid/<=0 -> 1).
  */
+export const MEDIA_SESSION_IDLE_PAUSE_DISMISS_MS = 90_000;
+
+/**
+ * Determines whether OS MediaSession / Android playback pill should be kept active.
+ * Prevents ghost media pills on cold app launch (restored paused track) or after full stop.
+ */
+export function shouldPublishMediaSession(params: {
+  hasTrack: boolean;
+  isPlaying: boolean;
+  hasPlayedInSession: boolean;
+}): boolean {
+  if (!params.hasTrack) return false;
+  return params.isPlaying || params.hasPlayedInSession;
+}
+
 export function computeSafePositionState(input: {
   engineDurationSec?: number | null;
   trackDurationSec?: number | null;

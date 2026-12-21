@@ -6,7 +6,9 @@ import audioEngine from '@/lib/audioEngine';
 import {
   buildLockscreenArtworkList,
   computeSafePositionState,
+  MEDIA_SESSION_IDLE_PAUSE_DISMISS_MS,
   normalizeLockscreenArtworkUrl,
+  shouldPublishMediaSession,
 } from '@/lib/mediaSessionUtils';
 
 export interface MonolithAndroidMediaBridge {
@@ -23,6 +25,7 @@ export interface MonolithAndroidMediaBridge {
     durationSec: number,
     playbackRate: number
   ) => void;
+  stopPlayback?: () => void;
 }
 
 declare global {
@@ -60,6 +63,8 @@ export function useMediaSession() {
   const playPrevious = useMonolithStore((s) => s.playPrevious);
 
   const lastPositionUpdateRef = useRef<number>(0);
+  const hasPlayedInSessionRef = useRef<boolean>(false);
+  const idlePauseDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const androidAnchorRef = useRef<{
     trackId: string | null;
     isPlaying: boolean;
@@ -76,11 +81,50 @@ export function useMediaSession() {
     wallMs: 0,
   });
 
+  const dismissOsMediaControls = useCallback(() => {
+    hasPlayedInSessionRef.current = false;
+    if (idlePauseDismissTimerRef.current) {
+      clearTimeout(idlePauseDismissTimerRef.current);
+      idlePauseDismissTimerRef.current = null;
+    }
+    if (typeof window !== 'undefined' && window.MonolithAndroidMedia) {
+      try {
+        window.MonolithAndroidMedia.stopPlayback?.();
+      } catch {}
+    }
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.setPositionState?.();
+      } catch {}
+    }
+  }, []);
+
   const syncAndroidPlaybackState = useCallback(
     (forcePositionSec?: number) => {
       if (typeof window === 'undefined' || !window.MonolithAndroidMedia) return;
       const state = useMonolithStore.getState();
       const track = state.currentTrack;
+      const playing = Boolean(track && state.isPlaying);
+      if (playing) {
+        hasPlayedInSessionRef.current = true;
+      }
+
+      // Never wake or keep Android Foreground Service alive before real playback or when no track exists
+      if (
+        !shouldPublishMediaSession({
+          hasTrack: Boolean(track),
+          isPlaying: playing,
+          hasPlayedInSession: hasPlayedInSessionRef.current,
+        })
+      ) {
+        try {
+          window.MonolithAndroidMedia.stopPlayback?.();
+        } catch {}
+        return;
+      }
+
       const safeRate =
         Number.isFinite(state.playbackRate) && state.playbackRate > 0 ? state.playbackRate : 1;
       const rawDuration = track?.duration || audioEngine.duration || 0;
@@ -93,7 +137,6 @@ export function useMediaSession() {
           ? enginePos
           : state.currentTime;
       const posSec = Math.max(0, durationSec > 0 ? Math.min(rawPos, durationSec) : rawPos);
-      const playing = Boolean(track && state.isPlaying);
 
       try {
         window.MonolithAndroidMedia.updatePlaybackState(playing, posSec, durationSec, safeRate);
@@ -163,6 +206,10 @@ export function useMediaSession() {
 
   // 1. Synchronize Track Metadata & Lockscreen Artwork (Web MediaSession + Native Android)
   useEffect(() => {
+    if (isPlaying && currentTrack) {
+      hasPlayedInSessionRef.current = true;
+    }
+
     const resolvedDuration =
       currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
         ? currentTrack.duration
@@ -170,10 +217,16 @@ export function useMediaSession() {
         ? audioEngine.duration
         : 0;
 
+    const shouldPublish = shouldPublishMediaSession({
+      hasTrack: Boolean(currentTrack),
+      isPlaying,
+      hasPlayedInSession: hasPlayedInSessionRef.current,
+    });
+
     if (typeof window !== 'undefined' && window.MonolithAndroidMedia) {
       try {
-        if (!currentTrack) {
-          window.MonolithAndroidMedia.updateMetadata('ECHOLITH', 'Ready', 'ECHOLITH Audio Lab', '', 0);
+        if (!shouldPublish || !currentTrack) {
+          window.MonolithAndroidMedia.stopPlayback?.();
         } else {
           window.MonolithAndroidMedia.updateMetadata(
             currentTrack.title || 'Untitled Track',
@@ -188,9 +241,10 @@ export function useMediaSession() {
 
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
 
-    if (!currentTrack) {
+    if (!shouldPublish || !currentTrack) {
       navigator.mediaSession.metadata = null;
       try {
+        navigator.mediaSession.playbackState = 'none';
         navigator.mediaSession.setPositionState?.();
       } catch {}
       return;
@@ -218,29 +272,64 @@ export function useMediaSession() {
     currentTrack?.album,
     currentTrack?.coverUrl,
     currentTrack?.duration,
+    isPlaying,
     syncBrowserPositionState,
   ]);
 
-  // 2. Synchronize OS Playback State (browser/iOS + native Android state/rate/track switches)
+  // 2. Synchronize OS Playback State & Auto-Dismiss Idle Paused Media Pill (0% idle battery drain)
   useEffect(() => {
+    if (idlePauseDismissTimerRef.current) {
+      clearTimeout(idlePauseDismissTimerRef.current);
+      idlePauseDismissTimerRef.current = null;
+    }
+
+    if (isPlaying && currentTrack) {
+      hasPlayedInSessionRef.current = true;
+    }
+
+    const shouldPublish = shouldPublishMediaSession({
+      hasTrack: Boolean(currentTrack),
+      isPlaying,
+      hasPlayedInSession: hasPlayedInSessionRef.current,
+    });
+
+    if (!shouldPublish) {
+      dismissOsMediaControls();
+      return;
+    }
+
     const isTrackSwitch = currentTrack?.id !== androidAnchorRef.current.trackId;
     syncAndroidPlaybackState(isTrackSwitch ? 0 : undefined);
 
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.playbackState = currentTrack
-        ? isPlaying
-          ? 'playing'
-          : 'paused'
-        : 'none';
-    } catch {}
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      } catch {}
+      syncBrowserPositionState(isTrackSwitch ? 0 : undefined, { immediate: true });
+    }
 
-    syncBrowserPositionState(isTrackSwitch ? 0 : undefined, { immediate: true });
+    // Automatically hide OS media pill/notification after 90s on pause so it never lingers or drains battery
+    if (!isPlaying) {
+      idlePauseDismissTimerRef.current = setTimeout(() => {
+        idlePauseDismissTimerRef.current = null;
+        if (!useMonolithStore.getState().isPlaying) {
+          dismissOsMediaControls();
+        }
+      }, MEDIA_SESSION_IDLE_PAUSE_DISMISS_MS);
+    }
+
+    return () => {
+      if (idlePauseDismissTimerRef.current) {
+        clearTimeout(idlePauseDismissTimerRef.current);
+        idlePauseDismissTimerRef.current = null;
+      }
+    };
   }, [
     currentTrack?.id,
     currentTrack?.duration,
     isPlaying,
     playbackRate,
+    dismissOsMediaControls,
     syncAndroidPlaybackState,
     syncBrowserPositionState,
   ]);
@@ -317,6 +406,15 @@ export function useMediaSession() {
     const handleDeckSwitched = () => {
       const state = useMonolithStore.getState();
       const track = state.currentTrack;
+      if (
+        !shouldPublishMediaSession({
+          hasTrack: Boolean(track),
+          isPlaying: state.isPlaying,
+          hasPlayedInSession: hasPlayedInSessionRef.current,
+        })
+      ) {
+        return;
+      }
       syncAndroidPlaybackState();
       if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
       try {
@@ -339,13 +437,26 @@ export function useMediaSession() {
     };
 
     const handleVisibilitySync = () => {
-      // Immediately anchor Lock Screen position right when iPhone locks/backgrounds or returns
+      // Only sync Lock Screen position on visibility change while ACTUALLY playing;
+      // never wake a paused/dismissed media pill when switching apps or waking the screen.
+      const state = useMonolithStore.getState();
+      if (!state.isPlaying || !state.currentTrack) return;
       handleDeckSwitched();
+    };
+
+    const handlePageHide = (ev: PageTransitionEvent) => {
+      // On full tab/PWA close (not bfcache persist), immediately clear paused pill & stop native service
+      if (ev.persisted) return;
+      const state = useMonolithStore.getState();
+      if (!state.isPlaying) {
+        dismissOsMediaControls();
+      }
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('monolith-native-media', handleNativeMediaEvent);
       window.addEventListener('monolith-deck-switched', handleDeckSwitched);
+      window.addEventListener('pagehide', handlePageHide);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilitySync);
@@ -356,6 +467,7 @@ export function useMediaSession() {
         if (typeof window !== 'undefined') {
           window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
           window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
+          window.removeEventListener('pagehide', handlePageHide);
         }
         if (typeof document !== 'undefined') {
           document.removeEventListener('visibilitychange', handleVisibilitySync);
@@ -375,6 +487,7 @@ export function useMediaSession() {
     safeHandler('stop', () => {
       audioEngine.stop();
       setIsPlaying(false);
+      dismissOsMediaControls();
     });
     safeHandler('previoustrack', () => playPrevious());
     safeHandler('nexttrack', () => playNext(false));
@@ -405,6 +518,7 @@ export function useMediaSession() {
       if (typeof window !== 'undefined') {
         window.removeEventListener('monolith-native-media', handleNativeMediaEvent);
         window.removeEventListener('monolith-deck-switched', handleDeckSwitched);
+        window.removeEventListener('pagehide', handlePageHide);
       }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilitySync);
@@ -418,7 +532,14 @@ export function useMediaSession() {
       safeHandler('seekforward', null);
       safeHandler('seekto', null);
     };
-  }, [playNext, playPrevious, setIsPlaying, syncAndroidPlaybackState, syncBrowserPositionState]);
+  }, [
+    dismissOsMediaControls,
+    playNext,
+    playPrevious,
+    setIsPlaying,
+    syncAndroidPlaybackState,
+    syncBrowserPositionState,
+  ]);
 
   // 4. Sync OS Scrubber Progress without subscribing React to currentTime (zero 4Hz root re-renders):
   //    - Immediate sync on play, pause, seeked, ratechange, durationchange, and explicit seeks
