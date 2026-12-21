@@ -137,8 +137,10 @@ function shouldBypassCache(req, url) {
     pathname === '/llms.txt' ||
     pathname.startsWith('/api/') ||
     pathname.startsWith('/api/music/stream') ||
+    pathname.startsWith('/api/music/sc-hls') ||
     pathname.includes('/api/') ||
     href.includes('/api/music/stream') ||
+    href.includes('/api/music/sc-hls') ||
     href.includes('/api/') ||
     href.includes('firestore.googleapis.com') ||
     href.includes('identitytoolkit.googleapis.com') ||

@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useMonolithStore } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
+import {
+  buildLockscreenArtworkList,
+  computeSafePositionState,
+  normalizeLockscreenArtworkUrl,
+} from '@/lib/mediaSessionUtils';
 
 export interface MonolithAndroidMediaBridge {
   updateMetadata: (
@@ -32,35 +37,13 @@ interface NativeMediaEventDetail {
 }
 
 function resolveCoverForNative(rawUrl?: string): string {
-  const clean = rawUrl?.trim() || '';
-  if (!clean) return '';
-  if (/^https?:\/\//i.test(clean)) return clean;
-  if (clean.startsWith('/') && typeof window !== 'undefined') {
-    try {
-      return new URL(clean, window.location.origin).toString();
-    } catch {
-      return '';
-    }
-  }
-  return '';
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  return normalizeLockscreenArtworkUrl(rawUrl, origin)?.src || '';
 }
 
 function buildMediaSessionArtwork(coverUrl?: string): MediaImage[] {
-  const resolvedCover = resolveCoverForNative(coverUrl);
-  if (resolvedCover) {
-    // Omit forced MIME type so iOS/Safari lockscreen accepts JPEG, PNG, or WebP covers seamlessly
-    return [
-      { src: resolvedCover, sizes: '96x96' },
-      { src: resolvedCover, sizes: '256x256' },
-      { src: resolvedCover, sizes: '512x512' },
-    ];
-  }
-  const icon192 = resolveCoverForNative('/icons/icon-192.png') || '/icons/icon-192.png';
-  const icon512 = resolveCoverForNative('/icons/icon-512.png') || '/icons/icon-512.png';
-  return [
-    { src: icon192, sizes: '192x192', type: 'image/png' },
-    { src: icon512, sizes: '512x512', type: 'image/png' },
-  ];
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  return buildLockscreenArtworkList(coverUrl, origin);
 }
 
 /**
@@ -129,7 +112,7 @@ export function useMediaSession() {
   );
 
   const syncBrowserPositionState = useCallback(
-    (forcePositionSec?: number) => {
+    (forcePositionSec?: number, options?: { immediate?: boolean }) => {
       if (
         typeof navigator === 'undefined' ||
         !('mediaSession' in navigator) ||
@@ -138,34 +121,20 @@ export function useMediaSession() {
         return;
       }
 
+      const now = Date.now();
+      if (!options?.immediate && now - lastPositionUpdateRef.current < 800) {
+        return;
+      }
+
       const state = useMonolithStore.getState();
       const track = state.currentTrack;
       if (!track) {
         try {
           navigator.mediaSession.setPositionState();
+          lastPositionUpdateRef.current = now;
         } catch {}
         return;
       }
-
-      const engineDur = audioEngine.duration;
-      const trackDur = track.duration;
-      const validEngineDur = Number.isFinite(engineDur) && engineDur > 0 ? engineDur : 0;
-      const validTrackDur = Number.isFinite(trackDur) && trackDur > 0 ? trackDur : 0;
-      // Never let an inflated (~2x) iOS AVFoundation element duration override clean YouTube metadata on Lock Screen
-      const duration =
-        validTrackDur >= 20 && validEngineDur > validTrackDur * 1.55
-          ? validTrackDur
-          : validEngineDur > 0
-          ? validEngineDur
-          : validTrackDur;
-
-      if (!Number.isFinite(duration) || duration <= 0) return;
-
-      // MediaSession spec requires playbackRate strictly > 0; playbackState conveys paused vs playing
-      const safeRate =
-        Number.isFinite(state.playbackRate) && state.playbackRate > 0
-          ? Math.max(0.25, Math.min(4, state.playbackRate))
-          : 1;
 
       const enginePos = audioEngine.hasActiveSource() ? audioEngine.getCurrentTime() : NaN;
       const rawPos =
@@ -175,27 +144,19 @@ export function useMediaSession() {
           ? enginePos
           : state.currentTime;
 
-      if (!Number.isFinite(rawPos)) return;
-      const safePos = Math.max(0, Math.min(duration, rawPos));
+      const safeState = computeSafePositionState({
+        engineDurationSec: audioEngine.duration,
+        trackDurationSec: track.duration,
+        positionSec: rawPos,
+        playbackRate: state.playbackRate,
+      });
 
-      if (
-        Number.isFinite(duration) &&
-        duration > 0 &&
-        Number.isFinite(safePos) &&
-        safePos >= 0 &&
-        safePos <= duration &&
-        Number.isFinite(safeRate) &&
-        safeRate > 0
-      ) {
-        try {
-          navigator.mediaSession.setPositionState({
-            duration,
-            playbackRate: safeRate,
-            position: safePos,
-          });
-          lastPositionUpdateRef.current = Date.now();
-        } catch {}
-      }
+      if (!safeState) return;
+
+      try {
+        navigator.mediaSession.setPositionState(safeState);
+        lastPositionUpdateRef.current = now;
+      } catch {}
     },
     []
   );
@@ -246,7 +207,10 @@ export function useMediaSession() {
       });
     } catch {}
 
-    syncBrowserPositionState(currentTrack.id !== androidAnchorRef.current.trackId ? 0 : undefined);
+    syncBrowserPositionState(
+      currentTrack.id !== androidAnchorRef.current.trackId ? 0 : undefined,
+      { immediate: true }
+    );
   }, [
     currentTrack?.id,
     currentTrack?.title,
@@ -271,7 +235,7 @@ export function useMediaSession() {
         : 'none';
     } catch {}
 
-    syncBrowserPositionState(isTrackSwitch ? 0 : undefined);
+    syncBrowserPositionState(isTrackSwitch ? 0 : undefined, { immediate: true });
   }, [
     currentTrack?.id,
     currentTrack?.duration,
@@ -304,13 +268,13 @@ export function useMediaSession() {
       }
       await audioEngine.resume(state.currentTrack.buffer, state.currentTime);
       setIsPlaying(true);
-      syncBrowserPositionState();
+      syncBrowserPositionState(undefined, { immediate: true });
     };
 
     const handlePauseAction = () => {
       audioEngine.pause();
       setIsPlaying(false);
-      syncBrowserPositionState();
+      syncBrowserPositionState(undefined, { immediate: true });
     };
 
     const handleSeekToAction = (seekTime: number) => {
@@ -320,7 +284,7 @@ export function useMediaSession() {
       audioEngine.seek(target, state.currentTrack.buffer);
       state.setCurrentTime(target);
       syncAndroidPlaybackState(target);
-      syncBrowserPositionState(target);
+      syncBrowserPositionState(target, { immediate: true });
     };
 
     const handleNativeMediaEvent = (event: Event) => {
@@ -371,10 +335,11 @@ export function useMediaSession() {
             : 'paused'
           : 'none';
       } catch {}
-      syncBrowserPositionState();
+      syncBrowserPositionState(undefined, { immediate: true });
     };
 
     const handleVisibilitySync = () => {
+      // Immediately anchor Lock Screen position right when iPhone locks/backgrounds or returns
       handleDeckSwitched();
     };
 
@@ -456,77 +421,80 @@ export function useMediaSession() {
   }, [playNext, playPrevious, setIsPlaying, syncAndroidPlaybackState, syncBrowserPositionState]);
 
   // 4. Sync OS Scrubber Progress without subscribing React to currentTime (zero 4Hz root re-renders):
-  //    - Immediate sync on user/remote seeks via audioEngine.addSeekListener
-  //    - 1000ms timer strictly while playing (0 timers when paused)
+  //    - Immediate sync on play, pause, seeked, ratechange, durationchange, and explicit seeks
+  //    - Safe throttled 5000ms periodic anchor strictly while playing (keeps iOS Lock Screen & CarPlay silky-smooth)
   useEffect(() => {
     if (!currentTrack) {
       return;
     }
 
-    const syncCurrentPosition = (forcedSec?: number) => {
+    const syncCurrentPosition = (forcedSec?: number, immediate = false) => {
       const state = useMonolithStore.getState();
       const activeTrack = state.currentTrack;
       if (!activeTrack) return;
 
-      const engineDur = audioEngine.duration;
-      const resolvedDuration =
-        Number.isFinite(engineDur) && engineDur > 0
-          ? engineDur
-          : Number.isFinite(activeTrack.duration) && activeTrack.duration > 0
-          ? activeTrack.duration
-          : 0;
-
-      if (!Number.isFinite(resolvedDuration) || resolvedDuration <= 0) {
-        return;
-      }
-
-      const safeRate =
-        Number.isFinite(state.playbackRate) && state.playbackRate > 0
-          ? Math.max(0.25, Math.min(4, state.playbackRate))
-          : 1;
       const rawPos =
         typeof forcedSec === 'number' && Number.isFinite(forcedSec)
           ? forcedSec
           : audioEngine.hasActiveSource()
           ? audioEngine.getCurrentTime()
           : state.currentTime;
-      const safePos = Number.isFinite(rawPos)
-        ? Math.max(0, Math.min(rawPos, resolvedDuration))
-        : 0;
+
+      const safeState = computeSafePositionState({
+        engineDurationSec: audioEngine.duration,
+        trackDurationSec: activeTrack.duration,
+        positionSec: rawPos,
+        playbackRate: state.playbackRate,
+      });
+
+      if (!safeState) {
+        return;
+      }
 
       // Re-anchor Android PlaybackState on explicit seek or >1.8s timeline drift
       const anchor = androidAnchorRef.current;
       if (typeof forcedSec === 'number') {
-        syncAndroidPlaybackState(safePos);
+        syncAndroidPlaybackState(safeState.position);
       } else if (anchor.trackId === activeTrack.id && anchor.wallMs > 0) {
         const now = Date.now();
-        const elapsedSec = anchor.isPlaying ? ((now - anchor.wallMs) / 1000) * safeRate : 0;
+        const elapsedSec = anchor.isPlaying
+          ? ((now - anchor.wallMs) / 1000) * safeState.playbackRate
+          : 0;
         const expectedPos = anchor.positionSec + elapsedSec;
         const threshold = anchor.isPlaying ? 1.8 : 0.25;
-        if (Math.abs(safePos - expectedPos) > threshold) {
-          syncAndroidPlaybackState(safePos);
+        if (Math.abs(safeState.position - expectedPos) > threshold) {
+          syncAndroidPlaybackState(safeState.position);
         }
       }
 
-      syncBrowserPositionState(safePos);
+      syncBrowserPositionState(safeState.position, { immediate });
     };
 
     const unsubscribeSeek = audioEngine.addSeekListener((seekSec) => {
-      syncCurrentPosition(seekSec);
+      syncCurrentPosition(seekSec, true);
+    });
+
+    const unsubscribeMediaState = audioEngine.addMediaStateListener((reason) => {
+      if (reason === 'play' || reason === 'pause') {
+        syncAndroidPlaybackState();
+      }
+      syncCurrentPosition(undefined, true);
     });
 
     if (!isPlaying) {
       return () => {
         unsubscribeSeek();
+        unsubscribeMediaState();
       };
     }
 
     const intervalId = setInterval(() => {
-      syncCurrentPosition();
-    }, 1000);
+      syncCurrentPosition(undefined, false);
+    }, 5000);
 
     return () => {
       unsubscribeSeek();
+      unsubscribeMediaState();
       clearInterval(intervalId);
     };
   }, [

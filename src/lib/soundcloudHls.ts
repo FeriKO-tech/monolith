@@ -1,4 +1,5 @@
-// ECHOLITH - Pure RFC 8216 HLS (.m3u8) Parser & Audio Container Sniffer for SoundCloud
+// ECHOLITH - Pure RFC 8216 HLS (.m3u8) Parser, Apple HLS Rewriter & Audio Container Sniffer for SoundCloud
+import crypto from 'node:crypto';
 
 export interface HlsByteRange {
   length: number;
@@ -456,4 +457,143 @@ export function detectAudioStreamContainer(
   }
 
   return 'unknown';
+}
+
+const SC_HLS_ALLOWED_SUFFIXES = ['sndcdn.com', 'soundcloud.com', 'soundcloud.cloud'] as const;
+
+export function isAllowedSoundCloudHlsHost(hostname: string): boolean {
+  const clean = (hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!clean) return false;
+  for (const domain of SC_HLS_ALLOWED_SUFFIXES) {
+    if (clean === domain || clean.endsWith(`.${domain}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Strict anti-SSRF validator for SoundCloud HLS manifests and segments.
+ * Permits ONLY https:// URLs on *.sndcdn.com, *.soundcloud.com, or *.soundcloud.cloud
+ * with no credentials and no non-standard port.
+ */
+export function isAllowedSoundCloudHlsUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL((rawUrl || '').trim());
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    if (!isAllowedSoundCloudHlsHost(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signSoundCloudHlsProxyToken(
+  targetUrl: string,
+  expUnixSec: number,
+  secret: string,
+  contentTypeTag: 'mp4' | 'mp3' = 'mp4'
+): string {
+  const payload = `${expUnixSec}|${contentTypeTag}|${targetUrl}`;
+  return crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url')
+    .slice(0, 24);
+}
+
+export function verifySoundCloudHlsProxyToken(
+  targetUrl: string,
+  expUnixSec: number,
+  providedSig: string,
+  secret: string,
+  contentTypeTag: 'mp4' | 'mp3' = 'mp4',
+  nowUnixSec: number = Math.floor(Date.now() / 1000)
+): boolean {
+  if (!Number.isSafeInteger(expUnixSec) || expUnixSec <= nowUnixSec) {
+    return false;
+  }
+  if (!providedSig || !secret) return false;
+  const expected = signSoundCloudHlsProxyToken(targetUrl, expUnixSec, secret, contentTypeTag);
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export interface RewriteSoundCloudHlsOptions {
+  buildSegmentProxyUrl: (segment: HlsMediaSegment, isInit: boolean) => string;
+  validateUrl?: (candidateUrl: string) => URL | null;
+}
+
+/**
+ * Rewrites a parsed SoundCloud HLS media playlist into an Apple-compliant VOD `.m3u8`
+ * whose `#EXT-X-MAP` and media segment URIs point to our signed/allowlisted proxy,
+ * strictly dropping any non-SoundCloud URI and preserving `#EXT-X-BYTERANGE` + `#EXTINF`.
+ */
+export function rewriteSoundCloudHlsPlaylist(
+  media: { initSegment: HlsMediaSegment | null; segments: HlsMediaSegment[] },
+  options: RewriteSoundCloudHlsOptions
+): string | null {
+  const validate = options.validateUrl ?? isAllowedSoundCloudHlsUrl;
+  const validSegments: HlsMediaSegment[] = [];
+  for (const seg of media.segments || []) {
+    if (!seg?.url || !validate(seg.url)) continue;
+    validSegments.push(seg);
+  }
+  if (validSegments.length === 0) return null;
+
+  let validInit: HlsMediaSegment | null = null;
+  if (media.initSegment?.url) {
+    if (!validate(media.initSegment.url)) {
+      return null;
+    }
+    validInit = media.initSegment;
+  }
+
+  let maxDurationSec = 1;
+  let hasByteRange = Boolean(validInit?.byteRange);
+  for (const seg of validSegments) {
+    if (typeof seg.durationSec === 'number' && Number.isFinite(seg.durationSec) && seg.durationSec > maxDurationSec) {
+      maxDurationSec = seg.durationSec;
+    }
+    if (seg.byteRange) {
+      hasByteRange = true;
+    }
+  }
+
+  const version = validInit ? 7 : hasByteRange ? 4 : 3;
+  const lines: string[] = [
+    '#EXTM3U',
+    `#EXT-X-VERSION:${version}`,
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+    `#EXT-X-TARGETDURATION:${Math.max(1, Math.ceil(maxDurationSec))}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+  ];
+
+  if (validInit) {
+    lines.push('#EXT-X-INDEPENDENT-SEGMENTS');
+    const initProxyUri = options.buildSegmentProxyUrl(validInit, true);
+    const mapRangeAttr = validInit.byteRange
+      ? `,BYTERANGE="${validInit.byteRange.length}@${validInit.byteRange.offset}"`
+      : '';
+    lines.push(`#EXT-X-MAP:URI="${initProxyUri}"${mapRangeAttr}`);
+  }
+
+  for (const seg of validSegments) {
+    const dur =
+      typeof seg.durationSec === 'number' && Number.isFinite(seg.durationSec) && seg.durationSec > 0
+        ? seg.durationSec
+        : 10;
+    lines.push(`#EXTINF:${dur.toFixed(6)},`);
+    if (seg.byteRange) {
+      lines.push(`#EXT-X-BYTERANGE:${seg.byteRange.length}@${seg.byteRange.offset}`);
+    }
+    lines.push(options.buildSegmentProxyUrl(seg, false));
+  }
+
+  lines.push('#EXT-X-ENDLIST');
+  return `${lines.join('\n')}\n`;
 }

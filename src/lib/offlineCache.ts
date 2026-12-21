@@ -2,6 +2,16 @@
 'use client';
 
 import type { TrackItem } from './store';
+import { isIOS } from './platform';
+import {
+  AUTO_CACHE_MAX_BYTES,
+  AUTO_CACHE_MAX_TRACKS,
+  isQuotaExceededError,
+  isValidOfflineAudioMime,
+  selectAutoCacheEvictionVictims,
+  selectOldestAutoCacheVictim,
+  type OfflineLruCandidate,
+} from './offlineCacheLru';
 import {
   saveOfflineAudio,
   getOfflineAudio,
@@ -15,8 +25,7 @@ import {
 
 const OFFLINE_META_KEY = 'monolith_offline_track_meta_v1';
 
-export const AUTO_CACHE_MAX_TRACKS = 20;
-export const AUTO_CACHE_MAX_BYTES = 150 * 1024 * 1024; // 150 MB
+export { AUTO_CACHE_MAX_TRACKS, AUTO_CACHE_MAX_BYTES };
 
 export type OfflineSourceType = 'pinned' | 'auto';
 
@@ -57,6 +66,7 @@ type OfflineMetaSnapshot = {
   lastPlayedAt?: number;
   sizeBytes?: number;
   sourceType?: OfflineSourceType;
+  autoCached?: boolean;
 };
 
 const MAX_ACTIVE_OBJECT_URLS = 4;
@@ -84,7 +94,9 @@ function writeMetaMap(map: Record<string, OfflineMetaSnapshot>): void {
 
 function resolveEntrySourceType(entry?: OfflineMetaSnapshot): OfflineSourceType {
   // All legacy or manually saved entries without explicit 'auto' remain pinned
-  return entry?.sourceType === 'auto' ? 'auto' : 'pinned';
+  return entry?.sourceType === 'auto' || (entry?.autoCached === true && entry?.sourceType !== 'pinned')
+    ? 'auto'
+    : 'pinned';
 }
 
 function saveOfflineTrackMeta(
@@ -129,6 +141,7 @@ function saveOfflineTrackMeta(
     lastPlayedAt: options?.lastPlayedAt ?? now,
     sizeBytes: options?.sizeBytes ?? prev?.sizeBytes,
     sourceType: nextSourceType,
+    autoCached: nextSourceType === 'auto',
   };
   writeMetaMap(map);
 
@@ -136,7 +149,13 @@ function saveOfflineTrackMeta(
   if (nextSourceType === 'pinned') {
     const existing = loadOnlineTracksFromStorage();
     if (!existing.some((t) => t.id === track.id)) {
-      const { sourceType: _st, lastPlayedAt: _lp, sizeBytes: _sb, ...onlineTrack } = map[track.id];
+      const {
+        sourceType: _st,
+        autoCached: _ac,
+        lastPlayedAt: _lp,
+        sizeBytes: _sb,
+        ...onlineTrack
+      } = map[track.id];
       saveOnlineTracksToStorage([onlineTrack, ...existing]);
     }
   }
@@ -174,16 +193,10 @@ export async function promoteAutoCachedTrackToPinned(track: TrackItem): Promise<
   return true;
 }
 
-/**
- * Evict oldest auto-cached tracks (LRU by lastPlayedAt) when exceeding 20 tracks or 150 MB.
- * Pinned tracks are strictly immune to eviction.
- */
-export async function enforceAutoCacheQuota(): Promise<void> {
-  const [sizeMap, map] = await Promise.all([
-    getAllOfflineAudioSizes(),
-    Promise.resolve(readMetaMap()),
-  ]);
-
+function buildLruCandidates(
+  map: Record<string, OfflineMetaSnapshot>,
+  sizeMap: Record<string, number>
+): { candidates: OfflineLruCandidate[]; metaDirty: boolean } {
   const validIds = new Set(Object.keys(sizeMap));
   let metaDirty = false;
 
@@ -194,47 +207,95 @@ export async function enforceAutoCacheQuota(): Promise<void> {
     }
   }
 
-  const autoEntries: Array<{
-    id: string;
-    lastPlayedAt: number;
-    sizeBytes: number;
-  }> = [];
-
+  const candidates: OfflineLruCandidate[] = [];
   for (const [id, entry] of Object.entries(map)) {
     if (!validIds.has(id)) continue;
-    if (resolveEntrySourceType(entry) === 'auto') {
-      const actualSize = entry.sizeBytes || sizeMap[id] || 0;
-      if (!entry.sizeBytes && actualSize > 0) {
-        entry.sizeBytes = actualSize;
-        metaDirty = true;
-      }
-      autoEntries.push({
-        id,
-        lastPlayedAt: entry.lastPlayedAt || entry.savedAt || 0,
-        sizeBytes: actualSize,
-      });
+    const isAuto = resolveEntrySourceType(entry) === 'auto';
+    const actualSize = entry.sizeBytes || sizeMap[id] || 0;
+    if (!entry.sizeBytes && actualSize > 0) {
+      entry.sizeBytes = actualSize;
+      metaDirty = true;
     }
+    candidates.push({
+      id,
+      autoCached: isAuto,
+      lastPlayedAt: entry.lastPlayedAt || entry.savedAt || 0,
+      sizeBytes: actualSize,
+    });
   }
 
-  autoEntries.sort((a, b) => a.lastPlayedAt - b.lastPlayedAt);
-  let totalAutoBytes = autoEntries.reduce((sum, e) => sum + e.sizeBytes, 0);
+  return { candidates, metaDirty };
+}
 
-  while (
-    autoEntries.length > AUTO_CACHE_MAX_TRACKS ||
-    totalAutoBytes > AUTO_CACHE_MAX_BYTES
-  ) {
-    const victim = autoEntries.shift();
-    if (!victim) break;
-    revokeActiveOfflineAudioUrl(victim.id);
-    await deleteOfflineAudio(victim.id);
-    delete map[victim.id];
-    totalAutoBytes -= victim.sizeBytes;
+/**
+ * Evict oldest auto-cached tracks (LRU by lastPlayedAt) when exceeding 8 tracks or 60 MB.
+ * Pinned (manually saved) tracks are strictly immune to eviction.
+ */
+export async function enforceAutoCacheQuota(): Promise<void> {
+  const [sizeMap, map] = await Promise.all([
+    getAllOfflineAudioSizes(),
+    Promise.resolve(readMetaMap()),
+  ]);
+
+  const built = buildLruCandidates(map, sizeMap);
+  let metaDirty = built.metaDirty;
+  const victims = selectAutoCacheEvictionVictims(built.candidates, {
+    maxTracks: AUTO_CACHE_MAX_TRACKS,
+    maxBytes: AUTO_CACHE_MAX_BYTES,
+  });
+
+  for (const victimId of victims) {
+    revokeActiveOfflineAudioUrl(victimId);
+    await deleteOfflineAudio(victimId);
+    delete map[victimId];
     metaDirty = true;
   }
 
   if (metaDirty) {
     writeMetaMap(map);
   }
+}
+
+/**
+ * Persists audio to IndexedDB with automatic QuotaExceededError recovery:
+ * quietly evicts oldest `autoCached` entries one by one until write succeeds,
+ * NEVER deleting user-pinned offline tracks.
+ */
+async function saveOfflineAudioWithQuotaGuard(
+  trackId: string,
+  blob: Blob,
+  sourceType: OfflineSourceType
+): Promise<boolean> {
+  const maxEvictionAttempts = AUTO_CACHE_MAX_TRACKS + 4;
+  for (let attempt = 0; attempt <= maxEvictionAttempts; attempt++) {
+    try {
+      await saveOfflineAudio(trackId, blob);
+      return true;
+    } catch (err) {
+      if (!isQuotaExceededError(err)) {
+        throw err;
+      }
+
+      const [sizeMap, map] = await Promise.all([
+        getAllOfflineAudioSizes(),
+        Promise.resolve(readMetaMap()),
+      ]);
+      const { candidates } = buildLruCandidates(map, sizeMap);
+      const victimId = selectOldestAutoCacheVictim(candidates, trackId);
+      if (!victimId) {
+        if (sourceType === 'auto') {
+          return false;
+        }
+        throw err;
+      }
+
+      revokeActiveOfflineAudioUrl(victimId);
+      await deleteOfflineAudio(victimId);
+      delete map[victimId];
+      writeMetaMap(map);
+    }
+  }
+  return false;
 }
 
 export function revokeActiveOfflineAudioUrl(trackId?: string): void {
@@ -315,7 +376,12 @@ export async function downloadTrackOffline(
       Number.isFinite(parsedHeaderDur) && parsedHeaderDur >= 10 && parsedHeaderDur <= 14400
         ? parsedHeaderDur
         : 0;
-    const mimeType = res.headers.get('content-type') || 'audio/mp4';
+    const mimeType = (res.headers.get('content-type') || 'audio/mp4').split(';')[0].trim();
+    const iosDevice = isIOS();
+    if (!isValidOfflineAudioMime(mimeType, iosDevice)) {
+      res.body?.cancel().catch(() => {});
+      throw new Error(`Unsupported offline audio MIME type (${mimeType || 'empty'})`);
+    }
 
     onProgress?.(0.05);
 
@@ -384,7 +450,10 @@ export async function downloadTrackOffline(
         : track;
 
     onProgress?.(0.98);
-    await saveOfflineAudio(track.id, blob);
+    const saved = await saveOfflineAudioWithQuotaGuard(track.id, blob, sourceType);
+    if (!saved) {
+      throw new Error('Offline auto-cache skipped due to storage quota');
+    }
     saveOfflineTrackMeta(trackForMeta, {
       sourceType,
       lastPlayedAt: Date.now(),
@@ -427,12 +496,20 @@ export async function getOfflineAudioDetails(
     }
 
     const cached = await getOfflineAudio(trackId);
-    if (!cached?.blob) return null;
+    if (!cached?.blob || cached.blob.size < 1024) return null;
+
+    const resolvedMime = cached.mimeType || cached.blob.type || 'audio/mp4';
+    if (!isValidOfflineAudioMime(resolvedMime, isIOS())) {
+      if (getOfflineSourceType(trackId) === 'auto') {
+        void removeOfflineTrack(trackId).catch(() => {});
+      }
+      return null;
+    }
 
     const objUrl = URL.createObjectURL(cached.blob);
     const details = {
       url: objUrl,
-      mimeType: cached.mimeType || cached.blob.type || 'audio/mp4',
+      mimeType: resolvedMime,
       sizeBytes: cached.sizeBytes || cached.blob.size || 0,
     };
 

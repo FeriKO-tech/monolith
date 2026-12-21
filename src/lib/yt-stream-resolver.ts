@@ -35,14 +35,27 @@ import {
   recordYtDegradationEvent,
 } from './telegramAlerts';
 import { getYtProxyUrl, isYtProxyEnabled, resetYtProxyAgent, ytFetch } from './ytProxy';
+import {
+  buildYtStreamCacheKey,
+  isHeAacStreamUrl,
+  isIosCompatibleAudio,
+  shouldCacheYtStreamForKey,
+  type YtStreamQuality,
+} from './ytCacheKey';
+
+export {
+  buildYtStreamCacheKey,
+  isHeAacStreamUrl,
+  isIosCompatibleAudio,
+  shouldCacheYtStreamForKey,
+  type YtStreamQuality,
+};
 
 export const YT_VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 
 export function isValidYtVideoId(id: string | null | undefined): id is string {
   return Boolean(id && YT_VIDEO_ID_REGEX.test(id));
 }
-
-export type YtStreamQuality = 'high' | 'low';
 
 export interface ResolveYtOptions {
   title?: string;
@@ -939,13 +952,16 @@ function evictIfNeeded<V>(map: Map<string, V>, maxEntries: number): void {
   }
 }
 
-function setCachedStream(videoId: string, entry: ResolvedYtStream): void {
+function setCachedStream(cacheKey: string, entry: ResolvedYtStream): void {
+  if (!shouldCacheYtStreamForKey(cacheKey, entry)) {
+    return;
+  }
   const { cache } = getYtState();
-  if (cache.has(videoId)) {
-    cache.delete(videoId);
+  if (cache.has(cacheKey)) {
+    cache.delete(cacheKey);
   }
   evictIfNeeded(cache, MAX_CACHE_ENTRIES);
-  cache.set(videoId, entry);
+  cache.set(cacheKey, entry);
 }
 
 export function isYtVideoUnavailable(videoId: string): boolean {
@@ -969,6 +985,7 @@ export function markYtVideoUnavailable(
   state.cache.delete(videoId);
   state.cache.delete(`${videoId}:high`);
   state.cache.delete(`${videoId}:low`);
+  state.cache.delete(`${videoId}:ios-mp4`);
   state.cache.delete(`${videoId}:high:mp4`);
   state.cache.delete(`${videoId}:low:mp4`);
   if (state.unavailableCache.has(videoId)) {
@@ -1025,44 +1042,6 @@ function withInitTimeout<T>(promise: Promise<T>, ms: number, label: string): Pro
   });
 }
 
-export function buildYtStreamCacheKey(
-  videoId: string,
-  quality: YtStreamQuality = 'high',
-  preferMp4 = false
-): string {
-  return preferMp4 ? `${videoId}:${quality}:mp4` : `${videoId}:${quality}`;
-}
-
-export function isIosCompatibleAudio(
-  mimeType?: string | null,
-  ext?: string | null
-): boolean {
-  const mime = (mimeType || '').split(';')[0].trim().toLowerCase();
-  const cleanExt = (ext || '').trim().toLowerCase().replace(/^\./, '');
-  if (mime.includes('webm') || mime.includes('opus') || mime.includes('ogg')) {
-    return false;
-  }
-  if (cleanExt === 'webm' || cleanExt === 'opus' || cleanExt === 'ogg') {
-    return false;
-  }
-  return (
-    mime === 'audio/mp4' ||
-    mime === 'audio/x-m4a' ||
-    mime === 'audio/m4a' ||
-    mime === 'audio/aac' ||
-    mime === 'audio/mpeg' ||
-    cleanExt === 'm4a' ||
-    cleanExt === 'mp4' ||
-    cleanExt === 'aac' ||
-    cleanExt === 'mp3'
-  );
-}
-
-export function isHeAacStreamUrl(rawUrl?: string | null): boolean {
-  if (!rawUrl) return false;
-  return /[?&]itag=139(?:&|$)/i.test(rawUrl);
-}
-
 export function extractYtStreamItagAndClen(rawUrl?: string | null): {
   itag: string | null;
   clen: string | null;
@@ -1107,15 +1086,26 @@ export function getCachedYtStream(
   let entry = cache.get(key);
   let resolvedKey = key;
   if (!entry && preferMp4) {
-    const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
-    const shared = cache.get(sharedKey);
-    if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext) && !isHeAacStreamUrl(shared.url)) {
-      entry = shared;
-      resolvedKey = sharedKey;
+    for (const q of ['high', 'low'] as const) {
+      const sharedKey = buildYtStreamCacheKey(videoId, q, false);
+      const shared = cache.get(sharedKey);
+      if (
+        shared &&
+        isIosCompatibleAudio(shared.mimeType, shared.ext) &&
+        !isHeAacStreamUrl(shared.url, shared.mimeType)
+      ) {
+        entry = shared;
+        resolvedKey = sharedKey;
+        break;
+      }
     }
   }
   if (!entry) return null;
-  if (preferMp4 && !isIosCompatibleAudio(entry.mimeType, entry.ext)) {
+  if (
+    preferMp4 &&
+    (!isIosCompatibleAudio(entry.mimeType, entry.ext) ||
+      isHeAacStreamUrl(entry.url, entry.mimeType))
+  ) {
     return null;
   }
   if (Date.now() >= entry.expiresAt) {
@@ -3952,17 +3942,26 @@ async function resolveDirectYtStream(
     let resolvedCacheKey = cacheKey;
     let cached = cache.get(cacheKey);
     if (!cached && preferMp4) {
-      const sharedKey = buildYtStreamCacheKey(videoId, quality, false);
-      const shared = cache.get(sharedKey);
-      if (shared && isIosCompatibleAudio(shared.mimeType, shared.ext) && !isHeAacStreamUrl(shared.url)) {
-        cached = shared;
-        resolvedCacheKey = sharedKey;
+      for (const q of ['high', 'low'] as const) {
+        const sharedKey = buildYtStreamCacheKey(videoId, q, false);
+        const shared = cache.get(sharedKey);
+        if (
+          shared &&
+          isIosCompatibleAudio(shared.mimeType, shared.ext) &&
+          !isHeAacStreamUrl(shared.url, shared.mimeType)
+        ) {
+          cached = shared;
+          resolvedCacheKey = sharedKey;
+          break;
+        }
       }
     }
     if (cached) {
       if (Date.now() < cached.expiresAt) {
         const matchesConstraints =
-          (!preferMp4 || isIosCompatibleAudio(cached.mimeType, cached.ext)) &&
+          (!preferMp4 ||
+            (isIosCompatibleAudio(cached.mimeType, cached.ext) &&
+              !isHeAacStreamUrl(cached.url, cached.mimeType))) &&
           (!skipAnonymous || cached.usedCookies === true) &&
           (!effectiveSkipInnertube || cached.source === 'yt-dlp');
         if (matchesConstraints) {
@@ -4353,6 +4352,7 @@ export function invalidateYtStream(videoId: string): void {
   cache.delete(videoId);
   cache.delete(`${videoId}:high`);
   cache.delete(`${videoId}:low`);
+  cache.delete(`${videoId}:ios-mp4`);
   cache.delete(`${videoId}:high:mp4`);
   cache.delete(`${videoId}:low:mp4`);
 }

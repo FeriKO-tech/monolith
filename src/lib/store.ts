@@ -185,6 +185,7 @@ import {
   markStreamNodeOnline,
   cancelPendingYoutubePrefetch,
   prefetchTrackNow,
+  isDataSaverActive,
   shouldSkipBackgroundPrefetch,
   resolveCatalogTrackOnNode,
   fetchYoutubePlaylist,
@@ -1497,19 +1498,19 @@ async function maybeAutoCacheCurrentTrack(track: TrackItem): Promise<void> {
 
   const state = useMonolithStore.getState();
   if (!state.autoCacheEnabled) return;
-  if (state.audioQuality === 'saver') return;
+  if (!state.isPlaying || state.isBuffering) return;
+  if (state.audioQuality === 'saver' || isDataSaverActive()) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (shouldSkipBackgroundPrefetch()) return;
 
-  // Skip automatic background download when Data Saver mode is enabled
-  const navConn = (
-    navigator as Navigator & { connection?: { saveData?: boolean } }
-  )?.connection;
-  if (navConn?.saveData) return;
+  // Strictly at most 1 background auto-cache download in flight at a time
+  if (backgroundAutoCacheInflight.size > 0) {
+    return;
+  }
 
   if (
     state.offlineTrackIds.includes(track.id) ||
-    state.downloadingTrackIds.includes(track.id) ||
-    backgroundAutoCacheInflight.has(track.id)
+    state.downloadingTrackIds.includes(track.id)
   ) {
     return;
   }
@@ -4393,14 +4394,18 @@ export const useMonolithStore = create<MonolithState>((set, get) => ({
         scheduleCloudSync();
       }
 
-      // Start background auto-cache early (at ~6s of real playback) so tracks finish caching
-      // into IndexedDB (~1-2s via 512KB chunked download) BEFORE iOS locks the screen,
-      // guaranteeing 0ms instant replay of recent tracks on mobile PWA.
+      // Quietly auto-cache the current track into bounded IndexedDB LRU (8 tracks / 60 MB)
+      // ONLY after 18s of stable playback (playing, not buffering, online, Data Saver off),
+      // strictly 1 background download at a time, guaranteeing 0ms replay on iOS/PWA.
       if (
         !hasTriggeredAutoCacheForSession &&
-        (activeListenSeconds >= 6 || (hasRecordedPlayStart && time >= 8)) &&
+        activeListenSeconds >= 18 &&
+        get().isPlaying &&
+        !get().isBuffering &&
         get().autoCacheEnabled &&
         get().audioQuality !== 'saver' &&
+        !isDataSaverActive() &&
+        !shouldSkipBackgroundPrefetch() &&
         currentTrack.streamUrl &&
         !currentTrack.isLocal &&
         currentTrack.source !== 'local'

@@ -9,9 +9,12 @@ import {
   buildYtUpstreamRequestHeaders,
   extractYtStreamItagAndClen,
   isByteIdenticalFastStartUrl,
+  isHeAacStreamUrl,
   isIosCompatibleAudio,
   type ResolvedYtStream,
 } from './yt-stream-resolver';
+import { buildYtHeadCacheKey } from './ytCacheKey';
+export { buildYtHeadCacheKey };
 import { ytFetch } from './ytProxy';
 import {
   buildIosHlsInitSegment,
@@ -118,7 +121,7 @@ function getHeadStore(): HeadChunkStore {
 }
 
 function buildHeadKey(videoId: string, preferMp4: boolean, itag: string | null, clen: string | null): string {
-  return `${videoId}:${preferMp4 ? 'mp4' : 'any'}:${itag || 'x'}:${clen || 'x'}`;
+  return buildYtHeadCacheKey(videoId, preferMp4, itag, clen);
 }
 
 function parseContentRange(header: string | null): { start: number; end: number; total: number } | null {
@@ -208,9 +211,12 @@ function putHlsMetaEntry(key: string, entry: CachedYtHlsMeta): void {
 
 export function getCachedYtHeadChunk(
   videoId: string,
-  stream: Pick<ResolvedYtStream, 'url'>,
+  stream: Pick<ResolvedYtStream, 'url'> & Partial<Pick<ResolvedYtStream, 'mimeType'>>,
   preferMp4: boolean
 ): CachedYtHeadChunk | null {
+  if (preferMp4 && isHeAacStreamUrl(stream.url, stream.mimeType)) {
+    return null;
+  }
   const meta = extractYtStreamItagAndClen(stream.url);
   const key = buildHeadKey(videoId, preferMp4, meta.itag, meta.clen);
   const { cache } = getHeadStore();
@@ -228,8 +234,11 @@ export function getCachedYtHeadChunk(
 
 export function getCachedYtHlsMeta(
   videoId: string,
-  stream: Pick<ResolvedYtStream, 'url'>
+  stream: Pick<ResolvedYtStream, 'url'> & Partial<Pick<ResolvedYtStream, 'mimeType'>>
 ): CachedYtHlsMeta | null {
+  if (isHeAacStreamUrl(stream.url, stream.mimeType)) {
+    return null;
+  }
   const meta = extractYtStreamItagAndClen(stream.url);
   const key = buildHeadKey(videoId, true, meta.itag, meta.clen);
   const { hlsMetaCache } = getHeadStore();
@@ -459,7 +468,7 @@ async function fetchSingleHeadAttempt(
               : null;
             const initSegment = initInfo?.initSegment ?? null;
 
-            if (preferMp4 && hlsIndex && initSegment) {
+            if (preferMp4 && hlsIndex && initSegment && !isHeAacStreamUrl(stream.url, stream.mimeType)) {
               putHlsMetaEntry(key, {
                 initSegment,
                 hlsIndex,
@@ -564,7 +573,7 @@ async function fetchSingleHeadAttempt(
     const hlsIndex = isMp4 ? parseMp4HlsIndex(finalData, parsedRange.total) : null;
     const initInfo = hlsIndex ? buildIosHlsInitSegment(finalData) : null;
     const initSegment = initInfo?.initSegment ?? null;
-    if (preferMp4 && hlsIndex && initSegment) {
+    if (preferMp4 && hlsIndex && initSegment && !isHeAacStreamUrl(stream.url, stream.mimeType)) {
       putHlsMetaEntry(key, {
         initSegment,
         hlsIndex,
@@ -656,7 +665,9 @@ function startOrGetInflightHeadJob(
             job
           );
           if (fastHit) {
-            putHeadCacheEntry(key, fastHit);
+            if (!preferMp4 || !isHeAacStreamUrl(stream.url, stream.mimeType)) {
+              putHeadCacheEntry(key, fastHit);
+            }
             return fastHit;
           }
         } catch {
@@ -675,7 +686,9 @@ function startOrGetInflightHeadJob(
         true
       );
       if (primaryHit) {
-        putHeadCacheEntry(key, primaryHit);
+        if (!preferMp4 || !isHeAacStreamUrl(stream.url, stream.mimeType)) {
+          putHeadCacheEntry(key, primaryHit);
+        }
         return primaryHit;
       }
       return null;

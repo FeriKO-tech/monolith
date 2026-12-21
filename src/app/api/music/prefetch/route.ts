@@ -198,9 +198,11 @@ export async function GET(req: NextRequest) {
       );
     }
     try {
+      // On iOS (preferMp4), live SoundCloud playback uses native zero-disk /api/music/sc-hls,
+      // so skip full 30-50 segment disk assembly during iOS prefetch to save VPS RAM/disk.
       const warmed = await prewarmSoundCloudTrack(cleanScId, {
         signal: req.signal,
-        allowHlsAssembly: true,
+        allowHlsAssembly: !preferMp4,
         preferMp4,
       });
       if (!warmed.ok) {
@@ -249,7 +251,10 @@ export async function GET(req: NextRequest) {
       if (resolved.source === 'soundcloud' || resolved.id.startsWith('sc-')) {
         const scId = resolved.id.replace(/^sc-/, '');
         if (isValidSoundCloudTrackId(scId)) {
-          void prewarmSoundCloudTrack(scId, { allowHlsAssembly: true }).catch(() => {});
+          void prewarmSoundCloudTrack(scId, {
+            allowHlsAssembly: !preferMp4,
+            preferMp4,
+          }).catch(() => {});
         }
       } else if (resolved.source === 'youtube' || resolved.id.startsWith('yt-')) {
         const ytId = resolved.id.replace(/^yt-/, '');

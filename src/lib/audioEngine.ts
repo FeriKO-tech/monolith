@@ -209,6 +209,9 @@ class AudioEngine {
   private _onBufferingChange: ((buffering: boolean) => void) | null = null;
   private _onTelemetryChange: (() => void) | null = null;
   private _seekListeners = new Set<(time: number) => void>();
+  private _mediaStateListeners = new Set<
+    (reason: 'play' | 'pause' | 'seeked' | 'ratechange' | 'durationchange') => void
+  >();
   private _bpmTracker = new LiveBpmTracker();
   private _bpmDetectionEnabled = false;
 
@@ -691,12 +694,41 @@ class AudioEngine {
               return;
             }
             this._onDurationChange?.(Math.round(rawDur));
+            this.emitMediaStateSync('durationchange');
           }
         }
       };
 
       audio.onloadedmetadata = emitDurationIfActive;
       audio.ondurationchange = emitDurationIfActive;
+
+      audio.onplay = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
+        if (this._isUsingElement && this.activeDeckId === id) {
+          this.emitMediaStateSync('play');
+        }
+      };
+
+      audio.onpause = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
+        if (this._isUsingElement && this.activeDeckId === id) {
+          this.emitMediaStateSync('pause');
+        }
+      };
+
+      audio.onseeked = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
+        if (this._isUsingElement && this.activeDeckId === id) {
+          this.emitMediaStateSync('seeked');
+        }
+      };
+
+      audio.onratechange = () => {
+        if (deck.isResetting || !deck.expectedSrc) return;
+        if (this._isUsingElement && this.activeDeckId === id) {
+          this.emitMediaStateSync('ratechange');
+        }
+      };
 
       audio.ontimeupdate = () => {
         if (deck.isResetting || !deck.expectedSrc) return;
@@ -754,6 +786,7 @@ class AudioEngine {
           }
           this._onBufferingChange?.(false);
           this._onTelemetryChange?.();
+          this.emitMediaStateSync('play');
         }
       };
 
@@ -1310,12 +1343,32 @@ class AudioEngine {
 
   private isStreamProxyUrl(url?: string | null): boolean {
     if (!url || url.startsWith('blob:') || url.startsWith('data:')) return false;
-    return url.includes('/api/music/stream') || url.includes('/api/music/hls/');
+    return (
+      url.includes('/api/music/stream') ||
+      url.includes('/api/music/hls/') ||
+      url.includes('/api/music/sc-hls')
+    );
   }
 
   private toProgressiveStreamFallbackUrl(url?: string | null): string | null {
-    if (!url || !url.includes('/api/music/hls/')) return null;
-    return url.replace(/\/api\/music\/hls\/[^?]+/, '/api/music/stream');
+    if (!url) return null;
+    if (url.includes('/api/music/hls/')) {
+      return url.replace(/\/api\/music\/hls\/[^?]+/, '/api/music/stream');
+    }
+    if (url.includes('/api/music/sc-hls')) {
+      try {
+        const isAbs = /^https?:\/\//i.test(url);
+        const parsed = new URL(url, isAbs ? undefined : 'http://localhost');
+        const id = parsed.searchParams.get('id')?.trim();
+        if (!id) return null;
+        const sp = new URLSearchParams({ provider: 'soundcloud', id, compat: 'ios' });
+        const pathAndQuery = `/api/music/stream?${sp.toString()}`;
+        return isAbs ? `${parsed.origin}${pathAndQuery}` : pathAndQuery;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   private assignDeckSource(
@@ -1760,7 +1813,7 @@ class AudioEngine {
     if (canRecover && !this._isRecoveringStall) {
       const preferProgressiveFallback = Boolean(
         sourceUrl &&
-          sourceUrl.includes('/api/music/hls/') &&
+          (sourceUrl.includes('/api/music/hls/') || sourceUrl.includes('/api/music/sc-hls')) &&
           (normalizedCode === 'MEDIA_ERR_SRC_NOT_SUPPORTED' || normalizedCode === 'MEDIA_ERR_DECODE')
       );
       void this.attemptDeckRecovery(
@@ -1902,7 +1955,8 @@ class AudioEngine {
         const resumeAt = Math.max(0, deck.audio.currentTime || this._lastKnownElementTime || 0);
         let recoveryBaseUrl = this._baseStreamUrl || sourceUrl;
         if (
-          recoveryBaseUrl.includes('/api/music/hls/') &&
+          (recoveryBaseUrl.includes('/api/music/hls/') ||
+            recoveryBaseUrl.includes('/api/music/sc-hls')) &&
           (forceProgressiveFallback || this._stallRecoverAttempts >= 2)
         ) {
           const progressiveUrl = this.toProgressiveStreamFallbackUrl(recoveryBaseUrl);
@@ -3612,10 +3666,29 @@ class AudioEngine {
     this._onUserSeek = cb;
   }
 
+  private emitMediaStateSync(
+    reason: 'play' | 'pause' | 'seeked' | 'ratechange' | 'durationchange'
+  ) {
+    this._mediaStateListeners.forEach((cb) => {
+      try {
+        cb(reason);
+      } catch {}
+    });
+  }
+
   addSeekListener(cb: (time: number) => void): () => void {
     this._seekListeners.add(cb);
     return () => {
       this._seekListeners.delete(cb);
+    };
+  }
+
+  addMediaStateListener(
+    cb: (reason: 'play' | 'pause' | 'seeked' | 'ratechange' | 'durationchange') => void
+  ): () => void {
+    this._mediaStateListeners.add(cb);
+    return () => {
+      this._mediaStateListeners.delete(cb);
     };
   }
 

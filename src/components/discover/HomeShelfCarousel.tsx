@@ -7,6 +7,14 @@ import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { useTranslation } from '@/lib/i18n';
 import type { AutoMixShelfCard, ShelfArtistItem, ShelfTrackItem } from '@/lib/tasteEngine';
 import { upgradeSafeBaseCoverUrl } from '@/lib/coverArt';
+import {
+  armPointerDownPrefetch,
+  cancelPendingHoverPrefetch,
+  cancelPendingTouchPrefetch,
+  movePointerDownPrefetch,
+  prefetchTrackDebounced,
+  releasePointerDownPrefetch,
+} from '@/lib/streamNode';
 
 export interface HomeShelfCarouselProps {
   title: string;
@@ -202,6 +210,28 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
       <div
         role="button"
         tabIndex={0}
+        onMouseEnter={() => {
+          if (!isCurrent && track.source !== 'local') {
+            prefetchTrackDebounced(track, 90);
+          }
+        }}
+        onMouseLeave={() => {
+          cancelPendingHoverPrefetch();
+        }}
+        onPointerDown={(e) => {
+          if (!isCurrent && track.source !== 'local') {
+            armPointerDownPrefetch(track, e);
+          }
+        }}
+        onPointerMove={(e) => {
+          movePointerDownPrefetch(e);
+        }}
+        onPointerUp={(e) => {
+          releasePointerDownPrefetch(e);
+        }}
+        onPointerCancel={() => {
+          cancelPendingTouchPrefetch();
+        }}
         onClick={() => onPlay(track)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {

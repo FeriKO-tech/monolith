@@ -86,11 +86,12 @@ interface NetworkInformationLike {
 
 /**
  * Returns true when background track prefetching should pause to protect weak
- * mobile connections (offline, browser Data Saver, 2g, or slow-2g).
+ * mobile connections (offline, app Data Saver, browser Save-Data, 2g, or slow-2g).
  */
 export function shouldSkipBackgroundPrefetch(): boolean {
   if (typeof navigator === 'undefined') return false;
   if (!navigator.onLine) return true;
+  if (isDataSaverActive()) return true;
   const nav = navigator as Navigator & {
     connection?: NetworkInformationLike;
     mozConnection?: NetworkInformationLike;
@@ -178,10 +179,20 @@ function isCatalogPrefetchTrack(track?: PrefetchableTrack | null): boolean {
   );
 }
 
+export function buildClientYtPrefetchKey(
+  videoId: string,
+  quality: 'low' | 'high',
+  iosCompat: boolean
+): string {
+  // iOS shares one AAC-LC itag 140 stream across high & low quality settings
+  return iosCompat ? `yt:${videoId}:ios-mp4` : `yt:${videoId}:${quality}`;
+}
+
 function buildTrackPrefetchTarget(
   track?: PrefetchableTrack | null
 ): { prefetchKey: string; url: string } | null {
   if (!track) return null;
+  if (track.source === 'local') return null;
 
   const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
   const iosCompat = isIOS();
@@ -189,7 +200,7 @@ function buildTrackPrefetchTarget(
   // 1. YouTube
   const videoId = extractYoutubeId(track);
   if (videoId) {
-    const prefetchKey = `yt:${videoId}:${quality}${iosCompat ? ':ios' : ''}`;
+    const prefetchKey = buildClientYtPrefetchKey(videoId, quality, iosCompat);
     const params = new URLSearchParams({ provider: 'youtube', id: videoId, quality });
     if (iosCompat) params.set('compat', 'ios');
     appendYoutubeMetaParams(params, track.title, track.artist);
@@ -202,8 +213,9 @@ function buildTrackPrefetchTarget(
   // 2. SoundCloud Native
   const scId = extractSoundCloudId(track);
   if (scId) {
-    const prefetchKey = `sc:${scId}`;
+    const prefetchKey = `sc:${scId}${iosCompat ? ':ios' : ''}`;
     const params = new URLSearchParams({ provider: 'soundcloud', id: scId });
+    if (iosCompat) params.set('compat', 'ios');
     return {
       prefetchKey,
       url: resolveApiUrl(`/api/music/prefetch?${params.toString()}`),
@@ -234,14 +246,117 @@ function buildTrackPrefetchTarget(
 
 export function isYoutubePrefetched(idOrVideoId: string): boolean {
   const cleanId = idOrVideoId.replace(/^yt-/, '');
-  const quality = isDataSaverActive() ? 'low' : 'high';
-  const compatSuffix = isIOS() ? ':ios' : '';
-  return hasFreshPrefetchEntry(`yt:${cleanId}:${quality}${compatSuffix}`);
+  const quality: 'low' | 'high' = isDataSaverActive() ? 'low' : 'high';
+  return hasFreshPrefetchEntry(buildClientYtPrefetchKey(cleanId, quality, isIOS()));
 }
 
 const DEFAULT_HOVER_PREFETCH_DELAY_MS = 90;
+const TOUCH_PREFETCH_DELAY_MS = 80;
+const TOUCH_PREFETCH_MOVE_CANCEL_PX = 8;
 let pendingPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let activePrefetchController: AbortController | null = null;
+let pendingTouchPrefetch: {
+  timer: ReturnType<typeof setTimeout> | null;
+  track: PrefetchableTrack;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  fired: boolean;
+} | null = null;
+let touchScrollCancelAttached = false;
+
+export function cancelPendingTouchPrefetch(): void {
+  if (touchScrollCancelAttached && typeof window !== 'undefined') {
+    window.removeEventListener('scroll', cancelPendingTouchPrefetch, true);
+    touchScrollCancelAttached = false;
+  }
+  if (!pendingTouchPrefetch) return;
+  if (pendingTouchPrefetch.timer) {
+    clearTimeout(pendingTouchPrefetch.timer);
+    pendingTouchPrefetch.timer = null;
+  }
+  pendingTouchPrefetch = null;
+}
+
+/**
+ * Scroll-safe pointerdown prefetch for mobile touch & desktop clicks:
+ * - Mouse primary button: prefetches immediately.
+ * - Touch / pen: waits 80 ms and cancels if the finger moves > 8 px or scrolls
+ *   so swiping through a list never spams the Stream Node; fires immediately on clean quick tap-up.
+ */
+export function armPointerDownPrefetch(
+  track: PrefetchableTrack | null | undefined,
+  event: { pointerType: string; button: number; clientX: number; clientY: number; pointerId: number }
+): void {
+  cancelPendingTouchPrefetch();
+  if (!track || track.source === 'local') return;
+  if (shouldSkipBackgroundPrefetch()) return;
+
+  if (event.pointerType === 'mouse') {
+    if (event.button === 0) {
+      void prefetchTrackNow(track);
+    }
+    return;
+  }
+
+  const entry = {
+    timer: null as ReturnType<typeof setTimeout> | null,
+    track,
+    startX: event.clientX,
+    startY: event.clientY,
+    pointerId: event.pointerId,
+    fired: false,
+  };
+  if (typeof window !== 'undefined' && !touchScrollCancelAttached) {
+    window.addEventListener('scroll', cancelPendingTouchPrefetch, { capture: true, passive: true });
+    touchScrollCancelAttached = true;
+  }
+  entry.timer = setTimeout(() => {
+    if (pendingTouchPrefetch !== entry || entry.fired) return;
+    entry.fired = true;
+    entry.timer = null;
+    if (touchScrollCancelAttached && typeof window !== 'undefined') {
+      window.removeEventListener('scroll', cancelPendingTouchPrefetch, true);
+      touchScrollCancelAttached = false;
+    }
+    void prefetchTrackNow(entry.track);
+  }, TOUCH_PREFETCH_DELAY_MS);
+  pendingTouchPrefetch = entry;
+}
+
+export function movePointerDownPrefetch(event: {
+  clientX: number;
+  clientY: number;
+  pointerId: number;
+}): void {
+  const entry = pendingTouchPrefetch;
+  if (!entry || entry.pointerId !== event.pointerId) return;
+  const dx = Math.abs(event.clientX - entry.startX);
+  const dy = Math.abs(event.clientY - entry.startY);
+  if (dx > TOUCH_PREFETCH_MOVE_CANCEL_PX || dy > TOUCH_PREFETCH_MOVE_CANCEL_PX) {
+    cancelPendingTouchPrefetch();
+  }
+}
+
+export function releasePointerDownPrefetch(event: {
+  clientX: number;
+  clientY: number;
+  pointerId: number;
+}): void {
+  const entry = pendingTouchPrefetch;
+  if (!entry || entry.pointerId !== event.pointerId) return;
+  const dx = Math.abs(event.clientX - entry.startX);
+  const dy = Math.abs(event.clientY - entry.startY);
+  const shouldFireNow =
+    !entry.fired &&
+    dx <= TOUCH_PREFETCH_MOVE_CANCEL_PX &&
+    dy <= TOUCH_PREFETCH_MOVE_CANCEL_PX;
+  const targetTrack = entry.track;
+  cancelPendingTouchPrefetch();
+  if (shouldFireNow && !shouldSkipBackgroundPrefetch()) {
+    void prefetchTrackNow(targetTrack);
+  }
+}
 
 export function cancelPendingHoverPrefetch(): void {
   if (pendingPrefetchTimer) {
@@ -1205,7 +1320,9 @@ export function resolveStreamUrl(
   if (!streamUrl) return '';
 
   const isMonolithAudioRoute =
-    streamUrl.includes('/api/music/stream') || streamUrl.includes('/api/music/hls/');
+    streamUrl.includes('/api/music/stream') ||
+    streamUrl.includes('/api/music/hls/') ||
+    streamUrl.includes('/api/music/sc-hls');
 
   // Already a direct blob: or external http(s) non-proxy URL
   if (streamUrl.startsWith('blob:') || (streamUrl.startsWith('http') && !isMonolithAudioRoute)) {
@@ -1233,7 +1350,12 @@ export function resolveStreamUrl(
 
     // Append download=1 for fast disk-cached full download mode (always progressive /api/music/stream)
     if (options?.download) {
-      if (basePath.includes('/api/music/hls/')) {
+      if (basePath.includes('/api/music/sc-hls')) {
+        basePath = '/api/music/stream';
+        sp.delete('mode');
+        if (!sp.has('provider')) sp.set('provider', 'soundcloud');
+        provider = 'soundcloud';
+      } else if (basePath.includes('/api/music/hls/')) {
         basePath = '/api/music/stream';
       }
       if (basePath.includes('/api/music/stream') && !sp.has('download')) {
@@ -1265,9 +1387,15 @@ export function resolveStreamUrl(
         basePath = basePath.replace(/\/api\/music\/stream\/?$/, '/api/music/hls/playlist.m3u8');
       }
     } else if (provider === 'soundcloud' && basePath.includes('/api/music/stream')) {
-      // Request iOS-compatible seekable MP3 mode for HLS SoundCloud tracks
       if (isIOS() && !sp.has('compat')) {
         sp.set('compat', 'ios');
+      }
+      // For live iOS SoundCloud playback (non-download), stream directly via native Apple HLS proxy
+      // (~300-500 ms startup, zero waiting for 30-50 segments on VPS disk; progressive MP3 auto-redirects).
+      if (!options?.download && sp.get('download') !== '1' && supportsNativeIosHls() && id) {
+        basePath = basePath.replace(/\/api\/music\/stream\/?$/, '/api/music/sc-hls');
+        sp.set('mode', 'playlist');
+        sp.delete('provider');
       }
     }
 

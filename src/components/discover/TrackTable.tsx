@@ -55,9 +55,12 @@ import {
 } from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
 import {
+  armPointerDownPrefetch,
   cancelPendingHoverPrefetch,
+  cancelPendingTouchPrefetch,
+  movePointerDownPrefetch,
   prefetchTrackDebounced,
-  prefetchTrackNow,
+  releasePointerDownPrefetch,
 } from '@/lib/streamNode';
 
 interface TrackTableProps {
@@ -411,13 +414,18 @@ const TrackRow = React.memo<TrackRowProps>(
           cancelPendingHoverPrefetch();
         }}
         onPointerDown={(e) => {
-          if (
-            !isCurrent &&
-            !isOffline &&
-            (e.pointerType !== 'mouse' || e.button === 0)
-          ) {
-            void prefetchTrackNow(track);
+          if (!isCurrent && !isOffline && !track.isLocal && track.source !== 'local') {
+            armPointerDownPrefetch(track, e);
           }
+        }}
+        onPointerMove={(e) => {
+          movePointerDownPrefetch(e);
+        }}
+        onPointerUp={(e) => {
+          releasePointerDownPrefetch(e);
+        }}
+        onPointerCancel={() => {
+          cancelPendingTouchPrefetch();
         }}
         onClick={() => {
           if (suppressClickRef.current) {

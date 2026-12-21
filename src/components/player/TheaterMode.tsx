@@ -212,9 +212,20 @@ export const TheaterMode: React.FC = () => {
 
   const coverAuraRef = useRef<HTMLDivElement | null>(null);
   const coverAuraGlowRef = useRef<HTMLDivElement | null>(null);
+  const theaterSwipeOverlayRef = useRef<HTMLDivElement | null>(null);
+  const coverSwipeRef = useRef<HTMLDivElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
-  const theaterTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const theaterGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    axis: 'x' | 'y' | null;
+    onCover: boolean;
+    lastDx: number;
+    lastDy: number;
+  } | null>(null);
+  const coverSwipeResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const videoToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -343,8 +354,28 @@ export const TheaterMode: React.FC = () => {
     return () => {
       if (videoToastTimerRef.current) clearTimeout(videoToastTimerRef.current);
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      if (coverSwipeResetTimerRef.current) clearTimeout(coverSwipeResetTimerRef.current);
     };
   }, []);
+
+  // Reset GPU swipe transforms cleanly when track switches or TheaterMode closes
+  useEffect(() => {
+    theaterGestureRef.current = null;
+    if (coverSwipeResetTimerRef.current) {
+      clearTimeout(coverSwipeResetTimerRef.current);
+      coverSwipeResetTimerRef.current = null;
+    }
+    if (coverSwipeRef.current) {
+      coverSwipeRef.current.style.transition = '';
+      coverSwipeRef.current.style.transform = 'translate3d(0, 0, 0)';
+      coverSwipeRef.current.style.opacity = '1';
+    }
+    if (theaterSwipeOverlayRef.current) {
+      theaterSwipeOverlayRef.current.style.transition = '';
+      theaterSwipeOverlayRef.current.style.transform = 'translate3d(0, 0, 0)';
+      theaterSwipeOverlayRef.current.style.opacity = '1';
+    }
+  }, [currentTrack?.id, isTheaterMode]);
 
   // Auto-hide header & secondary chrome in Video / Cinema mode after 4.5s of mouse inactivity during playback,
   // but keep controls visible whenever Lyrics, DSP / FX, or Queue is active inside Zen Theater.
@@ -613,6 +644,160 @@ export const TheaterMode: React.FC = () => {
       ? 'opacity-85'
       : 'opacity-60';
 
+  const resetSwipeTransformsWithSpring = useCallback((axis: 'x' | 'y' | 'both') => {
+    if ((axis === 'x' || axis === 'both') && coverSwipeRef.current) {
+      coverSwipeRef.current.style.transition =
+        'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
+      coverSwipeRef.current.style.transform = 'translate3d(0, 0, 0)';
+      coverSwipeRef.current.style.opacity = '1';
+    }
+    if ((axis === 'y' || axis === 'both') && theaterSwipeOverlayRef.current) {
+      theaterSwipeOverlayRef.current.style.transition =
+        'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
+      theaterSwipeOverlayRef.current.style.transform = 'translate3d(0, 0, 0)';
+      theaterSwipeOverlayRef.current.style.opacity = '1';
+    }
+  }, []);
+
+  const handleTheaterTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (isLgViewport || e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      // Exclude interactive controls, scrubber, scrollable panels, and 3D/video canvases
+      if (
+        target.closest(
+          'button, a, input, select, textarea, [role="slider"], [data-waveform-scrubber], [data-lyrics-stage], [data-theater-panel], [data-no-theater-swipe], canvas, iframe'
+        )
+      ) {
+        theaterGestureRef.current = null;
+        return;
+      }
+
+      const touch = e.touches[0];
+      const onCover = Boolean(target.closest('[data-theater-cover-stage]'));
+      theaterGestureRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: performance.now(),
+        axis: null,
+        onCover,
+        lastDx: 0,
+        lastDy: 0,
+      };
+    },
+    [isLgViewport]
+  );
+
+  const handleTheaterTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      const g = theaterGestureRef.current;
+      if (!g || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - g.startX;
+      const dy = touch.clientY - g.startY;
+      g.lastDx = dx;
+      g.lastDy = dy;
+
+      if (!g.axis) {
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+        if (absX < 8 && absY < 8) return;
+
+        if (
+          g.onCover &&
+          !isVideoActive &&
+          !isCinemaActive &&
+          !theaterPanel &&
+          absX > absY * 1.3
+        ) {
+          g.axis = 'x';
+          if (coverSwipeRef.current) {
+            coverSwipeRef.current.style.transition = 'none';
+          }
+        } else if (dy > 0 && dy > absX * 1.3) {
+          g.axis = 'y';
+          if (theaterSwipeOverlayRef.current) {
+            theaterSwipeOverlayRef.current.style.transition = 'none';
+          }
+        } else {
+          // Upward scroll or ambiguous diagonal movement: yield cleanly to native scroll
+          theaterGestureRef.current = null;
+          return;
+        }
+      }
+
+      if (g.axis === 'x' && coverSwipeRef.current) {
+        const sign = dx < 0 ? -1 : 1;
+        const absX = Math.abs(dx);
+        const visualDx = sign * (absX <= 160 ? absX : 160 + (absX - 160) * 0.35);
+        const opacity = Math.max(0.45, 1 - absX / 280);
+        coverSwipeRef.current.style.transform = `translate3d(${visualDx.toFixed(1)}px, 0, 0)`;
+        coverSwipeRef.current.style.opacity = opacity.toFixed(3);
+      } else if (g.axis === 'y' && theaterSwipeOverlayRef.current) {
+        const visualDy = Math.max(0, dy);
+        const opacity = Math.max(0.55, 1 - visualDy / 520);
+        theaterSwipeOverlayRef.current.style.transform = `translate3d(0, ${visualDy.toFixed(1)}px, 0)`;
+        theaterSwipeOverlayRef.current.style.opacity = opacity.toFixed(3);
+      }
+    },
+    [isCinemaActive, isVideoActive, theaterPanel]
+  );
+
+  const handleTheaterTouchEnd = useCallback(() => {
+    const g = theaterGestureRef.current;
+    theaterGestureRef.current = null;
+    if (!g || !g.axis) return;
+
+    const dt = Math.max(16, performance.now() - g.startTime);
+
+    if (g.axis === 'x') {
+      const absX = Math.abs(g.lastDx);
+      const vx = absX / dt;
+      if (absX >= 72 || (absX >= 36 && vx >= 0.45)) {
+        triggerHaptic('light');
+        const dir = g.lastDx < 0 ? -1 : 1;
+        if (coverSwipeRef.current) {
+          coverSwipeRef.current.style.transition = 'transform 160ms ease-out, opacity 160ms ease-out';
+          coverSwipeRef.current.style.transform = `translate3d(${dir * 120}px, 0, 0)`;
+          coverSwipeRef.current.style.opacity = '0';
+        }
+        if (dir < 0) {
+          playNext(false);
+        } else {
+          playPrevious();
+        }
+        if (coverSwipeResetTimerRef.current) clearTimeout(coverSwipeResetTimerRef.current);
+        coverSwipeResetTimerRef.current = setTimeout(() => {
+          coverSwipeResetTimerRef.current = null;
+          resetSwipeTransformsWithSpring('x');
+        }, 180);
+      } else {
+        resetSwipeTransformsWithSpring('x');
+      }
+      return;
+    }
+
+    if (g.axis === 'y') {
+      const dy = Math.max(0, g.lastDy);
+      const vy = dy / dt;
+      if (dy >= 110 || (dy >= 55 && vy >= 0.5)) {
+        triggerHaptic('light');
+        setTheaterMode(false);
+      } else {
+        resetSwipeTransformsWithSpring('y');
+      }
+    }
+  }, [playNext, playPrevious, resetSwipeTransformsWithSpring, setTheaterMode]);
+
+  const handleTheaterTouchCancel = useCallback(() => {
+    const g = theaterGestureRef.current;
+    theaterGestureRef.current = null;
+    if (g?.axis) {
+      resetSwipeTransformsWithSpring(g.axis);
+    }
+  }, [resetSwipeTransformsWithSpring]);
+
   return (
     <AnimatePresence>
       {isTheaterMode && currentTrack && (
@@ -631,31 +816,17 @@ export const TheaterMode: React.FC = () => {
             scale: 0.985,
             transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
           }}
-          onTouchStart={(e) => {
-            if (e.touches.length !== 1) return;
-            const target = e.target as HTMLElement;
-            if (target.closest('[data-lyrics-stage]')) {
-              theaterTouchStartRef.current = null;
-              return;
-            }
-            theaterTouchStartRef.current = {
-              x: e.touches[0].clientX,
-              y: e.touches[0].clientY,
-            };
-          }}
-          onTouchEnd={(e) => {
-            const start = theaterTouchStartRef.current;
-            theaterTouchStartRef.current = null;
-            if (!start || e.changedTouches.length === 0) return;
-            const dx = e.changedTouches[0].clientX - start.x;
-            const dy = e.changedTouches[0].clientY - start.y;
-            if (dy > 75 && Math.abs(dy) > Math.abs(dx) * 1.35) {
-              setTheaterMode(false);
-            }
-          }}
           className="fixed inset-0 z-50 bg-[#06060a] text-white overflow-hidden select-none"
           style={{ contain: 'layout style paint', willChange: 'transform, opacity' }}
         >
+          <div
+            ref={theaterSwipeOverlayRef}
+            onTouchStart={handleTheaterTouchStart}
+            onTouchMove={handleTheaterTouchMove}
+            onTouchEnd={handleTheaterTouchEnd}
+            onTouchCancel={handleTheaterTouchCancel}
+            className="relative w-full h-full will-change-transform"
+          >
           {/* Instant Accent Radial Gradient Backdrop (visible immediately during the 200ms transition before WebGL mounts) */}
           <div
             aria-hidden="true"
@@ -1053,7 +1224,11 @@ export const TheaterMode: React.FC = () => {
                   )}
                 </div>
               ) : !isCinemaActive ? (
-                <div className="relative mb-3 sm:mb-5 lg:mb-6 [@media(max-height:740px)]:mb-3 aspect-square h-[min(66vw,256px)] sm:h-[min(42vw,320px)] lg:h-[min(340px,40vh)] max-h-[42vh] sm:max-h-[46vh] lg:max-h-[50vh] [@media(max-height:700px)]:max-h-[32vh] w-auto max-w-full shrink-0">
+                <div
+                  ref={coverSwipeRef}
+                  data-theater-cover-stage="true"
+                  className="relative mb-3 sm:mb-5 lg:mb-6 [@media(max-height:740px)]:mb-3 aspect-square h-[min(66vw,256px)] sm:h-[min(42vw,320px)] lg:h-[min(340px,40vh)] max-h-[42vh] sm:max-h-[46vh] lg:max-h-[50vh] [@media(max-height:700px)]:max-h-[32vh] w-auto max-w-full shrink-0 will-change-transform touch-none"
+                >
                   <div
                     ref={coverAuraGlowRef}
                     aria-hidden="true"
@@ -1292,7 +1467,7 @@ export const TheaterMode: React.FC = () => {
               }`}
             >
               <TheaterCurrentTime />
-              <div className="flex-1">
+              <div className="flex-1" data-waveform-scrubber="true">
                 <WaveformScrubber height={30} />
               </div>
               <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10">
@@ -1575,6 +1750,7 @@ export const TheaterMode: React.FC = () => {
               </motion.div>
             )}
           </AnimatePresence>
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
