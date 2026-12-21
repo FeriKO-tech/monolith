@@ -10,7 +10,11 @@
     "promo:video": "node scripts/generate-promo-video.mjs --format=16x9",
     "promo:video:vertical": "node scripts/generate-promo-video.mjs --format=9x16",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test && node --check scripts/configure-mobile.mjs && node --check electron/main.js"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
@@ -49,6 +53,7 @@
     "firebase-admin": "^14.5.1",
     "playwright": "^1.65.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.12"
   }
 }
