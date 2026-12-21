@@ -1,7 +1,6 @@
-// MONOLITH — Persistent Dynamic Access & Invite Store (/app/data/access.json)
-import fs from 'node:fs/promises';
-import path from 'node:path';
+// ECHOLITH — Persistent Dynamic Access & Invite Store (SQLite WAL)
 import crypto from 'node:crypto';
+import { getDatabase, getDatabasePath, runInTransaction, type SqliteDatabase } from './db/sqlite';
 
 export interface AccessInvite {
   code: string;
@@ -18,20 +17,16 @@ export interface AccessStoreData {
   invites: AccessInvite[];
 }
 
-const INVITE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-
-const globalAccessStore = globalThis as typeof globalThis & {
-  __monolithAccessQueue?: Promise<unknown>;
-  __monolithAccessCache?: { data: AccessStoreData; path: string } | null;
-};
-
-function cloneAccessStore(data: AccessStoreData): AccessStoreData {
-  return {
-    openAccess: data.openAccess,
-    allowedEmails: [...data.allowedEmails],
-    invites: data.invites.map((inv) => ({ ...inv })),
-  };
+interface InviteRow extends Record<string, unknown> {
+  code: string;
+  label: string;
+  max_uses: number;
+  used_count: number;
+  expires_at: number | null;
+  created_at: number;
 }
+
+const INVITE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 export function normalizeEmail(raw: string | null | undefined): string {
   return (raw || '').trim().toLowerCase();
@@ -61,147 +56,57 @@ export function getSuperAdminEmails(): string[] {
 }
 
 export function getAccessStorePath(): string {
-  const envOverride =
-    process.env.MONOLITH_ACCESS_PATH?.trim() || process.env.ACCESS_STORE_PATH?.trim();
-  if (envOverride) {
-    return envOverride;
-  }
-  if (process.platform !== 'win32') {
-    return '/app/data/access.json';
-  }
-  return path.join(process.cwd(), 'data', 'access.json');
+  return getDatabasePath();
 }
 
-function createEmptyStore(): AccessStoreData {
+function mapInviteRow(row: InviteRow): AccessInvite {
+  const expiresAt =
+    typeof row.expires_at === 'number' && Number.isFinite(row.expires_at)
+      ? row.expires_at
+      : null;
   return {
-    openAccess: false,
-    allowedEmails: [],
-    invites: [],
+    code: String(row.code),
+    label: String(row.label),
+    maxUses: Math.max(0, Math.floor(Number(row.max_uses) || 0)),
+    usedCount: Math.max(0, Math.floor(Number(row.used_count) || 0)),
+    ...(expiresAt !== null ? { expiresAt } : {}),
+    createdAt: Number(row.created_at) || 0,
   };
 }
 
-function normalizeStore(raw: unknown): AccessStoreData {
-  if (!raw || typeof raw !== 'object') return createEmptyStore();
-  const obj = raw as Record<string, unknown>;
+function readAccessSnapshotSync(db: SqliteDatabase): AccessStoreData {
+  const settingsRow = db
+    .prepare('SELECT open_access FROM app_settings WHERE id = 1')
+    .get<{ open_access?: number }>();
 
-  const openAccess = Boolean(obj.openAccess);
-  const emails = Array.isArray(obj.allowedEmails)
-    ? Array.from(
-        new Set(
-          obj.allowedEmails
-            .map((e) => (typeof e === 'string' ? normalizeEmail(e) : ''))
-            .filter(Boolean)
-        )
-      )
-    : [];
+  const emailRows = db
+    .prepare('SELECT email FROM allowed_emails ORDER BY rowid ASC')
+    .all<{ email: string }>();
 
-  const invites: AccessInvite[] = Array.isArray(obj.invites)
-    ? obj.invites
-        .map((inv) => {
-          if (!inv || typeof inv !== 'object') return null;
-          const r = inv as Record<string, unknown>;
-          const code = typeof r.code === 'string' ? r.code.trim().toUpperCase() : '';
-          if (!code) return null;
-          const rawMax =
-            r.maxUses === null || r.maxUses === undefined ? 0 : Number(r.maxUses);
-          const maxUses = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0;
-          const usedCount = Math.max(0, Math.floor(Number(r.usedCount) || 0));
-          const expiresAt =
-            typeof r.expiresAt === 'number' && Number.isFinite(r.expiresAt)
-              ? r.expiresAt
-              : null;
-          const createdAt =
-            typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
-              ? r.createdAt
-              : Date.now();
-          const label =
-            typeof r.label === 'string' && r.label.trim() ? r.label.trim() : 'Friend Invite';
+  const inviteRows = db
+    .prepare(
+      `SELECT code, label, max_uses, used_count, expires_at, created_at
+       FROM access_invites
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .all<InviteRow>();
 
-          const entry: AccessInvite = {
-            code,
-            label,
-            maxUses,
-            usedCount,
-            ...(expiresAt !== null ? { expiresAt } : {}),
-            createdAt,
-          };
-          return entry;
-        })
-        .filter((inv): inv is AccessInvite => inv !== null)
-    : [];
-
-  return { openAccess, allowedEmails: emails, invites };
-}
-
-function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = globalAccessStore.__monolithAccessQueue || Promise.resolve();
-  const next = prev.then(fn, fn);
-  globalAccessStore.__monolithAccessQueue = next.catch(() => {});
-  return next;
-}
-
-async function readStoreUnlocked(): Promise<AccessStoreData> {
-  const targetPath = getAccessStorePath();
-  const cached = globalAccessStore.__monolithAccessCache;
-  if (cached && cached.path === targetPath) {
-    return cloneAccessStore(cached.data);
-  }
-
-  try {
-    const raw = await fs.readFile(/*turbopackIgnore: true*/ targetPath, 'utf8');
-    const normalized = normalizeStore(JSON.parse(raw));
-    globalAccessStore.__monolithAccessCache = {
-      data: cloneAccessStore(normalized),
-      path: targetPath,
-    };
-    return normalized;
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'ENOENT') {
-      const initial = createEmptyStore();
-      await writeStoreUnlocked(initial);
-      return initial;
-    }
-    globalAccessStore.__monolithAccessCache = null;
-    console.error('[ACCESS STORE] Refusing to reset access.json after read/parse error:', err);
-    throw err;
-  }
-}
-
-async function writeStoreUnlocked(data: AccessStoreData): Promise<void> {
-  const targetPath = getAccessStorePath();
-  const dir = path.dirname(targetPath);
-  await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
-
-  const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    await fs.writeFile(
-      /*turbopackIgnore: true*/ tmpPath,
-      `${JSON.stringify(data, null, 2)}\n`,
-      'utf8'
-    );
-    await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ targetPath);
-    globalAccessStore.__monolithAccessCache = {
-      data: cloneAccessStore(data),
-      path: targetPath,
-    };
-  } catch (err) {
-    globalAccessStore.__monolithAccessCache = null;
-    await fs.unlink(/*turbopackIgnore: true*/ tmpPath).catch(() => {});
-    throw err;
-  }
+  return {
+    openAccess: Boolean(settingsRow?.open_access),
+    allowedEmails: emailRows.map((r) => String(r.email)),
+    invites: inviteRows.map(mapInviteRow),
+  };
 }
 
 export async function getAccessStoreSnapshot(): Promise<AccessStoreData> {
-  const targetPath = getAccessStorePath();
-  const cached = globalAccessStore.__monolithAccessCache;
-  if (cached && cached.path === targetPath) {
-    return cloneAccessStore(cached.data);
-  }
-  return runSerialized(() => readStoreUnlocked());
+  const db = getDatabase();
+  return runInTransaction(db, () => readAccessSnapshotSync(db), 'DEFERRED');
 }
 
-export function isInviteUsable(invite: AccessInvite, now = Date.now()): {
+export function isInviteUsable(
+  invite: AccessInvite,
+  now = Date.now()
+): {
   usable: boolean;
   reason?: string;
 } {
@@ -224,35 +129,60 @@ export async function checkEmailAccess(
   inviteValid?: boolean;
   inviteReason?: string;
 }> {
-  const store = await getAccessStoreSnapshot();
+  const db = getDatabase();
   const email = normalizeEmail(rawEmail);
+  const code = (rawInviteCode || '').trim().toUpperCase();
   const superAdmins = getSuperAdminEmails();
   const superAdmin = Boolean(email && superAdmins.includes(email));
-  const whitelisted = Boolean(email && store.allowedEmails.includes(email));
-  const allowed = Boolean(store.openAccess || superAdmin || whitelisted);
 
-  let inviteValid: boolean | undefined;
-  let inviteReason: string | undefined;
-  const code = (rawInviteCode || '').trim().toUpperCase();
-  if (code) {
-    const match = store.invites.find((i) => i.code.toUpperCase() === code);
-    if (!match) {
-      inviteValid = false;
-      inviteReason = 'Invalid invite code.';
-    } else {
-      const status = isInviteUsable(match);
-      inviteValid = status.usable;
-      inviteReason = status.reason;
-    }
-  }
+  return runInTransaction(
+    db,
+    () => {
+      const settingsRow = db
+        .prepare('SELECT open_access FROM app_settings WHERE id = 1')
+        .get<{ open_access?: number }>();
+      const openAccess = Boolean(settingsRow?.open_access);
 
-  return {
-    allowed,
-    openAccess: store.openAccess,
-    superAdmin,
-    ...(inviteValid !== undefined ? { inviteValid } : {}),
-    ...(inviteReason ? { inviteReason } : {}),
-  };
+      let whitelisted = false;
+      if (email) {
+        const hit = db
+          .prepare('SELECT 1 AS found FROM allowed_emails WHERE email = ?')
+          .get<{ found?: number }>(email);
+        whitelisted = Boolean(hit?.found);
+      }
+
+      const allowed = Boolean(openAccess || superAdmin || whitelisted);
+
+      let inviteValid: boolean | undefined;
+      let inviteReason: string | undefined;
+      if (code) {
+        const row = db
+          .prepare(
+            `SELECT code, label, max_uses, used_count, expires_at, created_at
+             FROM access_invites
+             WHERE code = ?`
+          )
+          .get<InviteRow>(code);
+        if (!row) {
+          inviteValid = false;
+          inviteReason = 'Invalid invite code.';
+        } else {
+          const status = isInviteUsable(mapInviteRow(row));
+          inviteValid = status.usable;
+          inviteReason = status.reason;
+        }
+      }
+
+      return {
+        allowed,
+        openAccess,
+        superAdmin,
+        ...(inviteValid !== undefined ? { inviteValid } : {}),
+        ...(inviteReason ? { inviteReason } : {}),
+      };
+    },
+    'DEFERRED'
+  );
 }
 
 export async function redeemInviteCode(
@@ -275,38 +205,68 @@ export async function redeemInviteCode(
     return { ok: false, status: 400, error: 'Valid email address is required.' };
   }
 
-  return runSerialized(async () => {
-    const store = await readStoreUnlocked();
-    const inviteIndex = store.invites.findIndex((i) => i.code.toUpperCase() === code);
-    if (inviteIndex === -1) {
-      return { ok: false, status: 404, error: 'Invite link is invalid or was revoked.' };
-    }
+  const db = getDatabase();
+  return runInTransaction(
+    db,
+    () => {
+      const row = db
+        .prepare(
+          `SELECT code, label, max_uses, used_count, expires_at, created_at
+           FROM access_invites
+           WHERE code = ?`
+        )
+        .get<InviteRow>(code);
 
-    const invite = store.invites[inviteIndex];
-    const check = isInviteUsable(invite);
-    if (!check.usable) {
-      return { ok: false, status: 410, error: check.reason || 'Invite is no longer valid.' };
-    }
+      if (!row) {
+        return { ok: false, status: 404, error: 'Invite link is invalid or was revoked.' };
+      }
 
-    const alreadyAllowed =
-      store.allowedEmails.includes(email) || getSuperAdminEmails().includes(email);
+      const now = Date.now();
+      const invite = mapInviteRow(row);
+      const check = isInviteUsable(invite, now);
+      if (!check.usable) {
+        return { ok: false, status: 410, error: check.reason || 'Invite is no longer valid.' };
+      }
 
-    if (!store.allowedEmails.includes(email)) {
-      store.allowedEmails.push(email);
-    }
-    store.invites[inviteIndex] = {
-      ...invite,
-      usedCount: invite.usedCount + 1,
-    };
+      const updateRes = db
+        .prepare(
+          `UPDATE access_invites
+           SET used_count = used_count + 1
+           WHERE code = ?
+             AND (max_uses = 0 OR used_count < max_uses)
+             AND (expires_at IS NULL OR expires_at >= ?)`
+        )
+        .run(code, now);
 
-    await writeStoreUnlocked(store);
-    return {
-      ok: true,
-      status: 200,
-      email,
-      alreadyAllowed,
-    };
-  });
+      if (Number(updateRes.changes) === 0) {
+        return {
+          ok: false,
+          status: 410,
+          error: 'Invite link has reached its maximum uses.',
+        };
+      }
+
+      const existingEmail = db
+        .prepare('SELECT 1 AS found FROM allowed_emails WHERE email = ?')
+        .get<{ found?: number }>(email);
+
+      const alreadyAllowed =
+        Boolean(existingEmail?.found) || getSuperAdminEmails().includes(email);
+
+      db.prepare('INSERT OR IGNORE INTO allowed_emails (email, created_at) VALUES (?, ?)').run(
+        email,
+        now
+      );
+
+      return {
+        ok: true,
+        status: 200,
+        email,
+        alreadyAllowed,
+      };
+    },
+    'IMMEDIATE'
+  );
 }
 
 function generateInviteCode(): string {
@@ -325,71 +285,88 @@ export async function mutateAccessStore(
     | { action: 'createInvite'; label?: string; maxUses?: number | null; expiresAt?: number | null }
     | { action: 'deleteInvite'; code: string }
 ): Promise<{ store: AccessStoreData; createdInvite?: AccessInvite }> {
-  return runSerialized(async () => {
-    const store = await readStoreUnlocked();
-    let createdInvite: AccessInvite | undefined;
+  const db = getDatabase();
 
-    switch (mutation.action) {
-      case 'addEmail': {
-        const email = normalizeEmail(mutation.email);
-        if (!email || !isValidEmailFormat(email)) {
-          throw new Error('Enter a valid email address.');
+  return runInTransaction(
+    db,
+    () => {
+      let createdInvite: AccessInvite | undefined;
+      const now = Date.now();
+
+      switch (mutation.action) {
+        case 'addEmail': {
+          const email = normalizeEmail(mutation.email);
+          if (!email || !isValidEmailFormat(email)) {
+            throw new Error('Enter a valid email address.');
+          }
+          db.prepare('INSERT OR IGNORE INTO allowed_emails (email, created_at) VALUES (?, ?)').run(
+            email,
+            now
+          );
+          break;
         }
-        if (!store.allowedEmails.includes(email)) {
-          store.allowedEmails.push(email);
+
+        case 'removeEmail': {
+          const email = normalizeEmail(mutation.email);
+          db.prepare('DELETE FROM allowed_emails WHERE email = ?').run(email);
+          break;
         }
-        break;
-      }
 
-      case 'removeEmail': {
-        const email = normalizeEmail(mutation.email);
-        store.allowedEmails = store.allowedEmails.filter((e) => e !== email);
-        break;
-      }
-
-      case 'setOpenAccess': {
-        store.openAccess = Boolean(mutation.openAccess);
-        break;
-      }
-
-      case 'createInvite': {
-        const existingCodes = new Set(store.invites.map((i) => i.code.toUpperCase()));
-        let code = generateInviteCode();
-        while (existingCodes.has(code)) {
-          code = generateInviteCode();
+        case 'setOpenAccess': {
+          db.prepare('UPDATE app_settings SET open_access = ?, updated_at = ? WHERE id = 1').run(
+            mutation.openAccess ? 1 : 0,
+            now
+          );
+          break;
         }
-        const rawMax =
-          mutation.maxUses === null || mutation.maxUses === undefined
-            ? 1
-            : Number(mutation.maxUses);
-        const maxUses = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0;
-        const expiresAt =
-          typeof mutation.expiresAt === 'number' &&
-          Number.isFinite(mutation.expiresAt) &&
-          mutation.expiresAt > Date.now()
-            ? mutation.expiresAt
-            : null;
 
-        createdInvite = {
-          code,
-          label: mutation.label?.trim() || 'Friend Invite',
-          maxUses,
-          usedCount: 0,
-          ...(expiresAt !== null ? { expiresAt } : {}),
-          createdAt: Date.now(),
-        };
-        store.invites.unshift(createdInvite);
-        break;
+        case 'createInvite': {
+          const checkExists = db.prepare('SELECT 1 AS found FROM access_invites WHERE code = ?');
+          let code = generateInviteCode();
+          while (checkExists.get<{ found?: number }>(code)?.found) {
+            code = generateInviteCode();
+          }
+
+          const rawMax =
+            mutation.maxUses === null || mutation.maxUses === undefined
+              ? 1
+              : Number(mutation.maxUses);
+          const maxUses = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0;
+          const expiresAt =
+            typeof mutation.expiresAt === 'number' &&
+            Number.isFinite(mutation.expiresAt) &&
+            mutation.expiresAt > now
+              ? mutation.expiresAt
+              : null;
+
+          const label = mutation.label?.trim() || 'Friend Invite';
+          db.prepare(
+            `INSERT INTO access_invites
+               (code, label, max_uses, used_count, expires_at, created_at)
+             VALUES (?, ?, ?, 0, ?, ?)`
+          ).run(code, label, maxUses, expiresAt, now);
+
+          createdInvite = {
+            code,
+            label,
+            maxUses,
+            usedCount: 0,
+            ...(expiresAt !== null ? { expiresAt } : {}),
+            createdAt: now,
+          };
+          break;
+        }
+
+        case 'deleteInvite': {
+          const code = mutation.code.trim().toUpperCase();
+          db.prepare('DELETE FROM access_invites WHERE code = ?').run(code);
+          break;
+        }
       }
 
-      case 'deleteInvite': {
-        const code = mutation.code.trim().toUpperCase();
-        store.invites = store.invites.filter((i) => i.code.toUpperCase() !== code);
-        break;
-      }
-    }
-
-    await writeStoreUnlocked(store);
-    return { store, createdInvite };
-  });
+      const store = readAccessSnapshotSync(db);
+      return { store, createdInvite };
+    },
+    'IMMEDIATE'
+  );
 }

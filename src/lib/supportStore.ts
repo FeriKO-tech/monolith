@@ -1,7 +1,6 @@
-// MONOLITH — Persistent Support Config & Supporter Status Store (/app/data/support.json)
-import fs from 'node:fs/promises';
-import path from 'node:path';
+// ECHOLITH — Persistent Support Config & Supporter Status Store (SQLite WAL)
 import { getSuperAdminEmails, isValidEmailFormat, normalizeEmail } from './accessStore';
+import { getDatabase, getDatabasePath, runInTransaction, type SqliteDatabase } from './db/sqlite';
 import {
   DEFAULT_TELEGRAM_CHAT_URL,
   LocalizedSupportText,
@@ -38,17 +37,8 @@ const DEFAULT_GOAL_DESC_I18N: Required<LocalizedSupportText> = {
   en: 'ECHOLITH runs with zero ads and no music paywalls. All contributions go toward servers and platform development.',
 };
 
-const globalSupportStore = globalThis as typeof globalThis & {
-  __monolithSupportQueue?: Promise<unknown>;
-};
-
 export function getSupportStorePath(): string {
-  const envOverride = process.env.MONOLITH_SUPPORT_PATH?.trim();
-  if (envOverride) return envOverride;
-  if (process.platform !== 'win32') {
-    return '/app/data/support.json';
-  }
-  return path.join(process.cwd(), 'data', 'support.json');
+  return getDatabasePath();
 }
 
 function createDefaultSupportConfig(): SupportConfig {
@@ -134,7 +124,8 @@ function normalizeSupportConfig(raw: unknown): SupportConfig {
       const r = rec as Record<string, unknown>;
       const tier = r.tier === 'founder' ? 'founder' : r.tier === 'supporter' ? 'supporter' : null;
       if (!tier) continue;
-      const note = typeof r.note === 'string' && r.note.trim() ? r.note.trim().slice(0, 160) : undefined;
+      const note =
+        typeof r.note === 'string' && r.note.trim() ? r.note.trim().slice(0, 160) : undefined;
       const grantedAt =
         typeof r.grantedAt === 'number' && Number.isFinite(r.grantedAt)
           ? r.grantedAt
@@ -214,42 +205,27 @@ function normalizeSupportConfig(raw: unknown): SupportConfig {
   };
 }
 
-async function readSupportStoreUnsafe(): Promise<SupportConfig> {
-  const filePath = getSupportStorePath();
+function readSupportConfigSync(db: SqliteDatabase): SupportConfig {
+  const row = db
+    .prepare('SELECT support_config_json FROM app_settings WHERE id = 1')
+    .get<{ support_config_json?: string | null }>();
+
+  const rawJson = row?.support_config_json;
+  if (!rawJson || typeof rawJson !== 'string') {
+    return createDefaultSupportConfig();
+  }
+
   try {
-    const raw = await fs.readFile(/*turbopackIgnore: true*/ filePath, 'utf8');
-    return normalizeSupportConfig(JSON.parse(raw));
+    return normalizeSupportConfig(JSON.parse(rawJson));
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'ENOENT') {
-      return createDefaultSupportConfig();
-    }
-    console.error('[SUPPORT STORE] Refusing to reset support.json after read/parse error:', err);
+    console.error('[SUPPORT STORE] Failed to parse support_config_json from SQLite:', err);
     throw err;
   }
 }
 
-async function writeSupportStoreAtomic(data: SupportConfig): Promise<void> {
-  const filePath = getSupportStorePath();
-  const dir = path.dirname(filePath);
-  await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(/*turbopackIgnore: true*/ tmpPath, JSON.stringify(data, null, 2), 'utf8');
-  await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ filePath);
-}
-
-function enqueueSupportOp<T>(op: () => Promise<T>): Promise<T> {
-  const prev = globalSupportStore.__monolithSupportQueue || Promise.resolve();
-  const next = prev.then(op, op);
-  globalSupportStore.__monolithSupportQueue = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
-}
-
 export async function getSupportConfigSnapshot(): Promise<SupportConfig> {
-  return enqueueSupportOp(() => readSupportStoreUnsafe());
+  const db = getDatabase();
+  return runInTransaction(db, () => readSupportConfigSync(db), 'DEFERRED');
 }
 
 export function resolveSupporterTierFromConfig(
@@ -318,124 +294,134 @@ export type SupportMutation =
     };
 
 export async function mutateSupportStore(mutation: SupportMutation): Promise<SupportConfig> {
-  return enqueueSupportOp(async () => {
-    const store = await readSupportStoreUnsafe();
+  const db = getDatabase();
 
-    if (mutation.action === 'updateConfig') {
-      const p = mutation.patch || {};
-      const checkUrlField = (val: unknown, fieldName: string): string | undefined => {
-        if (val === undefined) return undefined;
-        if (typeof val !== 'string') return '';
-        const trimmed = val.trim();
-        if (!trimmed) return '';
-        const sanitized = sanitizeHttpsUrl(trimmed);
-        if (!sanitized) {
-          throw new Error(`Invalid URL for ${fieldName}: must start with https://`);
-        }
-        return sanitized;
-      };
+  return runInTransaction(
+    db,
+    () => {
+      const store = readSupportConfigSync(db);
 
-      const nextJar = checkUrlField(p.monobankJarUrl, 'monobankJarUrl');
-      const nextBase = checkUrlField(p.monobankBaseUrl, 'monobankBaseUrl');
-      const nextTribute = checkUrlField(p.tributeUrl, 'tributeUrl');
-      const nextKofi = checkUrlField(p.kofiUrl, 'kofiUrl');
-      let nextTelegramChatUrl: string | undefined;
-      if (p.telegramChatUrl !== undefined) {
-        const validated = sanitizeTelegramChatUrl(p.telegramChatUrl);
-        if (validated === null) {
-          throw new Error(
-            'Invalid URL for telegramChatUrl: must be empty or a valid https://t.me/... link'
-          );
-        }
-        nextTelegramChatUrl = validated;
-      }
-
-      if (p.currentAmount !== undefined) {
-        const num = Number(p.currentAmount);
-        if (!Number.isFinite(num) || num < 0) {
-          throw new Error('currentAmount must be a non-negative number');
-        }
-        store.currentAmount = Math.round(num * 100) / 100;
-      }
-      if (p.goalAmount !== undefined) {
-        const num = Number(p.goalAmount);
-        if (!Number.isFinite(num) || num < 0) {
-          throw new Error('goalAmount must be a non-negative number');
-        }
-        store.goalAmount = Math.round(num * 100) / 100;
-      }
-
-      if (p.enabled !== undefined) store.enabled = Boolean(p.enabled);
-      if (p.goalTitleI18n !== undefined) {
-        const nextTitleI18n = sanitizeLocalizedText(p.goalTitleI18n, 140) || {
-          en: '',
-          ru: '',
-          uk: '',
+      if (mutation.action === 'updateConfig') {
+        const p = mutation.patch || {};
+        const checkUrlField = (val: unknown, fieldName: string): string | undefined => {
+          if (val === undefined) return undefined;
+          if (typeof val !== 'string') return '';
+          const trimmed = val.trim();
+          if (!trimmed) return '';
+          const sanitized = sanitizeHttpsUrl(trimmed);
+          if (!sanitized) {
+            throw new Error(`Invalid URL for ${fieldName}: must start with https://`);
+          }
+          return sanitized;
         };
-        store.goalTitleI18n = nextTitleI18n;
-        store.goalTitle =
-          nextTitleI18n.ru || nextTitleI18n.en || nextTitleI18n.uk || store.goalTitle;
-      } else if (p.goalTitle !== undefined) {
-        store.goalTitle = sanitizeText(p.goalTitle, 140);
-      }
-      if (p.goalDescriptionI18n !== undefined) {
-        const nextDescI18n = sanitizeLocalizedText(p.goalDescriptionI18n, 400) || {
-          en: '',
-          ru: '',
-          uk: '',
-        };
-        store.goalDescriptionI18n = nextDescI18n;
-        store.goalDescription =
-          nextDescI18n.ru || nextDescI18n.en || nextDescI18n.uk || store.goalDescription;
-      } else if (p.goalDescription !== undefined) {
-        store.goalDescription = sanitizeText(p.goalDescription, 400);
-      }
-      if (p.currency !== undefined) store.currency = sanitizeText(p.currency, 8) || '₴';
-      if (nextJar !== undefined) store.monobankJarUrl = nextJar;
-      if (nextBase !== undefined) store.monobankBaseUrl = nextBase;
-      if (nextTribute !== undefined) store.tributeUrl = nextTribute;
-      if (nextKofi !== undefined) store.kofiUrl = nextKofi;
-      if (p.usdtTrc20 !== undefined) store.usdtTrc20 = sanitizeText(p.usdtTrc20, 128);
-      if (p.tonAddress !== undefined) store.tonAddress = sanitizeText(p.tonAddress, 128);
-      if (p.contactTelegram !== undefined) {
-        store.contactTelegram = sanitizeTelegramHandle(p.contactTelegram);
-      }
-      if (nextTelegramChatUrl !== undefined) {
-        store.telegramChatUrl = nextTelegramChatUrl;
+
+        const nextJar = checkUrlField(p.monobankJarUrl, 'monobankJarUrl');
+        const nextBase = checkUrlField(p.monobankBaseUrl, 'monobankBaseUrl');
+        const nextTribute = checkUrlField(p.tributeUrl, 'tributeUrl');
+        const nextKofi = checkUrlField(p.kofiUrl, 'kofiUrl');
+        let nextTelegramChatUrl: string | undefined;
+        if (p.telegramChatUrl !== undefined) {
+          const validated = sanitizeTelegramChatUrl(p.telegramChatUrl);
+          if (validated === null) {
+            throw new Error(
+              'Invalid URL for telegramChatUrl: must be empty or a valid https://t.me/... link'
+            );
+          }
+          nextTelegramChatUrl = validated;
+        }
+
+        if (p.currentAmount !== undefined) {
+          const num = Number(p.currentAmount);
+          if (!Number.isFinite(num) || num < 0) {
+            throw new Error('currentAmount must be a non-negative number');
+          }
+          store.currentAmount = Math.round(num * 100) / 100;
+        }
+        if (p.goalAmount !== undefined) {
+          const num = Number(p.goalAmount);
+          if (!Number.isFinite(num) || num < 0) {
+            throw new Error('goalAmount must be a non-negative number');
+          }
+          store.goalAmount = Math.round(num * 100) / 100;
+        }
+
+        if (p.enabled !== undefined) store.enabled = Boolean(p.enabled);
+        if (p.goalTitleI18n !== undefined) {
+          const nextTitleI18n = sanitizeLocalizedText(p.goalTitleI18n, 140) || {
+            en: '',
+            ru: '',
+            uk: '',
+          };
+          store.goalTitleI18n = nextTitleI18n;
+          store.goalTitle =
+            nextTitleI18n.ru || nextTitleI18n.en || nextTitleI18n.uk || store.goalTitle;
+        } else if (p.goalTitle !== undefined) {
+          store.goalTitle = sanitizeText(p.goalTitle, 140);
+        }
+        if (p.goalDescriptionI18n !== undefined) {
+          const nextDescI18n = sanitizeLocalizedText(p.goalDescriptionI18n, 400) || {
+            en: '',
+            ru: '',
+            uk: '',
+          };
+          store.goalDescriptionI18n = nextDescI18n;
+          store.goalDescription =
+            nextDescI18n.ru || nextDescI18n.en || nextDescI18n.uk || store.goalDescription;
+        } else if (p.goalDescription !== undefined) {
+          store.goalDescription = sanitizeText(p.goalDescription, 400);
+        }
+        if (p.currency !== undefined) store.currency = sanitizeText(p.currency, 8) || '₴';
+        if (nextJar !== undefined) store.monobankJarUrl = nextJar;
+        if (nextBase !== undefined) store.monobankBaseUrl = nextBase;
+        if (nextTribute !== undefined) store.tributeUrl = nextTribute;
+        if (nextKofi !== undefined) store.kofiUrl = nextKofi;
+        if (p.usdtTrc20 !== undefined) store.usdtTrc20 = sanitizeText(p.usdtTrc20, 128);
+        if (p.tonAddress !== undefined) store.tonAddress = sanitizeText(p.tonAddress, 128);
+        if (p.contactTelegram !== undefined) {
+          store.contactTelegram = sanitizeTelegramHandle(p.contactTelegram);
+        }
+        if (nextTelegramChatUrl !== undefined) {
+          store.telegramChatUrl = nextTelegramChatUrl;
+        }
+
+        store.updatedAt = Date.now();
+        db.prepare(
+          'UPDATE app_settings SET support_config_json = ?, updated_at = ? WHERE id = 1'
+        ).run(JSON.stringify(store), store.updatedAt);
+        return store;
       }
 
-      store.updatedAt = Date.now();
-      await writeSupportStoreAtomic(store);
-      return store;
-    }
+      if (mutation.action === 'setSupporter') {
+        const email = normalizeEmail(mutation.email);
+        if (!email || !isValidEmailFormat(email)) {
+          throw new Error('Please enter a valid email address.');
+        }
 
-    if (mutation.action === 'setSupporter') {
-      const email = normalizeEmail(mutation.email);
-      if (!email || !isValidEmailFormat(email)) {
-        throw new Error('Please enter a valid email address.');
+        if (mutation.tier === 'none') {
+          delete store.supporters[email];
+        } else if (mutation.tier === 'supporter' || mutation.tier === 'founder') {
+          const note =
+            typeof mutation.note === 'string' && mutation.note.trim()
+              ? mutation.note.trim().slice(0, 160)
+              : store.supporters[email]?.note;
+          store.supporters[email] = {
+            tier: mutation.tier,
+            ...(note ? { note } : {}),
+            grantedAt: store.supporters[email]?.grantedAt || Date.now(),
+          };
+        } else {
+          throw new Error('Invalid supporter tier.');
+        }
+
+        store.updatedAt = Date.now();
+        db.prepare(
+          'UPDATE app_settings SET support_config_json = ?, updated_at = ? WHERE id = 1'
+        ).run(JSON.stringify(store), store.updatedAt);
+        return store;
       }
 
-      if (mutation.tier === 'none') {
-        delete store.supporters[email];
-      } else if (mutation.tier === 'supporter' || mutation.tier === 'founder') {
-        const note =
-          typeof mutation.note === 'string' && mutation.note.trim()
-            ? mutation.note.trim().slice(0, 160)
-            : store.supporters[email]?.note;
-        store.supporters[email] = {
-          tier: mutation.tier,
-          ...(note ? { note } : {}),
-          grantedAt: store.supporters[email]?.grantedAt || Date.now(),
-        };
-      } else {
-        throw new Error('Invalid supporter tier.');
-      }
-
-      store.updatedAt = Date.now();
-      await writeSupportStoreAtomic(store);
-      return store;
-    }
-
-    throw new Error('Unsupported support action');
-  });
+      throw new Error('Unsupported support action');
+    },
+    'IMMEDIATE'
+  );
 }

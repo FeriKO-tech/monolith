@@ -1,10 +1,17 @@
-// MONOLITH — Daily Auto-Backup & Manual Export of /app/data/ JSON stores to Telegram
+// ECHOLITH — Daily Auto-Backup & Manual Atomic SQLite Snapshot Export to Telegram
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { getAccessStorePath } from './accessStore';
+import {
+  createConsistentBackup,
+  getDatabase,
+  getDatabaseDirPath,
+  runInTransaction,
+} from './db/sqlite';
+import { getSupportConfigSnapshot } from './supportStore';
 
-const BACKUP_FILE_NAMES = ['access.json', 'usage.json', 'support.json'] as const;
 const LAST_BACKUP_STAMP_FILE = '.last-backup-ts';
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -38,7 +45,7 @@ function getTelegramCredentials(): { token: string; chatId: string } | null {
 }
 
 export function getDataDirPath(): string {
-  return path.dirname(getAccessStorePath());
+  return getDatabaseDirPath();
 }
 
 export async function getLastBackupTimestamp(): Promise<number | null> {
@@ -66,7 +73,11 @@ async function persistLastBackupTimestamp(ts: number): Promise<void> {
   try {
     const dir = getDataDirPath();
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(/*turbopackIgnore: true*/ dir, LAST_BACKUP_STAMP_FILE), String(ts), 'utf8');
+    await fs.writeFile(
+      path.join(/*turbopackIgnore: true*/ dir, LAST_BACKUP_STAMP_FILE),
+      String(ts),
+      'utf8'
+    );
   } catch (err) {
     console.warn('[TELEGRAM BACKUP] Failed to write timestamp file:', err);
   }
@@ -81,47 +92,37 @@ export interface BackupSendResult {
   error?: string;
 }
 
-function computeBackupSummary(files: Record<string, unknown>): {
+async function computeBackupSummary(): Promise<{
   usersCount: number;
   supportersCount: number;
-} {
-  const uniqueUsers = new Set<string>();
-  const access = files['access.json'] as
-    | { allowedEmails?: unknown }
-    | undefined;
-  if (access && Array.isArray(access.allowedEmails)) {
-    for (const email of access.allowedEmails) {
-      if (typeof email === 'string' && email.trim()) {
-        uniqueUsers.add(email.trim().toLowerCase());
-      }
-    }
-  }
-
-  const usage = files['usage.json'] as
-    | { users?: Record<string, unknown> }
-    | undefined;
-  if (usage && usage.users && typeof usage.users === 'object') {
-    for (const key of Object.keys(usage.users)) {
-      if (key.trim()) uniqueUsers.add(key.trim().toLowerCase());
-    }
-  }
+}> {
+  const db = getDatabase();
+  const usersCount = runInTransaction(
+    db,
+    () => {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM (
+             SELECT email FROM allowed_emails
+             UNION
+             SELECT email FROM usage_users
+           )`
+        )
+        .get<{ cnt?: number | bigint }>();
+      return Number(row?.cnt ?? 0);
+    },
+    'DEFERRED'
+  );
 
   let supportersCount = 0;
-  const support = files['support.json'] as
-    | { supporters?: Record<string, unknown> | unknown[] }
-    | undefined;
-  if (support?.supporters) {
-    if (Array.isArray(support.supporters)) {
-      supportersCount = support.supporters.length;
-    } else if (typeof support.supporters === 'object') {
-      supportersCount = Object.keys(support.supporters).length;
-    }
+  try {
+    const support = await getSupportConfigSnapshot();
+    supportersCount = Object.keys(support.supporters).length;
+  } catch {
+    supportersCount = 0;
   }
 
-  return {
-    usersCount: uniqueUsers.size,
-    supportersCount,
-  };
+  return { usersCount, supportersCount };
 }
 
 export async function sendDataBackupToTelegram(options?: {
@@ -141,46 +142,29 @@ export async function sendDataBackupToTelegram(options?: {
   }
 
   state.inFlight = true;
+  const tmpSnapshotPath = path.join(
+    os.tmpdir(),
+    `echolith-backup-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`
+  );
+
   try {
-    const dataDir = getDataDirPath();
-    const files: Record<string, unknown> = {};
-    const includedFiles: string[] = [];
-
-    for (const name of BACKUP_FILE_NAMES) {
-      const fullPath = path.join(/*turbopackIgnore: true*/ dataDir, name);
-      try {
-        const raw = await fs.readFile(/*turbopackIgnore: true*/ fullPath, 'utf8');
-        try {
-          files[name] = JSON.parse(raw);
-        } catch {
-          files[name] = raw;
-        }
-        includedFiles.push(name);
-      } catch {
-        // File does not exist yet — skip silently
-      }
-    }
-
     const now = Date.now();
     const isoDate = new Date(now).toISOString().slice(0, 10);
-    const filename = `monolith-backup-${isoDate}.json.gz`;
+    const filename = `echolith-backup-${isoDate}.db.gz`;
+    const includedFiles = ['echolith.db'];
 
-    const bundle = {
-      exportedAt: new Date(now).toISOString(),
-      version: 1,
-      files,
-    };
-
-    const jsonBuffer = Buffer.from(JSON.stringify(bundle, null, 2), 'utf8');
-    const gzBuffer = zlib.gzipSync(jsonBuffer, { level: 9 });
+    // Create atomic standalone snapshot via VACUUM INTO (safe during active WAL writes)
+    createConsistentBackup(tmpSnapshotPath);
+    const snapshotBuffer = await fs.readFile(/*turbopackIgnore: true*/ tmpSnapshotPath);
+    const gzBuffer = zlib.gzipSync(snapshotBuffer, { level: 9 });
     const sizeBytes = gzBuffer.byteLength;
     const sizeKb = (sizeBytes / 1024).toFixed(1);
 
-    const { usersCount, supportersCount } = computeBackupSummary(files);
+    const { usersCount, supportersCount } = await computeBackupSummary();
     const modeLabel = options?.manual ? 'Manual Backup' : 'Daily Auto-Backup';
     const caption = [
-      `📦 MONOLITH ${modeLabel}`,
-      `Files: ${includedFiles.length > 0 ? includedFiles.join(', ') : '(empty)'}`,
+      `ECHOLITH ${modeLabel}`,
+      `Files: ${includedFiles.join(', ')} (SQLite WAL snapshot)`,
       `Users: ${usersCount} | Supporters: ${supportersCount}`,
       `Size: ${sizeKb} KB (${isoDate})`,
     ].join('\n');
@@ -229,6 +213,7 @@ export async function sendDataBackupToTelegram(options?: {
       error: err instanceof Error ? err.message : 'Backup failed',
     };
   } finally {
+    await fs.unlink(/*turbopackIgnore: true*/ tmpSnapshotPath).catch(() => {});
     state.inFlight = false;
   }
 }

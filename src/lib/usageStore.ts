@@ -1,14 +1,6 @@
-// MONOLITH — Persistent User Activity & Listening Telemetry Store (/app/data/usage.json)
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import crypto from 'node:crypto';
-import {
-  getAccessStorePath,
-  getAccessStoreSnapshot,
-  getSuperAdminEmails,
-  isValidEmailFormat,
-  normalizeEmail,
-} from './accessStore';
+// ECHOLITH — Persistent User Activity & Listening Telemetry Store (SQLite WAL)
+import { getSuperAdminEmails, isValidEmailFormat, normalizeEmail } from './accessStore';
+import { getDatabase, getDatabasePath, runInTransaction, type SqliteDatabase } from './db/sqlite';
 
 export type UsagePlatform = 'web' | 'mobile' | 'desktop';
 export type UsagePeriod = 'all' | '7d' | 'today';
@@ -86,39 +78,39 @@ export interface AdminUsageReport {
   users: AdminUsageUserRow[];
 }
 
-const MAX_DAILY_RETENTION_DAYS = 90;
+interface UsageUserRow extends Record<string, unknown> {
+  email: string;
+  display_name: string | null;
+  photo_url: string | null;
+  total_active_sec: number;
+  total_listening_sec: number;
+  tracks_played: number;
+  sessions_count: number;
+  first_seen_at: number;
+  last_seen_at: number;
+  last_platform: string | null;
+}
+
+interface UsageDailyRow extends Record<string, unknown> {
+  date_key: string;
+  active_sec: number;
+  listening_sec: number;
+  tracks: number;
+}
+
+interface PeriodMetricRow extends Record<string, unknown> {
+  email: string;
+  active_sec: number;
+  listening_sec: number;
+  tracks: number;
+}
+
+export const MAX_DAILY_RETENTION_DAYS = 90;
 const ONLINE_WINDOW_MS = 150_000; // 2.5 minutes
 const MAX_USAGE_USERS = 5000;
-const FLUSH_DEBOUNCE_MS = 15_000; // At most once every 15 seconds
-
-interface UsageMemoryState {
-  loaded: boolean;
-  path: string;
-  store: UsageStoreData;
-  dirty: boolean;
-  flushTimer: ReturnType<typeof setTimeout> | null;
-  lastFlushAt: number;
-}
-
-const globalUsageStore = globalThis as typeof globalThis & {
-  __monolithUsageQueue?: Promise<unknown>;
-  __monolithUsageMem?: UsageMemoryState;
-};
 
 export function getUsageStorePath(): string {
-  const envOverride =
-    process.env.MONOLITH_USAGE_PATH?.trim() || process.env.USAGE_STORE_PATH?.trim();
-  if (envOverride) {
-    return envOverride;
-  }
-  return path.join(path.dirname(getAccessStorePath()), 'usage.json');
-}
-
-function createEmptyUsageStore(): UsageStoreData {
-  return {
-    users: {},
-    updatedAt: 0,
-  };
+  return getDatabasePath();
 }
 
 function toSafeNonNegInt(raw: unknown): number {
@@ -145,222 +137,42 @@ function getDateKeyUtc(ts = Date.now()): string {
   return new Date(ts).toISOString().slice(0, 10);
 }
 
-function buildRecentDateKeys(days: number, now = Date.now()): string[] {
-  const keys: string[] = [];
-  for (let i = 0; i < days; i++) {
-    keys.push(getDateKeyUtc(now - i * 86_400_000));
-  }
-  return keys;
-}
-
-function pruneDailyBuckets(
-  daily: Record<string, DailyUsageBucket>,
-  now = Date.now()
-): Record<string, DailyUsageBucket> {
-  const cutoffKey = getDateKeyUtc(now - (MAX_DAILY_RETENTION_DAYS - 1) * 86_400_000);
-  const next: Record<string, DailyUsageBucket> = {};
-  for (const [dateKey, bucket] of Object.entries(daily)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey < cutoffKey) continue;
-    next[dateKey] = {
-      activeSec: toSafeNonNegInt(bucket.activeSec),
-      listeningSec: toSafeNonNegInt(bucket.listeningSec),
-      tracks: toSafeNonNegInt(bucket.tracks),
-    };
-  }
-  return next;
-}
-
-function normalizeUsageStore(raw: unknown): UsageStoreData {
-  if (!raw || typeof raw !== 'object') return createEmptyUsageStore();
-  const obj = raw as Record<string, unknown>;
-  const rawUsers =
-    obj.users && typeof obj.users === 'object' ? (obj.users as Record<string, unknown>) : {};
-  const users: Record<string, UserUsageRecord> = {};
-
-  for (const [rawKey, rawVal] of Object.entries(rawUsers)) {
-    if (!rawVal || typeof rawVal !== 'object') continue;
-    const item = rawVal as Record<string, unknown>;
-    const email = normalizeEmail(typeof item.email === 'string' ? item.email : rawKey);
-    if (!email || !isValidEmailFormat(email)) continue;
-
-    const rawDaily =
-      item.daily && typeof item.daily === 'object' ? (item.daily as Record<string, unknown>) : {};
-    const daily: Record<string, DailyUsageBucket> = {};
-    for (const [dayKey, dayVal] of Object.entries(rawDaily)) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey) || !dayVal || typeof dayVal !== 'object') continue;
-      const b = dayVal as Record<string, unknown>;
-      daily[dayKey] = {
-        activeSec: toSafeNonNegInt(b.activeSec),
-        listeningSec: toSafeNonNegInt(b.listeningSec),
-        tracks: toSafeNonNegInt(b.tracks),
-      };
-    }
-
-    const firstSeenAt = toSafeNonNegInt(item.firstSeenAt);
-    const lastSeenAt = toSafeNonNegInt(item.lastSeenAt);
-    const platform = sanitizePlatform(item.lastPlatform);
-    const displayName =
-      typeof item.displayName === 'string' && item.displayName.trim()
-        ? item.displayName.trim().slice(0, 80)
-        : undefined;
-    const photoUrl = sanitizePhotoUrl(item.photoUrl);
-
-    users[email] = {
-      email,
-      ...(displayName ? { displayName } : {}),
-      ...(photoUrl ? { photoUrl } : {}),
-      totalActiveSec: toSafeNonNegInt(item.totalActiveSec),
-      totalListeningSec: toSafeNonNegInt(item.totalListeningSec),
-      tracksPlayed: toSafeNonNegInt(item.tracksPlayed),
-      sessionsCount: toSafeNonNegInt(item.sessionsCount),
-      firstSeenAt,
-      lastSeenAt,
-      ...(platform ? { lastPlatform: platform } : {}),
-      daily: pruneDailyBuckets(daily),
-    };
-  }
-
-  return {
-    users,
-    updatedAt: toSafeNonNegInt(obj.updatedAt),
-  };
-}
-
-function getUsageMemState(): UsageMemoryState {
-  const currentPath = getUsageStorePath();
-  if (!globalUsageStore.__monolithUsageMem || globalUsageStore.__monolithUsageMem.path !== currentPath) {
-    if (globalUsageStore.__monolithUsageMem?.flushTimer) {
-      clearTimeout(globalUsageStore.__monolithUsageMem.flushTimer);
-    }
-    globalUsageStore.__monolithUsageMem = {
-      loaded: false,
-      path: currentPath,
-      store: createEmptyUsageStore(),
-      dirty: false,
-      flushTimer: null,
-      lastFlushAt: 0,
-    };
-  }
-  return globalUsageStore.__monolithUsageMem;
-}
-
-function pruneExcessUsers(store: UsageStoreData): boolean {
-  const emails = Object.keys(store.users);
-  if (emails.length <= MAX_USAGE_USERS) return false;
-
-  const superAdminSet = new Set(getSuperAdminEmails());
-  // Evict oldest inactive non-admin users first
-  const candidates = emails
-    .filter((email) => !superAdminSet.has(email))
-    .sort((a, b) => {
-      const recA = store.users[a];
-      const recB = store.users[b];
-      const tsA = recA?.lastSeenAt || recA?.firstSeenAt || 0;
-      const tsB = recB?.lastSeenAt || recB?.firstSeenAt || 0;
-      return tsA - tsB;
-    });
-
-  let excess = emails.length - MAX_USAGE_USERS;
-  for (const email of candidates) {
-    if (excess <= 0) break;
-    delete store.users[email];
-    excess -= 1;
-  }
-  return true;
-}
-
-function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = globalUsageStore.__monolithUsageQueue || Promise.resolve();
-  const next = prev.then(fn, fn);
-  globalUsageStore.__monolithUsageQueue = next.catch(() => {});
-  return next;
-}
-
-async function readUsageStoreUnlocked(): Promise<UsageStoreData> {
-  const mem = getUsageMemState();
-  if (mem.loaded) {
-    return mem.store;
-  }
-
-  const targetPath = mem.path;
-  try {
-    const raw = await fs.readFile(/*turbopackIgnore: true*/ targetPath, 'utf8');
-    mem.store = normalizeUsageStore(JSON.parse(raw));
-    if (pruneExcessUsers(mem.store)) {
-      mem.dirty = true;
-      scheduleUsageFlush();
-    }
-    mem.loaded = true;
-    return mem.store;
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'ENOENT') {
-      mem.store = createEmptyUsageStore();
-      mem.loaded = true;
-      return mem.store;
-    }
-    mem.loaded = false;
-    console.error('[USAGE STORE] Refusing to reset usage.json after read/parse error:', err);
-    throw err;
-  }
-}
-
-async function writeUsageStoreUnlocked(data: UsageStoreData): Promise<void> {
-  const targetPath = getUsageStorePath();
-  const dir = path.dirname(targetPath);
-  await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
-
-  const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    await fs.writeFile(
-      /*turbopackIgnore: true*/ tmpPath,
-      `${JSON.stringify(data, null, 2)}\n`,
-      'utf8'
-    );
-    await fs.rename(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ targetPath);
-  } catch (err) {
-    await fs.unlink(/*turbopackIgnore: true*/ tmpPath).catch(() => {});
-    throw err;
-  }
-}
-
-async function flushUsageStoreNow(): Promise<void> {
-  const mem = getUsageMemState();
-  if (!mem.dirty || !mem.loaded) return;
-  mem.dirty = false;
-  mem.lastFlushAt = Date.now();
-  pruneExcessUsers(mem.store);
-
-  try {
-    await writeUsageStoreUnlocked(mem.store);
-  } catch (err) {
-    mem.dirty = true;
-    console.warn('[USAGE STORE] Debounced disk flush failed:', err);
-  }
-}
-
-function scheduleUsageFlush(): void {
-  const mem = getUsageMemState();
-  mem.dirty = true;
-  if (mem.flushTimer) {
-    return; // Already scheduled within the 15s throttle window
-  }
-  const elapsed = Date.now() - mem.lastFlushAt;
-  const delay = Math.max(1000, FLUSH_DEBOUNCE_MS - elapsed);
-
-  mem.flushTimer = setTimeout(() => {
-    mem.flushTimer = null;
-    void runSerialized(() => flushUsageStoreNow());
-  }, delay);
-  if (typeof mem.flushTimer.unref === 'function') {
-    mem.flushTimer.unref();
-  }
+export function getDailyRetentionCutoffKey(now = Date.now()): string {
+  return getDateKeyUtc(now - (MAX_DAILY_RETENTION_DAYS - 1) * 86_400_000);
 }
 
 function clampHeartbeatDelta(raw: unknown, maxVal: number): number {
   const num = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(num) || num <= 0) return 0;
   return Math.min(maxVal, Math.round(num));
+}
+
+function pruneExcessUsersSync(db: SqliteDatabase): void {
+  const countRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM usage_users')
+    .get<{ cnt?: number | bigint }>();
+  const totalCount = Number(countRow?.cnt ?? 0);
+  if (totalCount <= MAX_USAGE_USERS) return;
+
+  const superAdminSet = new Set(getSuperAdminEmails());
+  let excess = totalCount - MAX_USAGE_USERS;
+
+  // Evict oldest inactive non-admin users first; ON DELETE CASCADE cleans usage_daily
+  const candidates = db
+    .prepare(
+      `SELECT email
+       FROM usage_users
+       ORDER BY CASE WHEN last_seen_at > 0 THEN last_seen_at ELSE first_seen_at END ASC`
+    )
+    .all<{ email: string }>();
+
+  const deleteStmt = db.prepare('DELETE FROM usage_users WHERE email = ?');
+  for (const row of candidates) {
+    if (excess <= 0) break;
+    if (superAdminSet.has(row.email)) continue;
+    deleteStmt.run(row.email);
+    excess -= 1;
+  }
 }
 
 export async function recordUsageHeartbeat(
@@ -381,57 +193,125 @@ export async function recordUsageHeartbeat(
       : undefined;
   const photoUrl = sanitizePhotoUrl(input.photoUrl);
 
-  return runSerialized(async () => {
-    const store = await readUsageStoreUnlocked();
-    const now = Date.now();
-    const todayKey = getDateKeyUtc(now);
-    const existing = store.users[email];
+  const db = getDatabase();
+  return runInTransaction(
+    db,
+    () => {
+      const now = Date.now();
+      const todayKey = getDateKeyUtc(now);
+      const cutoffKey = getDailyRetentionCutoffKey(now);
 
-    const daily = pruneDailyBuckets(existing?.daily ? { ...existing.daily } : {}, now);
-    const prevToday = daily[todayKey] || { activeSec: 0, listeningSec: 0, tracks: 0 };
+      const existing = db
+        .prepare(
+          `SELECT email, display_name, photo_url, total_active_sec, total_listening_sec,
+                  tracks_played, sessions_count, first_seen_at, last_seen_at, last_platform
+           FROM usage_users
+           WHERE email = ?`
+        )
+        .get<UsageUserRow>(email);
 
-    daily[todayKey] = {
-      activeSec: prevToday.activeSec + deltaActiveSec,
-      listeningSec: prevToday.listeningSec + deltaListeningSec,
-      tracks: prevToday.tracks + tracksDelta,
-    };
+      const hasActivity =
+        deltaActiveSec > 0 ||
+        deltaListeningSec > 0 ||
+        tracksDelta > 0 ||
+        Boolean(input.newSession);
 
-    const hasActivity =
-      deltaActiveSec > 0 || deltaListeningSec > 0 || tracksDelta > 0 || Boolean(input.newSession);
-    const nextSessions = existing
-      ? existing.sessionsCount === 0
-        ? hasActivity
-          ? 1
-          : 0
-        : existing.sessionsCount + (input.newSession ? 1 : 0)
-      : 1;
+      const existingSessions = toSafeNonNegInt(existing?.sessions_count);
+      const nextSessions = existing
+        ? existingSessions === 0
+          ? hasActivity
+            ? 1
+            : 0
+          : existingSessions + (input.newSession ? 1 : 0)
+        : 1;
 
-    const updatedRecord: UserUsageRecord = {
-      email,
-      ...(displayName || existing?.displayName
-        ? { displayName: displayName || existing?.displayName }
-        : {}),
-      ...(photoUrl || existing?.photoUrl ? { photoUrl: photoUrl || existing?.photoUrl } : {}),
-      totalActiveSec: (existing?.totalActiveSec || 0) + deltaActiveSec,
-      totalListeningSec: (existing?.totalListeningSec || 0) + deltaListeningSec,
-      tracksPlayed: (existing?.tracksPlayed || 0) + tracksDelta,
-      sessionsCount: nextSessions,
-      firstSeenAt: existing?.firstSeenAt || now,
-      lastSeenAt: now,
-      lastPlatform: platform,
-      daily,
-    };
+      const nextDisplayName = displayName ?? (existing?.display_name || undefined);
+      const nextPhotoUrl = photoUrl ?? (existing?.photo_url || undefined);
+      const nextTotalActive = toSafeNonNegInt(existing?.total_active_sec) + deltaActiveSec;
+      const nextTotalListening =
+        toSafeNonNegInt(existing?.total_listening_sec) + deltaListeningSec;
+      const nextTracksPlayed = toSafeNonNegInt(existing?.tracks_played) + tracksDelta;
+      const nextFirstSeenAt = toSafeNonNegInt(existing?.first_seen_at) || now;
 
-    store.users[email] = updatedRecord;
-    store.updatedAt = now;
-    pruneExcessUsers(store);
-    scheduleUsageFlush();
-    return updatedRecord;
-  });
+      db.prepare(
+        `INSERT INTO usage_users
+           (email, display_name, photo_url, total_active_sec, total_listening_sec,
+            tracks_played, sessions_count, first_seen_at, last_seen_at, last_platform)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+           display_name = excluded.display_name,
+           photo_url = excluded.photo_url,
+           total_active_sec = excluded.total_active_sec,
+           total_listening_sec = excluded.total_listening_sec,
+           tracks_played = excluded.tracks_played,
+           sessions_count = excluded.sessions_count,
+           first_seen_at = excluded.first_seen_at,
+           last_seen_at = excluded.last_seen_at,
+           last_platform = excluded.last_platform`
+      ).run(
+        email,
+        nextDisplayName ?? null,
+        nextPhotoUrl ?? null,
+        nextTotalActive,
+        nextTotalListening,
+        nextTracksPlayed,
+        nextSessions,
+        nextFirstSeenAt,
+        now,
+        platform
+      );
+
+      db.prepare(
+        `INSERT INTO usage_daily (email, date_key, active_sec, listening_sec, tracks)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(email, date_key) DO UPDATE SET
+           active_sec = active_sec + excluded.active_sec,
+           listening_sec = listening_sec + excluded.listening_sec,
+           tracks = tracks + excluded.tracks`
+      ).run(email, todayKey, deltaActiveSec, deltaListeningSec, tracksDelta);
+
+      // Indexed 90-day rolling retention cleanup
+      db.prepare('DELETE FROM usage_daily WHERE date_key < ?').run(cutoffKey);
+
+      pruneExcessUsersSync(db);
+
+      const dailyRows = db
+        .prepare(
+          `SELECT date_key, active_sec, listening_sec, tracks
+           FROM usage_daily
+           WHERE email = ? AND date_key >= ?`
+        )
+        .all<UsageDailyRow>(email, cutoffKey);
+
+      const daily: Record<string, DailyUsageBucket> = {};
+      for (const row of dailyRows) {
+        daily[row.date_key] = {
+          activeSec: toSafeNonNegInt(row.active_sec),
+          listeningSec: toSafeNonNegInt(row.listening_sec),
+          tracks: toSafeNonNegInt(row.tracks),
+        };
+      }
+
+      return {
+        email,
+        ...(nextDisplayName ? { displayName: nextDisplayName } : {}),
+        ...(nextPhotoUrl ? { photoUrl: nextPhotoUrl } : {}),
+        totalActiveSec: nextTotalActive,
+        totalListeningSec: nextTotalListening,
+        tracksPlayed: nextTracksPlayed,
+        sessionsCount: nextSessions,
+        firstSeenAt: nextFirstSeenAt,
+        lastSeenAt: now,
+        lastPlatform: platform,
+        daily,
+      };
+    },
+    'IMMEDIATE'
+  );
 }
 
 /**
- * Idempotently ensures an allowed user exists in usage.json (with zero counters)
+ * Idempotently ensures an allowed user exists in SQLite usage_users (with zero counters)
  * so openAccess / invited users immediately appear in Top Users without faking activity.
  */
 export async function ensureUserInUsageStore(
@@ -446,161 +326,198 @@ export async function ensureUserInUsageStore(
       ? rawDisplayName.trim().slice(0, 80)
       : undefined;
 
-  return runSerialized(async () => {
-    const store = await readUsageStoreUnlocked();
-    const existing = store.users[email];
+  const db = getDatabase();
+  runInTransaction(
+    db,
+    () => {
+      const existing = db
+        .prepare('SELECT email, display_name FROM usage_users WHERE email = ?')
+        .get<{ email: string; display_name: string | null }>(email);
 
-    if (!existing) {
-      const now = Date.now();
-      store.users[email] = {
-        email,
-        ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
-        totalActiveSec: 0,
-        totalListeningSec: 0,
-        tracksPlayed: 0,
-        sessionsCount: 0,
-        firstSeenAt: now,
-        lastSeenAt: 0,
-        daily: {},
-      };
-      store.updatedAt = now;
-      pruneExcessUsers(store);
-      scheduleUsageFlush();
-      return;
-    }
+      if (!existing) {
+        const now = Date.now();
+        db.prepare(
+          `INSERT OR IGNORE INTO usage_users
+             (email, display_name, photo_url, total_active_sec, total_listening_sec,
+              tracks_played, sessions_count, first_seen_at, last_seen_at, last_platform)
+           VALUES (?, ?, NULL, 0, 0, 0, 0, ?, 0, NULL)`
+        ).run(email, cleanDisplayName ?? null, now);
+        pruneExcessUsersSync(db);
+        return;
+      }
 
-    if (cleanDisplayName && !existing.displayName) {
-      store.users[email] = {
-        ...existing,
-        displayName: cleanDisplayName,
-      };
-      store.updatedAt = Date.now();
-      scheduleUsageFlush();
-    }
-  });
-}
-
-function sumPeriodMetrics(
-  rec: UserUsageRecord | undefined,
-  period: UsagePeriod,
-  todayKey: string,
-  last7Keys: string[]
-): { activeSec: number; listeningSec: number; tracksPlayed: number } {
-  if (!rec) {
-    return { activeSec: 0, listeningSec: 0, tracksPlayed: 0 };
-  }
-  if (period === 'all') {
-    return {
-      activeSec: rec.totalActiveSec,
-      listeningSec: rec.totalListeningSec,
-      tracksPlayed: rec.tracksPlayed,
-    };
-  }
-  if (period === 'today') {
-    const bucket = rec.daily[todayKey];
-    return {
-      activeSec: bucket?.activeSec || 0,
-      listeningSec: bucket?.listeningSec || 0,
-      tracksPlayed: bucket?.tracks || 0,
-    };
-  }
-
-  let activeSec = 0;
-  let listeningSec = 0;
-  let tracksPlayed = 0;
-  for (const key of last7Keys) {
-    const bucket = rec.daily[key];
-    if (!bucket) continue;
-    activeSec += bucket.activeSec;
-    listeningSec += bucket.listeningSec;
-    tracksPlayed += bucket.tracks;
-  }
-  return { activeSec, listeningSec, tracksPlayed };
+      if (cleanDisplayName && !existing.display_name) {
+        db.prepare('UPDATE usage_users SET display_name = ? WHERE email = ?').run(
+          cleanDisplayName,
+          email
+        );
+      }
+    },
+    'IMMEDIATE'
+  );
 }
 
 export async function getAdminUsageReport(
   period: UsagePeriod = 'all'
 ): Promise<AdminUsageReport> {
-  const [usageStore, accessStore] = await Promise.all([
-    runSerialized(() => readUsageStoreUnlocked()),
-    getAccessStoreSnapshot(),
-  ]);
-
+  const db = getDatabase();
   const now = Date.now();
   const todayKey = getDateKeyUtc(now);
-  const last7Keys = buildRecentDateKeys(7, now);
-
+  const sevenDayStartKey = getDateKeyUtc(now - 6 * 86_400_000);
   const superAdminSet = new Set(getSuperAdminEmails());
-  const whitelistedSet = new Set(accessStore.allowedEmails);
-  const allEmails = new Set<string>([
-    ...Object.keys(usageStore.users),
-    ...accessStore.allowedEmails,
-    ...superAdminSet,
-  ]);
 
-  const rows: AdminUsageUserRow[] = [];
-  let onlineNow = 0;
-  let activeUsersInPeriod = 0;
-  let totalActiveSec = 0;
-  let totalListeningSec = 0;
-  let totalTracksPlayed = 0;
+  return runInTransaction(
+    db,
+    () => {
+      const userRows = db
+        .prepare(
+          `SELECT email, display_name, photo_url, total_active_sec, total_listening_sec,
+                  tracks_played, sessions_count, first_seen_at, last_seen_at, last_platform
+           FROM usage_users`
+        )
+        .all<UsageUserRow>();
 
-  for (const email of allEmails) {
-    const rec = usageStore.users[email];
-    const metrics = sumPeriodMetrics(rec, period, todayKey, last7Keys);
-    const isOnline = Boolean(rec && rec.lastSeenAt > 0 && now - rec.lastSeenAt <= ONLINE_WINDOW_MS);
+      const whitelistedRows = db
+        .prepare('SELECT email FROM allowed_emails')
+        .all<{ email: string }>();
 
-    if (isOnline) onlineNow += 1;
-    if (metrics.activeSec > 0 || metrics.listeningSec > 0 || metrics.tracksPlayed > 0) {
-      activeUsersInPeriod += 1;
-    }
+      const usersByEmail = new Map<string, UsageUserRow>();
+      for (const row of userRows) {
+        usersByEmail.set(row.email, row);
+      }
 
-    totalActiveSec += metrics.activeSec;
-    totalListeningSec += metrics.listeningSec;
-    totalTracksPlayed += metrics.tracksPlayed;
+      const whitelistedSet = new Set(whitelistedRows.map((r) => r.email));
+      const allEmails = new Set<string>([
+        ...usersByEmail.keys(),
+        ...whitelistedSet,
+        ...superAdminSet,
+      ]);
 
-    rows.push({
-      email,
-      displayName: rec?.displayName || email.split('@')[0] || email,
-      ...(rec?.photoUrl ? { photoUrl: rec.photoUrl } : {}),
-      activeSec: metrics.activeSec,
-      listeningSec: metrics.listeningSec,
-      tracksPlayed: metrics.tracksPlayed,
-      totalActiveSec: rec?.totalActiveSec || 0,
-      totalListeningSec: rec?.totalListeningSec || 0,
-      totalTracksPlayed: rec?.tracksPlayed || 0,
-      sessionsCount: rec?.sessionsCount || 0,
-      firstSeenAt: rec?.firstSeenAt || null,
-      lastSeenAt: rec?.lastSeenAt || null,
-      lastPlatform: rec?.lastPlatform || null,
-      isOnline,
-      isSuperAdmin: superAdminSet.has(email),
-      isWhitelisted: whitelistedSet.has(email),
-    });
-  }
+      const periodMetricsByEmail = new Map<
+        string,
+        { activeSec: number; listeningSec: number; tracksPlayed: number }
+      >();
 
-  rows.sort((a, b) => {
-    if (b.activeSec !== a.activeSec) return b.activeSec - a.activeSec;
-    if (b.listeningSec !== a.listeningSec) return b.listeningSec - a.listeningSec;
-    if ((b.lastSeenAt || 0) !== (a.lastSeenAt || 0)) {
-      return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
-    }
-    return a.email.localeCompare(b.email);
-  });
+      if (period === 'today') {
+        const dailyRows = db
+          .prepare(
+            `SELECT email, active_sec, listening_sec, tracks
+             FROM usage_daily
+             WHERE date_key = ?`
+          )
+          .all<PeriodMetricRow>(todayKey);
+        for (const r of dailyRows) {
+          periodMetricsByEmail.set(r.email, {
+            activeSec: toSafeNonNegInt(r.active_sec),
+            listeningSec: toSafeNonNegInt(r.listening_sec),
+            tracksPlayed: toSafeNonNegInt(r.tracks),
+          });
+        }
+      } else if (period === '7d') {
+        const rangeRows = db
+          .prepare(
+            `SELECT email,
+                    SUM(active_sec) AS active_sec,
+                    SUM(listening_sec) AS listening_sec,
+                    SUM(tracks) AS tracks
+             FROM usage_daily
+             WHERE date_key >= ? AND date_key <= ?
+             GROUP BY email`
+          )
+          .all<PeriodMetricRow>(sevenDayStartKey, todayKey);
+        for (const r of rangeRows) {
+          periodMetricsByEmail.set(r.email, {
+            activeSec: toSafeNonNegInt(r.active_sec),
+            listeningSec: toSafeNonNegInt(r.listening_sec),
+            tracksPlayed: toSafeNonNegInt(r.tracks),
+          });
+        }
+      }
 
-  return {
-    period,
-    generatedAt: now,
-    onlineWindowSec: Math.round(ONLINE_WINDOW_MS / 1000),
-    storePath: getUsageStorePath(),
-    summary: {
-      totalUsers: rows.length,
-      activeUsersInPeriod,
-      onlineNow,
-      totalActiveSec,
-      totalListeningSec,
-      totalTracksPlayed,
+      const rows: AdminUsageUserRow[] = [];
+      let onlineNow = 0;
+      let activeUsersInPeriod = 0;
+      let totalActiveSec = 0;
+      let totalListeningSec = 0;
+      let totalTracksPlayed = 0;
+
+      for (const email of allEmails) {
+        const rec = usersByEmail.get(email);
+        const recTotalActive = toSafeNonNegInt(rec?.total_active_sec);
+        const recTotalListening = toSafeNonNegInt(rec?.total_listening_sec);
+        const recTotalTracks = toSafeNonNegInt(rec?.tracks_played);
+        const recLastSeenAt = toSafeNonNegInt(rec?.last_seen_at);
+        const recFirstSeenAt = toSafeNonNegInt(rec?.first_seen_at);
+
+        const metrics =
+          period === 'all'
+            ? {
+                activeSec: recTotalActive,
+                listeningSec: recTotalListening,
+                tracksPlayed: recTotalTracks,
+              }
+            : periodMetricsByEmail.get(email) || {
+                activeSec: 0,
+                listeningSec: 0,
+                tracksPlayed: 0,
+              };
+
+        const isOnline = Boolean(recLastSeenAt > 0 && now - recLastSeenAt <= ONLINE_WINDOW_MS);
+
+        if (isOnline) onlineNow += 1;
+        if (metrics.activeSec > 0 || metrics.listeningSec > 0 || metrics.tracksPlayed > 0) {
+          activeUsersInPeriod += 1;
+        }
+
+        totalActiveSec += metrics.activeSec;
+        totalListeningSec += metrics.listeningSec;
+        totalTracksPlayed += metrics.tracksPlayed;
+
+        rows.push({
+          email,
+          displayName: rec?.display_name || email.split('@')[0] || email,
+          ...(rec?.photo_url ? { photoUrl: rec.photo_url } : {}),
+          activeSec: metrics.activeSec,
+          listeningSec: metrics.listeningSec,
+          tracksPlayed: metrics.tracksPlayed,
+          totalActiveSec: recTotalActive,
+          totalListeningSec: recTotalListening,
+          totalTracksPlayed: recTotalTracks,
+          sessionsCount: toSafeNonNegInt(rec?.sessions_count),
+          firstSeenAt: recFirstSeenAt || null,
+          lastSeenAt: recLastSeenAt || null,
+          lastPlatform: sanitizePlatform(rec?.last_platform) || null,
+          isOnline,
+          isSuperAdmin: superAdminSet.has(email),
+          isWhitelisted: whitelistedSet.has(email),
+        });
+      }
+
+      rows.sort((a, b) => {
+        if (b.activeSec !== a.activeSec) return b.activeSec - a.activeSec;
+        if (b.listeningSec !== a.listeningSec) return b.listeningSec - a.listeningSec;
+        if ((b.lastSeenAt || 0) !== (a.lastSeenAt || 0)) {
+          return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+        }
+        return a.email.localeCompare(b.email);
+      });
+
+      return {
+        period,
+        generatedAt: now,
+        onlineWindowSec: Math.round(ONLINE_WINDOW_MS / 1000),
+        storePath: getUsageStorePath(),
+        summary: {
+          totalUsers: rows.length,
+          activeUsersInPeriod,
+          onlineNow,
+          totalActiveSec,
+          totalListeningSec,
+          totalTracksPlayed,
+        },
+        users: rows,
+      };
     },
-    users: rows,
-  };
+    'DEFERRED'
+  );
 }
