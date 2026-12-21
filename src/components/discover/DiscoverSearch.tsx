@@ -169,7 +169,11 @@ function saveForYouCache(
     return;
   }
   try {
-    const serializableTracks = data.tracks.slice(0, 30).map(({ buffer: _buf, ...rest }) => rest);
+    const serializableTracks = data.tracks.slice(0, 30).map((tr) => {
+      const copy = { ...tr };
+      delete copy.buffer;
+      return copy;
+    });
     const entry: CachedForYouFeed = {
       tracks: serializableTracks,
       meta: {
@@ -1951,12 +1955,12 @@ export const DiscoverSearch: React.FC = () => {
               </span>
             ) : activeTab === 'vault' ? (
               <span>
-                {t('discover.vaultStoragePrefix')}: <strong className="text-white/70">{t('discover.localArchive')}</strong> //{' '}
+                {t('discover.vaultStoragePrefix')}: <strong className="text-white/70">{t('discover.localArchive')}</strong> {'// '}
                 {formatTracksCount(displayedTracks.length)}
               </span>
             ) : activeTab === 'foryou' && !debouncedQuery ? (
               <span className="flex items-center gap-1.5 truncate">
-                <strong className="text-white/75">{t('discover.tabForYou')}</strong> //{' '}
+                <strong className="text-white/75">{t('discover.tabForYou')}</strong> {'// '}
                 {formatTracksCount(displayedTracks.length)}
                 {isForYouRefreshing && (
                   <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0 ml-1" />
@@ -1964,14 +1968,14 @@ export const DiscoverSearch: React.FC = () => {
               </span>
             ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
               <span>
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> {'// '}
                 {formatTracksCount(displayedTracks.length)}
                 {searchArtists.length > 0 ? ` • ${searchArtists.length} ${t('common.artists').toLowerCase()}` : ''}
                 {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} ${t('common.playlists').toLowerCase()}` : ''}
               </span>
             ) : (
               <span className="text-white/50">
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> //{' '}
+                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> {'// '}
                 {hasSearched && debouncedQuery
                   ? t('discover.noResultsFor', { query: debouncedQuery })
                   : activeTab === 'all' && streamNodeStatus === 'offline'

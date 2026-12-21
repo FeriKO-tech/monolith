@@ -878,7 +878,7 @@ export async function handleYoutubeStreamRequest(
     return liveStreamResponse();
   }
 
-  // Step A: Serve immediately if cached on disk (original or resolved mirror)
+  // Fast path: serve immediately if already cached on disk (original or resolved mirror)
   const cachedDiskFile =
     findCachedYtDiskFile(effectiveId, preferMp4) ||
     (effectiveId !== id ? findCachedYtDiskFile(id, preferMp4) : null);
@@ -1083,7 +1083,7 @@ export async function handleYoutubeStreamRequest(
   // into closed chunks so both Layer 2 probe and upstream proxy match what googlevideo accepts.
   const upstreamRange = clampUpstreamRangeHeader(clientRange);
 
-  // Step B: Direct Stream Proxy via Innertube / cached resolver + Smart Mirror Fallback
+  // Direct stream proxy via Innertube / cached resolver + Smart Mirror fallback.
   // If YouTube hasn't answered after 2.5s and title+artist are known, launch a lightweight
   // speculative SoundCloud search in the background (1 HTTP GET, 0 CPU, never blocks YouTube)
   // so fallback saves ~1.5s if YouTube turns out unavailable.
@@ -1602,7 +1602,7 @@ export async function handleYoutubeStreamRequest(
     if (scRecovered) return scRecovered;
   }
 
-  // Step C: Reliable disk cache fallback (uses mirrorId when a mirror was resolved)
+  // Disk cache fallback via singleflight yt-dlp download (uses mirrorId when a mirror was resolved)
   if (req.signal.aborted) {
     return new Response(null, { status: 499, headers: corsHeaders });
   }

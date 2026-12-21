@@ -1,17 +1,14 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   UploadCloud,
-  FileAudio,
   Play,
   Pause,
   CheckCircle2,
   AlertCircle,
   Trash2,
-  Sparkles,
   HardDriveDownload,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';

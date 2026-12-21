@@ -244,7 +244,7 @@ export const ThemeStudioModal: React.FC = () => {
                     {t('theme.title')}
                   </h2>
                   <p className="text-[10px] font-mono uppercase tracking-wider text-white/45 truncate">
-                    {t('theme.subtitlePrefix')} // {themeConfig.presetId.replace('-', ' ')}
+                    {t('theme.subtitlePrefix')} {'//'} {themeConfig.presetId.replace('-', ' ')}
                   </p>
                 </div>
               </div>

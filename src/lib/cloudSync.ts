@@ -197,7 +197,11 @@ function stripWaveforms(
   tracks?: StoredOnlineTrack[] | null
 ): Omit<StoredOnlineTrack, 'waveform'>[] {
   if (!Array.isArray(tracks)) return [];
-  return tracks.map(({ waveform, ...rest }) => rest);
+  return tracks.map((tr) => {
+    const copy = { ...tr };
+    delete copy.waveform;
+    return copy;
+  });
 }
 
 function normalizeIdList(raw: unknown): string[] {
@@ -808,7 +812,8 @@ function buildNormalizedRemoteProfile(
     .filter((pl) => pl?.id && !isPlaylistTombstoned(pl, mergedDeleted))
     .map((pl) => {
       const cleanSource = normalizePlaylistImportSource(pl.importSource);
-      const { importSource: _omitSource, ...restPl } = pl;
+      const restPl = { ...pl };
+      delete restPl.importSource;
       return {
         ...restPl,
         ...(cleanSource ? { importSource: cleanSource } : {}),

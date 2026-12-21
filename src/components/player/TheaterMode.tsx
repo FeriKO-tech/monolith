@@ -47,6 +47,7 @@ import {
   getCachedOfficialVideoClip,
 } from '@/lib/streamNode';
 import { CoverArt } from '@/components/ui/CoverArt';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { AudioVisualizer } from '@/components/visualizer/AudioVisualizer';
@@ -857,7 +858,19 @@ export const TheaterMode: React.FC = () => {
               }`}
               style={{ contain: 'strict' }}
             >
-              {bgReady && <AudioVisualizer fullscreen paused={isCinemaActive} />}
+              {bgReady && (
+                <ErrorBoundary
+                  variant="inline"
+                  moduleName="Visualizer"
+                  resetKey={visualizerMode}
+                  title={t('errorBoundary.visualizerTitle')}
+                  description={t('errorBoundary.visualizerDesc')}
+                  onReset={() => setVisualizerMode('bars')}
+                  className="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 max-w-sm w-[calc(100%-2rem)]"
+                >
+                  <AudioVisualizer fullscreen paused={isCinemaActive} />
+                </ErrorBoundary>
+              )}
             </div>
           )}
 

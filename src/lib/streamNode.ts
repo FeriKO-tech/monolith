@@ -508,7 +508,7 @@ let nodeState: StreamNodeState = {
 
 let firestoreUnsub: Unsubscribe | null = null;
 let firestoreSettleTimer: ReturnType<typeof setTimeout> | null = null;
-let listeners = new Set<(state: StreamNodeState) => void>();
+const listeners = new Set<(state: StreamNodeState) => void>();
 let activeAudiusHostCache = AUDIUS_FALLBACK_HOST;
 let firestoreInitialResolved = false;
 let firestoreDocConfirmedOffline = false;

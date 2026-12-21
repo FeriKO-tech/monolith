@@ -5,6 +5,8 @@ import dynamic from 'next/dynamic';
 import audioEngine from '@/lib/audioEngine';
 import { isElectron, isTauri } from '@/lib/platform';
 import { useMonolithStore } from '@/lib/store';
+import { useTranslation } from '@/lib/i18n';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 
 const WebGLVisualizer = dynamic(
   () => import('./WebGLVisualizer').then((m) => m.WebGLVisualizer),
@@ -34,6 +36,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   paused = false,
   className = '',
 }) => {
+  const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const visualizerMode = useMonolithStore((s) => s.visualizerMode);
   const isPlaying = useMonolithStore((s) => s.isPlaying);
@@ -786,12 +789,22 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
 
   if (visualizerMode === 'monolith3d') {
     return (
-      <WebGLVisualizer
-        fullscreen={fullscreen}
-        mini={mini}
-        paused={paused}
-        className={className}
-      />
+      <ErrorBoundary
+        variant="inline"
+        moduleName="3D Visualizer"
+        resetKey={visualizerMode}
+        title={t('errorBoundary.visualizerTitle')}
+        description={t('errorBoundary.visualizerDesc')}
+        onReset={() => useMonolithStore.getState().setVisualizerMode('bars')}
+        className="w-full max-w-sm mx-auto my-auto"
+      >
+        <WebGLVisualizer
+          fullscreen={fullscreen}
+          mini={mini}
+          paused={paused}
+          className={className}
+        />
+      </ErrorBoundary>
     );
   }
 

@@ -149,13 +149,11 @@ function saveOfflineTrackMeta(
   if (nextSourceType === 'pinned') {
     const existing = loadOnlineTracksFromStorage();
     if (!existing.some((t) => t.id === track.id)) {
-      const {
-        sourceType: _st,
-        autoCached: _ac,
-        lastPlayedAt: _lp,
-        sizeBytes: _sb,
-        ...onlineTrack
-      } = map[track.id];
+      const onlineTrack = { ...map[track.id] };
+      delete onlineTrack.sourceType;
+      delete onlineTrack.autoCached;
+      delete onlineTrack.lastPlayedAt;
+      delete onlineTrack.sizeBytes;
       saveOnlineTracksToStorage([onlineTrack, ...existing]);
     }
   }

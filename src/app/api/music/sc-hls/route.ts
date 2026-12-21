@@ -209,7 +209,7 @@ export async function GET(req: NextRequest) {
 
   const corsHeaders = getCorsHeaders(req);
 
-  // 1. MODE=SEG: Direct zero-disk ReadableStream proxy for a single SoundCloud CDN segment
+  // MODE=SEG: Direct zero-disk ReadableStream proxy for a single SoundCloud CDN segment
   if (isSeg) {
     const rawTarget = (searchParams.get('u') || '').trim();
     const ctTag: 'mp4' | 'mp3' = searchParams.get('ct') === 'mp3' ? 'mp3' : 'mp4';
@@ -332,7 +332,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // 2. MODE=PLAYLIST: Resolve SoundCloud HLS manifest and rewrite URIs to our signed proxy
+  // MODE=PLAYLIST: Resolve SoundCloud HLS manifest and rewrite URIs to our signed proxy
   const scId = (searchParams.get('id') || '').trim().replace(/^sc-/, '');
   if (!isValidSoundCloudTrackId(scId)) {
     return corsJson({ error: 'Invalid SoundCloud track ID' }, { status: 400 }, req);

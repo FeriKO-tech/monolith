@@ -46,7 +46,7 @@ export function normalizeLockscreenArtworkUrl(
       const parsed = new URL(resolved);
       const host = parsed.hostname.toLowerCase();
 
-      // 1. YouTube WebP -> clean JPEG
+      // YouTube WebP -> JPEG (iOS Lock Screen rejects WebP artwork)
       if (
         host === 'i.ytimg.com' ||
         host === 'i9.ytimg.com' ||
@@ -68,7 +68,7 @@ export function normalizeLockscreenArtworkUrl(
         }
       }
 
-      // 2. Google lh3 / yt3 artwork: strip `-rw` WebP suffix so Safari receives JPEG
+      // Google lh3 / yt3 artwork: strip `-rw` WebP suffix so Safari receives JPEG
       if (
         host.endsWith('.googleusercontent.com') ||
         host.endsWith('.ggpht.com')
@@ -82,7 +82,7 @@ export function normalizeLockscreenArtworkUrl(
         };
       }
 
-      // 3. SoundCloud artwork: ensure `-t500x500.jpg` JPEG
+      // SoundCloud artwork: request `-t500x500.jpg` JPEG
       if (host === 'sndcdn.com' || host.endsWith('.sndcdn.com')) {
         parsed.protocol = 'https:';
         parsed.pathname = parsed.pathname

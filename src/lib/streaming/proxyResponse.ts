@@ -304,7 +304,7 @@ export async function streamFile(filePath: string, req: NextRequest): Promise<Re
     });
   }
 
-  // Full file request (status 200) — streamed via ReadStream (zero full-file RAM buffering)
+  // Full file request (status 200) - streamed via ReadStream (zero full-file RAM buffering)
   const fileStream = fs.createReadStream(filePath);
 
   const headers = new Headers(corsHeaders);

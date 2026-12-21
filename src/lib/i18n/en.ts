@@ -1920,4 +1920,11 @@ export const en: Dictionary = {
       socialAction: 'Open Theme Studio',
     },
   },
+  errorBoundary: {
+    sectionTitle: 'Section temporarily unavailable',
+    sectionDesc: 'Playback continues in the background. Reset this section to restore it.',
+    visualizerTitle: 'Visualizer paused',
+    visualizerDesc: 'Graphics context reset. Audio playback continues without interruption.',
+    retryBtn: 'Reset section',
+  },
 };

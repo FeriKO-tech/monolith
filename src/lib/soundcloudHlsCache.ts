@@ -253,8 +253,7 @@ function persistScBufferToDiskInBackground(
   const tmpPath = path.join(SC_CACHE_DIR, buildScTempOutputFilename(scTrackId, nonce, ext));
   const { pendingDiskWrites } = getScHlsState();
 
-  let writeJob: Promise<string | null> | undefined;
-  writeJob = (async (): Promise<string | null> => {
+  const writeJob: Promise<string | null> = (async (): Promise<string | null> => {
     try {
       await fs.promises.writeFile(tmpPath, buffer);
       await fs.promises.rename(tmpPath, finalPath);
@@ -266,14 +265,15 @@ function persistScBufferToDiskInBackground(
       } catch {}
       console.warn(`[SC CACHE] Background disk write failed for ${scTrackId}:`, err);
       return null;
-    } finally {
-      if (writeJob && pendingDiskWrites.get(scTrackId) === writeJob) {
-        pendingDiskWrites.delete(scTrackId);
-      }
     }
   })();
 
   pendingDiskWrites.set(scTrackId, writeJob);
+  void writeJob.finally(() => {
+    if (pendingDiskWrites.get(scTrackId) === writeJob) {
+      pendingDiskWrites.delete(scTrackId);
+    }
+  });
   return finalPath;
 }
 

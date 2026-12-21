@@ -1873,4 +1873,11 @@ export interface Dictionary {
       socialAction: string;
     };
   };
+  errorBoundary: {
+    sectionTitle: string;
+    sectionDesc: string;
+    visualizerTitle: string;
+    visualizerDesc: string;
+    retryBtn: string;
+  };
 }

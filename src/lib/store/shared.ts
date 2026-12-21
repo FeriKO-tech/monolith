@@ -67,6 +67,7 @@ import {
   toJamTrackItem,
   type JamRoomDoc,
 } from '../jamEngine';
+import { logger } from '../logger';
 import { t, type Locale } from '../i18n/core';
 import type {
   DualGraphRadioResponse,
@@ -1589,7 +1590,7 @@ export function handleAudioPlaybackFailure(
   const capturedToken = storeRuntime.playbackRequestToken;
   const activeEl = audioEngine.activeAudioElement;
   const mediaErr = activeEl?.error;
-  console.warn('[PLAYER ERROR] Audio playback failed:', {
+  logger.warn('[PLAYER ERROR] Audio playback failed:', {
     trackId: failedTrack?.id || null,
     source: failedTrack?.source || null,
     rawMessage,
@@ -1741,7 +1742,7 @@ export async function preloadStandbyDeckForNextTrack(): Promise<void> {
       }
     }
   } catch (err) {
-    console.warn('[PRELOAD STANDBY ERROR]', err);
+    logger.debug('[PRELOAD STANDBY ERROR]', err);
   } finally {
     if (preloadGen === storeRuntime.standbyPreloadToken) {
       storeRuntime.isStandbyPreloading = false;

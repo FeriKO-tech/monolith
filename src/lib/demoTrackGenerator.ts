@@ -37,7 +37,6 @@ async function renderTrack(sampleRate: number, duration: number, renderFn: (ctx:
 
 export async function generatePhonk(duration = 30): Promise<AudioBuffer> {
   return renderTrack(44100, duration, (ctx) => {
-    const sr = ctx.sampleRate;
     const master = ctx.createGain();
     master.gain.value = 0.35;
     master.connect(ctx.destination);

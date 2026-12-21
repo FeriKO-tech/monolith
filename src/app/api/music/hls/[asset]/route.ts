@@ -652,7 +652,7 @@ export async function GET(req: NextRequest, context: HlsRouteContext) {
 
     // 2. INIT SEGMENT: /api/music/hls/init.mp4
     if (isInit) {
-      let cachedMeta = getCachedYtHlsMeta(effectiveId, stream);
+      const cachedMeta = getCachedYtHlsMeta(effectiveId, stream);
       if (!cachedMeta) {
         const early = await warmYtHeadChunkEarlyHeader(effectiveId, stream, true, req.signal);
         if (early?.initSegment) {

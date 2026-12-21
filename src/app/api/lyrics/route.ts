@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
       getUrl += `&duration=${Math.round(duration)}`;
     }
 
-    let res = await fetch(getUrl, {
+    const res = await fetch(getUrl, {
       headers,
       signal: AbortSignal.timeout(7000),
       next: { revalidate: 3600 },

@@ -10,7 +10,6 @@ import {
   BarChart2,
   Orbit,
   Box,
-  Cloud,
   LogOut,
   Palette,
   Activity,

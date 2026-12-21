@@ -566,9 +566,11 @@ async function searchYoutubeUgcFallback(
           sampleRate: '48.0 kHz',
         };
       });
-    return filterMusicOnlyTracks(normalized, { origin: 'youtube-web' }).map(
-      ({ channel: _ch, ...track }) => track
-    );
+    return filterMusicOnlyTracks(normalized, { origin: 'youtube-web' }).map((item) => {
+      const copy = { ...item };
+      delete (copy as { channel?: string }).channel;
+      return copy;
+    });
   } catch {
     return [];
   }

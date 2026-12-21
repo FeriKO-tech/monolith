@@ -47,6 +47,7 @@ import {
 } from '../../streamNode';
 import { formatFirestoreSocialError } from '../../firestoreSocialUtils';
 import { pushJamPlaybackState } from '../../jamEngine';
+import { logger } from '../../logger';
 import { t } from '../../i18n/core';
 import type {
   ActiveAudioMeta,
@@ -449,8 +450,8 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
         }
       }
 
-      // 0. PRIORITY CHECK: Play from IndexedDB Offline Cache first (zero network, low RAM streaming).
-      // Check in-memory offlineTrackIds / autoOfflineIds first so online track taps on iOS never stall on IndexedDB.
+      // Check IndexedDB offline cache first for zero-network, low-RAM streaming.
+      // Consult in-memory offlineTrackIds / autoOfflineIds first so online track taps on iOS never stall on IndexedDB.
       const { offlineTrackIds: cachedPinnedIds, autoOfflineIds: cachedAutoIds } = get();
       const shouldProbeOfflineVault =
         cachedPinnedIds.includes(effectiveTrack.id) ||
@@ -506,19 +507,19 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
                 );
                 return;
               }
-              console.warn('[OFFLINE PLAYBACK FALLBACK]', err);
+              logger.debug('[OFFLINE PLAYBACK FALLBACK]', err);
               revokeActiveOfflineAudioUrl();
             }
           }
         } catch (err) {
           if (reqId !== storeRuntime.playbackRequestToken) return;
-          console.warn('[OFFLINE CACHE CHECK ERROR]', err);
+          logger.debug('[OFFLINE CACHE CHECK ERROR]', err);
         }
       }
 
       if (reqId !== storeRuntime.playbackRequestToken) return;
 
-      // 1. ONLINE STREAMING PLAYBACK
+      // Online stream playback
       if (effectiveTrack.streamUrl) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           if (storeRuntime.pendingJamBroadcastTrackId === effectiveTrack.id) {
@@ -616,14 +617,14 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
             );
             return;
           }
-          console.error('Streaming playback error:', err);
+          logger.warn('Streaming playback error:', err);
           const msg = err instanceof Error ? err.message : String((err as { message?: string })?.message || '');
           handleAudioPlaybackFailure(msg, reqId);
         }
         return;
       }
 
-      // 2. BUFFER / LOCAL FILE PLAYBACK
+      // Local AudioBuffer playback
       let activeBuffer = activeTrack.buffer;
       const localMeta: ActiveAudioMeta = {
         mimeType: activeTrack.localFile?.type || 'AUDIO',
@@ -647,7 +648,7 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
           }
         } catch (err) {
           if (reqId !== storeRuntime.playbackRequestToken) return;
-          console.error('Error lazily decoding audio on demand:', err);
+          logger.error('Error lazily decoding audio on demand:', err);
         } finally {
           if (reqId === storeRuntime.playbackRequestToken) {
             set({ isBuffering: false });
@@ -873,7 +874,7 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
         set({ queue: latestQueue, currentTrack: effectiveTrack });
       }
 
-      // 0. Check Offline Cache first
+      // Prefer offline vault copy before streaming over network
       try {
         const offlineDetails = await getOfflineAudioDetails(effectiveTrack.id);
         if (reqId !== storeRuntime.playbackRequestToken) return;
@@ -1001,7 +1002,7 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
           if (storeRuntime.pendingJamBroadcastTrackId === effectiveTrack.id) {
             storeRuntime.pendingJamBroadcastTrackId = null;
           }
-          console.error('Dual-Deck transition playback error:', err);
+          logger.warn('Dual-Deck transition playback error:', err);
           const msg = err instanceof Error ? err.message : String((err as { message?: string })?.message || '');
           handleAudioPlaybackFailure(msg, reqId);
         }
@@ -1019,7 +1020,7 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
             }
           } catch (err) {
             if (reqId !== storeRuntime.playbackRequestToken) return;
-            console.error('Error lazily decoding local track on transition:', err);
+            logger.error('Error lazily decoding local track on transition:', err);
           } finally {
             if (reqId === storeRuntime.playbackRequestToken) {
               set({ isBuffering: false });

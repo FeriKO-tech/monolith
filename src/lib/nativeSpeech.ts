@@ -10,6 +10,7 @@ import type {
   SpeechRecognitionPartialResultEvent,
   SpeechRecognitionPlugin,
 } from '@capgo/capacitor-speech-recognition';
+import { logger } from './logger';
 import { isCapacitor } from './platform';
 import {
   resolveNativeSpeechLocale,
@@ -79,8 +80,8 @@ async function loadSpeechRecognitionPlugin(): Promise<SpeechRecognitionPlugin | 
       activePluginRef = mod.SpeechRecognition;
       return activePluginRef;
     }
-  } catch {
-    // Graceful fallback if plugin module cannot load
+  } catch (err) {
+    logger.debug('[STT] Native SpeechRecognition plugin unavailable, falling back:', err);
   }
   return null;
 }

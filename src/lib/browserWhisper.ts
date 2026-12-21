@@ -3,6 +3,7 @@
 // or model weights ever enter the initial page bundle.
 'use client';
 
+import { logger } from './logger';
 import type {
   SttLanguage,
   SttLanguageSelection,
@@ -418,7 +419,8 @@ async function loadWhisperPipeline(
     if (canTryWebGpu) {
       try {
         entry = await createForDevice('webgpu');
-      } catch {
+      } catch (err) {
+        logger.debug('[STT] Browser Whisper WebGPU init failed, falling back to WASM:', err);
         webGpuDisabledForSession = true;
         entry = await createForDevice('wasm');
       }
@@ -560,7 +562,7 @@ export async function transcribeWithBrowserWhisper(
   };
 
   try {
-    let text = await runInference(entry);
+    const text = await runInference(entry);
     if (signal?.aborted) {
       return {
         ok: false,
@@ -599,6 +601,7 @@ export async function transcribeWithBrowserWhisper(
 
     // If WebGPU inference failed at runtime (e.g. broken shader/driver), transparently retry once on WASM q8
     if (entry.device === 'webgpu') {
+      logger.debug('[STT] Browser Whisper WebGPU inference failed, retrying on WASM:', err);
       webGpuDisabledForSession = true;
       loadedPipelines.delete(quality);
       try {

@@ -95,7 +95,7 @@ function moveDirSafe(src, dest) {
   }
   try {
     fs.renameSync(src, dest);
-  } catch (err) {
+  } catch {
     // Windows fallback if locked by antivirus/indexing temporarily
     fs.cpSync(src, dest, { recursive: true });
     fs.rmSync(src, { recursive: true, force: true });

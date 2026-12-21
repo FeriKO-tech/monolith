@@ -3,6 +3,7 @@
 'use client';
 
 import { LiveBpmTracker } from './bpmDetector';
+import { logger } from './logger';
 import { isIOS } from './platform';
 import { computeStreamRetryDelayMs, shouldIgnoreDeckMediaError } from './playbackGuard';
 
@@ -665,7 +666,7 @@ class AudioEngine {
           sourceNode = this.ctx.createMediaElementSource(audio);
           sourceNode.connect(gainNode);
         } catch (err) {
-          console.warn(`[AUDIO DECK] Failed to attach media source for ${id}:`, err);
+          logger.debug(`[AUDIO DECK] Failed to attach media source for ${id}:`, err);
         }
       }
 
@@ -1840,7 +1841,7 @@ class AudioEngine {
   ): string {
     const rawMsg = (err?.message || '').trim();
     const code = err?.code ?? 0;
-    console.warn(
+    logger.debug(
       `[AUDIO ENGINE] Deck ${deckId} media error (code=${code || 'unknown'}, direct=${this._directElementMode}): ${rawMsg || '(empty message)'}`,
       srcUrl ? srcUrl.slice(0, 180) : ''
     );
@@ -1876,11 +1877,11 @@ class AudioEngine {
       lower.includes('no supported source') ||
       lower.includes('not supported')
     ) {
-      console.warn(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
+      logger.debug(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
       return 'MEDIA_ERR_SRC_NOT_SUPPORTED';
     }
     if (lower.includes('decode') || lower.includes('format error')) {
-      console.warn(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
+      logger.debug(`[AUDIO ENGINE] Sanitized ${deckId} exception:`, msg);
       return 'MEDIA_ERR_DECODE';
     }
     return msg || fallback;
@@ -2861,7 +2862,7 @@ class AudioEngine {
         this.rampAntiClickGain(1, 0.025, 0);
         this._onTelemetryChange?.();
       }
-    } catch (err: any) {
+    } catch {
       if (reqId !== this._playRequestId) return;
       this._isPlaying = false;
       this.syncPlaybackTicker();

@@ -1,5 +1,6 @@
 // ECHOLITH - Library Vault, Likes, Followed Artists, Offline Cache & Boot Hydration Slice
 import audioEngine, { type DSPPreset, type VisualizerMode } from '../../audioEngine';
+import { logger } from '../../logger';
 import { scheduleCloudSync } from '../../cloudSync';
 import {
   applyLocaleToDocument,
@@ -159,7 +160,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
         autoStorageBytes: stats.autoBytes,
       });
     } catch (err) {
-      console.warn('[OFFLINE STATUS REFRESH ERROR]', err);
+      logger.debug('[OFFLINE STATUS REFRESH ERROR]', err);
     }
   },
 
@@ -257,7 +258,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       return true;
     } catch (err: unknown) {
       if (!externalSignal?.aborted) {
-        console.warn('[OFFLINE DOWNLOAD ERROR]', track.title, err);
+        logger.debug('[OFFLINE DOWNLOAD ERROR]', track.title, err);
         const isAbort = (err as { name?: string })?.name === 'AbortError';
         const msg = isAbort
           ? `Download timed out for "${track.title}"`
@@ -421,7 +422,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       await removeOfflineTrackFromVault(trackId);
       await get().refreshOfflineStatus();
     } catch (err) {
-      console.warn('[OFFLINE REMOVE ERROR]', err);
+      logger.debug('[OFFLINE REMOVE ERROR]', err);
     }
   },
 
@@ -430,7 +431,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       await clearAutoOfflineCache();
       await get().refreshOfflineStatus();
     } catch (err) {
-      console.warn('[OFFLINE CLEAR AUTO ERROR]', err);
+      logger.debug('[OFFLINE CLEAR AUTO ERROR]', err);
     }
   },
 
@@ -446,7 +447,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
         autoStorageBytes: 0,
       });
     } catch (err) {
-      console.warn('[OFFLINE CLEAR ALL ERROR]', err);
+      logger.debug('[OFFLINE CLEAR ALL ERROR]', err);
     }
   },
 
@@ -501,7 +502,7 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       await deleteLocalTrack(trackId);
       await removeOfflineTrackFromVault(trackId);
     } catch (err) {
-      console.warn('Failed to delete track from IndexedDB:', err);
+      logger.warn('Failed to delete track from IndexedDB:', err);
     }
 
     const currentOnlineSaved = loadOnlineTracksFromStorage();
@@ -633,8 +634,8 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
   hydrateStorage: async () => {
     if (typeof window === 'undefined') return;
 
-    // 0a. Wire Stream Node Router & self-recovery listeners synchronously at boot (t = 0ms)
-    // before any async IndexedDB hydration, so UI boot timeouts never delay or cancel /api/health checks.
+    // Wire Stream Node Router synchronously at boot (t = 0ms) before async IndexedDB hydration
+    // so boot timeouts never delay or cancel /api/health checks.
     const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
     set({ isOnline: isOnlineNow });
 
@@ -680,16 +681,12 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       });
     }
 
-    // Hydrate initial connectivity immediately before any async IndexedDB / network tasks
-    set({ isOnline: typeof navigator === 'undefined' || navigator.onLine !== false });
-
-    // Hydrate Offline Audio Cache status with protective 2000ms timeout so boot never hangs
+    // Bounded 2000ms timeout prevents slow IndexedDB cold open from stalling app boot
     await Promise.race([
       get().refreshOfflineStatus(),
       new Promise<void>((resolve) => setTimeout(resolve, 2000)),
     ]);
 
-    // 0. Hydrate saved online tracks into library
     const savedOnline = loadOnlineTracksFromStorage().filter((so) => !isLegacyDemoTrack(so));
     if (savedOnline.length > 0) {
       const { library } = get();
@@ -711,7 +708,6 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
     // Hydrate local playlists synchronously before auth listeners so guest/redirect merges never see empty playlists
     get().rebuildPlaylistsFromLibrary();
 
-    // 1. Hydrate liked IDs, followed artists & friends
     const liked = loadLikedFromStorage();
     if (Object.keys(liked).length > 0) {
       set({ likedIds: liked });
@@ -725,13 +721,11 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       set({ friendUids: storedFriendUids });
     }
 
-    // 2. Hydrate custom DSP presets
     const customPresets = loadCustomDSPPresetsFromStorage();
     if (customPresets.length > 0) {
       set({ customDSPPresets: customPresets });
     }
 
-    // 3. Hydrate DSP, Theme and UI settings
     const savedTheme = loadThemeFromStorage();
     set({ themeConfig: savedTheme });
     applyThemeToDocument(savedTheme, null);
@@ -875,7 +869,6 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       set({ tasteOnboardingDone: false });
     }
 
-    // 4. Wire Firebase Auth & Firestore Cloud Sync Subscriptions (once)
     wireAuthAndCloudSyncSubscriptions(set, get);
   },
 

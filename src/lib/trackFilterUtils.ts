@@ -20,7 +20,7 @@ const GENERIC_ARTIST_NAMES = new Set([
 
 export function normalizePrimaryArtistKey(rawArtist?: string | null): string {
   if (!rawArtist) return '';
-  let s = String(rawArtist)
+  const s = String(rawArtist)
     .toLowerCase()
     .replace(/\s*-\s*topic\b/gi, '')
     .replace(/\bvevo\b/gi, '')

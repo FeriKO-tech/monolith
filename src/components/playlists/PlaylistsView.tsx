@@ -330,7 +330,7 @@ export const PlaylistsView: React.FC = () => {
     return map;
   }, [collabPlaylists]);
 
-  const { userMappedPlaylists, externalCollabPlaylists, allPlaylists } = useMemo(() => {
+  const { allPlaylists } = useMemo(() => {
     const linkedCollabIds = new Set<string>();
 
     const mappedUser = playlists.map((pl) => {

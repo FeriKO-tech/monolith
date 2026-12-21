@@ -779,7 +779,11 @@ export async function cleanupLegacyDemoStorage(): Promise<string[]> {
 export function saveOnlineTracksToStorage(tracks: StoredOnlineTrack[]): void {
   if (typeof window === 'undefined') return;
   try {
-    const stripped = tracks.map(({ waveform, ...rest }) => rest);
+    const stripped = tracks.map((tr) => {
+      const copy = { ...tr };
+      delete copy.waveform;
+      return copy;
+    });
     localStorage.setItem(ONLINE_SAVED_KEY, JSON.stringify(stripped));
   } catch (err) {
     console.error('Failed to save online tracks to localStorage:', err);
@@ -837,9 +841,11 @@ function writePlaylistsImmediate(serialized: SerializedPlaylist[]): void {
   } catch (err) {
     // Fallback when localStorage quota is tight: save playlist metadata & trackIds without cachedTracks
     try {
-      const compactSerialized: SerializedPlaylist[] = serialized.map(
-        ({ cachedTracks: _omit, ...rest }) => rest
-      );
+      const compactSerialized: SerializedPlaylist[] = serialized.map((item) => {
+        const copy = { ...item };
+        delete copy.cachedTracks;
+        return copy;
+      });
       localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(compactSerialized));
       console.warn(
         'localStorage quota exceeded for playlists; saved lightweight playlists without cachedTracks.'
@@ -943,7 +949,13 @@ export function savePlaylistsToStorage(
       ...(cleanImportSource ? { importSource: cleanImportSource } : {}),
       trackIds: pl.tracks.map((t) => t.id),
       // Store compact representation of tracks without waveform/buffer for fast offline recovery
-      cachedTracks: pl.tracks.map(({ waveform, buffer, localFile, ...rest }) => rest),
+      cachedTracks: pl.tracks.map((tr) => {
+        const copy = { ...tr };
+        delete copy.waveform;
+        delete copy.buffer;
+        delete copy.localFile;
+        return copy;
+      }),
       createdAt,
       updatedAt,
     };

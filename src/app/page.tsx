@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useShallow } from 'zustand/react/shallow';
 import { useMonolithStore, TrackItem, buildForYouPayloadFromStore } from '@/lib/store';
@@ -16,7 +16,7 @@ import { t as translateKey } from '@/lib/i18n/core';
 import { notifyWebUpdateFromServiceWorker } from '@/lib/appUpdater';
 
 // Core first-paint shell components (static)
-import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { DesktopTitlebar, DESKTOP_NAV_BACK_EVENT, DESKTOP_NAV_FORWARD_EVENT } from '@/components/layout/DesktopTitlebar';
@@ -744,6 +744,83 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     }))
   );
 
+  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
+  const [isMiniPlayerVisible, setIsMiniPlayerVisible] = useState(false);
+  const miniLyricsCacheRef = useRef<Map<string, SyncedLyricLine[] | null>>(new Map());
+  const miniLyricsOffsetCacheRef = useRef<Map<string, number>>(new Map());
+  const lastMiniBroadcastRef = useRef<{ atWall: number; lyricLine: string | null; atSec: number }>({
+    atWall: 0,
+    lyricLine: null,
+    atSec: 0,
+  });
+
+  const computeCurrentMiniLyricLine = useCallback(
+    (ct: TrackItem | null, elapsed: number): string | null => {
+      if (!ct) return null;
+      const lines =
+        ct.syncedLyrics && ct.syncedLyrics.length > 0
+          ? ct.syncedLyrics
+          : miniLyricsCacheRef.current.get(ct.id) ?? null;
+      if (!lines || lines.length === 0) return null;
+
+      let offsetSec = miniLyricsOffsetCacheRef.current.get(ct.id);
+      if (offsetSec === undefined) {
+        offsetSec = 0;
+        try {
+          const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
+          if (raw) {
+            const parsed = Number.parseFloat(raw);
+            if (Number.isFinite(parsed)) offsetSec = parsed;
+          }
+        } catch {}
+        if (miniLyricsOffsetCacheRef.current.size >= 80) {
+          const oldest = miniLyricsOffsetCacheRef.current.keys().next().value;
+          if (oldest) miniLyricsOffsetCacheRef.current.delete(oldest);
+        }
+        miniLyricsOffsetCacheRef.current.set(ct.id, offsetSec);
+      }
+      const adjusted = elapsed + offsetSec + 0.15;
+      let lyricLine: string | null = null;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].time <= adjusted) {
+          const trimmed = lines[i].text.trim();
+          if (trimmed) lyricLine = trimmed;
+        } else {
+          break;
+        }
+      }
+      return lyricLine;
+    },
+    []
+  );
+
+  const pushMiniState = useCallback(() => {
+    if (!isDesktopApp()) return;
+    const s = useMonolithStore.getState();
+    const ct = s.currentTrack;
+    const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
+    const dur = ct ? ct.duration || audioEngine.duration || 0 : 0;
+    const isLiked = Boolean(ct && s.likedIds[ct.id]);
+    const lyricLine = computeCurrentMiniLyricLine(ct, elapsed);
+
+    lastMiniBroadcastRef.current = {
+      atWall: Date.now(),
+      lyricLine,
+      atSec: elapsed,
+    };
+
+    void broadcastMiniPlayerState({
+      title: ct?.title || '',
+      artist: ct?.artist || '',
+      coverUrl: ct?.coverUrl || null,
+      isPlaying: s.isPlaying,
+      isLiked,
+      currentTime: elapsed,
+      duration: dur,
+      lyricLine,
+    });
+  }, [computeCurrentMiniLyricLine]);
+
   // Deep-link ?profile=<uid> + Windows Tauri Tray action listener
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -771,23 +848,13 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
           state.toggleLike(state.currentTrack.id);
         }
       } else if (detail === 'request_state' || detail === 'request_mini_state') {
-        pushMiniStateRef.current();
+        pushMiniState();
       }
     });
     return () => {
       unsubTray();
     };
-  }, [openFriendProfile]);
-
-  // Windows Tauri Floating Mini-Player State + Live Karaoke Line Broadcaster
-  const [isMiniPlayerVisible, setIsMiniPlayerVisible] = useState(false);
-  const miniLyricsCacheRef = useRef<Map<string, SyncedLyricLine[] | null>>(new Map());
-  const miniLyricsOffsetCacheRef = useRef<Map<string, number>>(new Map());
-  const lastMiniBroadcastRef = useRef<{ atWall: number; lyricLine: string | null; atSec: number }>({
-    atWall: 0,
-    lyricLine: null,
-    atSec: 0,
-  });
+  }, [openFriendProfile, pushMiniState]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -806,89 +873,28 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     };
   }, []);
 
-  const computeCurrentMiniLyricLine = (
-    ct: TrackItem | null,
-    elapsed: number
-  ): string | null => {
-    if (!ct) return null;
-    const lines =
-      ct.syncedLyrics && ct.syncedLyrics.length > 0
-        ? ct.syncedLyrics
-        : miniLyricsCacheRef.current.get(ct.id) ?? null;
-    if (!lines || lines.length === 0) return null;
-
-    let offsetSec = miniLyricsOffsetCacheRef.current.get(ct.id);
-    if (offsetSec === undefined) {
-      offsetSec = 0;
-      try {
-        const raw = localStorage.getItem(`monolith_lyrics_offset_${ct.id}`);
-        if (raw) {
-          const parsed = Number.parseFloat(raw);
-          if (Number.isFinite(parsed)) offsetSec = parsed;
-        }
-      } catch {}
-      if (miniLyricsOffsetCacheRef.current.size >= 80) {
-        const oldest = miniLyricsOffsetCacheRef.current.keys().next().value;
-        if (oldest) miniLyricsOffsetCacheRef.current.delete(oldest);
-      }
-      miniLyricsOffsetCacheRef.current.set(ct.id, offsetSec);
-    }
-    const adjusted = elapsed + offsetSec + 0.15;
-    let lyricLine: string | null = null;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].time <= adjusted) {
-        const trimmed = lines[i].text.trim();
-        if (trimmed) lyricLine = trimmed;
-      } else {
-        break;
-      }
-    }
-    return lyricLine;
-  };
-
-  const pushMiniStateRef = useRef<() => void>(() => {});
-  pushMiniStateRef.current = () => {
-    if (!isDesktopApp()) return;
-    const s = useMonolithStore.getState();
-    const ct = s.currentTrack;
-    const elapsed = audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime;
-    const dur = ct ? ct.duration || audioEngine.duration || 0 : 0;
-    const isLiked = Boolean(ct && s.likedIds[ct.id]);
-    const lyricLine = computeCurrentMiniLyricLine(ct, elapsed);
-
-    lastMiniBroadcastRef.current = {
-      atWall: Date.now(),
-      lyricLine,
-      atSec: elapsed,
-    };
-
-    void broadcastMiniPlayerState({
-      title: ct?.title || '',
-      artist: ct?.artist || '',
-      coverUrl: ct?.coverUrl || null,
-      isPlaying: s.isPlaying,
-      isLiked,
-      currentTime: elapsed,
-      duration: dur,
-      lyricLine,
-    });
-  };
-
   useEffect(() => {
     if (!isDesktopApp()) return;
     return listenMiniPlayerVisibility((visible) => {
       setIsMiniPlayerVisible(visible);
       if (visible) {
-        pushMiniStateRef.current();
+        pushMiniState();
       }
     });
-  }, []);
+  }, [pushMiniState]);
 
   // Keep native last_mini_state snapshot fresh on track/playback/like changes even when mini is hidden
   useEffect(() => {
     if (!isDesktopApp()) return;
-    pushMiniStateRef.current();
-  }, [currentTrack?.id, currentTrack?.duration, currentTrack?.coverUrl, isPlaying, isCurrentLiked]);
+    pushMiniState();
+  }, [
+    currentTrack?.id,
+    currentTrack?.duration,
+    currentTrack?.coverUrl,
+    isPlaying,
+    isCurrentLiked,
+    pushMiniState,
+  ]);
 
   // Fetch synced lyrics once per track when mini-player is visible
   useEffect(() => {
@@ -898,12 +904,12 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
 
     if (currentTrack.syncedLyrics && currentTrack.syncedLyrics.length > 0) {
       miniLyricsCacheRef.current.set(trackId, currentTrack.syncedLyrics);
-      pushMiniStateRef.current();
+      pushMiniState();
       return;
     }
 
     if (miniLyricsCacheRef.current.has(trackId)) {
-      pushMiniStateRef.current();
+      pushMiniState();
       return;
     }
 
@@ -920,7 +926,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
         }
         miniLyricsCacheRef.current.set(trackId, lines);
         if (lines) {
-          pushMiniStateRef.current();
+          pushMiniState();
         }
       })
       .catch(() => {});
@@ -928,18 +934,18 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, isMiniPlayerVisible]);
+  }, [currentTrack, isMiniPlayerVisible, pushMiniState]);
 
   // Live 1s heartbeat + immediate push on seek jumps or lyric-line changes while mini-player is visible
   useEffect(() => {
     if (!isDesktopApp() || !isMiniPlayerVisible) return;
-    pushMiniStateRef.current();
+    pushMiniState();
 
     const unsubSeek = useMonolithStore.subscribe((state, prev) => {
       if (state.currentTime !== prev.currentTime) {
         const jump = Math.abs(state.currentTime - lastMiniBroadcastRef.current.atSec);
         if (!state.isPlaying || jump >= 1.5) {
-          pushMiniStateRef.current();
+          pushMiniState();
         }
       }
     });
@@ -957,7 +963,7 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       const lyricChanged = nextLyric !== last.lyricLine;
       const elapsedWall = Date.now() - last.atWall;
       if (lyricChanged || elapsedWall >= 950) {
-        pushMiniStateRef.current();
+        pushMiniState();
       }
     }, 500);
 
@@ -965,7 +971,15 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       clearInterval(timer);
       unsubSeek();
     };
-  }, [currentTrack?.id, currentTrack?.duration, isPlaying, isCurrentLiked, isMiniPlayerVisible]);
+  }, [
+    currentTrack?.id,
+    currentTrack?.duration,
+    isPlaying,
+    isCurrentLiked,
+    isMiniPlayerVisible,
+    computeCurrentMiniLyricLine,
+    pushMiniState,
+  ]);
 
   // Windows Desktop Discord Rich Presence (debounced 1.3s on track, duration, BPM, DSP, Jam, play/pause, or seek)
   const lastRpcSyncTimeRef = useRef<{
@@ -1885,6 +1899,7 @@ function MonolithMainApp() {
               : 'pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-10'
           }`}
         >
+          <ErrorBoundary moduleName="Workspace" resetKey={activePage}>
           {/* Active Dynamic Route */}
           <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
             {activePage === 'discover' && (
@@ -1943,6 +1958,7 @@ function MonolithMainApp() {
               </ErrorBoundary>
             )}
           </div>
+          </ErrorBoundary>
         </main>
 
         {/* Cross-Device Handoff Resume Suggestion */}
@@ -1965,7 +1981,11 @@ function MonolithMainApp() {
 
       {/* 6. Fullscreen Theater / Zen Mode (loaded on first open; kept mounted for smooth exit animation) */}
       {(hasMountedTheater || isTheaterMode) && (
-        <ErrorBoundary moduleName="Zen Theater">
+        <ErrorBoundary
+          moduleName="Zen Theater"
+          variant="fullscreen"
+          onReset={() => useMonolithStore.getState().setTheaterMode(false)}
+        >
           <TheaterMode />
         </ErrorBoundary>
       )}

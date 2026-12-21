@@ -3,6 +3,7 @@ import audioEngine from '../../audioEngine';
 import { getTrackMetaFromMap, resolveVerifiedTrackBpm } from '../../bpmDetector';
 import { scheduleCloudSync } from '../../cloudSync';
 import { fetchAudiusForYouDirect } from '../../directProviders';
+import { logger } from '../../logger';
 import { t } from '../../i18n/core';
 import {
   markGuestMigrationPending,
@@ -422,7 +423,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
             })
             .catch((err) => {
               if (radioGen !== storeRuntime.autoRadioRequestToken) return;
-              console.warn('[AUTO-RADIO] Failed to fetch next radio tracks:', err);
+              logger.debug('[AUTO-RADIO] Failed to fetch next radio tracks:', err);
               audioEngine.pause();
               set({ isPlaying: false });
             })
@@ -608,7 +609,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
       prefetchNextInQueue();
     } catch (err) {
       if (storeRuntime.playbackRequestToken !== startReqToken) return;
-      console.warn('[RADIO FOR TRACK ERROR]', err);
+      logger.debug('[RADIO FOR TRACK ERROR]', err);
       const curRadio = get().radioContext;
       if (curRadio) {
         set({ radioContext: { ...curRadio, isLoading: false } });
@@ -691,7 +692,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
       prefetchNextInQueue();
     } catch (err) {
       if (radioGen !== storeRuntime.autoRadioRequestToken) return;
-      console.warn('[RADIO FILTER ERROR]', err);
+      logger.debug('[RADIO FILTER ERROR]', err);
       const cur = get().radioContext;
       if (cur) set({ radioContext: { ...cur, isLoading: false } });
     } finally {
@@ -878,7 +879,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
         await get().playTrack(fallback[0], 0, fallback);
       }
     } catch (err) {
-      console.warn('[MY WAVE LAUNCH ERROR]', err);
+      logger.debug('[MY WAVE LAUNCH ERROR]', err);
     } finally {
       set({ isLaunchingMyWave: false });
     }
@@ -944,7 +945,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
       });
     } catch (err) {
       if (reqToken !== storeRuntime.relatedTabRequestToken) return;
-      console.warn('[RELATED TAB FETCH ERROR]', err);
+      logger.debug('[RELATED TAB FETCH ERROR]', err);
       set({ relatedTabLoading: false });
     }
   },
@@ -1079,7 +1080,7 @@ export const createQueueSlice: MonolithSliceCreator<QueueSlice> = (set, get) => 
         }
       }
     } catch (err) {
-      console.warn('[AUTOFILL RADIO ERROR]', err);
+      logger.debug('[AUTOFILL RADIO ERROR]', err);
       const curRadio = get().radioContext;
       if (curRadio && radioGen === storeRuntime.autoRadioRequestToken) {
         set({ radioContext: { ...curRadio, isLoading: false } });

@@ -138,7 +138,8 @@ function toRankPlaylistInputs(
 function stripInternalTrackFields(tracks: any[]): any[] {
   return tracks.map((tr) => {
     if (!tr || !('artistRefs' in tr)) return tr;
-    const { artistRefs: _refs, ...clean } = tr;
+    const clean = { ...tr };
+    delete clean.artistRefs;
     return clean;
   });
 }
@@ -505,9 +506,11 @@ async function fetchYoutubeSearchEmergencyFallback(
     });
 
   // Strictly enforce youtube-web music-only rules (40..540s + stop-list + music markers)
-  return filterMusicOnlyTracks(normalizedCandidates, { origin: 'youtube-web' }).map(
-    ({ channel: _channel, ...track }) => track
-  );
+  return filterMusicOnlyTracks(normalizedCandidates, { origin: 'youtube-web' }).map((item) => {
+    const copy = { ...item };
+    delete (copy as { channel?: string }).channel;
+    return copy;
+  });
 }
 
 async function fetchYoutubeTracksFast(
@@ -562,7 +565,7 @@ async function fetchYoutubeTracksFast(
     ytFastFallback
   );
 
-  let ytTracks = needYtTracks ? [...ytFastResult.tracks] : [];
+  const ytTracks = needYtTracks ? [...ytFastResult.tracks] : [];
   let fallbackMs = 0;
 
   // Last-resort yt-search fallback ONLY when YouTube Music timed out or returned < 3 tracks

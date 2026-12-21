@@ -339,7 +339,7 @@ export function resolvePlaybackQueueUpdate(
   index?: number,
   contextQueue?: TrackItem[]
 ): { queue: TrackItem[]; targetIndex: number; didReplaceQueue: boolean } {
-  // 1. Explicit list context (For You, Search, Playlist, Album, Artist, Library, Radar, Local, Jam)
+  // Explicit list context (For You, Search, Playlist, Album, Artist, Library, Radar, Local, Jam)
   if (Array.isArray(contextQueue) && contextQueue.length > 0) {
     const nextQueue = [...contextQueue];
     let targetIndex = -1;
@@ -363,7 +363,7 @@ export function resolvePlaybackQueueUpdate(
     return { queue: nextQueue, targetIndex, didReplaceQueue: didReplace };
   }
 
-  // 2. Explicit valid index inside current queue (QueuePanel click, Next/Prev, Repeat, Handoff)
+  // Explicit valid index inside current queue (QueuePanel click, Next/Prev, Repeat, Handoff)
   if (
     index !== undefined &&
     index >= 0 &&
@@ -373,7 +373,7 @@ export function resolvePlaybackQueueUpdate(
     return { queue: currentQueue, targetIndex: index, didReplaceQueue: false };
   }
 
-  // 3. Standalone single-track launch (CommandPalette, ?track=, History): preserve if already queued, else isolate [track]
+  // Standalone single-track launch: preserve if already queued, else isolate [track]
   const existingIndex = currentQueue.findIndex((t) => t.id === track.id);
   if (existingIndex !== -1) {
     return { queue: currentQueue, targetIndex: existingIndex, didReplaceQueue: false };

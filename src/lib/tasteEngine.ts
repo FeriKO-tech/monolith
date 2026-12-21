@@ -1784,7 +1784,12 @@ export function getPulseSnapshot(): PulseSnapshot {
   const topArtists = Array.from(artistMap.values())
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
-    .map(({ score: _score, ...rest }) => rest);
+    .map((item) => ({
+      key: item.key,
+      name: item.name,
+      seconds: item.seconds,
+      plays: item.plays,
+    }));
 
   return {
     totalListenSeconds: Math.round(ps.totalListenSeconds),
@@ -2067,7 +2072,11 @@ export function getListenAgainShelf(input: LocalShelfInput): ListenAgainShelfDat
   const artists: ShelfArtistItem[] = Array.from(artistBuckets.values())
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
-    .map(({ score: _s, ...rest }) => rest);
+    .map((item) => {
+      const copy: Partial<typeof item> = { ...item };
+      delete copy.score;
+      return copy as ShelfArtistItem;
+    });
 
   return {
     mix: {

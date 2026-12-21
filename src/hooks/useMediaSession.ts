@@ -204,35 +204,45 @@ export function useMediaSession() {
     []
   );
 
-  // 1. Synchronize Track Metadata & Lockscreen Artwork (Web MediaSession + Native Android)
+  const currentTrackId = currentTrack?.id;
+  const currentTrackTitle = currentTrack?.title;
+  const currentTrackArtist = currentTrack?.artist;
+  const currentTrackAlbum = currentTrack?.album;
+  const currentTrackCoverUrl = currentTrack?.coverUrl;
+  const currentTrackDuration = currentTrack?.duration;
+
+  // Synchronize Lock Screen metadata and artwork (Web MediaSession + Native Android)
   useEffect(() => {
-    if (isPlaying && currentTrack) {
+    const hasTrack = Boolean(currentTrackId);
+    if (isPlaying && hasTrack) {
       hasPlayedInSessionRef.current = true;
     }
 
     const resolvedDuration =
-      currentTrack && Number.isFinite(currentTrack.duration) && currentTrack.duration > 0
-        ? currentTrack.duration
+      typeof currentTrackDuration === 'number' &&
+      Number.isFinite(currentTrackDuration) &&
+      currentTrackDuration > 0
+        ? currentTrackDuration
         : Number.isFinite(audioEngine.duration) && audioEngine.duration > 0
         ? audioEngine.duration
         : 0;
 
     const shouldPublish = shouldPublishMediaSession({
-      hasTrack: Boolean(currentTrack),
+      hasTrack,
       isPlaying,
       hasPlayedInSession: hasPlayedInSessionRef.current,
     });
 
     if (typeof window !== 'undefined' && window.MonolithAndroidMedia) {
       try {
-        if (!shouldPublish || !currentTrack) {
+        if (!shouldPublish || !hasTrack) {
           window.MonolithAndroidMedia.stopPlayback?.();
         } else {
           window.MonolithAndroidMedia.updateMetadata(
-            currentTrack.title || 'Untitled Track',
-            currentTrack.artist || 'ECHOLITH Artist',
-            currentTrack.album || 'ECHOLITH Audio Lab',
-            resolveCoverForNative(currentTrack.coverUrl),
+            currentTrackTitle || 'Untitled Track',
+            currentTrackArtist || 'ECHOLITH Artist',
+            currentTrackAlbum || 'ECHOLITH Audio Lab',
+            resolveCoverForNative(currentTrackCoverUrl),
             resolvedDuration
           );
         }
@@ -241,7 +251,7 @@ export function useMediaSession() {
 
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
 
-    if (!shouldPublish || !currentTrack) {
+    if (!shouldPublish || !hasTrack) {
       navigator.mediaSession.metadata = null;
       try {
         navigator.mediaSession.playbackState = 'none';
@@ -250,45 +260,46 @@ export function useMediaSession() {
       return;
     }
 
-    const artwork = buildMediaSessionArtwork(currentTrack.coverUrl);
+    const artwork = buildMediaSessionArtwork(currentTrackCoverUrl);
 
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentTrack.title || 'Untitled Track',
-        artist: currentTrack.artist || 'ECHOLITH Artist',
-        album: currentTrack.album || 'ECHOLITH Audio Lab',
+        title: currentTrackTitle || 'Untitled Track',
+        artist: currentTrackArtist || 'ECHOLITH Artist',
+        album: currentTrackAlbum || 'ECHOLITH Audio Lab',
         artwork,
       });
     } catch {}
 
     syncBrowserPositionState(
-      currentTrack.id !== androidAnchorRef.current.trackId ? 0 : undefined,
+      currentTrackId !== androidAnchorRef.current.trackId ? 0 : undefined,
       { immediate: true }
     );
   }, [
-    currentTrack?.id,
-    currentTrack?.title,
-    currentTrack?.artist,
-    currentTrack?.album,
-    currentTrack?.coverUrl,
-    currentTrack?.duration,
+    currentTrackId,
+    currentTrackTitle,
+    currentTrackArtist,
+    currentTrackAlbum,
+    currentTrackCoverUrl,
+    currentTrackDuration,
     isPlaying,
     syncBrowserPositionState,
   ]);
 
-  // 2. Synchronize OS Playback State & Auto-Dismiss Idle Paused Media Pill (0% idle battery drain)
+  // Synchronize OS playback state and auto-dismiss paused media pill after 90s to avoid idle battery drain
   useEffect(() => {
     if (idlePauseDismissTimerRef.current) {
       clearTimeout(idlePauseDismissTimerRef.current);
       idlePauseDismissTimerRef.current = null;
     }
 
-    if (isPlaying && currentTrack) {
+    const hasTrack = Boolean(currentTrackId);
+    if (isPlaying && hasTrack) {
       hasPlayedInSessionRef.current = true;
     }
 
     const shouldPublish = shouldPublishMediaSession({
-      hasTrack: Boolean(currentTrack),
+      hasTrack,
       isPlaying,
       hasPlayedInSession: hasPlayedInSessionRef.current,
     });
@@ -298,7 +309,7 @@ export function useMediaSession() {
       return;
     }
 
-    const isTrackSwitch = currentTrack?.id !== androidAnchorRef.current.trackId;
+    const isTrackSwitch = currentTrackId !== androidAnchorRef.current.trackId;
     syncAndroidPlaybackState(isTrackSwitch ? 0 : undefined);
 
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -325,8 +336,8 @@ export function useMediaSession() {
       }
     };
   }, [
-    currentTrack?.id,
-    currentTrack?.duration,
+    currentTrackId,
+    currentTrackDuration,
     isPlaying,
     playbackRate,
     dismissOsMediaControls,
@@ -334,7 +345,7 @@ export function useMediaSession() {
     syncBrowserPositionState,
   ]);
 
-  // 3. Register Hardware / Notification / Native Android Action Handlers
+  // Register hardware, Lock Screen, and native Android action handlers
   useEffect(() => {
     const getBoundedDuration = () => {
       const store = useMonolithStore.getState();
@@ -541,11 +552,10 @@ export function useMediaSession() {
     syncBrowserPositionState,
   ]);
 
-  // 4. Sync OS Scrubber Progress without subscribing React to currentTime (zero 4Hz root re-renders):
-  //    - Immediate sync on play, pause, seeked, ratechange, durationchange, and explicit seeks
-  //    - Safe throttled 5000ms periodic anchor strictly while playing (keeps iOS Lock Screen & CarPlay silky-smooth)
+  // Sync OS scrubber progress without subscribing React to currentTime (zero 4Hz root re-renders):
+  // immediate sync on state transitions/seeks + 5000ms periodic anchor strictly while playing
   useEffect(() => {
-    if (!currentTrack) {
+    if (!currentTrackId) {
       return;
     }
 
@@ -619,7 +629,7 @@ export function useMediaSession() {
       clearInterval(intervalId);
     };
   }, [
-    currentTrack?.id,
+    currentTrackId,
     isPlaying,
     playbackRate,
     syncAndroidPlaybackState,

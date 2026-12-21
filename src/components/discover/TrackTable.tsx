@@ -25,7 +25,6 @@ import {
   GripVertical,
   ArrowUp,
   ArrowDown,
-  X,
   Trash2,
   User,
   ChevronRight,
@@ -37,7 +36,6 @@ import {
   startTracksMetadataSync,
   buildArtistNavTargetForTrack,
 } from '@/lib/store';
-import audioEngine from '@/lib/audioEngine';
 import { buildTrackShareUrl } from '@/lib/shareUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
@@ -1284,8 +1282,6 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
     async (track: TrackItem, index: number) => {
       const {
         currentTrack: liveTrack,
-        isPlaying: livePlaying,
-        currentTime: liveTime,
         queue: liveQueue,
         queueIndex: liveQueueIndex,
       } = useMonolithStore.getState();
