@@ -6,7 +6,10 @@ import {
   payloadTooLargeResponse,
   readJsonWithLimit,
   REQUEST_BODY_LIMITS,
+  validationErrorResponse,
 } from '@/lib/requestGuard';
+import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { parseForYouBody } from '@/lib/validation/apiSchemas';
 import {
   buildForYouFeed,
   BuildForYouResult,
@@ -145,6 +148,9 @@ export async function OPTIONS(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   const blocked = guardApiRequest(req, 'for-you', RATE_LIMITS.forYou);
   if (blocked) return blocked;
 
@@ -155,14 +161,15 @@ export async function POST(req: NextRequest) {
     if (isPayloadTooLargeError(err)) {
       return payloadTooLargeResponse(req, err.maxBytes);
     }
-    return corsJson({ error: 'Invalid JSON payload' }, { status: 400 }, req);
+    return validationErrorResponse(req, 'Invalid JSON payload');
   }
 
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return corsJson({ error: 'Request body must be a JSON object' }, { status: 400 }, req);
+  const parsed = parseForYouBody(body);
+  if (!parsed.ok) {
+    return validationErrorResponse(req, parsed.error, parsed.issues);
   }
 
-  const payload = body as Record<string, unknown>;
+  const payload = parsed.data;
   const seeds = sanitizeSeeds(payload.seeds);
   const excludeIds = sanitizeIdArray(payload.excludeIds, 200);
   const excludeKeys = sanitizeStringArray(payload.excludeKeys, 120);
@@ -170,16 +177,9 @@ export async function POST(req: NextRequest) {
   const dislikedIds = sanitizeIdArray(payload.dislikedIds, 200);
   const dislikedArtists = sanitizeStringArray(payload.dislikedArtists, 100);
   const favoriteArtists = sanitizeStringArray(payload.favoriteArtists, 50);
-  const mode: ForYouMixMode =
-    payload.mode === 'discover' || payload.mode === 'night' || payload.mode === 'energy'
-      ? payload.mode
-      : 'wave';
-
-  const rawLimit = Number(payload.limit);
-  const limit = Number.isFinite(rawLimit)
-    ? Math.max(10, Math.min(30, Math.round(rawLimit)))
-    : 20;
-  const refresh = payload.refresh === true;
+  const mode: ForYouMixMode = payload.mode;
+  const limit = payload.limit;
+  const refresh = payload.refresh;
 
   try {
     // Stable cache key by sorted seeds + dislikedIds hash (ignores volatile excludeIds so LRU hits reliably)
@@ -311,7 +311,18 @@ export async function POST(req: NextRequest) {
       req
     );
   } catch (err) {
-    console.error('[FOR YOU API ERROR]', err);
-    return corsJson({ error: 'Failed to generate personalized mix' }, { status: 500 }, req);
+    serverLog.error({
+      event: 'for_you_failed',
+      requestId,
+      route: '/api/music/for-you',
+      status: 500,
+      durationMs: Date.now() - startedAt,
+      meta: { mode, seedsCount: seeds.length, error: err instanceof Error ? err.message : String(err) },
+    });
+    return corsJson(
+      { error: 'Failed to generate personalized mix', requestId },
+      { status: 500 },
+      req
+    );
   }
 }

@@ -17,6 +17,7 @@ import {
 import { convertMonoPcm16WavToFlac } from '@/lib/wavToFlac';
 import { transcribeAudioWithGroqWhisper } from '@/lib/groqTranscribe';
 import { tryCloudflareWhisperTranscribe } from '@/lib/sttProviders';
+import { observeSttTranscribeMs, recordSttProviderUsed } from '@/lib/observability/metrics';
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB strict cap
 const MAX_FORM_CONTENT_LENGTH = Math.floor(2.3 * 1024 * 1024);
@@ -256,6 +257,7 @@ export async function POST(req: NextRequest) {
 
   globalSttLock.__monolithSttActive = currentActive + 1;
 
+  const sttStartedAt = Date.now();
   const token = crypto.randomUUID();
   const tempFiles: string[] = [];
 
@@ -349,6 +351,8 @@ export async function POST(req: NextRequest) {
           cfApiToken
         );
         if (cfResult?.ok || cfResult?.reason === 'empty') {
+          recordSttProviderUsed('cloudflare');
+          observeSttTranscribeMs(Date.now() - sttStartedAt);
           return corsJson(cfResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
         }
       } catch {
@@ -366,6 +370,8 @@ export async function POST(req: NextRequest) {
           groqKey
         );
         if (groqResult?.ok || groqResult?.reason === 'empty') {
+          recordSttProviderUsed('groq');
+          observeSttTranscribeMs(Date.now() - sttStartedAt);
           return corsJson(groqResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
         }
       } catch {
@@ -375,6 +381,8 @@ export async function POST(req: NextRequest) {
 
     // Priority 3: Free Python SpeechRecognition helper (no PyAudio, no flac CLI needed)
     const pyResult = await transcribeViaPythonHelper(prepared.path, lang, hintLang);
+    recordSttProviderUsed('python');
+    observeSttTranscribeMs(Date.now() - sttStartedAt);
     return corsJson(pyResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
   } catch {
     return corsJson(

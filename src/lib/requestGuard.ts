@@ -1,6 +1,8 @@
 // MONOLITH — Request Body Size Guards (Streaming Anti-OOM) & SSRF URL Validation
 import { NextRequest, NextResponse } from 'next/server';
 import { corsJson } from './cors';
+import { getRequestId } from './observability/serverLogger';
+import type { ValidationIssue } from './validation/apiSchemas';
 
 export const REQUEST_BODY_LIMITS = {
   standard: 64 * 1024, // 64 KB
@@ -44,9 +46,30 @@ export function payloadTooLargeResponse(
   maxBytes?: number
 ): NextResponse {
   const limitLabel = maxBytes ? ` (max ${Math.round(maxBytes / 1024)} KB)` : '';
+  const requestId = getRequestId(req);
   return corsJson(
-    { error: `Payload too large${limitLabel}`, code: 'PAYLOAD_TOO_LARGE' },
+    { error: `Payload too large${limitLabel}`, code: 'PAYLOAD_TOO_LARGE', requestId },
     { status: 413, headers: { 'Cache-Control': 'no-store' } },
+    req
+  );
+}
+
+export function validationErrorResponse(
+  req: NextRequest,
+  error: string,
+  issues?: ValidationIssue[],
+  options?: { includeOkFalse?: boolean }
+): NextResponse {
+  const requestId = getRequestId(req);
+  return corsJson(
+    {
+      ...(options?.includeOkFalse ? { ok: false } : {}),
+      error,
+      code: 'VALIDATION_ERROR',
+      requestId,
+      ...(issues && issues.length > 0 ? { issues: issues.slice(0, 8) } : {}),
+    },
+    { status: 400, headers: { 'Cache-Control': 'no-store' } },
     req
   );
 }

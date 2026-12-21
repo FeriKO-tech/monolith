@@ -16,6 +16,7 @@ import {
 import { buildYtHeadCacheKey } from './ytCacheKey';
 export { buildYtHeadCacheKey };
 import { ytFetch } from './ytProxy';
+import { recordHeadChunkCacheHit, recordHeadChunkCacheMiss } from './observability/metrics';
 import {
   buildIosHlsInitSegment,
   normalizeLeadingYoutubeMp4Chunk,
@@ -221,14 +222,19 @@ export function getCachedYtHeadChunk(
   const key = buildHeadKey(videoId, preferMp4, meta.itag, meta.clen);
   const { cache } = getHeadStore();
   const entry = cache.get(key);
-  if (!entry) return null;
+  if (!entry) {
+    recordHeadChunkCacheMiss();
+    return null;
+  }
   if (Date.now() >= entry.expiresAt) {
     cache.delete(key);
+    recordHeadChunkCacheMiss();
     return null;
   }
   // Touch LRU
   cache.delete(key);
   cache.set(key, entry);
+  recordHeadChunkCacheHit();
   return entry;
 }
 

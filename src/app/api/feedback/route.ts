@@ -7,66 +7,42 @@ import {
   payloadTooLargeResponse,
   readJsonWithLimit,
   REQUEST_BODY_LIMITS,
+  validationErrorResponse,
 } from '@/lib/requestGuard';
 import { sendTelegramTextMessage } from '@/lib/telegramAlerts';
+import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { parseFeedbackBody } from '@/lib/validation/apiSchemas';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
-
-interface FeedbackContextPayload {
-  platform?: string;
-  locale?: string;
-  userEmail?: string;
-  currentTrack?: string;
-  appVersion?: string;
-}
-
-interface FeedbackRequestBody {
-  category?: string;
-  message?: string;
-  contact?: string;
-  context?: FeedbackContextPayload;
-}
-
-function clampString(value: unknown, maxLen: number): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   const blocked = guardApiRequest(req, 'feedback', RATE_LIMITS.feedback, FIFTEEN_MINUTES_MS);
   if (blocked) return blocked;
 
-  let body: FeedbackRequestBody;
+  let body: unknown;
   try {
-    body = await readJsonWithLimit<FeedbackRequestBody>(req, REQUEST_BODY_LIMITS.standard);
+    body = await readJsonWithLimit<unknown>(req, REQUEST_BODY_LIMITS.standard);
   } catch (err) {
     if (isPayloadTooLargeError(err)) {
       return payloadTooLargeResponse(req, err.maxBytes);
     }
-    return corsJson({ ok: false, error: 'Invalid JSON body' }, { status: 400 }, req);
+    return validationErrorResponse(req, 'Invalid JSON body', undefined, { includeOkFalse: true });
   }
 
-  const category = body?.category === 'idea' ? 'idea' : 'bug';
-  const message = clampString(body?.message, 1500);
-  if (message.length < 5) {
-    return corsJson(
-      { ok: false, error: 'Message must be between 5 and 1500 characters' },
-      { status: 400 },
-      req
-    );
+  const parsed = parseFeedbackBody(body);
+  if (!parsed.ok) {
+    return validationErrorResponse(req, parsed.error, parsed.issues, { includeOkFalse: true });
   }
 
-  const contact = clampString(body?.contact, 120);
-  const ctx = body?.context && typeof body.context === 'object' ? body.context : undefined;
-  const platform = clampString(ctx?.platform, 40);
-  const locale = clampString(ctx?.locale, 12);
-  const userEmail = clampString(ctx?.userEmail, 120);
-  const currentTrack = clampString(ctx?.currentTrack, 180);
-  const appVersion = clampString(ctx?.appVersion, 24);
+  const { category, message, contact, context } = parsed.data;
+  const { platform, locale, userEmail, currentTrack, appVersion } = context;
 
   const header =
     category === 'bug'
@@ -96,12 +72,29 @@ export async function POST(req: NextRequest) {
   const result = await sendTelegramTextMessage(lines.join('\n'));
   if (!result.ok) {
     const status = result.error?.includes('not configured') ? 503 : 502;
+    serverLog.warn({
+      event: 'feedback_delivery_failed',
+      requestId,
+      route: '/api/feedback',
+      status,
+      durationMs: Date.now() - startedAt,
+      meta: { category, reason: result.error },
+    });
     return corsJson(
-      { ok: false, error: result.error || 'Failed to deliver feedback' },
+      { ok: false, error: result.error || 'Failed to deliver feedback', requestId },
       { status },
       req
     );
   }
+
+  serverLog.info({
+    event: 'feedback_delivered',
+    requestId,
+    route: '/api/feedback',
+    status: 200,
+    durationMs: Date.now() - startedAt,
+    meta: { category, platform: platform || undefined, userEmail: userEmail || undefined },
+  });
 
   return corsJson({ ok: true }, { status: 200 }, req);
 }

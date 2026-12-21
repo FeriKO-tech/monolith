@@ -11,6 +11,7 @@ import {
   ensureBackupSchedulerStarted,
   getLastBackupTimestamp,
 } from '@/lib/telegramBackup';
+import { getMetricsSnapshot } from '@/lib/observability/metrics';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -41,6 +42,7 @@ export async function GET(req: NextRequest) {
       ytdlpPool,
       cookiePool,
       lastBackupAt,
+      metrics: getMetricsSnapshot(),
     },
     {
       status: 200,

@@ -11,6 +11,10 @@ import {
   recordStreamError,
 } from '@/lib/yt-stream-resolver';
 import { isValidSoundCloudTrackId } from '@/lib/soundcloud';
+import { validationErrorResponse } from '@/lib/requestGuard';
+import { observeStreamTtfbMs } from '@/lib/observability/metrics';
+import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { parseStreamQuery } from '@/lib/validation/apiSchemas';
 import {
   clearRecentStreamFailure,
   getRecentStreamFailure,
@@ -47,14 +51,14 @@ export async function HEAD(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const provider = searchParams.get('provider')?.toLowerCase() || '';
-  const id = searchParams.get('id') || '';
-  if (!provider || !id) {
+  const parsedHead = parseStreamQuery(searchParams);
+  if (!parsedHead.ok) {
     return new Response(null, {
       status: 400,
       headers: { ...corsHeaders, 'Cache-Control': 'no-store' },
     });
   }
+  const { provider, id } = parsedHead.data;
 
   const recentFailure = getRecentStreamFailure(req, provider, id);
   if (recentFailure) {
@@ -112,65 +116,77 @@ export async function HEAD(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   const blocked = guardApiRequest(req, 'stream', RATE_LIMITS.stream);
   if (blocked) return blocked;
 
   const { searchParams } = new URL(req.url);
-  const provider = searchParams.get('provider')?.toLowerCase();
-  const id = searchParams.get('id');
-  const isDownload = searchParams.get('download') === '1';
-  const quality = searchParams.get('quality') === 'low' ? 'low' : 'high';
-  const title = searchParams.get('title')?.trim().slice(0, 120) || undefined;
-  const artist = searchParams.get('artist')?.trim().slice(0, 120) || undefined;
-
-  if (!provider || !id) {
-    return corsJson({ error: 'Missing provider or id' }, { status: 400 }, req);
+  const parsedQuery = parseStreamQuery(searchParams);
+  if (!parsedQuery.ok) {
+    return validationErrorResponse(req, parsedQuery.error, parsedQuery.issues);
   }
+
+  const { provider, id, isDownload, quality, title, artist } = parsedQuery.data;
 
   clearRecentStreamFailure(req, provider, id);
 
   const corsHeaders = getCorsHeaders(req);
   const clientRange = req.headers.get('range');
 
+  const observeTtfbAndReturn = (res: Response): Response => {
+    if (res.status === 200 || res.status === 206) {
+      observeStreamTtfbMs(Date.now() - startedAt);
+    }
+    return res;
+  };
+
   try {
     if (provider === 'audius') {
-      return await handleAudiusStreamRequest(req, {
-        id,
-        corsHeaders,
-        clientRange,
-        isDownload,
-      });
+      return observeTtfbAndReturn(
+        await handleAudiusStreamRequest(req, {
+          id,
+          corsHeaders,
+          clientRange,
+          isDownload,
+        })
+      );
     }
 
     if (provider === 'soundcloud') {
-      return await handleSoundCloudStreamRequest(req, {
-        id,
-        searchParams,
-        corsHeaders,
-        clientRange,
-        isDownload,
-      });
+      return observeTtfbAndReturn(
+        await handleSoundCloudStreamRequest(req, {
+          id,
+          searchParams,
+          corsHeaders,
+          clientRange,
+          isDownload,
+        })
+      );
     }
 
     if (provider === 'youtube') {
-      return await handleYoutubeStreamRequest(req, {
-        id,
-        searchParams,
-        corsHeaders,
-        clientRange,
-        isDownload,
-        quality,
-        title,
-        artist,
-      });
+      return observeTtfbAndReturn(
+        await handleYoutubeStreamRequest(req, {
+          id,
+          searchParams,
+          corsHeaders,
+          clientRange,
+          isDownload,
+          quality,
+          title,
+          artist,
+        })
+      );
     }
 
-    return corsJson({ error: `Unsupported provider: ${provider}` }, { status: 400 }, req);
+    return validationErrorResponse(req, `Unsupported provider: ${provider}`);
   } catch (err: unknown) {
     if (isVideoUnavailableErr(err)) {
       recordRecentStreamFailure(req, provider, id, 410);
       return corsJson(
-        { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE' },
+        { error: 'Track unavailable on YouTube', code: 'VIDEO_UNAVAILABLE', requestId },
         { status: 410 },
         req
       );
@@ -178,7 +194,7 @@ export async function GET(req: NextRequest) {
     if (isYtDlpBusyError(err)) {
       recordRecentStreamFailure(req, provider, id, 503, '5');
       return corsJson(
-        { error: 'Server busy: yt-dlp worker queue is full. Retry shortly.' },
+        { error: 'Server busy: yt-dlp worker queue is full. Retry shortly.', requestId },
         { status: 503, headers: { 'Retry-After': '5' } },
         req
       );
@@ -189,9 +205,16 @@ export async function GET(req: NextRequest) {
     const errMsg = err instanceof Error ? err.message : undefined;
     recordStreamError(errMsg || 'Internal stream proxy error');
     recordRecentStreamFailure(req, provider, id, 503, '3');
-    console.error('[STREAM ERROR] Internal proxy error:', errMsg || err);
+    serverLog.error({
+      event: 'stream_proxy_error',
+      requestId,
+      route: '/api/music/stream',
+      status: 503,
+      durationMs: Date.now() - startedAt,
+      meta: { provider, id, error: errMsg || String(err) },
+    });
     return corsJson(
-      { error: 'Audio stream unavailable from YouTube upstream' },
+      { error: 'Audio stream unavailable from YouTube upstream', requestId },
       { status: 503, headers: { 'Retry-After': '3' } },
       req
     );

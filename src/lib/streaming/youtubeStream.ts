@@ -79,6 +79,7 @@ import {
   findCachedYtDiskFile,
   isVideoUnavailableErr,
 } from './youtubeDiskCache';
+import { observeStreamResolveMs, recordYtResolverSource } from '@/lib/observability/metrics';
 
 /**
  * Stream a complete `200 OK` audio file OR a continuous `206 Partial Content` range (`bytes=<start>-`
@@ -821,6 +822,7 @@ export async function handleYoutubeStreamRequest(
         return null;
       }
       setCachedYoutubeToScFallback(id, match.track.scTrackId);
+      recordYtResolverSource('sc_fallback');
       console.info(
         `[SC FALLBACK] YouTube ${id} -> SoundCloud sc-${match.track.scTrackId} (score=${match.score})`
       );
@@ -1105,6 +1107,7 @@ export async function handleYoutubeStreamRequest(
       : null;
 
   let resolved: Awaited<ReturnType<typeof resolveYtStream>>;
+  const resolveStartedAt = Date.now();
   try {
     resolved = await resolveYtStream(id, {
       title,
@@ -1118,6 +1121,12 @@ export async function handleYoutubeStreamRequest(
   } finally {
     if (speculativeTimer) clearTimeout(speculativeTimer);
     req.signal.removeEventListener('abort', onReqAbortSpeculative);
+  }
+  observeStreamResolveMs('youtube', Date.now() - resolveStartedAt);
+  if (resolved?.url) {
+    recordYtResolverSource(resolved.source === 'yt-dlp' ? 'daemon' : 'innertube');
+  } else if (!resolved?.isLive && !req.signal.aborted) {
+    recordYtResolverSource('failed');
   }
 
   if (resolved?.url || resolved?.isLive) {

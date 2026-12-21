@@ -6,6 +6,7 @@ import {
   payloadTooLargeResponse,
   readJsonWithLimit,
   REQUEST_BODY_LIMITS,
+  validationErrorResponse,
 } from '@/lib/requestGuard';
 import {
   getAccessStoreSnapshot,
@@ -13,6 +14,8 @@ import {
   getSuperAdminEmails,
   mutateAccessStore,
 } from '@/lib/accessStore';
+import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { parseAdminAccessBody } from '@/lib/validation/apiSchemas';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -40,6 +43,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   const denied = verifyAdminRequest(req, 'admin-access');
   if (denied) return denied;
 
@@ -50,74 +56,25 @@ export async function POST(req: NextRequest) {
     if (isPayloadTooLargeError(err)) {
       return payloadTooLargeResponse(req, err.maxBytes);
     }
-    return corsJson(
-      { error: 'Invalid JSON payload.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
+    return validationErrorResponse(req, 'Invalid JSON payload.');
   }
 
-  if (!body || typeof body !== 'object') {
-    return corsJson(
-      { error: 'Malformed request body.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
+  const parsed = parseAdminAccessBody(body);
+  if (!parsed.ok) {
+    return validationErrorResponse(req, parsed.error, parsed.issues);
   }
-
-  const payload = body as Record<string, unknown>;
-  const action = typeof payload.action === 'string' ? payload.action : '';
 
   try {
-    let result;
-    switch (action) {
-      case 'addEmail':
-        result = await mutateAccessStore({
-          action: 'addEmail',
-          email: typeof payload.email === 'string' ? payload.email : '',
-        });
-        break;
-      case 'removeEmail':
-        result = await mutateAccessStore({
-          action: 'removeEmail',
-          email: typeof payload.email === 'string' ? payload.email : '',
-        });
-        break;
-      case 'setOpenAccess':
-        result = await mutateAccessStore({
-          action: 'setOpenAccess',
-          openAccess: Boolean(payload.openAccess),
-        });
-        break;
-      case 'createInvite': {
-        const rawMax = payload.maxUses;
-        const maxUses =
-          rawMax === null || rawMax === undefined ? 1 : Number(rawMax);
-        const expiresAt =
-          typeof payload.expiresAt === 'number' && Number.isFinite(payload.expiresAt)
-            ? payload.expiresAt
-            : null;
-        result = await mutateAccessStore({
-          action: 'createInvite',
-          label: typeof payload.label === 'string' ? payload.label : undefined,
-          maxUses,
-          expiresAt,
-        });
-        break;
-      }
-      case 'deleteInvite':
-        result = await mutateAccessStore({
-          action: 'deleteInvite',
-          code: typeof payload.code === 'string' ? payload.code : '',
-        });
-        break;
-      default:
-        return corsJson(
-          { error: `Unsupported access action: ${action || 'none'}` },
-          { status: 400, headers: { 'Cache-Control': 'no-store' } },
-          req
-        );
-    }
+    const result = await mutateAccessStore(parsed.data);
+
+    serverLog.info({
+      event: 'admin_access_mutated',
+      requestId,
+      route: '/api/admin/access',
+      status: 200,
+      durationMs: Date.now() - startedAt,
+      meta: { action: parsed.data.action },
+    });
 
     return corsJson(
       {
@@ -134,7 +91,10 @@ export async function POST(req: NextRequest) {
     );
   } catch (err) {
     return corsJson(
-      { error: err instanceof Error ? err.message : 'Failed to update access store.' },
+      {
+        error: err instanceof Error ? err.message : 'Failed to update access store.',
+        requestId,
+      },
       { status: 400, headers: { 'Cache-Control': 'no-store' } },
       req
     );

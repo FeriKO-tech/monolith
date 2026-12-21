@@ -7,7 +7,13 @@ import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse, enforceCors, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, peekRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
-import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
+import { isSafePublicHttpsUrl, validationErrorResponse } from '@/lib/requestGuard';
+import {
+  observeStreamResolveMs,
+  recordScHlsSegmentError,
+  recordScHlsSegmentProxied,
+} from '@/lib/observability/metrics';
+import { parseScHlsQuery } from '@/lib/validation/apiSchemas';
 import { createSafeStreamController } from '@/lib/safeReadableStream';
 import {
   invalidateSoundCloudStream,
@@ -155,10 +161,13 @@ export async function HEAD(req: NextRequest) {
   if (corsError) return corsError;
 
   const { searchParams } = new URL(req.url);
-  const mode = (searchParams.get('mode') || 'playlist').trim().toLowerCase();
+  const parsedHead = parseScHlsQuery(searchParams, { allowMinimalHeadSeg: true });
   const corsHeaders = getCorsHeaders(req);
+  if (!parsedHead.ok) {
+    return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
+  }
 
-  const isSeg = mode === 'seg';
+  const isSeg = parsedHead.data.mode === 'seg';
   const rateLimited = peekRateLimit(
     req,
     isSeg ? 'hlsSegment' : 'stream',
@@ -172,12 +181,7 @@ export async function HEAD(req: NextRequest) {
     return new Response(null, { status: 429, headers });
   }
 
-  const scId = (searchParams.get('id') || '').trim().replace(/^sc-/, '');
-  if (!isSeg && !isValidSoundCloudTrackId(scId)) {
-    return new Response(null, { status: 400, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
-  }
-
-  const ctTag = searchParams.get('ct') === 'mp3' ? 'mp3' : 'mp4';
+  const ctTag = parsedHead.data.ctTag;
   const headers = new Headers(corsHeaders);
   headers.set(
     'Content-Type',
@@ -193,12 +197,12 @@ export async function HEAD(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const mode = (searchParams.get('mode') || 'playlist').trim().toLowerCase();
-  const isSeg = mode === 'seg';
-
-  if (mode !== 'playlist' && mode !== 'seg') {
-    return corsJson({ error: 'Invalid SoundCloud HLS mode' }, { status: 400 }, req);
+  const parsed = parseScHlsQuery(searchParams);
+  if (!parsed.ok) {
+    return validationErrorResponse(req, parsed.error, parsed.issues);
   }
+
+  const isSeg = parsed.data.mode === 'seg';
 
   const blocked = guardApiRequest(
     req,
@@ -210,11 +214,8 @@ export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
   // MODE=SEG: Direct zero-disk ReadableStream proxy for a single SoundCloud CDN segment
-  if (isSeg) {
-    const rawTarget = (searchParams.get('u') || '').trim();
-    const ctTag: 'mp4' | 'mp3' = searchParams.get('ct') === 'mp3' ? 'mp3' : 'mp4';
-    const exp = Number.parseInt(searchParams.get('exp') || '', 10);
-    const sig = (searchParams.get('sig') || '').trim();
+  if (parsed.data.mode === 'seg') {
+    const { rawTarget, ctTag, exp, sig, brParam } = parsed.data;
 
     const allowedUrl = isAllowedSoundCloudHlsUrl(rawTarget);
     const publicSafeUrl = allowedUrl ? isSafePublicHttpsUrl(allowedUrl.toString()) : null;
@@ -228,7 +229,6 @@ export async function GET(req: NextRequest) {
     }
 
     const clientRangeRaw = req.headers.get('range')?.trim() || '';
-    const brParam = (searchParams.get('br') || '').trim();
     let upstreamRange: string | null = null;
     if (clientRangeRaw && VALID_RANGE_RE.test(clientRangeRaw)) {
       upstreamRange = clientRangeRaw;
@@ -267,6 +267,7 @@ export async function GET(req: NextRequest) {
 
       if (!upstreamRes.ok || !upstreamRes.body) {
         const status = upstreamRes.status === 416 ? 416 : upstreamRes.status === 404 ? 404 : 502;
+        recordScHlsSegmentError();
         upstreamRes.body?.cancel().catch(() => {});
         cleanupTimeout();
         return corsJson(
@@ -314,12 +315,14 @@ export async function GET(req: NextRequest) {
         resHeaders.set('Content-Range', contentRange);
       }
 
+      recordScHlsSegmentProxied();
       return new Response(safeStream, { status, headers: resHeaders });
     } catch (err) {
       cleanupTimeout();
       if (req.signal.aborted) {
         return new Response(null, { status: 499, headers: corsHeaders });
       }
+      recordScHlsSegmentError();
       console.warn(
         '[SC-HLS SEG ERROR]',
         err instanceof Error ? err.message : String(err || 'unknown')
@@ -333,15 +336,14 @@ export async function GET(req: NextRequest) {
   }
 
   // MODE=PLAYLIST: Resolve SoundCloud HLS manifest and rewrite URIs to our signed proxy
-  const scId = (searchParams.get('id') || '').trim().replace(/^sc-/, '');
-  if (!isValidSoundCloudTrackId(scId)) {
-    return corsJson({ error: 'Invalid SoundCloud track ID' }, { status: 400 }, req);
-  }
+  const scId = parsed.data.scId;
 
   try {
+    const resolveStartedAt = Date.now();
     let resolved: ResolvedSoundCloudStream | null = await resolveSoundCloudStream(scId, {
       signal: req.signal,
     });
+    observeStreamResolveMs('soundcloud', Date.now() - resolveStartedAt);
     if (req.signal.aborted) {
       return new Response(null, { status: 499, headers: corsHeaders });
     }

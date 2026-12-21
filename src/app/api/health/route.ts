@@ -6,6 +6,7 @@ import { warmLayer2ResolverOnce } from '@/lib/yt-stream-resolver';
 import { warmYtDlpDaemonOnce } from '@/lib/ytdlp';
 import { isYtProxyEnabled } from '@/lib/ytProxy';
 import { warmSoundCloudClientIdOnce } from '@/lib/soundcloud';
+import { isServerShuttingDown } from '@/lib/observability/shutdown';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -14,6 +15,25 @@ export async function OPTIONS(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const blocked = guardApiRequest(req, 'health', RATE_LIMITS.health);
   if (blocked) return blocked;
+
+  if (isServerShuttingDown()) {
+    return corsJson(
+      {
+        ok: false,
+        service: 'monolith-node',
+        status: 'draining',
+        ts: Date.now(),
+      },
+      {
+        status: 503,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Retry-After': '1',
+        },
+      },
+      req
+    );
+  }
 
   ensureBackupSchedulerStarted();
   if (isYtProxyEnabled()) {

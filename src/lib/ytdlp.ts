@@ -698,6 +698,84 @@ function recycleDaemonBetweenRequests(daemon: YtDlpDaemonInstance, reason: strin
   }
 }
 
+/**
+ * Gracefully terminates the active persistent yt-dlp Python daemon (if running):
+ * closes stdin + sends SIGTERM, waits up to `timeoutMs`, then escalates to SIGKILL.
+ */
+export async function shutdownYtDlpDaemon(
+  timeoutMs = DAEMON_GRACEFUL_KILL_MS
+): Promise<{ hadDaemon: boolean; killedBy: 'none' | 'sigterm' | 'sigkill' }> {
+  const daemon = globalYtDlpState.__monolithYtDlpDaemon;
+  globalYtDlpState.__monolithYtDlpDaemon = null;
+
+  if (!daemon || !daemon.alive || daemon.child.exitCode !== null || daemon.child.killed) {
+    return { hadDaemon: false, killedBy: 'none' };
+  }
+
+  daemon.alive = false;
+  daemon.onLine = null;
+  daemon.onExit = null;
+
+  try {
+    daemon.child.stdin.end();
+  } catch {}
+
+  if (daemon.detached && daemon.pid !== null && daemon.pid > 0) {
+    try {
+      process.kill(-daemon.pid, 'SIGTERM');
+    } catch {
+      try {
+        daemon.child.kill('SIGTERM');
+      } catch {}
+    }
+  } else {
+    try {
+      daemon.child.kill('SIGTERM');
+    } catch {}
+  }
+
+  const exitedGracefully = await new Promise<boolean>((resolve) => {
+    if (daemon.child.exitCode !== null) {
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const onExit = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      daemon.child.removeListener('exit', onExit);
+      resolve(false);
+    }, Math.max(200, timeoutMs));
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    daemon.child.once('exit', onExit);
+  });
+
+  if (exitedGracefully) {
+    return { hadDaemon: true, killedBy: 'sigterm' };
+  }
+
+  killProcessGroup(daemon.child, daemon.pid, daemon.detached);
+  try {
+    daemon.child.stdin.destroy();
+  } catch {}
+  try {
+    daemon.child.stdout.destroy();
+  } catch {}
+  try {
+    daemon.child.stderr.destroy();
+  } catch {}
+
+  return { hadDaemon: true, killedBy: 'sigkill' };
+}
+
 function getOrSpawnDaemon(pythonBin: string, scriptPath: string): YtDlpDaemonInstance {
   const existing = globalYtDlpState.__monolithYtDlpDaemon;
   if (existing && existing.alive && !existing.child.killed && existing.child.exitCode === null) {

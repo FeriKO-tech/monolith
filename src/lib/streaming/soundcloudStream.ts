@@ -32,6 +32,7 @@ import {
   sleepAbortable,
   streamFile,
 } from './proxyResponse';
+import { observeStreamResolveMs } from '@/lib/observability/metrics';
 
 const ytToScFallbackCache = new Map<string, { scTrackId: string; expiresAt: number }>();
 const YT_TO_SC_FALLBACK_TTL_MS = 30 * 60 * 1000;
@@ -263,9 +264,11 @@ export async function serveSoundCloudTrackStream(
     return applyExtraHeaders(fileRes, getCachedSoundCloudDurationSec(scTrackId));
   }
 
+  const scResolveStartedAt = Date.now();
   let resolved: ResolvedSoundCloudStream | null = await resolveSoundCloudStream(scTrackId, {
     signal: req.signal,
   });
+  observeStreamResolveMs('soundcloud', Date.now() - scResolveStartedAt);
   if (!resolved) return null;
 
   for (let attempt = 0; attempt < 2; attempt++) {

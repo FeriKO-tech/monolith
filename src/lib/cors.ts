@@ -1,5 +1,7 @@
 // MONOLITH — Strict CORS Helper for Static Hosting & Home Stream Node
 import { NextRequest, NextResponse } from 'next/server';
+import { recordHttpError5xx } from './observability/metrics';
+import { getRequestId } from './observability/serverLogger';
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://echolith.web.app',
@@ -64,14 +66,18 @@ export function getCorsHeaders(req?: NextRequest | Request): Record<string, stri
   const headers: Record<string, string> = {
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range, X-Request-Id',
     'Access-Control-Expose-Headers':
-      'Content-Length, Content-Range, Accept-Ranges, Retry-After, X-Audio-Bytes, X-Track-Duration, X-Stream-Fallback, X-Cache, X-ForYou-Cache, X-Search-Cache, X-Search-Time-Ms, X-Search-Debug',
+      'Content-Length, Content-Range, Accept-Ranges, Retry-After, X-Request-Id, X-Audio-Bytes, X-Track-Duration, X-Stream-Fallback, X-Cache, X-ForYou-Cache, X-Search-Cache, X-Search-Time-Ms, X-Search-Debug',
     'Access-Control-Max-Age': '86400',
   };
 
   if (origin && isOriginAllowed(origin)) {
     headers['Access-Control-Allow-Origin'] = origin;
+  }
+
+  if (req) {
+    headers['X-Request-Id'] = getRequestId(req);
   }
 
   return headers;
@@ -84,12 +90,14 @@ export function getCorsHeaders(req?: NextRequest | Request): Record<string, stri
 export function enforceCors(req?: NextRequest | Request): NextResponse | null {
   const origin = getRequestOrigin(req);
   if (origin && !isOriginAllowed(origin)) {
+    const requestId = getRequestId(req);
     return NextResponse.json(
-      { error: 'Origin not allowed' },
+      { error: 'Origin not allowed', requestId },
       {
         status: 403,
         headers: {
           Vary: 'Origin',
+          'X-Request-Id': requestId,
         },
       }
     );
@@ -102,10 +110,16 @@ export function withCors(res: NextResponse, req?: NextRequest): NextResponse {
   for (const [key, value] of Object.entries(headers)) {
     res.headers.set(key, value);
   }
+  if (!res.headers.has('X-Request-Id')) {
+    res.headers.set('X-Request-Id', getRequestId(req));
+  }
   return res;
 }
 
 export function corsJson(data: unknown, init?: ResponseInit, req?: NextRequest): NextResponse {
+  if (typeof init?.status === 'number' && init.status >= 500) {
+    recordHttpError5xx();
+  }
   const res = NextResponse.json(data, init);
   return withCors(res, req);
 }

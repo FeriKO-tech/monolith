@@ -6,15 +6,21 @@ import {
   payloadTooLargeResponse,
   readTextWithLimit,
   REQUEST_BODY_LIMITS,
+  validationErrorResponse,
 } from '@/lib/requestGuard';
-import { checkEmailAccess, isValidEmailFormat, normalizeEmail } from '@/lib/accessStore';
+import { checkEmailAccess } from '@/lib/accessStore';
 import { recordUsageHeartbeat } from '@/lib/usageStore';
+import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { parseUsageHeartbeatBody } from '@/lib/validation/apiSchemas';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   const blocked = guardApiRequest(req, 'usage-heartbeat', RATE_LIMITS.usageHeartbeat);
   if (blocked) return blocked;
 
@@ -25,46 +31,28 @@ export async function POST(req: NextRequest) {
     if (isPayloadTooLargeError(err)) {
       return payloadTooLargeResponse(req, err.maxBytes);
     }
-    return corsJson(
-      { error: 'Unable to read request body.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
+    return validationErrorResponse(req, 'Unable to read request body.');
   }
 
   let body: unknown;
   try {
     body = rawText ? JSON.parse(rawText) : null;
   } catch {
-    return corsJson(
-      { error: 'Invalid JSON payload.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
+    return validationErrorResponse(req, 'Invalid JSON payload.');
   }
 
-  if (!body || typeof body !== 'object') {
-    return corsJson(
-      { error: 'Malformed usage heartbeat payload.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
+  const parsed = parseUsageHeartbeatBody(body);
+  if (!parsed.ok) {
+    return validationErrorResponse(req, parsed.error, parsed.issues);
   }
 
-  const payload = body as Record<string, unknown>;
-  const email = normalizeEmail(typeof payload.email === 'string' ? payload.email : '');
-  if (!email || !isValidEmailFormat(email)) {
-    return corsJson(
-      { error: 'Valid email address is required.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      req
-    );
-  }
+  const { email, displayName, photoUrl, deltaActiveSec, deltaListeningSec, tracksDelta, platform, newSession } =
+    parsed.data;
 
   const access = await checkEmailAccess(email);
   if (!access.allowed) {
     return corsJson(
-      { error: 'Access denied for this user.' },
+      { error: 'Access denied for this user.', requestId },
       { status: 403, headers: { 'Cache-Control': 'no-store' } },
       req
     );
@@ -73,16 +61,13 @@ export async function POST(req: NextRequest) {
   try {
     const record = await recordUsageHeartbeat({
       email,
-      displayName: typeof payload.displayName === 'string' ? payload.displayName : undefined,
-      photoUrl: typeof payload.photoUrl === 'string' ? payload.photoUrl : undefined,
-      deltaActiveSec: typeof payload.deltaActiveSec === 'number' ? payload.deltaActiveSec : Number(payload.deltaActiveSec),
-      deltaListeningSec:
-        typeof payload.deltaListeningSec === 'number'
-          ? payload.deltaListeningSec
-          : Number(payload.deltaListeningSec),
-      tracksDelta: typeof payload.tracksDelta === 'number' ? payload.tracksDelta : Number(payload.tracksDelta),
-      platform: typeof payload.platform === 'string' ? payload.platform : undefined,
-      newSession: Boolean(payload.newSession),
+      displayName,
+      photoUrl,
+      deltaActiveSec,
+      deltaListeningSec,
+      tracksDelta,
+      platform,
+      newSession,
     });
 
     return corsJson(
@@ -96,8 +81,16 @@ export async function POST(req: NextRequest) {
     );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to store usage heartbeat.';
+    serverLog.error({
+      event: 'usage_heartbeat_failed',
+      requestId,
+      route: '/api/usage/heartbeat',
+      status: 500,
+      durationMs: Date.now() - startedAt,
+      meta: { error: message, platform },
+    });
     return corsJson(
-      { error: message },
+      { error: message, requestId },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
       req
     );
