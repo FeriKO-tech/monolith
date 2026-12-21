@@ -72,6 +72,8 @@ services:
       - NEXT_PUBLIC_ALLOWED_EMAILS=${NEXT_PUBLIC_ALLOWED_EMAILS:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
     logging:
       driver: json-file
       options:

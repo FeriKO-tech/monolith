@@ -59,7 +59,15 @@ const nextConfig: NextConfig = {
         compress: false,
         cacheComponents: true,
         partialPrefetching: true,
-        serverExternalPackages: ['yt-search', 'cheerio', 'youtubei.js', 'undici'],
+        serverExternalPackages: [
+          'yt-search',
+          'cheerio',
+          'youtubei.js',
+          'undici',
+          '@huggingface/transformers',
+          'onnxruntime-node',
+          'sharp',
+        ],
       }),
   turbopack: {
     rules: {

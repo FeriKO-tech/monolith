@@ -1551,6 +1551,13 @@ export interface Dictionary {
     speechRecordingCountdown: string;
     speechLangAuto: string;
     speechTapAgainHint: string;
+    engineOnDevice: string;
+    engineServer: string;
+    whisperFast: string;
+    whisperAccurate: string;
+    whisperDownloadingModel: string;
+    whisperInitializing: string;
+    whisperLocalTranscribing: string;
     micPermissionDenied: string;
     micInsecureContextError: string;
     micNotFoundError: string;

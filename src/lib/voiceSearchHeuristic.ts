@@ -17,6 +17,21 @@ const LEADING_VOICE_COMMAND_RE =
 
 export type SttLanguage = 'ru' | 'uk' | 'en';
 export type SttLanguageSelection = 'auto' | SttLanguage;
+export type SpeakSttEngine = 'native_capacitor' | 'web_speech' | 'browser_whisper' | 'server_stt';
+export type SpeakEnginePreference = 'on_device' | 'server';
+export type WhisperModelQuality = 'tiny' | 'base';
+
+export interface SpeakEngineContext {
+  hasNativeCapacitorSpeech: boolean;
+  nativeCapacitorFailed?: boolean;
+  isNativeShell: boolean;
+  hasWebSpeechApi: boolean;
+  webSpeechBroken: boolean;
+  preference: SpeakEnginePreference;
+  deviceMemoryGb?: number | null;
+  isMobileDevice?: boolean;
+  browserWhisperFailed?: boolean;
+}
 
 export type TranscribeFailureReason = 'empty' | 'engine_unavailable' | 'timeout' | 'error';
 
@@ -53,6 +68,70 @@ export function getSpeechRecognitionLocale(locale: 'ru' | 'uk' | 'en' | string):
   if (norm === 'ru') return 'ru-RU';
   if (norm === 'uk') return 'uk-UA';
   return 'en-US';
+}
+
+function matchSupportedBcp47Locale(raw?: string | null): string | null {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean.startsWith('ru')) return 'ru-RU';
+  if (clean.startsWith('uk') || clean.startsWith('ua')) return 'uk-UA';
+  if (clean.startsWith('en')) return 'en-US';
+  return null;
+}
+
+/**
+ * Resolves a concrete BCP-47 locale for native Android/iOS speech recognizers:
+ * - explicit 'ru' -> 'ru-RU', 'uk' -> 'uk-UA', 'en' -> 'en-US'
+ * - 'auto' -> current UI locale (if ru/uk/en), else navigator.language (if ru/uk/en), else 'ru-RU'.
+ */
+export function resolveNativeSpeechLocale(
+  selection: SttLanguageSelection,
+  uiLocale?: string | null,
+  navigatorLanguage?: string | null
+): string {
+  if (selection === 'ru') return 'ru-RU';
+  if (selection === 'uk') return 'uk-UA';
+  if (selection === 'en') return 'en-US';
+
+  return (
+    matchSupportedBcp47Locale(uiLocale) ||
+    matchSupportedBcp47Locale(navigatorLanguage) ||
+    'ru-RU'
+  );
+}
+
+/**
+ * Pure Speak STT engine router with deterministic priority:
+ * 1) Native Capacitor SpeechRecognition plugin on Android/iOS (unless it failed on this device)
+ * 2) Browser Web Speech API (Chrome / Safari / Edge) when not inside a native shell and not broken
+ * 3) On-device browser Whisper (WASM/WebGPU) for Brave / Opera / Firefox / Electron / legacy APK
+ *    when user kept 'on_device', model hasn't failed, and deviceMemory > 3 GB (or unknown on desktop)
+ * 4) Lightweight server fallback (/api/music/transcribe: Cloudflare -> Groq -> Python)
+ */
+export function selectSpeakSttEngine(ctx: SpeakEngineContext): SpeakSttEngine {
+  if (ctx.hasNativeCapacitorSpeech && !ctx.nativeCapacitorFailed) {
+    return 'native_capacitor';
+  }
+
+  if (ctx.preference === 'server') {
+    return 'server_stt';
+  }
+
+  if (!ctx.isNativeShell && ctx.hasWebSpeechApi && !ctx.webSpeechBroken) {
+    return 'web_speech';
+  }
+
+  if (ctx.browserWhisperFailed) {
+    return 'server_stt';
+  }
+
+  const mem = ctx.deviceMemoryGb;
+  if (typeof mem === 'number' && Number.isFinite(mem) && mem > 0) {
+    return mem > 3 ? 'browser_whisper' : 'server_stt';
+  }
+
+  // deviceMemory is unavailable on Firefox/Safari: allow browser Whisper on desktop, keep server on mobile
+  return ctx.isMobileDevice ? 'server_stt' : 'browser_whisper';
 }
 
 export function parseTranscribeApiResponse(raw: unknown): ParsedTranscribeResponse {
@@ -168,3 +247,5 @@ export function classifyVoiceTranscript(rawTranscript: string): VoiceSearchRoute
     reason: 'short_query',
   };
 }
+
+export const routeVoiceTranscript = classifyVoiceTranscript;

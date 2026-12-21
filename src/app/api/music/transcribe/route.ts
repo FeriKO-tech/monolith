@@ -16,6 +16,7 @@ import {
 } from '@/lib/voiceSearchHeuristic';
 import { convertMonoPcm16WavToFlac } from '@/lib/wavToFlac';
 import { transcribeAudioWithGroqWhisper } from '@/lib/groqTranscribe';
+import { tryCloudflareWhisperTranscribe } from '@/lib/sttProviders';
 
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB strict cap
 const MAX_FORM_CONTENT_LENGTH = Math.floor(2.3 * 1024 * 1024);
@@ -160,11 +161,11 @@ async function convertTo16kMonoFlacIfPossible(
 }
 
 async function transcribeViaGroqWhisper(
+  fileBuf: Buffer,
   filePath: string,
   lang: SttLanguageSelection,
   apiKey: string
 ): Promise<ParsedTranscribeResponse | null> {
-  const fileBuf = await fs.promises.readFile(filePath);
   const isFlac = filePath.toLowerCase().endsWith('.flac');
   return transcribeAudioWithGroqWhisper({
     fileBuf,
@@ -312,31 +313,59 @@ export async function POST(req: NextRequest) {
 
     const buf = Buffer.from(await audioFile.arrayBuffer());
 
-    let prepared: { path: string; isFlac: boolean };
+    let prepared: { path: string; isFlac: boolean; bytes?: Buffer };
     if (buf.length >= 4 && buf.toString('ascii', 0, 4) === 'fLaC') {
       await fs.promises.writeFile(flacPath, buf);
-      prepared = { path: flacPath, isFlac: true };
+      prepared = { path: flacPath, isFlac: true, bytes: buf };
     } else {
       const fastFlac = convertMonoPcm16WavToFlac(buf, 10);
       if (fastFlac) {
         // Zero-ffmpeg fast path (~1 ms in pure Node.js for client-recorded 16 kHz mono WAV)
         await fs.promises.writeFile(flacPath, fastFlac.flac);
-        prepared = { path: flacPath, isFlac: true };
+        prepared = { path: flacPath, isFlac: true, bytes: fastFlac.flac };
       } else {
         await fs.promises.writeFile(rawPath, buf);
         prepared = await convertTo16kMonoFlacIfPossible(rawPath, flacPath);
       }
     }
 
-    // Priority 1: Groq Whisper API (0 MB RAM on Oracle VPS, best RU/UK/EN accuracy)
+    const cfAccountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+    const cfApiToken = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
     const groqKey = (process.env.GROQ_API_KEY || '').trim();
-    if (groqKey) {
+
+    let preparedBuf: Buffer | null = null;
+    if ((cfAccountId && cfApiToken) || groqKey) {
+      preparedBuf =
+        prepared.bytes ?? (await fs.promises.readFile(/*turbopackIgnore: true*/ prepared.path));
+    }
+
+    // Priority 1: Cloudflare Workers AI Whisper v3 Turbo (free daily tier, 0 MB RAM on Oracle VPS)
+    if (cfAccountId && cfApiToken && preparedBuf) {
       try {
-        const groqResult = await transcribeViaGroqWhisper(prepared.path, lang, groqKey);
-        if (groqResult?.ok) {
-          return corsJson(groqResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
+        const cfResult = await tryCloudflareWhisperTranscribe(
+          preparedBuf,
+          lang,
+          cfAccountId,
+          cfApiToken
+        );
+        if (cfResult?.ok || cfResult?.reason === 'empty') {
+          return corsJson(cfResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
         }
-        if (groqResult?.reason === 'empty') {
+      } catch {
+        // Fall through cleanly to Groq Whisper
+      }
+    }
+
+    // Priority 2: Groq Whisper API (0 MB RAM on Oracle VPS, best RU/UK/EN accuracy)
+    if (groqKey && preparedBuf) {
+      try {
+        const groqResult = await transcribeViaGroqWhisper(
+          preparedBuf,
+          prepared.path,
+          lang,
+          groqKey
+        );
+        if (groqResult?.ok || groqResult?.reason === 'empty') {
           return corsJson(groqResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
         }
       } catch {
@@ -344,7 +373,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Priority 2: Free Python SpeechRecognition helper (no PyAudio, no flac CLI needed)
+    // Priority 3: Free Python SpeechRecognition helper (no PyAudio, no flac CLI needed)
     const pyResult = await transcribeViaPythonHelper(prepared.path, lang, hintLang);
     return corsJson(pyResult, { status: 200, headers: { 'Cache-Control': 'no-store' } }, req);
   } catch {

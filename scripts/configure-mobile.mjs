@@ -1939,6 +1939,20 @@ function patchAndroidManifest(manifestPath, packageName) {
     }
   }
 
+  // Android 11+ (API 30+) package visibility query required for SpeechRecognizer.isRecognitionAvailable()
+  if (!xml.includes('android.speech.RecognitionService')) {
+    const recognitionIntentTag =
+      `        <intent>\n` +
+      `            <action android:name="android.speech.RecognitionService" />\n` +
+      `        </intent>`;
+    if (xml.includes('</queries>')) {
+      xml = xml.replace('</queries>', `${recognitionIntentTag}\n    </queries>`);
+    } else if (xml.includes('</manifest>')) {
+      const queriesBlock = `    <queries>\n${recognitionIntentTag}\n    </queries>`;
+      xml = xml.replace('</manifest>', `${queriesBlock}\n</manifest>`);
+    }
+  }
+
   const serviceClassName = `${packageName}.AudioKeepAliveService`;
   if (!xml.includes(serviceClassName) && !xml.includes('.AudioKeepAliveService')) {
     const serviceTag =

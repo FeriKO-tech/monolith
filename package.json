@@ -21,6 +21,8 @@
     "@capacitor/share": "^8.0.3",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
+    "@capgo/capacitor-speech-recognition": "^8.6.0",
+    "@huggingface/transformers": "^4.3.2",
     "@types/three": "^0.187.0",
     "firebase": "^13.4.0",
     "framer-motion": "^14.14.0",

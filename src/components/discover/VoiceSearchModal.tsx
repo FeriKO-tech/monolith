@@ -21,14 +21,24 @@ import { useMonolithStore, type TrackItem } from '@/lib/store';
 import { resolveApiUrl, isLocalOrigin } from '@/lib/streamNode';
 import {
   classifyNativeSpeechError,
-  classifyVoiceTranscript,
   getSpeechRecognitionLocale,
   normalizeSttLanguageSelection,
   parseTranscribeApiResponse,
+  routeVoiceTranscript,
+  selectSpeakSttEngine,
+  type SpeakEngineContext,
+  type SpeakEnginePreference,
   type SttLanguage,
   type SttLanguageSelection,
   type VoiceSearchRouteDecision,
+  type WhisperModelQuality,
 } from '@/lib/voiceSearchHeuristic';
+import {
+  isNativeSpeechPluginAvailable,
+  startNativeSpeechRecognition,
+  stopNativeSpeechSession,
+} from '@/lib/nativeSpeech';
+import type { BrowserWhisperProgress } from '@/lib/browserWhisper';
 import { getCapacitorPlatform, isDesktopApp } from '@/lib/platform';
 import { pickBestTrackMatch } from '@/lib/trackMatchScore';
 import { triggerHaptic } from '@/lib/haptics';
@@ -80,6 +90,8 @@ const RECORD_MAX_SECONDS = 7;
 const PCM_FALLBACK_TARGET_RATE = 16_000;
 const NATIVE_SPEECH_BROKEN_STORAGE_KEY = 'monolith_native_speech_broken_v1';
 const VOICE_STT_LANG_STORAGE_KEY = 'monolith_voice_stt_lang_v1';
+const VOICE_STT_ENGINE_STORAGE_KEY = 'monolith_voice_stt_engine_v1';
+const VOICE_WHISPER_MODEL_STORAGE_KEY = 'monolith_voice_whisper_model_v1';
 
 function detectHintSttLanguage(uiLocale: string): SttLanguage {
   const normUi = (uiLocale || '').trim().toLowerCase();
@@ -106,6 +118,24 @@ function loadSavedSpeechLang(): SttLanguageSelection {
     if (saved) return normalizeSttLanguageSelection(saved);
   } catch {}
   return 'auto';
+}
+
+function loadSavedSpeakEnginePref(): SpeakEnginePreference {
+  if (typeof window === 'undefined') return 'on_device';
+  try {
+    const saved = localStorage.getItem(VOICE_STT_ENGINE_STORAGE_KEY);
+    if (saved === 'server' || saved === 'on_device') return saved;
+  } catch {}
+  return 'on_device';
+}
+
+function loadSavedWhisperModel(): WhisperModelQuality {
+  if (typeof window === 'undefined') return 'tiny';
+  try {
+    const saved = localStorage.getItem(VOICE_WHISPER_MODEL_STORAGE_KEY);
+    if (saved === 'base' || saved === 'tiny') return saved;
+  } catch {}
+  return 'tiny';
 }
 
 let nativeSpeechBrokenInMemory = false;
@@ -341,11 +371,24 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   );
   const [activeTab, setActiveTab] = useState<VoiceModalTab>('speak');
   const [speechLang, setSpeechLang] = useState<SttLanguageSelection>(() => loadSavedSpeechLang());
+  const [speakEnginePref, setSpeakEnginePref] = useState<SpeakEnginePreference>(() =>
+    loadSavedSpeakEnginePref()
+  );
+  const [whisperModel, setWhisperModel] = useState<WhisperModelQuality>(() =>
+    loadSavedWhisperModel()
+  );
+  const [webSpeechBrokenUi, setWebSpeechBrokenUi] = useState<boolean>(() =>
+    isNativeSpeechBroken()
+  );
+  const [nativeCapFailedUi, setNativeCapFailedUi] = useState(false);
+  const [browserWhisperFailedUi, setBrowserWhisperFailedUi] = useState(false);
 
-  // Tab 1: Voice-to-Text state (native Web Speech API OR seamless server /api/music/transcribe)
+  // Tab 1: Voice-to-Text state (Native Capacitor -> Web Speech -> Browser Whisper -> Server STT)
   const [isListeningSpeech, setIsListeningSpeech] = useState(false);
+  const [isListeningNativeCap, setIsListeningNativeCap] = useState(false);
   const [isRecordingSpeakFallback, setIsRecordingSpeakFallback] = useState(false);
   const [isTranscribingSpeech, setIsTranscribingSpeech] = useState(false);
+  const [whisperProgress, setWhisperProgress] = useState<BrowserWhisperProgress | null>(null);
   const [speakElapsedSec, setSpeakElapsedSec] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [speechDecision, setSpeechDecision] = useState<VoiceSearchRouteDecision | null>(null);
@@ -360,6 +403,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const manualSpeechStopRef = useRef(false);
+  const isListeningNativeCapRef = useRef(false);
+  const nativeCapacitorFailedRef = useRef(false);
+  const browserWhisperFailedRef = useRef(false);
+  const speakDispatchTargetRef = useRef<'browser_whisper' | 'server_stt'>('server_stt');
   const autoRouteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -390,7 +437,52 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     return () => mq.removeEventListener?.('change', update);
   }, []);
 
-  const stopNativeSpeechRecognition = useCallback(() => {
+  const pauseActivePlaybackIfNeeded = useCallback(() => {
+    const state = useMonolithStore.getState();
+    if (state.isPlaying) {
+      void state.togglePlay();
+    }
+  }, []);
+
+  const getSpeakEngineContext = useCallback(
+    (overrides?: Partial<SpeakEngineContext>, readLiveRefs = true): SpeakEngineContext => {
+      const capPlatform = getCapacitorPlatform();
+      const inNativeShell = capPlatform !== 'web' || isDesktopApp();
+      const nav =
+        typeof navigator !== 'undefined'
+          ? (navigator as Navigator & { deviceMemory?: number })
+          : undefined;
+      const deviceMemoryGb =
+        typeof nav?.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
+          ? nav.deviceMemory
+          : null;
+      const ua = nav?.userAgent || '';
+      const isMobileDevice =
+        capPlatform === 'android' ||
+        capPlatform === 'ios' ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+
+      return {
+        hasNativeCapacitorSpeech: isNativeSpeechPluginAvailable(),
+        nativeCapacitorFailed: readLiveRefs
+          ? nativeCapacitorFailedRef.current || nativeCapFailedUi
+          : nativeCapFailedUi,
+        isNativeShell: inNativeShell,
+        hasWebSpeechApi: Boolean(getSpeechRecognitionCtor()),
+        webSpeechBroken: isNativeSpeechBroken() || webSpeechBrokenUi,
+        preference: speakEnginePref,
+        deviceMemoryGb,
+        isMobileDevice,
+        browserWhisperFailed: readLiveRefs
+          ? browserWhisperFailedRef.current || browserWhisperFailedUi
+          : browserWhisperFailedUi,
+        ...overrides,
+      };
+    },
+    [browserWhisperFailedUi, nativeCapFailedUi, speakEnginePref, webSpeechBrokenUi]
+  );
+
+  const stopWebSpeechRecognition = useCallback(() => {
     manualSpeechStopRef.current = true;
     if (autoRouteTimerRef.current) {
       clearTimeout(autoRouteTimerRef.current);
@@ -402,6 +494,25 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     recognitionRef.current = null;
     setIsListeningSpeech(false);
   }, []);
+
+  const stopAllSpeechSessions = useCallback(
+    (options?: { cancelNative?: boolean; forceNative?: boolean }) => {
+      stopWebSpeechRecognition();
+      if (isListeningNativeCapRef.current || options?.cancelNative) {
+        const shouldCancel = options?.cancelNative !== false;
+        if (shouldCancel) {
+          isListeningNativeCapRef.current = false;
+          setIsListeningNativeCap(false);
+          setIsListeningSpeech(false);
+        }
+        void stopNativeSpeechSession({
+          force: Boolean(options?.forceNative),
+          cancel: shouldCancel,
+        });
+      }
+    },
+    [stopWebSpeechRecognition]
+  );
 
   const cleanupMicResources = useCallback(() => {
     if (rafRef.current !== null) {
@@ -450,7 +561,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   }, []);
 
   const abortAllActivity = useCallback(() => {
-    stopNativeSpeechRecognition();
+    stopAllSpeechSessions({ cancelNative: true, forceNative: true });
     shouldUploadOnStopRef.current = false;
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
@@ -465,9 +576,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     requestAbortRef.current = null;
     setIsRecordingSpeakFallback(false);
     setIsTranscribingSpeech(false);
+    setWhisperProgress(null);
     setIsRecordingAudio(false);
     setIsAnalyzingAudio(false);
-  }, [cleanupMicResources, stopNativeSpeechRecognition]);
+  }, [cleanupMicResources, stopAllSpeechSessions]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -513,7 +625,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         return;
       }
       setLiveTranscript(cleaned);
-      const decision = classifyVoiceTranscript(cleaned);
+      const decision = routeVoiceTranscript(cleaned);
       setSpeechDecision(decision);
       if (decision.normalizedQuery) {
         triggerHaptic('medium');
@@ -546,6 +658,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
       const controller = new AbortController();
       requestAbortRef.current = controller;
+      setWhisperProgress(null);
       setIsTranscribingSpeech(true);
       setSpeechError(null);
       let didClientTimeout = false;
@@ -627,6 +740,88 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
       }
     },
     [applyFinalTranscript, locale, speechLang, streamNodeStatus, t]
+  );
+
+  // --- Lazy On-Device Browser Whisper STT (Brave / Opera / Firefox / Electron, 0 server load) ---
+  const runBrowserWhisperTranscription = useCallback(
+    async (blob: Blob, filename: string) => {
+      if (blob.size <= 0) {
+        setSpeechError({
+          message: t('voiceSearch.speechNoSpeechError'),
+          tone: 'hint',
+        });
+        return;
+      }
+
+      const controller = new AbortController();
+      requestAbortRef.current = controller;
+      setIsTranscribingSpeech(true);
+      setSpeechError(null);
+      const approxSizeMb = whisperModel === 'base' ? 80 : 45;
+      setWhisperProgress({
+        phase: 'loading_model',
+        percent: 0,
+        approxSizeMb,
+        cached: false,
+      });
+
+      let fallbackToServer = false;
+      try {
+        // Strictly lazy dynamic import so Transformers.js never enters the initial JS bundle
+        const { transcribeWithBrowserWhisper } = await import('@/lib/browserWhisper');
+        if (controller.signal.aborted) return;
+
+        const result = await transcribeWithBrowserWhisper({
+          audio: blob,
+          lang: speechLang,
+          quality: whisperModel,
+          signal: controller.signal,
+          onProgress: (info) => {
+            if (!controller.signal.aborted) {
+              setWhisperProgress(info);
+            }
+          },
+        });
+
+        if (controller.signal.aborted || result.reason === 'aborted') return;
+
+        if (result.ok && result.text) {
+          applyFinalTranscript(result.text);
+          return;
+        }
+
+        if (result.reason === 'empty') {
+          setSpeechError({
+            message: t('voiceSearch.speechNoSpeechError'),
+            tone: 'hint',
+          });
+          return;
+        }
+
+        // Model download/WASM/WebGPU failed -> remember and fall back seamlessly with the SAME recorded audio!
+        browserWhisperFailedRef.current = true;
+        setBrowserWhisperFailedUi(true);
+        fallbackToServer = true;
+      } catch {
+        if (controller.signal.aborted) return;
+        browserWhisperFailedRef.current = true;
+        setBrowserWhisperFailedUi(true);
+        fallbackToServer = true;
+      } finally {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
+        }
+        setWhisperProgress(null);
+        if (!fallbackToServer) {
+          setIsTranscribingSpeech(false);
+        }
+      }
+
+      if (fallbackToServer && !controller.signal.aborted) {
+        await sendAudioBlobForTranscription(blob, filename);
+      }
+    },
+    [applyFinalTranscript, sendAudioBlobForTranscription, speechLang, t, whisperModel]
   );
 
   // --- TAB 2: Server Music Fingerprinting (/api/music/recognize) ---
@@ -785,12 +980,16 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const dispatchRecordedBlob = useCallback(
     (purpose: 'speak' | 'recognize', blob: Blob, filename: string) => {
       if (purpose === 'speak') {
-        void sendAudioBlobForTranscription(blob, filename);
+        if (speakDispatchTargetRef.current === 'browser_whisper') {
+          void runBrowserWhisperTranscription(blob, filename);
+        } else {
+          void sendAudioBlobForTranscription(blob, filename);
+        }
       } else {
         void sendAudioBlobForRecognition(blob, filename);
       }
     },
-    [sendAudioBlobForRecognition, sendAudioBlobForTranscription]
+    [runBrowserWhisperTranscription, sendAudioBlobForRecognition, sendAudioBlobForTranscription]
   );
 
   const flushPcmRecordingNow = useCallback(() => {
@@ -846,8 +1045,15 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   }, [flushPcmRecordingNow]);
 
   const startUniversalMicRecording = useCallback(
-    async (purpose: 'speak' | 'recognize', options?: { fromAsyncFallback?: boolean }) => {
+    async (
+      purpose: 'speak' | 'recognize',
+      options?: { fromAsyncFallback?: boolean; target?: 'browser_whisper' | 'server_stt' }
+    ) => {
+      pauseActivePlaybackIfNeeded();
       recordingPurposeRef.current = purpose;
+      if (purpose === 'speak') {
+        speakDispatchTargetRef.current = options?.target ?? 'server_stt';
+      }
       shouldUploadOnStopRef.current = true;
       recordChunksRef.current = [];
       pcmChunksRef.current = [];
@@ -1046,7 +1252,14 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         }
       }
     },
-    [cleanupMicResources, dispatchRecordedBlob, drawLiveMicVisualizer, stopMicCaptureNow, t]
+    [
+      cleanupMicResources,
+      dispatchRecordedBlob,
+      drawLiveMicVisualizer,
+      pauseActivePlaybackIfNeeded,
+      stopMicCaptureNow,
+      t,
+    ]
   );
 
   const handleSelectSpeechLang = (next: SttLanguageSelection) => {
@@ -1056,23 +1269,139 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     } catch {}
   };
 
-  // --- TAB 1: Smart Speak Controller (Native Web Speech API -> Seamless Server STT Fallback) ---
+  const handleSelectSpeakEnginePref = (next: SpeakEnginePreference) => {
+    setSpeakEnginePref(next);
+    try {
+      localStorage.setItem(VOICE_STT_ENGINE_STORAGE_KEY, next);
+    } catch {}
+  };
+
+  const handleSelectWhisperModel = (next: WhisperModelQuality) => {
+    setWhisperModel(next);
+    try {
+      localStorage.setItem(VOICE_WHISPER_MODEL_STORAGE_KEY, next);
+    } catch {}
+  };
+
+  // --- TAB 1: Unified Smart Speak Controller (Capacitor Native -> Web Speech -> Browser Whisper -> Server) ---
   const startSpeakFlow = () => {
-    stopNativeSpeechRecognition();
+    stopAllSpeechSessions({ cancelNative: true, forceNative: true });
     setSpeechError(null);
     setSpeechDecision(null);
     setLiveTranscript('');
+    setWhisperProgress(null);
 
-    // Inside Capacitor mobile WebView or desktop apps (Electron/Tauri), native Web Speech is
-    // unavailable/broken, so start getUserMedia directly inside the user tap gesture.
-    const inNativeShell = getCapacitorPlatform() !== 'web' || isDesktopApp();
-    const Ctor = getSpeechRecognitionCtor();
-    if (inNativeShell || !Ctor || isNativeSpeechBroken()) {
-      void startUniversalMicRecording('speak');
+    const engine = selectSpeakSttEngine(getSpeakEngineContext());
+
+    if (engine === 'native_capacitor') {
+      pauseActivePlaybackIfNeeded();
+      isListeningNativeCapRef.current = true;
+      setIsListeningNativeCap(true);
+      setIsListeningSpeech(true);
+
+      const fallbackFromNativeCap = () => {
+        isListeningNativeCapRef.current = false;
+        setIsListeningNativeCap(false);
+        setIsListeningSpeech(false);
+        nativeCapacitorFailedRef.current = true;
+        setNativeCapFailedUi(true);
+        const nextEngine = selectSpeakSttEngine(
+          getSpeakEngineContext({ nativeCapacitorFailed: true })
+        );
+        void startUniversalMicRecording('speak', {
+          fromAsyncFallback: true,
+          target: nextEngine === 'browser_whisper' ? 'browser_whisper' : 'server_stt',
+        });
+      };
+
+      void startNativeSpeechRecognition({
+        lang: speechLang,
+        uiLocale: locale,
+        onListeningStart: () => {
+          setIsListeningSpeech(true);
+          triggerHaptic('light');
+        },
+        onPartial: (text) => {
+          setLiveTranscript(text);
+        },
+        onFinal: (text) => {
+          isListeningNativeCapRef.current = false;
+          setIsListeningNativeCap(false);
+          setIsListeningSpeech(false);
+          applyFinalTranscript(text);
+        },
+        onError: (kind) => {
+          isListeningNativeCapRef.current = false;
+          setIsListeningNativeCap(false);
+          setIsListeningSpeech(false);
+          if (kind === 'permission_denied') {
+            setSpeechError({
+              message: t('voiceSearch.speechPermissionDenied'),
+              tone: 'error',
+            });
+            return;
+          }
+          if (kind === 'no_speech') {
+            setSpeechError({
+              message: t('voiceSearch.speechNoSpeechError'),
+              tone: 'hint',
+            });
+            return;
+          }
+          if (kind === 'audio_capture') {
+            setSpeechError({
+              message: t('voiceSearch.speechAudioCaptureError'),
+              tone: 'error',
+            });
+            return;
+          }
+          fallbackFromNativeCap();
+        },
+      }).then((res) => {
+        if (res.started) return;
+        isListeningNativeCapRef.current = false;
+        setIsListeningNativeCap(false);
+        setIsListeningSpeech(false);
+        if (res.permissionDenied) {
+          setSpeechError({
+            message: t('voiceSearch.speechPermissionDenied'),
+            tone: 'error',
+          });
+        } else if (res.fallbackToNext) {
+          fallbackFromNativeCap();
+        }
+      });
       return;
     }
 
+    if (engine === 'browser_whisper' || engine === 'server_stt') {
+      void startUniversalMicRecording('speak', { target: engine });
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      const nextEngine = selectSpeakSttEngine(
+        getSpeakEngineContext({ hasWebSpeechApi: false })
+      );
+      void startUniversalMicRecording('speak', {
+        target: nextEngine === 'browser_whisper' ? 'browser_whisper' : 'server_stt',
+      });
+      return;
+    }
+
+    pauseActivePlaybackIfNeeded();
     manualSpeechStopRef.current = false;
+
+    const fallbackFromWebSpeech = (fromAsyncFallback: boolean) => {
+      markNativeSpeechBroken();
+      setWebSpeechBrokenUi(true);
+      const nextEngine = selectSpeakSttEngine(getSpeakEngineContext({ webSpeechBroken: true }));
+      void startUniversalMicRecording('speak', {
+        fromAsyncFallback,
+        target: nextEngine === 'browser_whisper' ? 'browser_whisper' : 'server_stt',
+      });
+    };
 
     try {
       const rec = new Ctor();
@@ -1123,11 +1452,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
         if (classified.action === 'ignore') return;
 
         if (classified.markNativeBroken) {
-          markNativeSpeechBroken();
           switchedToFallback = true;
           recognitionRef.current = null;
-          // Seamlessly switch the exact same mic button to universal server STT (zero dead-end wall!)
-          void startUniversalMicRecording('speak', { fromAsyncFallback: true });
+          // Seamlessly switch the exact same mic button to Browser Whisper or Server STT
+          fallbackFromWebSpeech(true);
           return;
         }
 
@@ -1155,11 +1483,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
           return;
         }
 
-        // Any unexpected native error -> remember & seamlessly try universal recording
-        markNativeSpeechBroken();
+        // Any unexpected Web Speech error -> remember & seamlessly switch to next STT engine
         switchedToFallback = true;
         recognitionRef.current = null;
-        void startUniversalMicRecording('speak', { fromAsyncFallback: true });
+        fallbackFromWebSpeech(true);
       };
 
       rec.onend = () => {
@@ -1172,16 +1499,19 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
       rec.start();
     } catch {
-      markNativeSpeechBroken();
       setIsListeningSpeech(false);
-      void startUniversalMicRecording('speak');
+      fallbackFromWebSpeech(false);
     }
   };
 
   const handleSpeakMicButtonClick = () => {
     if (isTranscribingSpeech) return;
     if (isListeningSpeech) {
-      stopNativeSpeechRecognition();
+      if (isListeningNativeCapRef.current) {
+        void stopNativeSpeechSession({ cancel: false });
+      } else {
+        stopWebSpeechRecognition();
+      }
       return;
     }
     if (isRecordingSpeakFallback) {
@@ -1235,6 +1565,12 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const isSpeakActive = isListeningSpeech || isRecordingSpeakFallback;
   const speakRemainingSec = Math.max(0, RECORD_MAX_SECONDS - speakElapsedSec);
   const recognizeRemainingSec = Math.max(0, RECORD_MAX_SECONDS - recordElapsedSec);
+  const activeSpeakEngine = selectSpeakSttEngine(getSpeakEngineContext(undefined, false));
+  const showSpeakEngineToggle = !isSpeakActive && activeSpeakEngine !== 'native_capacitor';
+  const showWhisperQualityToggle =
+    showSpeakEngineToggle &&
+    speakEnginePref === 'on_device' &&
+    activeSpeakEngine === 'browser_whisper';
 
   const renderRecognizeErrorTitle = (err: RecognizeErrorState): string => {
     switch (err.kind) {
@@ -1363,11 +1699,28 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
             {activeTab === 'speak' ? (
               <div className="flex flex-col items-center text-center space-y-4">
                 {isTranscribingSpeech ? (
-                  <div className="w-full py-7 flex flex-col items-center gap-3 rounded-2xl bg-[var(--accent)]/12 border border-[var(--border-active)]">
+                  <div className="w-full py-7 px-4 flex flex-col items-center gap-3 rounded-2xl bg-[var(--accent)]/12 border border-[var(--border-active)]">
                     <Loader2 className="w-8 h-8 text-[var(--accent)] animate-spin" />
-                    <span className="text-xs font-mono text-white">
-                      {t('voiceSearch.transcribingSpeech')}
+                    <span className="text-xs font-mono text-white text-center leading-relaxed">
+                      {whisperProgress
+                        ? whisperProgress.phase === 'transcribing'
+                          ? t('voiceSearch.whisperLocalTranscribing')
+                          : whisperProgress.percent > 0
+                          ? t('voiceSearch.whisperDownloadingModel', {
+                              sizeMb: whisperProgress.approxSizeMb,
+                              percent: whisperProgress.percent,
+                            })
+                          : t('voiceSearch.whisperInitializing')
+                        : t('voiceSearch.transcribingSpeech')}
                     </span>
+                    {whisperProgress && whisperProgress.phase === 'loading_model' && (
+                      <div className="w-full max-w-[240px] h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                          style={{ width: `${Math.max(4, whisperProgress.percent)}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -1426,36 +1779,93 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
 
                     {/* Speech Recognition Language Selector (Auto RU/EN, RU, EN, UK) */}
                     {!isSpeakActive && (
-                      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/10">
-                        {(
-                          [
-                            { id: 'auto', label: t('voiceSearch.speechLangAuto') },
-                            { id: 'ru', label: 'RU' },
-                            { id: 'en', label: 'EN' },
-                            { id: 'uk', label: 'UK' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => handleSelectSpeechLang(opt.id)}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider transition-all ${
-                              speechLang === opt.id
-                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
-                                : 'text-white/60 hover:text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                      <div className="flex flex-col items-center gap-2 w-full">
+                        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/10">
+                          {(
+                            [
+                              { id: 'auto', label: t('voiceSearch.speechLangAuto') },
+                              { id: 'ru', label: 'RU' },
+                              { id: 'en', label: 'EN' },
+                              { id: 'uk', label: 'UK' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleSelectSpeechLang(opt.id)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider transition-all ${
+                                speechLang === opt.id
+                                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
+                                  : 'text-white/60 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Compact STT Engine Toggle (Web / Electron): On device (unlimited) vs Via server */}
+                        {showSpeakEngineToggle && (
+                          <div className="inline-flex flex-wrap items-center justify-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/10 max-w-full">
+                            {(
+                              [
+                                { id: 'on_device', label: t('voiceSearch.engineOnDevice') },
+                                { id: 'server', label: t('voiceSearch.engineServer') },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleSelectSpeakEnginePref(opt.id)}
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-all whitespace-nowrap ${
+                                  speakEnginePref === opt.id
+                                    ? 'bg-white/15 text-white font-bold border border-white/15'
+                                    : 'text-white/55 hover:text-white border border-transparent'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Compact Browser Whisper Quality Toggle (only when Browser Whisper is active) */}
+                        {showWhisperQualityToggle && (
+                          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black/40 border border-white/10">
+                            {(
+                              [
+                                { id: 'tiny', label: t('voiceSearch.whisperFast') },
+                                { id: 'base', label: t('voiceSearch.whisperAccurate') },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleSelectWhisperModel(opt.id)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition-all whitespace-nowrap ${
+                                  whisperModel === opt.id
+                                    ? 'bg-[var(--accent)]/25 text-white font-bold border border-[var(--border-active)]'
+                                    : 'text-white/55 hover:text-white border border-transparent'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
-                    {/* Done / Stop button when recording in universal server STT fallback mode */}
-                    {isRecordingSpeakFallback && (
+                    {/* Done / Stop button when recording in fallback mode or active native Capacitor STT */}
+                    {(isRecordingSpeakFallback ||
+                      (isListeningSpeech && isListeningNativeCap)) && (
                       <button
                         type="button"
-                        onClick={stopMicCaptureNow}
+                        onClick={
+                          isRecordingSpeakFallback
+                            ? stopMicCaptureNow
+                            : () => void stopNativeSpeechSession({ cancel: false })
+                        }
                         className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] active:scale-95 transition-transform"
                       >
                         <Square className="w-3.5 h-3.5 fill-current" />
