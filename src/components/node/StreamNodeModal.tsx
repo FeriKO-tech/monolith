@@ -35,18 +35,18 @@ export const StreamNodeModal: React.FC = () => {
     }))
   );
 
-  const [inputUrl, setInputUrl] = useState(customNodeUrl || '');
+  const [draftUrl, setDraftUrl] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const inputUrl = draftUrl ?? (customNodeUrl || '');
 
   const localMode =
     streamNodeStatus === 'local' || (typeof window !== 'undefined' && isLocalOrigin());
   const isChecking = isTesting || streamNodeStatus === 'checking';
 
-  useEffect(() => {
-    if (isNodeModalOpen) {
-      setInputUrl(customNodeUrl || '');
-    }
-  }, [isNodeModalOpen, customNodeUrl]);
+  const handleClose = () => {
+    setDraftUrl(null);
+    setNodeModalOpen(false);
+  };
 
   useEffect(() => {
     if (!isNodeModalOpen) return;
@@ -65,6 +65,7 @@ export const StreamNodeModal: React.FC = () => {
     setIsTesting(true);
     try {
       await setCustomNodeUrl(inputUrl);
+      setDraftUrl(null);
     } finally {
       setIsTesting(false);
     }
@@ -73,7 +74,7 @@ export const StreamNodeModal: React.FC = () => {
   const handleClearOverride = async () => {
     setIsTesting(true);
     try {
-      setInputUrl('');
+      setDraftUrl(null);
       await clearCustomNodeUrl();
     } finally {
       setIsTesting(false);
@@ -94,7 +95,7 @@ export const StreamNodeModal: React.FC = () => {
       {isNodeModalOpen && (
         <div
           className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 select-none"
-          onClick={() => setNodeModalOpen(false)}
+          onClick={handleClose}
         >
           <motion.div
             data-mobile-sheet="true"
@@ -129,7 +130,7 @@ export const StreamNodeModal: React.FC = () => {
                 <MonolitikHelpButton topicId="stream-node" />
                 <button
                   type="button"
-                  onClick={() => setNodeModalOpen(false)}
+                  onClick={handleClose}
                   className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] transition-colors"
                   aria-label={t('streamNode.closeAria')}
                 >
@@ -220,7 +221,7 @@ export const StreamNodeModal: React.FC = () => {
                     <input
                       type="url"
                       value={inputUrl}
-                      onChange={(e) => setInputUrl(e.target.value)}
+                      onChange={(e) => setDraftUrl(e.target.value)}
                       placeholder="https://xxxx.trycloudflare.com"
                       className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.12] text-xs font-mono text-white placeholder-white/65 focus:outline-none focus:border-white transition-colors"
                     />
@@ -265,7 +266,7 @@ export const StreamNodeModal: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setNodeModalOpen(false)}
+                onClick={handleClose}
                 className="px-4 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-white transition-colors"
               >
                 {t('streamNode.doneBtn')}

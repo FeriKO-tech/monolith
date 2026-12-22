@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
@@ -8,6 +8,7 @@ import { X, ListMusic, AlignLeft, Sliders } from 'lucide-react';
 import { useMonolithStore, RightPanel as RightPanelType } from '@/lib/store';
 import { QueuePanel } from '@/components/queue/QueuePanel';
 import { useTranslation } from '@/lib/i18n';
+import { useMediaQuery } from '@/hooks/useClientEnv';
 
 const PanelTabSkeleton: React.FC = () => (
   <div className="p-4 space-y-3 animate-pulse">
@@ -36,16 +37,7 @@ export const RightPanel: React.FC = () => {
     }))
   );
   const { t } = useTranslation();
-  const [isDesktop, setIsDesktop] = useState(true);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    const handleChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
-  }, []);
+  const isDesktop = useMediaQuery('(min-width: 768px)', true);
 
   const tabs: { id: Exclude<RightPanelType, null>; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'queue', label: t('queue.tabQueue'), icon: ListMusic },

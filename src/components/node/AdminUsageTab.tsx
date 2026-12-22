@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import Image from 'next/image';
 import {
   Users,
   Radio,
@@ -172,23 +173,35 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
 
   const [period, setPeriod] = useState<UsagePeriod>('all');
   const [sortKey, setSortKey] = useState<UsageSortKey>('activeSec');
-  const [report, setReport] = useState<AdminUsageReport | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const cleanToken = token.trim();
+  const requestKey = cleanToken ? `${cleanToken}:${period}:${refreshNonce}` : null;
+  const [fetchState, setFetchState] = useState<{
+    key: string | null;
+    report: AdminUsageReport | null;
+    error: string | null;
+  }>({ key: null, report: null, error: null });
 
-  const fetchUsageReport = useCallback(
-    async (authToken: string, selectedPeriod: UsagePeriod) => {
-      const clean = authToken.trim();
-      if (!clean) return;
-      setIsLoading(true);
-      setError(null);
+  const isLoading = Boolean(requestKey && fetchState.key !== requestKey);
+  const report = fetchState.report;
+  const error = fetchState.key === requestKey ? fetchState.error : null;
+
+  const triggerRefresh = useCallback(() => {
+    setRefreshNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!cleanToken || !requestKey) return;
+    let cancelled = false;
+
+    async function loadUsageReport() {
       try {
         const res = await fetch(
-          resolveApiUrl(`/api/admin/usage?period=${encodeURIComponent(selectedPeriod)}`),
+          resolveApiUrl(`/api/admin/usage?period=${encodeURIComponent(period)}`),
           {
             method: 'GET',
             headers: {
-              Authorization: `Bearer ${clean}`,
+              Authorization: `Bearer ${cleanToken}`,
             },
             cache: 'no-store',
           }
@@ -197,19 +210,25 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
         if (!res.ok) {
           throw new Error(data?.error || `HTTP ${res.status}`);
         }
-        setReport(data as AdminUsageReport);
+        if (!cancelled) {
+          setFetchState({ key: requestKey, report: data as AdminUsageReport, error: null });
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load usage analytics.');
-      } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setFetchState((prev) => ({
+            key: requestKey,
+            report: prev.report,
+            error: err instanceof Error ? err.message : 'Failed to load usage analytics.',
+          }));
+        }
       }
-    },
-    []
-  );
+    }
 
-  useEffect(() => {
-    void fetchUsageReport(token, period);
-  }, [token, period, fetchUsageReport]);
+    void loadUsageReport();
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanToken, period, requestKey]);
 
   const sortedUsers = useMemo<AdminUsageUserRow[]>(() => {
     const list = report?.users ? [...report.users] : [];
@@ -231,7 +250,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
       return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
     });
     return list;
-  }, [report?.users, sortKey]);
+  }, [report, sortKey]);
 
   const topBarBaseline = useMemo(() => {
     if (sortedUsers.length === 0) return 0;
@@ -280,7 +299,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
           <button
             type="button"
             disabled={isLoading}
-            onClick={() => void fetchUsageReport(token, period)}
+            onClick={triggerRefresh}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
@@ -428,9 +447,12 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                     </div>
 
                     {user.photoUrl ? (
-                      <img
+                      <Image
                         src={user.photoUrl}
                         alt={user.displayName}
+                        width={32}
+                        height={32}
+                        unoptimized
                         className="w-8 h-8 rounded-full object-cover border border-white/15 shrink-0"
                         referrerPolicy="no-referrer"
                       />

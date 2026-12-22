@@ -40,7 +40,8 @@ const INITIAL_MINI_STATE: MiniPlayerStatePayload = {
 export const MiniPlayerWindow: React.FC = () => {
   const { t } = useTranslation();
   const [state, setState] = useState<MiniPlayerStatePayload>(INITIAL_MINI_STATE);
-  const [coverFailed, setCoverFailed] = useState(false);
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
+  const coverFailed = Boolean(state.coverUrl && failedCoverUrl === state.coverUrl);
 
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timeLabelRef = useRef<HTMLDivElement | null>(null);
@@ -178,10 +179,6 @@ export const MiniPlayerWindow: React.FC = () => {
     };
   }, [state.isPlaying, state.duration]);
 
-  useEffect(() => {
-    setCoverFailed(false);
-  }, [state.coverUrl]);
-
   const handleAction = (e: React.MouseEvent, action: MiniPlayerAction) => {
     e.stopPropagation();
     void sendMiniPlayerAction(action);
@@ -225,7 +222,7 @@ export const MiniPlayerWindow: React.FC = () => {
               src={state.coverUrl}
               alt={state.title || 'ECHOLITH'}
               draggable={false}
-              onError={() => setCoverFailed(true)}
+              onError={() => setFailedCoverUrl(state.coverUrl || null)}
               className="w-full h-full object-cover pointer-events-none"
             />
           ) : (

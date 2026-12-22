@@ -181,12 +181,27 @@ function loadCorsSafeImage(url?: string): Promise<HTMLImageElement | null> {
 }
 
 export const ShareCardModal: React.FC = () => {
+  const { isShareCardModalOpen, currentTrack } = useMonolithStore(
+    useShallow((s) => ({
+      isShareCardModalOpen: s.isShareCardModalOpen,
+      currentTrack: s.currentTrack,
+    }))
+  );
+
+  return (
+    <AnimatePresence>
+      {isShareCardModalOpen && currentTrack && (
+        <ShareCardModalContent key={currentTrack.id} currentTrack={currentTrack} />
+      )}
+    </AnimatePresence>
+  );
+};
+
+const ShareCardModalContent: React.FC<{ currentTrack: TrackItem }> = ({ currentTrack }) => {
   const { t } = useTranslation();
   const {
-    isShareCardModalOpen,
     setShareCardModalOpen,
     shareCardLinesSnapshot,
-    currentTrack,
     themeConfig,
     dynamicCoverColors,
     isMonochromeCover,
@@ -194,10 +209,8 @@ export const ShareCardModal: React.FC = () => {
     setSupportModalOpen,
   } = useMonolithStore(
     useShallow((s) => ({
-      isShareCardModalOpen: s.isShareCardModalOpen,
       setShareCardModalOpen: s.setShareCardModalOpen,
       shareCardLinesSnapshot: s.shareCardLinesSnapshot,
-      currentTrack: s.currentTrack,
       themeConfig: s.themeConfig,
       dynamicCoverColors: s.dynamicCoverColors,
       isMonochromeCover: s.isMonochromeCover,
@@ -206,16 +219,20 @@ export const ShareCardModal: React.FC = () => {
     }))
   );
 
+  const isShareCardModalOpen = true;
   const canUseSupporterStyles = hasSupporterPerks(supporterTier);
   const [format, setFormat] = useState<CardFormat>('square');
   const [frameStyle, setFrameStyle] = useState<CardFrameStyle>('classic');
   const [availableLines, setAvailableLines] = useState<string[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
-  const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
+  const [lyricsLoadedKey, setLyricsLoadedKey] = useState<string | null>(null);
   const [monochromeArt, setMonochromeArt] = useState(isMonochromeCover);
   const [loadedCoverImg, setLoadedCoverImg] = useState<HTMLImageElement | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+
+  const lyricsRequestKey = `${currentTrack.id}:${shareCardLinesSnapshot?.join('\n') || ''}`;
+  const isLoadingLyrics = lyricsLoadedKey !== lyricsRequestKey;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -230,21 +247,8 @@ export const ShareCardModal: React.FC = () => {
   const bgBaseColor = themeConfig.bgBase || '#040406';
   const bgSurfaceColor = themeConfig.bgSurface || '#0c0d10';
 
-  // Sync monochrome toggle on modal open
-  useEffect(() => {
-    if (isShareCardModalOpen) {
-      setMonochromeArt(isMonochromeCover);
-      setCopyFeedback(null);
-    }
-  }, [isShareCardModalOpen, isMonochromeCover]);
-
   // Load CORS-safe cover art image whenever track changes while modal open
   useEffect(() => {
-    if (!isShareCardModalOpen || !currentTrack) {
-      setLoadedCoverImg(null);
-      return;
-    }
-
     let cancelled = false;
     const candidates = buildCoverCascade(
       currentTrack.coverUrl,
@@ -264,34 +268,31 @@ export const ShareCardModal: React.FC = () => {
       if (!cancelled) setLoadedCoverImg(null);
     }
 
-    resolveImage();
+    void resolveImage();
     return () => {
       cancelled = true;
     };
-  }, [isShareCardModalOpen, currentTrack?.id, currentTrack?.coverUrl]);
+  }, [currentTrack]);
 
   // Load lyrics lines from cache / LRCLIB when modal opens
   useEffect(() => {
-    if (!isShareCardModalOpen || !currentTrack) return;
-
     let cancelled = false;
-    setIsLoadingLyrics(true);
 
     async function loadLines() {
       let extracted: string[] = [];
 
-      if (currentTrack?.syncedLyrics && currentTrack.syncedLyrics.length > 0) {
+      if (currentTrack.syncedLyrics && currentTrack.syncedLyrics.length > 0) {
         extracted = currentTrack.syncedLyrics
           .map((l) => l.text.trim())
           .filter(Boolean);
-      } else if (currentTrack?.plainLyrics) {
+      } else if (currentTrack.plainLyrics) {
         extracted = currentTrack.plainLyrics
           .split(/\r?\n/)
           .map((s) => s.trim())
           .filter(Boolean);
       } else {
         try {
-          const res = await fetchTrackLyrics(currentTrack!);
+          const res = await fetchTrackLyrics(currentTrack);
           if (!cancelled && res.success) {
             if (res.syncedLyrics && res.syncedLyrics.length > 0) {
               extracted = res.syncedLyrics.map((l) => l.text.trim()).filter(Boolean);
@@ -323,7 +324,9 @@ export const ShareCardModal: React.FC = () => {
           if (matchIdx >= 0) picked.push(matchIdx);
         }
         setSelectedIndices(
-          picked.length > 0 ? picked : extracted.slice(0, Math.min(2, extracted.length)).map((_, i) => i)
+          picked.length > 0
+            ? picked
+            : extracted.slice(0, Math.min(2, extracted.length)).map((_, i) => i)
         );
       } else if (extracted.length > 0) {
         setSelectedIndices(extracted.length >= 2 ? [0, 1] : [0]);
@@ -331,14 +334,14 @@ export const ShareCardModal: React.FC = () => {
         setSelectedIndices([]);
       }
 
-      setIsLoadingLyrics(false);
+      setLyricsLoadedKey(lyricsRequestKey);
     }
 
-    loadLines();
+    void loadLines();
     return () => {
       cancelled = true;
     };
-  }, [isShareCardModalOpen, currentTrack?.id, shareCardLinesSnapshot]);
+  }, [currentTrack, shareCardLinesSnapshot, lyricsRequestKey]);
 
   const toggleLineSelection = (index: number) => {
     setSelectedIndices((prev) => {
@@ -961,8 +964,6 @@ export const ShareCardModal: React.FC = () => {
   };
 
   return (
-    <AnimatePresence>
-      {isShareCardModalOpen && currentTrack && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1207,8 +1208,6 @@ export const ShareCardModal: React.FC = () => {
             </div>
           </motion.div>
         </motion.div>
-      )}
-    </AnimatePresence>
   );
 };
 

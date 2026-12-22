@@ -1242,17 +1242,23 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
     [visibleTracks]
   );
 
-  useEffect(() => {
-    if (visibleTracks.length === 0) return;
-    return startTracksMetadataSync(visibleTracks);
-  }, [displayedMetaKey, streamNodeStatus, streamNodeUrl]);
-
+  const visibleTracksRef = useRef(visibleTracks);
   const displayedTracksRef = useRef(displayedTracks);
-  displayedTracksRef.current = displayedTracks;
   const playlistReorderRef = useRef(playlistReorder);
-  playlistReorderRef.current = playlistReorder;
   const onRemoveRowRef = useRef(onRemoveRow);
-  onRemoveRowRef.current = onRemoveRow;
+
+  useEffect(() => {
+    visibleTracksRef.current = visibleTracks;
+    displayedTracksRef.current = displayedTracks;
+    playlistReorderRef.current = playlistReorder;
+    onRemoveRowRef.current = onRemoveRow;
+  }, [visibleTracks, displayedTracks, playlistReorder, onRemoveRow]);
+
+  useEffect(() => {
+    const tracksSnapshot = visibleTracksRef.current;
+    if (tracksSnapshot.length === 0) return;
+    return startTracksMetadataSync(tracksSnapshot);
+  }, [displayedMetaKey, streamNodeStatus, streamNodeUrl]);
 
   useEffect(() => {
     return () => {

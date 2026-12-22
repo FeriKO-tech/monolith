@@ -61,26 +61,22 @@ export const AuthModal: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showInviteInput, setShowInviteInput] = useState(false);
-  const [manualInvite, setManualInvite] = useState('');
+  const [manualInviteOverride, setManualInviteOverride] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
+  const manualInvite =
+    manualInviteOverride ??
+    (pendingInviteCode || (isAuthModalOpen ? getPendingInviteCode() : '') || '');
+
   useEffect(() => {
     if (!isAuthModalOpen) return;
     const activeInvite = pendingInviteCode || getPendingInviteCode();
-    if (activeInvite) {
-      setManualInvite(activeInvite);
-      if (activeInvite !== pendingInviteCode) {
-        setPendingInviteCodeState(activeInvite);
-      }
+    if (activeInvite && activeInvite !== pendingInviteCode) {
+      setPendingInviteCodeState(activeInvite);
     }
-    const redirectErr = getLastGoogleRedirectError();
-    if (redirectErr && !authRestrictedError) {
-      setLocalError(redirectErr);
-    }
-    setInfoMessage(null);
-  }, [isAuthModalOpen, pendingInviteCode, setPendingInviteCodeState, authRestrictedError]);
+  }, [isAuthModalOpen, pendingInviteCode, setPendingInviteCodeState]);
 
   useEffect(() => {
     const handlePageShow = (e: PageTransitionEvent) => {
@@ -92,10 +88,12 @@ export const AuthModal: React.FC = () => {
     return () => window.removeEventListener('pageshow', handlePageShow);
   }, []);
 
-  const errorMessage = localError || authRestrictedError;
+  const errorMessage =
+    localError || authRestrictedError || (isAuthModalOpen ? getLastGoogleRedirectError() : null);
 
   const handleClose = React.useCallback(() => {
     if (isLoading && isFirebaseConfigured) return;
+    setManualInviteOverride(null);
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
@@ -116,7 +114,7 @@ export const AuthModal: React.FC = () => {
 
   const handleApplyManualInvite = (val: string) => {
     const clean = val.trim().toUpperCase();
-    setManualInvite(clean);
+    setManualInviteOverride(clean);
     setPendingInviteCode(clean || null);
     setPendingInviteCodeState(clean || null);
   };

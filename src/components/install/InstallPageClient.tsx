@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -40,6 +40,19 @@ import {
 import { useMonolithStore } from '@/lib/store';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { IosIpaGuide } from './IosIpaGuide';
+import { useClientValue } from '@/hooks/useClientEnv';
+
+const subscribeHashChange = (cb: () => void) => {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('hashchange', cb);
+  return () => window.removeEventListener('hashchange', cb);
+};
+
+const readHashIsIpaGuide = () =>
+  typeof window !== 'undefined' && window.location.hash === '#ios-ipa-guide';
+
+const readIosBrowserKind = (): IosBrowserKind =>
+  isIosDevice() ? detectIosBrowser() : 'safari';
 
 type PlatformTab = 'ios' | 'android' | 'windows' | 'web';
 
@@ -113,15 +126,31 @@ function IosAddHomeGlyph({ className = 'w-4 h-4' }: { className?: string }) {
 
 export const InstallPageClient: React.FC = () => {
   const { locale, setLocale, t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<PlatformTab>('ios');
-  const [detectedPlatform, setDetectedPlatform] = useState<PlatformTab | null>(null);
-  const [iosDeviceDetected, setIosDeviceDetected] = useState(false);
-  const [iosBrowser, setIosBrowser] = useState<IosBrowserKind>('safari');
-  const [ipaGuideOpen, setIpaGuideOpen] = useState(false);
+  const detectedPlatform = useClientValue<PlatformTab | null>(detectVisitorPlatform, null);
+  const iosDeviceDetected = useClientValue(isIosDevice, false);
+  const iosBrowser = useClientValue<IosBrowserKind>(readIosBrowserKind, 'safari');
+  const hashIsIpaGuide = useSyncExternalStore(
+    subscribeHashChange,
+    readHashIsIpaGuide,
+    () => false
+  );
+  const [selectedTab, setSelectedTab] = useState<PlatformTab | null>(null);
+  const [ipaGuideOverride, setIpaGuideOverride] = useState<boolean | null>(null);
   const [installUrlCopied, setInstallUrlCopied] = useState(false);
   const [releaseLinks, setReleaseLinks] = useState<ReleaseDownloadLinks>(
     () => getCachedReleaseLinks() || FALLBACK_DOWNLOAD_LINKS
   );
+
+  const activeTab: PlatformTab = selectedTab ?? (hashIsIpaGuide ? 'ios' : detectedPlatform ?? 'ios');
+  const ipaGuideOpen: boolean = ipaGuideOverride ?? hashIsIpaGuide;
+
+  const setActiveTab = (tab: PlatformTab) => setSelectedTab(tab);
+  const setIpaGuideOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    setIpaGuideOverride((prev) => {
+      const current = prev ?? hashIsIpaGuide;
+      return typeof next === 'function' ? next(current) : next;
+    });
+  };
 
   // Hydrate saved/browser locale after mount to prevent SSR/client hydration mismatches
   useEffect(() => {
@@ -132,42 +161,21 @@ export const InstallPageClient: React.FC = () => {
     } else {
       applyLocaleToDocument(store.locale);
     }
-
-    const platform = detectVisitorPlatform();
-    setDetectedPlatform(platform);
-
-    const onIos = isIosDevice();
-    setIosDeviceDetected(onIos);
-    if (onIos) {
-      setIosBrowser(detectIosBrowser());
-    }
-
-    let scrollTimer: number | null = null;
-    const openIpaGuideFromHash = (fallbackPlatform?: PlatformTab) => {
-      if (window.location.hash === '#ios-ipa-guide') {
-        setActiveTab('ios');
-        setIpaGuideOpen(true);
-        if (scrollTimer !== null) window.clearTimeout(scrollTimer);
-        scrollTimer = window.setTimeout(() => {
-          document.getElementById('ios-ipa-guide')?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          });
-        }, 180);
-      } else if (fallbackPlatform) {
-        setActiveTab(fallbackPlatform);
-      }
-    };
-
-    openIpaGuideFromHash(platform);
-
-    const handleHashChange = () => openIpaGuideFromHash();
-    window.addEventListener('hashchange', handleHashChange);
-    return () => {
-      window.removeEventListener('hashchange', handleHashChange);
-      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
-    };
   }, []);
+
+  // Scroll smoothly into view when URL hash targets the IPA guide
+  useEffect(() => {
+    if (!hashIsIpaGuide) return;
+    const scrollTimer = window.setTimeout(() => {
+      document.getElementById('ios-ipa-guide')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 180);
+    return () => {
+      window.clearTimeout(scrollTimer);
+    };
+  }, [hashIsIpaGuide]);
 
   useEffect(() => {
     let cancelled = false;

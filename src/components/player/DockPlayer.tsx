@@ -43,6 +43,7 @@ import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { WaveformScrubber } from './WaveformScrubber';
 import { formatTime, formatDuration, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { useClientValue } from '@/hooks/useClientEnv';
 
 const DockCurrentTime: React.FC = React.memo(() => {
   const wholeSec = useMonolithStore((s) => Math.floor(s.currentTime || 0));
@@ -176,7 +177,7 @@ export const DockPlayer: React.FC = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
-  const [isDesktopTauri, setIsDesktopTauri] = useState(false);
+  const isDesktopTauri = useClientValue(isDesktopApp, false);
   const [dockReaction, setDockReaction] = useState<{
     id: string;
     emoji: string;
@@ -188,13 +189,11 @@ export const DockPlayer: React.FC = () => {
   const moreMenuContainerRef = useRef<HTMLDivElement | null>(null);
   const moreMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    setIsDesktopTauri(isDesktopApp());
-  }, []);
+  const isMoreMenuVisible = moreMenuOpen && !isTheaterMode;
 
   // Close overflow menu on Escape or outside click
   useEffect(() => {
-    if (!moreMenuOpen) return;
+    if (!isMoreMenuVisible) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
       if (moreMenuContainerRef.current && target && !moreMenuContainerRef.current.contains(target)) {
@@ -216,34 +215,39 @@ export const DockPlayer: React.FC = () => {
       document.removeEventListener('touchstart', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [moreMenuOpen]);
+  }, [isMoreMenuVisible]);
 
+  // Brief floating emoji pop above DockPlayer when a Jam reaction fires (store subscription callback)
   useEffect(() => {
-    if (isTheaterMode) {
-      setMoreMenuOpen(false);
-    }
-  }, [isTheaterMode]);
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = useMonolithStore.subscribe((state) => {
+      const room = state.jamRoom;
+      if (!room?.roomId) {
+        lastDockReactionIdRef.current = null;
+        if (hideTimer) {
+          clearTimeout(hideTimer);
+          hideTimer = null;
+        }
+        setDockReaction(null);
+        return;
+      }
+      const rx = room.lastReaction;
+      if (!rx?.id || rx.id === lastDockReactionIdRef.current) return;
+      lastDockReactionIdRef.current = rx.id;
+      if (Date.now() - rx.ts > 6000) return;
 
-  // Brief floating emoji pop above DockPlayer when a Jam reaction fires
-  useEffect(() => {
-    const rx = jamRoom?.lastReaction;
-    if (!rx?.id || rx.id === lastDockReactionIdRef.current) return;
-    lastDockReactionIdRef.current = rx.id;
-    if (Date.now() - rx.ts > 6000) return;
-
-    setDockReaction({ id: rx.id, emoji: rx.emoji, name: rx.name });
-    const timer = setTimeout(() => {
-      setDockReaction((prev) => (prev?.id === rx.id ? null : prev));
-    }, 2200);
-    return () => clearTimeout(timer);
-  }, [jamRoom?.lastReaction]);
-
-  useEffect(() => {
-    if (!jamRoom?.roomId) {
-      lastDockReactionIdRef.current = null;
-      setDockReaction(null);
-    }
-  }, [jamRoom?.roomId]);
+      setDockReaction({ id: rx.id, emoji: rx.emoji, name: rx.name });
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        hideTimer = null;
+        setDockReaction((prev) => (prev?.id === rx.id ? null : prev));
+      }, 2200);
+    });
+    return () => {
+      unsub();
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, []);
 
   // Sync Audio Engine Playback Clock (~4 Hz only while playing & tab is visible)
   useEffect(() => {
@@ -682,16 +686,16 @@ export const DockPlayer: React.FC = () => {
                     onClick={() => setMoreMenuOpen((prev) => !prev)}
                     aria-label={t('player.moreActions')}
                     aria-haspopup="menu"
-                    aria-expanded={moreMenuOpen}
+                    aria-expanded={isMoreMenuVisible}
                     title={t('player.moreActions')}
                     className={`relative p-2 rounded-[var(--radius-sm)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                      moreMenuOpen
+                      isMoreMenuVisible
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                         : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     <MoreHorizontal className="w-4 h-4" />
-                    {hasSecondaryActiveState && !moreMenuOpen && (
+                    {hasSecondaryActiveState && !isMoreMenuVisible && (
                       <span
                         aria-hidden="true"
                         className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)]"
@@ -700,7 +704,7 @@ export const DockPlayer: React.FC = () => {
                   </button>
 
                   <AnimatePresence>
-                    {moreMenuOpen && (
+                    {isMoreMenuVisible && (
                       <motion.div
                         role="menu"
                         aria-label={t('player.moreActions')}

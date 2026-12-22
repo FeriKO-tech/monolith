@@ -169,11 +169,31 @@ function formatSourceTag(source?: LyricsSource): string {
   }
 }
 
-export const LiveLyrics: React.FC<LiveLyricsProps> = ({
+export const LiveLyrics: React.FC<LiveLyricsProps> = (props) => {
+  const trackId = useMonolithStore((s) => s.currentTrack?.id ?? 'none');
+  const [plainDisplayMode, setPlainDisplayMode] = useState<'auto-flow' | 'static'>('auto-flow');
+  return (
+    <LiveLyricsInner
+      key={trackId}
+      {...props}
+      plainDisplayMode={plainDisplayMode}
+      setPlainDisplayMode={setPlainDisplayMode}
+    />
+  );
+};
+
+interface LiveLyricsInnerProps extends LiveLyricsProps {
+  plainDisplayMode: 'auto-flow' | 'static';
+  setPlainDisplayMode: React.Dispatch<React.SetStateAction<'auto-flow' | 'static'>>;
+}
+
+const LiveLyricsInner: React.FC<LiveLyricsInnerProps> = ({
   compact = false,
   isActiveOverride,
   variant = 'default',
   hideTrackMeta = false,
+  plainDisplayMode,
+  setPlainDisplayMode,
 }) => {
   const isTheaterMobile = variant === 'theater-mobile';
   const { currentTrack, isPlaying, isPanelActive, setCurrentTime, setShareCardModalOpen } =
@@ -203,29 +223,66 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
-  // AUTO-FLOW vs Static mode + Tap-to-Sync anchor for plain lyrics
-  const [plainDisplayMode, setPlainDisplayMode] = useState<'auto-flow' | 'static'>('auto-flow');
+  // AUTO-FLOW Tap-to-Sync anchor for plain lyrics
   const [autoFlowAnchor, setAutoFlowAnchor] = useState<AutoFlowAnchor | null>(null);
 
   // Line-index-only state (re-renders only when the active line actually changes, not every tick)
-  const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const [approxPlainIndex, setApproxPlainIndex] = useState<number>(-1);
-  const [syncOffsetSec, setSyncOffsetSec] = useState<number>(0);
+  const [rawActiveIndex, setActiveIndex] = useState<number>(-1);
+  const [rawApproxPlainIndex, setApproxPlainIndex] = useState<number>(-1);
+  const [syncOffsetSec, setSyncOffsetSec] = useState<number>(() =>
+    currentTrack ? readStoredOffset(currentTrack.id) : 0
+  );
 
   // Manual scroll pause (5s) + quick Return pill
   const [isAutoScrollPaused, setIsAutoScrollPaused] = useState(false);
 
   // Candidate Search Drawer state
   const [showRefineForm, setShowRefineForm] = useState(false);
-  const [candidateQuery, setCandidateQuery] = useState('');
+  const [candidateQuery, setCandidateQuery] = useState(() => {
+    if (!currentTrack) return '';
+    const cleaned = normalizeTrackQuery(currentTrack.title, currentTrack.artist);
+    return `${cleaned.artist} ${cleaned.title}`.trim() || currentTrack.title;
+  });
   const [candidates, setCandidates] = useState<LyricsCandidate[]>([]);
   const [isSearchingCandidates, setIsSearchingCandidates] = useState(false);
   const [hasSearchedCandidates, setHasSearchedCandidates] = useState(false);
 
-  // Inline Translation / Notice state
-  const [showTranslation, setShowTranslation] = useState(false);
-  const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
-  const [isTranslating, setIsTranslating] = useState(false);
+  // Inline Translation / Notice state (keyed by active locale so locale switch clears cleanly without sync setState in effect)
+  const [translationState, setTranslationState] = useState<{
+    locale: string;
+    show: boolean;
+    lines: string[] | null;
+    translating: boolean;
+  }>({ locale, show: false, lines: null, translating: false });
+  const showTranslation = translationState.locale === locale && translationState.show;
+  const translatedLines = translationState.locale === locale ? translationState.lines : null;
+  const isTranslating = translationState.locale === locale && translationState.translating;
+
+  const setShowTranslation = (show: boolean) => {
+    setTranslationState((prev) => ({
+      locale,
+      show,
+      lines: prev.locale === locale ? prev.lines : null,
+      translating: prev.locale === locale ? prev.translating : false,
+    }));
+  };
+  const setTranslatedLines = (lines: string[] | null) => {
+    setTranslationState((prev) => ({
+      locale,
+      show: prev.locale === locale ? prev.show : false,
+      lines,
+      translating: prev.locale === locale ? prev.translating : false,
+    }));
+  };
+  const setIsTranslating = (translating: boolean) => {
+    setTranslationState((prev) => ({
+      locale,
+      show: prev.locale === locale ? prev.show : false,
+      lines: prev.locale === locale ? prev.lines : null,
+      translating,
+    }));
+  };
+
   const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -528,47 +585,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     }
   };
 
-  useEffect(() => {
-    requestSeqRef.current += 1;
-    candidateSeqRef.current += 1;
-    cancelLyricsFetchInFlight();
-    cancelTranslationInFlight();
-    loadedTrackIdRef.current = null;
-    fetchedWithDurationRef.current = 0;
-    syncedDurationSecRef.current = undefined;
-    durationResyncDoneRef.current = false;
-    setIsLoading(false);
-    setIsSearchingCandidates(false);
-    setShowRefineForm(false);
-    setCandidates([]);
-    setHasSearchedCandidates(false);
-    setShowTranslation(false);
-    setTranslatedLines(null);
-    setStatusNotice(null);
-    clearManualPause();
-    setSyncedLines(null);
-    setPlainLyrics(null);
-    setLyricsSource(undefined);
-    setInstrumental(false);
-    setResolvedMeta(null);
-    setAutoFlowAnchor(null);
-    setNotFound(false);
-    setActiveIndex(-1);
-    setApproxPlainIndex(-1);
-
-    if (!currentTrack) {
-      setSyncOffsetSec(0);
-      setCandidateQuery('');
-      return;
-    }
-
-    setSyncOffsetSec(readStoredOffset(currentTrack.id));
-
-    const cleaned = normalizeTrackQuery(currentTrack.title, currentTrack.artist);
-    setCandidateQuery(`${cleaned.artist} ${cleaned.title}`.trim() || currentTrack.title);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack?.id]);
-
   // Synchronize lyrics timing offset across RightPanel and TheaterMode instances
   useEffect(() => {
     const trackId = currentTrack?.id;
@@ -658,9 +674,11 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   };
 
   useEffect(() => {
-    cancelTranslationInFlight();
-    setShowTranslation(false);
-    setTranslatedLines(null);
+    translateSeqRef.current += 1;
+    if (translateAbortRef.current) {
+      translateAbortRef.current.abort();
+      translateAbortRef.current = null;
+    }
   }, [locale]);
 
   const hasSynced = Boolean(syncedLines && syncedLines.length > 0);
@@ -679,6 +697,10 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     if (hasSynced || !plainLyrics) return [];
     return buildAutoFlowLines(plainLyrics, effectiveDuration, autoFlowAnchor);
   }, [hasSynced, plainLyrics, effectiveDuration, autoFlowAnchor]);
+
+  const activeIndex = hasSynced ? rawActiveIndex : -1;
+  const approxPlainIndex =
+    !hasSynced && isAutoFlowActive && autoFlowLines.length > 0 ? rawApproxPlainIndex : -1;
 
   const handleToggleTranslate = async () => {
     if (!currentTrack || isTranslating) return;
@@ -871,13 +893,16 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
 
   // Refs read inside the single 60-144Hz rAF loop so the loop stays stable with zero React re-renders per frame
   const activeIndexRef = useRef<number>(activeIndex);
-  activeIndexRef.current = activeIndex;
   const approxPlainIndexRef = useRef<number>(approxPlainIndex);
-  approxPlainIndexRef.current = approxPlainIndex;
   const activeLineWindowRef = useRef(activeLineWindow);
-  activeLineWindowRef.current = activeLineWindow;
   const activeWordSegmentsRef = useRef(activeWordSegments);
-  activeWordSegmentsRef.current = activeWordSegments;
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+    approxPlainIndexRef.current = approxPlainIndex;
+    activeLineWindowRef.current = activeLineWindow;
+    activeWordSegmentsRef.current = activeWordSegments;
+  }, [activeIndex, approxPlainIndex, activeLineWindow, activeWordSegments]);
 
   // Unified 60-144Hz rAF lyrics clock: eliminates 150ms setInterval lag AND drives smooth per-word karaoke fill
   // from the exact same hardware-latency-compensated interpolated audio clock (zero React setState per frame).
@@ -885,8 +910,6 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
     if (!isPanelActive) return;
 
     if (!hasSynced && (!isAutoFlowActive || autoFlowLines.length === 0)) {
-      setActiveIndex(-1);
-      setApproxPlainIndex(-1);
       return;
     }
 

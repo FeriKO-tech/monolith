@@ -71,6 +71,7 @@ import {
 } from '@/lib/shareUtils';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { useClockTick } from '@/hooks/useClientEnv';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 function hashString(str: string): number {
@@ -178,18 +179,20 @@ export const PlaylistsView: React.FC = () => {
     }))
   );
 
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       const pendingId = sessionStorage.getItem('monolith_open_playlist_id');
       if (pendingId) {
         sessionStorage.removeItem('monolith_open_playlist_id');
-        setSelectedPlaylistId(pendingId);
+        return pendingId;
       }
     } catch {}
+    return null;
+  });
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
     const handleOpenPlaylist = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       if (typeof id === 'string' && id) {
@@ -250,7 +253,6 @@ export const PlaylistsView: React.FC = () => {
     null
   );
   const [soundcloudEditableName, setSoundcloudEditableName] = useState('');
-  const [syncClockTick, setSyncClockTick] = useState(() => Date.now());
   const [isMatchingExternal, setIsMatchingExternal] = useState(false);
   const [externalMatchProgress, setExternalMatchProgress] = useState({
     done: 0,
@@ -404,6 +406,9 @@ export const PlaylistsView: React.FC = () => {
     [allPlaylists, selectedPlaylistId]
   );
 
+  const hasActiveImportSource = Boolean(activePlaylist?.importSource);
+  const syncClockTick = useClockTick(hasActiveImportSource, 60_000);
+
   // Auto-trigger gentle delta sync strictly on opening a linked playlist (no re-runs on state updates)
   useEffect(() => {
     if (!selectedPlaylistId) return;
@@ -412,14 +417,6 @@ export const PlaylistsView: React.FC = () => {
     if (!target?.importSource?.autoSync) return;
     void state.syncPlaylistFromSource(selectedPlaylistId, { force: false });
   }, [selectedPlaylistId]);
-
-  // Keep relative "Updated Xm ago" label fresh while viewing a synced playlist
-  useEffect(() => {
-    if (!activePlaylist?.importSource) return;
-    setSyncClockTick(Date.now());
-    const timer = setInterval(() => setSyncClockTick(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, [activePlaylist?.id, Boolean(activePlaylist?.importSource)]);
 
   const formatProviderLabel = (provider: PlaylistImportProvider): string => {
     if (provider === 'spotify') return 'Spotify';
@@ -441,17 +438,23 @@ export const PlaylistsView: React.FC = () => {
     return t('playlists.syncUpdatedDaysAgo', { count: diffDays });
   };
 
-  // Auto-open deep-linked collaborative playlist (?collab=...) once it is present in user's synced playlists
-  useEffect(() => {
-    if (!pendingCollabId) return;
+  // Auto-open deep-linked collaborative playlist (?collab=...) once synced in store
+  const matchedPendingCollabId = useMemo(() => {
+    if (!pendingCollabId) return null;
     const matched = allPlaylists.find(
       (p) => p.id === pendingCollabId || p.collabDoc?.id === pendingCollabId
     );
-    if (matched) {
-      setSelectedPlaylistId(matched.id);
+    return matched?.id ?? null;
+  }, [pendingCollabId, allPlaylists]);
+
+  useEffect(() => {
+    if (!matchedPendingCollabId) return;
+    const openTimer = window.setTimeout(() => {
+      setSelectedPlaylistId(matchedPendingCollabId);
       dismissIncomingCollabPlaylist();
-    }
-  }, [pendingCollabId, allPlaylists, dismissIncomingCollabPlaylist]);
+    }, 0);
+    return () => window.clearTimeout(openTimer);
+  }, [matchedPendingCollabId, dismissIncomingCollabPlaylist]);
   const editingPlaylist = useMemo(
     () => allPlaylists.find((p) => p.id === editingPlaylistId),
     [allPlaylists, editingPlaylistId]

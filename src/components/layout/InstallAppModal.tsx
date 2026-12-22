@@ -32,6 +32,7 @@ import {
 } from '@/lib/installReleases';
 import { useMonolithStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useClientValue } from '@/hooks/useClientEnv';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 
 interface InstallAppModalProps {
@@ -65,15 +66,14 @@ export function subscribeInstallModalOpen(listener: (open: boolean) => void): ()
 
 export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClose }) => {
   const { t } = useTranslation();
-  const [iosSafariDetected, setIosSafariDetected] = useState(false);
+  const iosSafariDetected = useClientValue(isIOSBrowser, false);
   const [sourceCopied, setSourceCopied] = useState(false);
-  const [releaseLinks, setReleaseLinks] = useState<ReleaseDownloadLinks>(
-    () => getCachedReleaseLinks() || FALLBACK_DOWNLOAD_LINKS
+  const [fetchedReleaseLinks, setFetchedReleaseLinks] = useState<ReleaseDownloadLinks | null>(
+    () => getCachedReleaseLinks()
   );
 
-  useEffect(() => {
-    setIosSafariDetected(isIOSBrowser());
-  }, []);
+  const releaseLinks =
+    (isOpen ? getCachedReleaseLinks() : null) || fetchedReleaseLinks || FALLBACK_DOWNLOAD_LINKS;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -87,16 +87,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
 
   useEffect(() => {
     if (!isOpen) return;
-    const cached = getCachedReleaseLinks();
-    if (cached) {
-      setReleaseLinks(cached);
+    if (getCachedReleaseLinks()) {
       return;
     }
 
     let cancelled = false;
     fetchLatestReleaseLinks().then((resolved) => {
       if (!cancelled && resolved) {
-        setReleaseLinks(resolved);
+        setFetchedReleaseLinks(resolved);
       }
     });
     return () => {

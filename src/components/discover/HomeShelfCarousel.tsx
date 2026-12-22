@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { ChevronLeft, ChevronRight, Play, Disc3, Sparkles, Clock } from 'lucide-react';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
@@ -141,10 +142,13 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
           {covers.length >= 4 ? (
             <div className="grid grid-cols-2 grid-rows-2 w-full h-full gap-[1px] bg-black/70">
               {covers.map((url, idx) => (
-                <img
+                <Image
                   key={`${url}-${idx}`}
                   src={upgradeSafeBaseCoverUrl(url, 'md') || url}
                   alt=""
+                  width={90}
+                  height={90}
+                  unoptimized
                   loading="lazy"
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -152,9 +156,12 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
               ))}
             </div>
           ) : covers.length > 0 ? (
-            <img
+            <Image
               src={upgradeSafeBaseCoverUrl(covers[0], 'md') || covers[0]}
               alt={title}
+              width={178}
+              height={178}
+              unoptimized
               loading="lazy"
               decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

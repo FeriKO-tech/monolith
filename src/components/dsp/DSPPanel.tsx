@@ -150,7 +150,6 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
   const { t } = useTranslation();
 
   useEffect(() => {
-    setAmbienceState(ambienceEngine.getState());
     return ambienceEngine.subscribe(setAmbienceState);
   }, []);
 

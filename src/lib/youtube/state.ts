@@ -714,7 +714,8 @@ export async function acquirePotSlot(signal?: AbortSignal): Promise<void> {
   });
 }
 
-export function recordYtdlpFallback(_isDegradation = false): void {
+export function recordYtdlpFallback(isDegradation = false): void {
+  void isDegradation;
   getStatsState().ytdlpFallbacks += 1;
 }
 

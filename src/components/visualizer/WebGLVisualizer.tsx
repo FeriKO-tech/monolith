@@ -165,10 +165,7 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   const isPlaying = useMonolithStore((s) => s.isPlaying);
 
   const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
-
   const pausedRef = useRef(paused);
-  pausedRef.current = paused;
 
   const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const colorSyncRef = useRef<((accent: string, secondary: string, bgBase: string) => void) | null>(null);
@@ -180,6 +177,8 @@ export const WebGLVisualizer: React.FC<WebGLVisualizerProps> = ({
   });
 
   useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    pausedRef.current = paused;
     loopControlRef.current?.sync();
   }, [paused, isPlaying]);
 

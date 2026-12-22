@@ -19,6 +19,12 @@ import {
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { formatDisplayTrackTitle } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { useClientValue } from '@/hooks/useClientEnv';
+
+const readSyncFramelessSupport = (): boolean | null => {
+  if (!isDesktopApp()) return false;
+  return isFramelessDesktopWindowSync();
+};
 
 interface NavHistoryEntry {
   page: Page;
@@ -68,9 +74,12 @@ export const DesktopTitlebar: React.FC = () => {
     }))
   );
 
-  const [isDesktop, setIsDesktop] = useState(false);
-  // null = check pending (never flash a second titlebar on older decorated .exe builds)
-  const [framelessSupport, setFramelessSupport] = useState<boolean | null>(null);
+  const isDesktop = useClientValue(isDesktopApp, false);
+  const syncFramelessSupport = useClientValue<boolean | null>(readSyncFramelessSupport, false);
+  // null = async check pending (never flash a second titlebar on older decorated .exe builds)
+  const [asyncFramelessSupport, setAsyncFramelessSupport] = useState<boolean | null>(null);
+  const framelessSupport =
+    syncFramelessSupport !== null ? syncFramelessSupport : asyncFramelessSupport;
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -157,7 +166,7 @@ export const DesktopTitlebar: React.FC = () => {
     historyRef.current = trimmed;
     historyIndexRef.current = trimmed.length - 1;
     syncHistoryFlags();
-  }, [activePage, artistTarget?.id, artistTarget?.name, albumTargetId, syncHistoryFlags]);
+  }, [activePage, artistTarget, albumTargetId, syncHistoryFlags]);
 
   // Listen to desktop global Back / Forward hotkey & mouse-button events
   useEffect(() => {
@@ -185,25 +194,18 @@ export const DesktopTitlebar: React.FC = () => {
   // Detect desktop shell, strictly verify frameless host window (Electron isFrameless === true
   // or Tauri isDecorated === false), and keep maximize/fullscreen icons synced (including Aero Snap)
   useEffect(() => {
-    const desktop = isDesktopApp();
-    setIsDesktop(desktop);
-    if (!desktop) {
-      setFramelessSupport(false);
-      return;
-    }
+    if (!isDesktop) return;
 
     let alive = true;
 
-    const syncCheck = isFramelessDesktopWindowSync();
-    if (syncCheck !== null) {
-      setFramelessSupport(syncCheck);
-      if (!syncCheck) {
-        return;
-      }
-    } else {
+    if (syncFramelessSupport === false) {
+      return;
+    }
+
+    if (syncFramelessSupport === null) {
       void isFramelessDesktopWindow().then((supported) => {
         if (alive) {
-          setFramelessSupport(supported);
+          setAsyncFramelessSupport(supported);
         }
       });
     }
@@ -247,7 +249,7 @@ export const DesktopTitlebar: React.FC = () => {
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, []);
+  }, [isDesktop, syncFramelessSupport]);
 
   const isVisible =
     isDesktop &&

@@ -45,8 +45,12 @@ export const UpdateBanner: React.FC = () => {
   const [updaterState, setUpdaterState] = useState<AppUpdaterSnapshot>(() =>
     getAppUpdaterSnapshot()
   );
-  const [nativeDismissedTag, setNativeDismissedTag] = useState<string | null>(null);
-  const [webDismissedSig, setWebDismissedSig] = useState<string | null>(null);
+  const [nativeDismissedTag, setNativeDismissedTag] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? getDismissedNativeTag() : null
+  );
+  const [webDismissedSig, setWebDismissedSig] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? getDismissedWebSignature() : null
+  );
   const [isInstalling, setIsInstalling] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DesktopUpdateProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
@@ -56,18 +60,60 @@ export const UpdateBanner: React.FC = () => {
   const lastHandledNonceRef = useRef<number>(updaterState.manualFeedbackNonce);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startupStartedRef = useRef(false);
+  const tRef = useRef(t);
 
-  // Sync session-dismissed flags + subscribe to shared appUpdater store
   useEffect(() => {
-    setNativeDismissedTag(getDismissedNativeTag());
-    setWebDismissedSig(getDismissedWebSignature());
+    tRef.current = t;
+  }, [t]);
 
+  // Subscribe to shared appUpdater store and surface short manual-check feedback toast inside callback
+  useEffect(() => {
     const unsubscribe = subscribeAppUpdater((next) => {
       setUpdaterState(next);
       setNativeDismissedTag(getDismissedNativeTag());
       setWebDismissedSig(getDismissedWebSignature());
+
+      if (next.manualFeedbackNonce !== lastHandledNonceRef.current) {
+        lastHandledNonceRef.current = next.manualFeedbackNonce;
+        const res = next.lastResult;
+        if (res && res.manual) {
+          if (res.status === 'update-available' || res.status === 'web-update-available') {
+            setManualToast(null);
+            if (toastTimerRef.current) {
+              clearTimeout(toastTimerRef.current);
+              toastTimerRef.current = null;
+            }
+          } else {
+            const nextToast: ManualToastState =
+              res.status === 'up-to-date'
+                ? {
+                    kind: 'up-to-date',
+                    message: tRef.current('update.upToDateToast', {
+                      version: res.installedVersion,
+                    }),
+                  }
+                : {
+                    kind: 'error',
+                    message: tRef.current('update.checkFailedToast'),
+                  };
+
+            setManualToast(nextToast);
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = setTimeout(() => {
+              toastTimerRef.current = null;
+              setManualToast(null);
+            }, FEEDBACK_TOAST_DURATION_MS);
+          }
+        }
+      }
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
   }, []);
 
   // Startup baseline + initial check, 30-min background polling, 10-min focus/visibility recheck,
@@ -119,50 +165,6 @@ export const UpdateBanner: React.FC = () => {
       window.removeEventListener('pageshow', handleResumeCheck);
       document.removeEventListener('visibilitychange', handleResumeCheck);
       unlistenTrayCheck();
-    };
-  }, []);
-
-  // Surface short 3.5s toast strictly on manual check when up-to-date or errored
-  useEffect(() => {
-    if (updaterState.manualFeedbackNonce === lastHandledNonceRef.current) {
-      return;
-    }
-    lastHandledNonceRef.current = updaterState.manualFeedbackNonce;
-    const res = updaterState.lastResult;
-    if (!res || !res.manual) return;
-
-    if (res.status === 'update-available' || res.status === 'web-update-available') {
-      // Banner itself is visible immediately; clear any lingering toast
-      setManualToast(null);
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
-      return;
-    }
-
-    const nextToast: ManualToastState =
-      res.status === 'up-to-date'
-        ? {
-            kind: 'up-to-date',
-            message: t('update.upToDateToast', { version: res.installedVersion }),
-          }
-        : {
-            kind: 'error',
-            message: t('update.checkFailedToast'),
-          };
-
-    setManualToast(nextToast);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null;
-      setManualToast(null);
-    }, FEEDBACK_TOAST_DURATION_MS);
-  }, [updaterState.manualFeedbackNonce, updaterState.lastResult, t]);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 

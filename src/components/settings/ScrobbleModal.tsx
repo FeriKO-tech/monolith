@@ -27,9 +27,18 @@ import { useTranslation } from '@/lib/i18n';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 export const ScrobbleModal: React.FC = () => {
-  const { t } = useTranslation();
   const isOpen = useMonolithStore((s) => s.isScrobbleModalOpen);
   const setOpen = useMonolithStore((s) => s.setScrobbleModalOpen);
+
+  if (!isOpen) return null;
+  return <ScrobbleModalContent onClose={() => setOpen(false)} />;
+};
+
+const ScrobbleModalContent: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { t } = useTranslation();
+  const setOpen = (open: boolean) => {
+    if (!open) onClose();
+  };
 
   const [config, setConfig] = useState<ScrobbleConfig>(() => loadScrobbleConfig());
   const [lastScrobble, setLastScrobble] = useState<LastScrobbleRecord | null>(() =>
@@ -44,19 +53,8 @@ export const ScrobbleModal: React.FC = () => {
   const [savedToast, setSavedToast] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setConfig(loadScrobbleConfig());
-      setLastScrobble(loadLastScrobble());
-      setTokenStatus(null);
-      setSavedToast(false);
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
     return subscribeLastScrobble((rec) => setLastScrobble(rec));
   }, []);
-
-  if (!isOpen) return null;
 
   const updateAndPersist = (patch: Partial<ScrobbleConfig>) => {
     const next = { ...config, ...patch };

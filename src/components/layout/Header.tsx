@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -53,6 +53,17 @@ import {
   subscribeAppUpdater,
   triggerManualUpdateCheck,
 } from '@/lib/appUpdater';
+import { useClientValue } from '@/hooks/useClientEnv';
+
+const subscribeWindowResize = (cb: () => void) => {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('resize', cb, { passive: true });
+  return () => window.removeEventListener('resize', cb);
+};
+
+const readIsMacPlatform = () =>
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 export const Header: React.FC = () => {
   const {
@@ -157,9 +168,13 @@ export const Header: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileMenuView, setMobileMenuView] = useState<'main' | 'settings'>('main');
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
-  const [isNative, setIsNative] = useState(false);
-  const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
-  const [isMac, setIsMac] = useState(false);
+  const isNative = useClientValue(isNativeApp, false);
+  const canUseEdgeMode = useSyncExternalStore(
+    subscribeWindowResize,
+    isMobileEdgeSupported,
+    () => false
+  );
+  const isMac = useClientValue(readIsMacPlatform, false);
   const [appVersionLabel, setAppVersionLabel] = useState<string>(() => formatVersionBadge(null));
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
 
@@ -189,28 +204,19 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    setIsNative(isNativeApp());
-    const syncEdgeSupport = () => setCanUseEdgeMode(isMobileEdgeSupported());
-    syncEdgeSupport();
-    if (typeof navigator !== 'undefined') {
-      setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
-    }
     const handleOpenInstall = () => {
       if (!isNativeApp()) {
         setIsInstallModalOpen(true);
       }
     };
-    window.addEventListener('resize', syncEdgeSupport, { passive: true });
     window.addEventListener('monolith-open-install-modal', handleOpenInstall);
     return () => {
-      window.removeEventListener('resize', syncEdgeSupport);
       window.removeEventListener('monolith-open-install-modal', handleOpenInstall);
     };
   }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) {
-      setMobileMenuView('main');
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -535,7 +541,14 @@ export const Header: React.FC = () => {
           {/* Mobile Compact Avatar / Menu Popover Trigger (< md) */}
           <button
             type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
+            onClick={() => {
+              if (mobileMenuOpen) {
+                closeMobileMenu();
+              } else {
+                setMobileMenuView('main');
+                setMobileMenuOpen(true);
+              }
+            }}
             title={t('header.menuLabel')}
             aria-label={t('header.menuLabel')}
             aria-expanded={mobileMenuOpen}

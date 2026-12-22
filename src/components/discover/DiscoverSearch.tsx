@@ -64,6 +64,7 @@ import {
   pickBestYouTubeMatch,
 } from '@/lib/spotifyMatch';
 import { formatTime } from '@/lib/utils';
+import { useClientValue, useIsClient } from '@/hooks/useClientEnv';
 import {
   resolveApiUrl,
   awaitStreamNodeResolution,
@@ -102,6 +103,22 @@ export type SearchResultFilter = 'all' | 'tracks' | 'artists' | 'playlists';
 
 const FOR_YOU_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const EMPTY_DISCOVER_TRACKS: TrackItem[] = [];
+const EMPTY_STRING_LIST: string[] = [];
+const EMPTY_LYRIC_RESULTS: LyricPhraseMatch[] = [];
+
+type GreetingKey =
+  | 'discover.greetingMorning'
+  | 'discover.greetingAfternoon'
+  | 'discover.greetingEvening'
+  | 'discover.greetingNight';
+
+function computeLocalGreetingKey(): GreetingKey {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'discover.greetingMorning';
+  if (hour >= 12 && hour < 18) return 'discover.greetingAfternoon';
+  if (hour >= 18 && hour < 23) return 'discover.greetingEvening';
+  return 'discover.greetingNight';
+}
 
 interface CachedForYouFeed {
   tracks: TrackItem[];
@@ -252,17 +269,17 @@ export const DiscoverSearch: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<ProviderTab>('foryou');
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [rawDebouncedQuery, setDebouncedQuery] = useState('');
   const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
   const [resultFilter, setResultFilter] = useState<SearchResultFilter>('all');
 
   const [onlineResults, setOnlineResults] = useState<TrackItem[]>([]);
   const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<SearchPlaylistItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [rawIsLoading, setIsLoading] = useState(false);
   const [isForYouRefreshing, setIsForYouRefreshing] = useState(false);
   const [isLaunchingWave, setIsLaunchingWave] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [rawHasSearched, setHasSearched] = useState(false);
   const [audiusFallbackActive, setAudiusFallbackActive] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [isRetryingNode, setIsRetryingNode] = useState(false);
@@ -275,8 +292,15 @@ export const DiscoverSearch: React.FC = () => {
   const [tasteRevision, setTasteRevision] = useState(0);
 
   // Suggestions & Recent Searches dropdown state
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const isClient = useIsClient();
+  const [recentSearchesOverride, setRecentSearchesOverride] = useState<string[] | null>(null);
+  const initialRecentSearches = useMemo(
+    () => (isClient ? loadRecentSearchesFromStorage() : EMPTY_STRING_LIST),
+    [isClient]
+  );
+  const recentSearches = recentSearchesOverride ?? initialRecentSearches;
+  const setRecentSearches = setRecentSearchesOverride;
+  const [rawSuggestions, setSuggestions] = useState<string[]>([]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [activeDropdownIdx, setActiveDropdownIdx] = useState(-1);
 
@@ -286,25 +310,44 @@ export const DiscoverSearch: React.FC = () => {
 
   // Lyric Phrase Search mode (LRCLIB -> best YouTube audio match)
   const [lyricSearchMode, setLyricSearchMode] = useState(false);
-  const [lyricResults, setLyricResults] = useState<LyricPhraseMatch[]>([]);
-  const [isLyricLoading, setIsLyricLoading] = useState(false);
+  const [lyricFetchState, setLyricFetchState] = useState<{
+    reqKey: string;
+    results: LyricPhraseMatch[];
+  }>({ reqKey: '', results: EMPTY_LYRIC_RESULTS });
   const [resolvingLyricId, setResolvingLyricId] = useState<string | null>(null);
-  const [lyricStatusNotice, setLyricStatusNotice] = useState<string | null>(null);
+  const [lyricStatusNoticeEntry, setLyricStatusNoticeEntry] = useState<{
+    reqKey: string;
+    message: string | null;
+  }>({ reqKey: '', message: null });
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
-  const [greetingKey, setGreetingKey] = useState<
-    | 'discover.greetingMorning'
-    | 'discover.greetingAfternoon'
-    | 'discover.greetingEvening'
-    | 'discover.greetingNight'
-  >('discover.greetingEvening');
+  const greetingKey = useClientValue<GreetingKey>(
+    computeLocalGreetingKey,
+    'discover.greetingEvening'
+  );
 
-  useEffect(() => {
-    const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) setGreetingKey('discover.greetingMorning');
-    else if (hour >= 12 && hour < 18) setGreetingKey('discover.greetingAfternoon');
-    else if (hour >= 18 && hour < 23) setGreetingKey('discover.greetingEvening');
-    else setGreetingKey('discover.greetingNight');
-  }, []);
+  const trimmedSearchQuery = searchQuery.trim();
+  const debouncedQuery = trimmedSearchQuery ? rawDebouncedQuery : '';
+  const hasSearched = Boolean(trimmedSearchQuery && rawHasSearched);
+  const suggestions = trimmedSearchQuery.length >= 2 ? rawSuggestions : EMPTY_STRING_LIST;
+  const isLoading = !lyricSearchMode && rawIsLoading;
+  const activeLyricReqKey =
+    lyricSearchMode && debouncedQuery.trim().length >= 3
+      ? `${debouncedQuery.trim()}::${searchSubmitNonce}`
+      : '';
+  const lyricResults =
+    activeLyricReqKey && lyricFetchState.reqKey === activeLyricReqKey
+      ? lyricFetchState.results
+      : EMPTY_LYRIC_RESULTS;
+  const isLyricLoading = Boolean(
+    activeLyricReqKey && lyricFetchState.reqKey !== activeLyricReqKey
+  );
+  const lyricStatusNotice =
+    lyricStatusNoticeEntry.reqKey === activeLyricReqKey
+      ? lyricStatusNoticeEntry.message
+      : null;
+  const setLyricStatusNotice = (message: string | null) => {
+    setLyricStatusNoticeEntry({ reqKey: activeLyricReqKey, message });
+  };
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -324,9 +367,8 @@ export const DiscoverSearch: React.FC = () => {
   const activeRequestKeyRef = useRef<string | null>(null);
   const forceBypassCacheRef = useRef(false);
 
-  // Sync recent search history, reset session guard on account change & hydrate 0ms For You cache
+  // Reset session guard on account change & hydrate 0ms For You cache
   useEffect(() => {
-    setRecentSearches(loadRecentSearchesFromStorage());
     if (lastForYouUidRef.current !== authUser?.uid) {
       lastForYouUidRef.current = authUser?.uid;
       forYouHasLoadedRef.current = false;
@@ -421,8 +463,6 @@ export const DiscoverSearch: React.FC = () => {
     if (!trimmed) {
       searchAbortRef.current?.abort();
       activeRequestKeyRef.current = null;
-      setDebouncedQuery('');
-      setHasSearched(false);
       return;
     }
 
@@ -446,7 +486,6 @@ export const DiscoverSearch: React.FC = () => {
     const trimmed = searchQuery.trim();
     if (trimmed.length < 2 || !isDropdownOpen || activeTab === 'vault' || lyricSearchMode) {
       suggestAbortRef.current?.abort();
-      if (trimmed.length < 2) setSuggestions([]);
       return;
     }
 
@@ -478,34 +517,28 @@ export const DiscoverSearch: React.FC = () => {
 
   // Lyric Phrase Search effect when lyricSearchMode is active
   useEffect(() => {
-    if (!lyricSearchMode) return;
+    if (!activeLyricReqKey) return;
     const clean = debouncedQuery.trim();
-    if (clean.length < 3) {
-      setLyricResults([]);
-      setIsLyricLoading(false);
-      setLyricStatusNotice(null);
-      return;
-    }
 
     const controller = new AbortController();
     let cancelled = false;
-    setIsLyricLoading(true);
-    setLyricStatusNotice(null);
 
     void searchTracksByLyricPhrase(clean, controller.signal)
       .then((matches) => {
         if (cancelled || controller.signal.aborted) return;
-        setLyricResults(matches);
+        setLyricFetchState({ reqKey: activeLyricReqKey, results: matches });
       })
-      .finally(() => {
-        if (!cancelled) setIsLyricLoading(false);
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setLyricFetchState({ reqKey: activeLyricReqKey, results: EMPTY_LYRIC_RESULTS });
+        }
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [lyricSearchMode, debouncedQuery, searchSubmitNonce]);
+  }, [activeLyricReqKey, debouncedQuery]);
 
   const handlePlayLyricMatch = async (match: LyricPhraseMatch) => {
     if (resolvingLyricId) return;
@@ -962,7 +995,6 @@ export const DiscoverSearch: React.FC = () => {
     searchAbortRef.current?.abort();
     if (lyricSearchMode) {
       activeRequestKeyRef.current = null;
-      setIsLoading(false);
       return;
     }
     const controller = new AbortController();
@@ -1313,7 +1345,7 @@ export const DiscoverSearch: React.FC = () => {
         activeRequestKeyRef.current = null;
       }
     };
-  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid, lyricSearchMode]);
+  }, [activeTab, debouncedQuery, refreshTrigger, streamNodeStatus, streamNodeUrl, searchSubmitNonce, authUser?.uid, lyricSearchMode, setForYouFeed]);
 
   const tabs: {
     id: ProviderTab;
@@ -1726,6 +1758,10 @@ export const DiscoverSearch: React.FC = () => {
                   isComposingRef.current = false;
                   const val = e.currentTarget.value;
                   setSearchQuery(val);
+                  if (!val.trim()) {
+                    setDebouncedQuery('');
+                    setHasSearched(false);
+                  }
                   if (
                     !lyricSearchMode &&
                     val.trim().length > 0 &&
@@ -1738,6 +1774,10 @@ export const DiscoverSearch: React.FC = () => {
                 onChange={(e) => {
                   const val = e.target.value;
                   setSearchQuery(val);
+                  if (!val.trim()) {
+                    setDebouncedQuery('');
+                    setHasSearched(false);
+                  }
                   if (
                     !lyricSearchMode &&
                     val.trim().length > 0 &&

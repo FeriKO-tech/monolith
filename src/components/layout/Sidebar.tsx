@@ -38,6 +38,7 @@ import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
 import { isNativeApp } from '@/lib/platform';
+import { useClientValue } from '@/hooks/useClientEnv';
 import {
   formatVersionBadge,
   resolveInstalledAppVersion,
@@ -124,12 +125,11 @@ export const Sidebar: React.FC = () => {
   const telegramChatUrl = resolveActiveTelegramChatUrl(supportConfig);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
-  const [isNative, setIsNative] = useState(false);
+  const isNative = useClientValue(isNativeApp, false);
   const [appVersionLabel, setAppVersionLabel] = useState<string>(() => formatVersionBadge(null));
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
 
   useEffect(() => {
-    setIsNative(isNativeApp());
     let alive = true;
     void resolveInstalledAppVersion().then((ver) => {
       if (alive) setAppVersionLabel(formatVersionBadge(ver));

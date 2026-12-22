@@ -14,6 +14,7 @@ import {
 } from '@/lib/friendDeepLink';
 import { t as translateKey } from '@/lib/i18n/core';
 import { notifyWebUpdateFromServiceWorker } from '@/lib/appUpdater';
+import { useClientValue } from '@/hooks/useClientEnv';
 
 // Core first-paint shell components (static)
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
@@ -344,13 +345,11 @@ function withBootTimeout<T>(promise: Promise<T>, fallback: T, ms = BOOT_STEP_TIM
 }
 
 export default function Home() {
-  const [windowMode, setWindowMode] = useState<'pending' | 'main' | 'mini'>('pending');
+  const windowMode = useClientValue<'pending' | 'main' | 'mini'>(
+    () => (new URLSearchParams(window.location.search).get('mini') === '1' ? 'mini' : 'main'),
+    'pending'
+  );
   const splashHiddenRef = useRef(false);
-
-  useEffect(() => {
-    const isMini = new URLSearchParams(window.location.search).get('mini') === '1';
-    setWindowMode(isMini ? 'mini' : 'main');
-  }, []);
 
   // Hide Capacitor native SplashScreen seamlessly after first UI paint (with ironclad 2500ms safety fallback)
   useEffect(() => {
@@ -995,9 +994,16 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
     durationSec: 0,
     playbackRate: 1,
   });
+  const currentTrackId = currentTrack?.id ?? null;
+  const currentTrackDuration = currentTrack?.duration ?? 0;
+  const currentTrackCoverUrl = currentTrack?.coverUrl ?? '';
+  const currentTrackAlbum = currentTrack?.album ?? '';
+  const currentTrackTitle = currentTrack?.title ?? '';
+  const currentTrackArtist = currentTrack?.artist ?? '';
+
   useEffect(() => {
     if (!isDesktopApp()) return;
-    if (!currentTrack || !isPlaying) {
+    if (!currentTrackId || !isPlaying) {
       const timer = setTimeout(() => {
         void clearDiscordPresence();
       }, DISCORD_RPC_DEBOUNCE_MS);
@@ -1094,10 +1100,10 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       clearInterval(seekCheckTimer);
     };
   }, [
-    currentTrack?.id,
-    currentTrack?.duration,
-    currentTrack?.coverUrl,
-    currentTrack?.album,
+    currentTrackId,
+    currentTrackDuration,
+    currentTrackCoverUrl,
+    currentTrackAlbum,
     currentTrackVerifiedBpm,
     isPlaying,
     activeDspLabel,
@@ -1113,17 +1119,17 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
   // Live native window title & system tray tooltip synced to current playback
   useEffect(() => {
     if (!isDesktopApp()) return;
-    if (!currentTrack) {
+    if (!currentTrackId) {
       void setDesktopWindowTitle('ECHOLITH', 'ECHOLITH');
       return;
     }
     const displayTitle =
-      formatDisplayTrackTitle(currentTrack.title, currentTrack.artist) || currentTrack.title;
+      formatDisplayTrackTitle(currentTrackTitle, currentTrackArtist) || currentTrackTitle;
     const label = isPlaying
-      ? `▶ ${currentTrack.artist} - ${displayTitle} · ECHOLITH`
-      : `${currentTrack.artist} - ${displayTitle} · ECHOLITH`;
+      ? `▶ ${currentTrackArtist} - ${displayTitle} · ECHOLITH`
+      : `${currentTrackArtist} - ${displayTitle} · ECHOLITH`;
     void setDesktopWindowTitle(label, label);
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, isPlaying]);
+  }, [currentTrackId, currentTrackTitle, currentTrackArtist, isPlaying]);
 
   // Desktop native shell ergonomics: block browser shortcuts/zoom/contextmenu, route external links & Back/Forward
   useEffect(() => {
@@ -1405,25 +1411,26 @@ function MonolithMainApp() {
   );
 
   // Keep lazy TheaterMode chunk mounted after first open so AnimatePresence exit transition completes cleanly
-  const [hasMountedTheater, setHasMountedTheater] = useState(false);
-  const [mountIosInstallPrompt, setMountIosInstallPrompt] = useState(false);
+  const [hasLatchedTheater, setHasLatchedTheater] = useState(false);
+  const mountIosInstallPrompt = useClientValue(
+    () => !isNativeApp() && isIosDevice() && !isStandalonePwa(),
+    false
+  );
   const [dspDeepLinkToast, setDspDeepLinkToast] = useState<string | null>(null);
   const dspToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!isNativeApp() && isIosDevice() && !isStandalonePwa()) {
-      setMountIosInstallPrompt(true);
-    }
-  }, []);
   useEffect(() => {
     return () => {
       if (dspToastTimerRef.current) clearTimeout(dspToastTimerRef.current);
     };
   }, []);
   useEffect(() => {
-    if (isTheaterMode && !hasMountedTheater) {
-      setHasMountedTheater(true);
-    }
-  }, [isTheaterMode, hasMountedTheater]);
+    return useMonolithStore.subscribe((state, prev) => {
+      if (state.isTheaterMode || prev.isTheaterMode) {
+        setHasLatchedTheater(true);
+      }
+    });
+  }, []);
+  const hasMountedTheater = isTheaterMode || hasLatchedTheater;
 
   // Production Service Worker registration for PWA & Capacitor Android/iOS remote shell (disabled in desktop Electron/Tauri shells)
   useEffect(() => {

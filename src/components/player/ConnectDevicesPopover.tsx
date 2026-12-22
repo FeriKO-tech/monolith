@@ -29,6 +29,7 @@ import {
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
+import { useClockTick } from '@/hooks/useClientEnv';
 
 interface ConnectDevicesButtonProps {
   variant?: 'dock' | 'header';
@@ -117,18 +118,8 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   );
 
   const [open, setOpen] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(0);
+  const nowMs = useClockTick(Boolean(authUser), 15_000);
   const myDeviceId = getLocalDeviceId();
-
-  useEffect(() => {
-    if (!authUser) {
-      setNowMs(0);
-      return;
-    }
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [authUser, connectDevices.length]);
 
   useEffect(() => {
     const handleClose = () => setOpen(false);
@@ -426,28 +417,27 @@ export const RemoteControlBar: React.FC = () => {
     }))
   );
 
-  const [presenceNowMs, setPresenceNowMs] = useState<number>(0);
-  const [draftSeekSec, setDraftSeekSec] = useState<number | null>(null);
-  const [draftVolume, setDraftVolume] = useState<number | null>(null);
+  const presenceNowMs = useClockTick(Boolean(remoteTargetDeviceId), 10_000);
+  const [draftSeek, setDraftSeek] = useState<{ key: string; value: number } | null>(null);
+  const [draftVol, setDraftVol] = useState<{ key: string; value: number } | null>(null);
 
   const isDraggingSeekRef = useRef(false);
   const isDraggingVolRef = useRef(false);
   const seekCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (!remoteTargetDeviceId) return;
-    setPresenceNowMs(Date.now());
-    const timer = setInterval(() => {
-      setPresenceNowMs(Date.now());
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [remoteTargetDeviceId]);
-
   const targetDevice = useMemo(
     () => connectDevices.find((d) => d.id === remoteTargetDeviceId) || null,
     [connectDevices, remoteTargetDeviceId]
   );
+
+  const deviceTrackKey = `${targetDevice?.id || ''}:${targetDevice?.track?.id || ''}`;
+  const draftSeekSec = draftSeek?.key === deviceTrackKey ? draftSeek.value : null;
+  const draftVolume = draftVol?.key === deviceTrackKey ? draftVol.value : null;
+  const setDraftSeekSec = (val: number | null) =>
+    setDraftSeek(val === null ? null : { key: deviceTrackKey, value: val });
+  const setDraftVolume = (val: number | null) =>
+    setDraftVol(val === null ? null : { key: deviceTrackKey, value: val });
 
   const isTargetOnline = Boolean(targetDevice && isDeviceOnline(targetDevice, presenceNowMs));
 
@@ -459,12 +449,10 @@ export const RemoteControlBar: React.FC = () => {
     }
   }, [remoteTargetDeviceId, targetDevice, isTargetOnline, connectDevices.length, setRemoteTargetDeviceId]);
 
-  // Reset local slider drafts when target device or track changes
+  // Reset drag refs when target device or track changes
   useEffect(() => {
     isDraggingSeekRef.current = false;
     isDraggingVolRef.current = false;
-    setDraftSeekSec(null);
-    setDraftVolume(null);
   }, [targetDevice?.id, targetDevice?.track?.id]);
 
   useEffect(() => {

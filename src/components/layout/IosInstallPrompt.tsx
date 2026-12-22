@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Compass, Copy, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -14,6 +14,23 @@ import {
 import { copyTextToClipboard } from '@/lib/installReleases';
 import { useMonolithStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useClientValue } from '@/hooks/useClientEnv';
+
+function readEligibleIosBrowser(): IosBrowserKind | null {
+  if (typeof window === 'undefined') return null;
+  if (isNativeApp() || !isIosDevice() || isStandalonePwa()) return null;
+  if (readIsDismissed()) return null;
+  return detectIosBrowser();
+}
+
+const subscribeInstallModalChanges = (cb: () => void) => {
+  let initializing = true;
+  const unsub = subscribeInstallModalOpen(() => {
+    if (!initializing) cb();
+  });
+  initializing = false;
+  return unsub;
+};
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import {
   isInstallModalCurrentlyOpen,
@@ -111,38 +128,25 @@ export const IosInstallPrompt: React.FC = () => {
     }))
   );
 
-  const [browserKind, setBrowserKind] = useState<IosBrowserKind | null>(null);
-  const [dismissed, setDismissed] = useState(true);
+  const browserKind = useClientValue<IosBrowserKind | null>(readEligibleIosBrowser, null);
+  const [dismissed, setDismissed] = useState(false);
   const [delayReady, setDelayReady] = useState(false);
-  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const installModalOpen = useSyncExternalStore(
+    subscribeInstallModalChanges,
+    isInstallModalCurrentlyOpen,
+    () => false
+  );
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (isNativeApp() || !isIosDevice() || isStandalonePwa()) {
-      return;
-    }
-    if (readIsDismissed()) {
-      return;
-    }
-
-    setBrowserKind(detectIosBrowser());
-    setDismissed(false);
-    setInstallModalOpen(isInstallModalCurrentlyOpen());
-
-    const unsubModal = subscribeInstallModalOpen((open) => {
-      setInstallModalOpen(open);
-    });
-
+    if (!browserKind || dismissed) return;
     const timer = window.setTimeout(() => {
       setDelayReady(true);
     }, SHOW_DELAY_MS);
-
     return () => {
       window.clearTimeout(timer);
-      unsubModal();
     };
-  }, []);
+  }, [browserKind, dismissed]);
 
   const handleDismiss = useCallback(() => {
     persistDismissal();

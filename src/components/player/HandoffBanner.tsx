@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import { Laptop, Play, X } from 'lucide-react';
@@ -30,31 +30,20 @@ export const HandoffBanner: React.FC = () => {
     }))
   );
 
-  const [autoHidden, setAutoHidden] = useState(false);
+  const [hiddenForKey, setHiddenForKey] = useState<string | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const candidateKey = handoffCandidate?.track?.id
     ? `${handoffCandidate.track.id}:${handoffCandidate.updatedAt}`
     : '';
-  const lastCandidateKeyRef = useRef<string>('');
 
-  // Reset local auto-hide whenever a fresh handoff candidate arrives
-  useEffect(() => {
-    if (candidateKey && candidateKey !== lastCandidateKeyRef.current) {
-      lastCandidateKeyRef.current = candidateKey;
-      setAutoHidden(false);
-    } else if (!candidateKey) {
-      lastCandidateKeyRef.current = '';
-      setAutoHidden(false);
-    }
-  }, [candidateKey]);
-
+  const autoHidden = Boolean(candidateKey && hiddenForKey === candidateKey);
   const baseVisible = Boolean(handoffCandidate?.track?.id && !isPlaying && !isTheaterMode);
 
   // Auto-hide the floating toast after 12s while keeping handoffCandidate in Connect Devices
   useEffect(() => {
-    if (!baseVisible || autoHidden || isPaused) return;
+    if (!baseVisible || autoHidden || isPaused || !candidateKey) return;
     const timer = window.setTimeout(() => {
-      setAutoHidden(true);
+      setHiddenForKey(candidateKey);
     }, HANDOFF_AUTO_HIDE_MS);
     return () => window.clearTimeout(timer);
   }, [baseVisible, autoHidden, isPaused, candidateKey]);

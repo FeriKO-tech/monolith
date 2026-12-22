@@ -57,6 +57,7 @@ import {
   useTranslation,
 } from '@/lib/i18n';
 import { isNativeApp } from '@/lib/platform';
+import { useClientValue, useIsClient, useMediaQuery } from '@/hooks/useClientEnv';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import {
   GUIDE_CATEGORY_ORDER,
@@ -360,10 +361,28 @@ function closeOtherOverlays(): void {
 }
 
 export const MonolitikGuideModal: React.FC = () => {
+  const isClient = useIsClient();
+  const isGuideModalOpen = useMonolithStore((s) => s.isGuideModalOpen);
+  const guideTopicId = useMonolithStore((s) => s.guideTopicId);
+
+  if (!isClient || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <AnimatePresence>
+      {isGuideModalOpen && (
+        <MonolitikGuideModalContent
+          key={guideTopicId ? `topic-${guideTopicId}` : 'guide-default'}
+          guideTopicId={guideTopicId}
+        />
+      )}
+    </AnimatePresence>,
+    document.body
+  );
+};
+
+const MonolitikGuideModalContent: React.FC<{ guideTopicId: string | null }> = ({ guideTopicId }) => {
   const { t, locale, setLocale } = useTranslation();
   const {
-    isGuideModalOpen,
-    guideTopicId,
     setGuideModalOpen,
     visualizerMode,
     setVisualizerMode,
@@ -371,8 +390,6 @@ export const MonolitikGuideModal: React.FC = () => {
     isSignedIn,
   } = useMonolithStore(
     useShallow((s) => ({
-      isGuideModalOpen: s.isGuideModalOpen,
-      guideTopicId: s.guideTopicId,
       setGuideModalOpen: s.setGuideModalOpen,
       visualizerMode: s.visualizerMode,
       setVisualizerMode: s.setVisualizerMode,
@@ -381,8 +398,10 @@ export const MonolitikGuideModal: React.FC = () => {
     }))
   );
 
-  const [isMounted, setIsMounted] = useState(false);
-  const [isNative, setIsNative] = useState(false);
+  const isNative = useClientValue(isNativeApp, false);
+  const initialTopicExists = Boolean(
+    guideTopicId && MONOLITIK_CATALOG.some((a) => a.id === guideTopicId)
+  );
   const [activeTab, setActiveTab] = useState<GuideTab>(() =>
     guideTopicId ? 'directory' : 'tour'
   );
@@ -394,9 +413,11 @@ export const MonolitikGuideModal: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<GuideFilterId>('all');
   const [expandedId, setExpandedId] = useState<string | null>(
-    guideTopicId || MONOLITIK_CATALOG[0]?.id || null
+    initialTopicExists ? guideTopicId : MONOLITIK_CATALOG[0]?.id || null
   );
-  const [highlightedId, setHighlightedId] = useState<string | null>(guideTopicId);
+  const [highlightedId, setHighlightedId] = useState<string | null>(
+    initialTopicExists ? guideTopicId : null
+  );
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const articleRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -414,7 +435,7 @@ export const MonolitikGuideModal: React.FC = () => {
   // Interactive draggable mobile bottom sheet state (compact 78dvh <-> expanded 94dvh, swipe down to close)
   const COMPACT_SHEET_VH = 78;
   const EXPANDED_SHEET_VH = 94;
-  const [isDesktopSheet, setIsDesktopSheet] = useState(false);
+  const isDesktopSheet = useMediaQuery('(min-width: 640px)', false);
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [isSheetDragging, setIsSheetDragging] = useState(false);
   const [sheetDragDeltaY, setSheetDragDeltaY] = useState(0);
@@ -434,24 +455,6 @@ export const MonolitikGuideModal: React.FC = () => {
     startExpanded: false,
   });
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 640px)');
-    const sync = () => setIsDesktopSheet(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-
-  useEffect(() => {
-    if (!isGuideModalOpen) {
-      sheetDragRef.current.active = false;
-      setSheetExpanded(false);
-      setIsSheetDragging(false);
-      setSheetDragDeltaY(0);
-    }
-  }, [isGuideModalOpen]);
-
   const updateCategoryScrollButtons = useCallback(() => {
     const el = categoryScrollRef.current;
     if (!el) {
@@ -466,7 +469,7 @@ export const MonolitikGuideModal: React.FC = () => {
 
   // Enable vertical mouse wheel -> horizontal scroll + arrow visibility on category chip bar
   useEffect(() => {
-    if (!isMounted || !isGuideModalOpen || activeTab !== 'directory') return;
+    if (activeTab !== 'directory') return;
     const el = categoryScrollRef.current;
     if (!el) return;
 
@@ -501,7 +504,7 @@ export const MonolitikGuideModal: React.FC = () => {
       ro?.disconnect();
       window.removeEventListener('resize', updateCategoryScrollButtons);
     };
-  }, [isMounted, isGuideModalOpen, activeTab, locale, updateCategoryScrollButtons]);
+  }, [activeTab, locale, updateCategoryScrollButtons]);
 
   const handleCategoryPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -550,11 +553,6 @@ export const MonolitikGuideModal: React.FC = () => {
     const el = categoryScrollRef.current;
     if (!el) return;
     el.scrollBy({ left: offset, behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    setIsMounted(true);
-    setIsNative(isNativeApp());
   }, []);
 
   const markSeenAndClose = useCallback(() => {
@@ -695,19 +693,9 @@ export const MonolitikGuideModal: React.FC = () => {
     };
   }, [isDesktopSheet, sheetExpanded, isSheetDragging, sheetDragDeltaY]);
 
-  // React to contextual deep-link openGuideTopic(topicId)
+  // Scroll to and clear highlight for contextual deep-link openGuideTopic(topicId)
   useEffect(() => {
-    if (!isMounted || !isGuideModalOpen || !guideTopicId) return;
-    const exists = MONOLITIK_CATALOG.some((a) => a.id === guideTopicId);
-    setActiveTab('directory');
-    setSearchQuery('');
-    setSelectedCategory('all');
-    setQuipIndex(null);
-    if (!exists) return;
-
-    setExpandedId(guideTopicId);
-    setHighlightedId(guideTopicId);
-    setBounceKey((k) => k + 1);
+    if (!guideTopicId || !initialTopicExists) return;
 
     const scrollTimer = window.setTimeout(() => {
       const node = articleRefs.current[guideTopicId];
@@ -724,7 +712,7 @@ export const MonolitikGuideModal: React.FC = () => {
       window.clearTimeout(scrollTimer);
       window.clearTimeout(glowTimer);
     };
-  }, [isMounted, isGuideModalOpen, guideTopicId]);
+  }, [guideTopicId, initialTopicExists]);
 
   const quips = useMemo(
     () => [
@@ -955,20 +943,23 @@ export const MonolitikGuideModal: React.FC = () => {
   );
 
   // Auto-select first result when searching narrows expanded item out
-  useEffect(() => {
-    if (activeTab !== 'directory') return;
-    if (filteredArticles.length === 0) return;
-    if (expandedId && filteredArticles.some((a) => a.id === expandedId)) return;
-    if (searchQuery.trim()) {
-      setExpandedId(filteredArticles[0].id);
+  const effectiveExpandedId = useMemo(() => {
+    if (
+      activeTab === 'directory' &&
+      filteredArticles.length > 0 &&
+      searchQuery.trim() &&
+      !(expandedId && filteredArticles.some((a) => a.id === expandedId))
+    ) {
+      return filteredArticles[0].id;
     }
+    return expandedId;
   }, [activeTab, filteredArticles, expandedId, searchQuery]);
 
   const activeArticle = useMemo(
     () =>
-      filteredArticles.find((a) => a.id === expandedId) ||
+      filteredArticles.find((a) => a.id === effectiveExpandedId) ||
       (filteredArticles.length > 0 ? filteredArticles[0] : null),
-    [filteredArticles, expandedId]
+    [filteredArticles, effectiveExpandedId]
   );
 
   const directoryMood: MonolitikMood =
@@ -976,7 +967,6 @@ export const MonolitikGuideModal: React.FC = () => {
 
   // Capture-phase keyboard handler: closes ONLY Monolitik Guide on Escape, never leaking to underlying modals
   useEffect(() => {
-    if (!isGuideModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1004,7 +994,7 @@ export const MonolitikGuideModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isGuideModalOpen, activeTab, totalSteps, markSeenAndClose]);
+  }, [activeTab, totalSteps, markSeenAndClose]);
 
   const goStep = (nextIdx: number) => {
     setStepIndex(Math.max(0, Math.min(totalSteps - 1, nextIdx)));
@@ -1163,17 +1153,13 @@ export const MonolitikGuideModal: React.FC = () => {
     );
   };
 
-  if (!isMounted || typeof document === 'undefined') return null;
-
   const isDirectory = activeTab === 'directory';
 
-  const content = (
-    <AnimatePresence>
-      {isGuideModalOpen && (
-        <div
-          key="monolitik-guide-modal"
-          className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
+  return (
+    <div
+      key="monolitik-guide-modal"
+      className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
           {/* Backdrop (blocks background click & scroll) */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -1641,7 +1627,7 @@ export const MonolitikGuideModal: React.FC = () => {
                   ) : (
                     filteredArticles.map((article) => {
                       const Icon = ARTICLE_ICONS[article.icon] || Sparkles;
-                      const isExpanded = expandedId === article.id;
+                      const isExpanded = effectiveExpandedId === article.id;
                       const isHighlighted = highlightedId === article.id;
                       const primaryNeedsTrack = Boolean(
                         article.action?.requiresTrack && !hasCurrentTrack
@@ -1837,11 +1823,7 @@ export const MonolitikGuideModal: React.FC = () => {
             </div>
           </motion.div>
         </div>
-      )}
-    </AnimatePresence>
   );
-
-  return createPortal(content, document.body);
 };
 
 export default MonolitikGuideModal;

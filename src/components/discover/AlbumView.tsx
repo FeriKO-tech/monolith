@@ -71,19 +71,26 @@ export const AlbumView: React.FC = () => {
     }))
   );
 
-  const [album, setAlbum] = useState<AlbumDetailData | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const requestKey = albumTargetId ? `${albumTargetId}:${retryCount}` : null;
+  const [fetchState, setFetchState] = useState<{
+    key: string | null;
+    album: AlbumDetailData | null;
+    error: string | null;
+  }>({ key: null, album: null, error: null });
+  const [savedForKey, setSavedForKey] = useState<string | null>(null);
+
+  const isLoading = Boolean(requestKey && fetchState.key !== requestKey);
+  const album = fetchState.key === requestKey ? fetchState.album : null;
+  const error = fetchState.key === requestKey ? fetchState.error : null;
+  const savedNotice = Boolean(requestKey && savedForKey === requestKey);
+  const setSavedNotice = (next: boolean) => setSavedForKey(next ? requestKey : null);
+  const albumLoadErrorText = t('entity.albumLoadError');
 
   useEffect(() => {
-    if (!albumTargetId) return;
+    if (!albumTargetId || !requestKey) return;
 
     let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-    setSavedNotice(false);
 
     async function loadAlbum() {
       try {
@@ -96,29 +103,31 @@ export const AlbumView: React.FC = () => {
         }
         const data = (await res.json()) as AlbumDetailData;
         if (!cancelled) {
-          setAlbum(data);
+          setFetchState({ key: requestKey, album: data, error: null });
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t('entity.albumLoadError'));
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
+          setFetchState({
+            key: requestKey,
+            album: null,
+            error: err instanceof Error ? err.message : albumLoadErrorText,
+          });
         }
       }
     }
 
-    loadAlbum();
+    void loadAlbum();
     return () => {
       cancelled = true;
     };
-  }, [albumTargetId, retryCount]);
+  }, [albumTargetId, requestKey, albumLoadErrorText]);
+
+  const albumTracks = album?.tracks;
 
   const syncedTracks = useMemo(() => {
-    if (!album?.tracks) return [];
+    if (!albumTracks || trackMetaRevision < 0) return [];
     const libraryMap = new Map(library.map((item) => [item.id, item]));
-    return album.tracks.map((tr) => {
+    return albumTracks.map((tr) => {
       const isCurr = currentTrack?.id === tr.id;
       const libTrack = libraryMap.get(tr.id);
       const reactiveMeta = getTrackMetaFromMap(trackMetaById, tr.id);
@@ -161,10 +170,8 @@ export const AlbumView: React.FC = () => {
       };
     });
   }, [
-    album?.tracks,
-    currentTrack?.id,
-    currentTrack?.duration,
-    currentTrack?.bpm,
+    albumTracks,
+    currentTrack,
     library,
     trackMetaById,
     trackMetaRevision,

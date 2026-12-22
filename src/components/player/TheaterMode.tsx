@@ -40,6 +40,7 @@ import {
 import { useMonolithStore, buildArtistNavTargetForTrack } from '@/lib/store';
 import audioEngine from '@/lib/audioEngine';
 import { DISMISS_MOBILE_OVERLAY_EVENT, isMobileEdgeSupported } from '@/lib/platform';
+import { useMediaQuery } from '@/hooks/useClientEnv';
 import { triggerHaptic } from '@/lib/haptics';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import {
@@ -161,18 +162,20 @@ export const TheaterMode: React.FC = () => {
   );
 
   const [theaterPanel, setTheaterPanel] = useState<TheaterSidePanel>(null);
-  const [isLgViewport, setIsLgViewport] = useState(false);
-  const [stageMode, setStageMode] = useState<'cover' | 'video'>('cover');
+  const isLgViewport = useMediaQuery('(min-width: 1024px)', false);
+  const [rawStageMode, setStageMode] = useState<'cover' | 'video'>('cover');
   const [isCinemaBackdrop, setIsCinemaBackdrop] = useState(false);
   const [blockedVideoIds, setBlockedVideoIds] = useState<Record<string, boolean>>({});
   const [resolvedClipByTrack, setResolvedClipByTrack] = useState<Record<string, string | null>>({});
-  const [resolvingClipForId, setResolvingClipForId] = useState<string | null>(null);
   const [videoToast, setVideoToast] = useState<string | null>(null);
-  const [isIdleHidden, setIsIdleHidden] = useState(false);
+  const [idleHiddenForKey, setIdleHiddenForKey] = useState<string | null>(null);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
-  const [bgReady, setBgReady] = useState(false);
-  const [bgVisible, setBgVisible] = useState(false);
+  const [rawBgReady, setBgReady] = useState(false);
+  const [rawBgVisible, setBgVisible] = useState(false);
   const [canUseEdgeMode, setCanUseEdgeMode] = useState(false);
+
+  const bgReady = isTheaterMode && rawBgReady;
+  const bgVisible = isTheaterMode && rawBgVisible;
 
   useEffect(() => {
     const sync = () => setCanUseEdgeMode(isMobileEdgeSupported());
@@ -181,23 +184,20 @@ export const TheaterMode: React.FC = () => {
     return () => window.removeEventListener('resize', sync);
   }, []);
 
+  // Reset deferred background visualizer flags cleanly via store subscription when TheaterMode closes
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const sync = () => setIsLgViewport(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    return useMonolithStore.subscribe((state, prev) => {
+      if (!state.isTheaterMode && prev.isTheaterMode) {
+        setBgReady(false);
+        setBgVisible(false);
+      }
+    });
   }, []);
 
   // Defer heavy WebGL/Visualizer initialization by 200ms so the GPU open transition never stutters on shader compilation,
   // then fade the visualizer layer in smoothly (0 -> 1 over 300ms) on the next animation frame
   useEffect(() => {
-    if (!isTheaterMode) {
-      setBgReady(false);
-      setBgVisible(false);
-      return;
-    }
+    if (!isTheaterMode) return;
     let rafId = 0;
     const timer = setTimeout(() => {
       setBgReady(true);
@@ -216,7 +216,6 @@ export const TheaterMode: React.FC = () => {
   const theaterSwipeOverlayRef = useRef<HTMLDivElement | null>(null);
   const coverSwipeRef = useRef<HTMLDivElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
   const theaterGestureRef = useRef<{
     startX: number;
     startY: number;
@@ -233,33 +232,48 @@ export const TheaterMode: React.FC = () => {
   const ytVideoId = resolveTheaterYoutubeId(currentTrack);
   const isYouTubeTrack = Boolean(ytVideoId);
   const currentTrackRef = useRef(currentTrack);
-  currentTrackRef.current = currentTrack;
   const resolvedClipByTrackRef = useRef(resolvedClipByTrack);
-  resolvedClipByTrackRef.current = resolvedClipByTrack;
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    currentTrackRef.current = currentTrack;
+    resolvedClipByTrackRef.current = resolvedClipByTrack;
+  }, [isPlaying, currentTrack, resolvedClipByTrack]);
+
+  const hasClipLookupSettled = Boolean(
+    ytVideoId &&
+      (Object.prototype.hasOwnProperty.call(resolvedClipByTrack, ytVideoId) ||
+        getCachedOfficialVideoClip(ytVideoId) !== undefined)
+  );
+  const matchedClipVideoId = ytVideoId
+    ? resolvedClipByTrack[ytVideoId] ?? getCachedOfficialVideoClip(ytVideoId) ?? null
+    : null;
+  const effectiveVideoId =
+    matchedClipVideoId && !blockedVideoIds[matchedClipVideoId] ? matchedClipVideoId : ytVideoId;
+  const isCurrentEmbedBlocked = Boolean(
+    ytVideoId &&
+      blockedVideoIds[ytVideoId] &&
+      (!matchedClipVideoId || blockedVideoIds[matchedClipVideoId])
+  );
+  const stageMode: 'cover' | 'video' =
+    rawStageMode === 'video' && isYouTubeTrack && !isCurrentEmbedBlocked ? 'video' : 'cover';
 
   // Lazily resolve an official music video clip for studio Art Tracks when Video mode is active
   useEffect(() => {
     const track = currentTrackRef.current;
     if (!isTheaterMode || stageMode !== 'video' || !ytVideoId || !track) {
-      setResolvingClipForId(null);
       return;
     }
 
-    if (Object.prototype.hasOwnProperty.call(resolvedClipByTrackRef.current, ytVideoId)) {
-      setResolvingClipForId(null);
-      return;
-    }
-
-    const sessionCached = getCachedOfficialVideoClip(ytVideoId);
-    if (sessionCached !== undefined) {
-      setResolvedClipByTrack((prev) => ({ ...prev, [ytVideoId]: sessionCached }));
-      setResolvingClipForId(null);
+    if (
+      Object.prototype.hasOwnProperty.call(resolvedClipByTrackRef.current, ytVideoId) ||
+      getCachedOfficialVideoClip(ytVideoId) !== undefined
+    ) {
       return;
     }
 
     const controller = new AbortController();
     let cancelled = false;
-    setResolvingClipForId(ytVideoId);
 
     void fetchOfficialVideoClip(
       {
@@ -275,9 +289,9 @@ export const TheaterMode: React.FC = () => {
         const matchedId = res.matched && res.videoId ? res.videoId : null;
         setResolvedClipByTrack((prev) => ({ ...prev, [ytVideoId]: matchedId }));
       })
-      .finally(() => {
-        if (!cancelled) {
-          setResolvingClipForId((curr) => (curr === ytVideoId ? null : curr));
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setResolvedClipByTrack((prev) => ({ ...prev, [ytVideoId]: null }));
         }
       });
 
@@ -287,27 +301,8 @@ export const TheaterMode: React.FC = () => {
     };
   }, [isTheaterMode, stageMode, ytVideoId]);
 
-  const hasClipLookupSettled = Boolean(
-    ytVideoId &&
-      (Object.prototype.hasOwnProperty.call(resolvedClipByTrack, ytVideoId) ||
-        getCachedOfficialVideoClip(ytVideoId) !== undefined)
-  );
-  const matchedClipVideoId = ytVideoId
-    ? resolvedClipByTrack[ytVideoId] ?? getCachedOfficialVideoClip(ytVideoId) ?? null
-    : null;
   const isResolvingClip = Boolean(
-    isTheaterMode &&
-      stageMode === 'video' &&
-      ytVideoId &&
-      resolvingClipForId === ytVideoId &&
-      !hasClipLookupSettled
-  );
-  const effectiveVideoId =
-    matchedClipVideoId && !blockedVideoIds[matchedClipVideoId] ? matchedClipVideoId : ytVideoId;
-  const isCurrentEmbedBlocked = Boolean(
-    ytVideoId &&
-      blockedVideoIds[ytVideoId] &&
-      (!matchedClipVideoId || blockedVideoIds[matchedClipVideoId])
+    isTheaterMode && stageMode === 'video' && ytVideoId && !hasClipLookupSettled
   );
   const isVideoActive = Boolean(
     isTheaterMode && stageMode === 'video' && ytVideoId && !isCurrentEmbedBlocked
@@ -334,21 +329,9 @@ export const TheaterMode: React.FC = () => {
     }
     setStageMode('cover');
     setIsCinemaBackdrop(false);
-    setIsIdleHidden(false);
+    setIdleHiddenForKey(null);
     showToastNotice(t('theater.videoEmbedRestrictedToast'));
   }, [effectiveVideoId, ytVideoId, blockedVideoIds, showToastNotice, t]);
-
-  // Fall back to Cover automatically when switching to Audius/Local or restricted video
-  useEffect(() => {
-    if (stageMode === 'video' && (!isYouTubeTrack || isCurrentEmbedBlocked)) {
-      if (isCurrentEmbedBlocked) {
-        showToastNotice(t('theater.videoEmbedRestrictedToast'));
-      }
-      setStageMode('cover');
-      setIsCinemaBackdrop(false);
-      setIsIdleHidden(false);
-    }
-  }, [stageMode, isYouTubeTrack, isCurrentEmbedBlocked, showToastNotice, t]);
 
   // Clean timer cleanup on unmount
   useEffect(() => {
@@ -399,44 +382,41 @@ export const TheaterMode: React.FC = () => {
     };
   }, [isTheaterMode, theaterPanel]);
 
-  const resetIdleActivity = useCallback(() => {
-    setIsIdleHidden(false);
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
-    if (
-      isTheaterMode &&
+  const canAutoHideChrome = Boolean(
+    isTheaterMode &&
       stageMode === 'video' &&
       isYouTubeTrack &&
       isPlaying &&
       !shouldHoldControlsVisible
-    ) {
+  );
+  const idleSessionKey = `${isTheaterMode}:${stageMode}:${ytVideoId || ''}:${isPlaying}:${shouldHoldControlsVisible}`;
+  const isIdleHidden = canAutoHideChrome && idleHiddenForKey === idleSessionKey;
+
+  const resetIdleActivity = useCallback(() => {
+    setIdleHiddenForKey(null);
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (canAutoHideChrome) {
       idleTimerRef.current = setTimeout(() => {
-        setIsIdleHidden(true);
+        setIdleHiddenForKey(idleSessionKey);
       }, 4500);
     }
-  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, shouldHoldControlsVisible]);
+  }, [canAutoHideChrome, idleSessionKey]);
 
   useEffect(() => {
-    if (
-      !(
-        isTheaterMode &&
-        stageMode === 'video' &&
-        isYouTubeTrack &&
-        isPlaying &&
-        !shouldHoldControlsVisible
-      )
-    ) {
+    if (!canAutoHideChrome) {
       if (idleTimerRef.current) {
         clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
-      setIsIdleHidden(false);
       return;
     }
 
-    resetIdleActivity();
+    idleTimerRef.current = setTimeout(() => {
+      setIdleHiddenForKey(idleSessionKey);
+    }, 4500);
 
     const onActivity = () => resetIdleActivity();
     window.addEventListener('mousemove', onActivity, { passive: true });
@@ -456,7 +436,7 @@ export const TheaterMode: React.FC = () => {
       window.removeEventListener('touchstart', onActivity);
       window.removeEventListener('keydown', onActivity);
     };
-  }, [isTheaterMode, stageMode, isYouTubeTrack, isPlaying, shouldHoldControlsVisible, resetIdleActivity]);
+  }, [canAutoHideChrome, idleSessionKey, resetIdleActivity]);
 
   // GPU-composited Audio-Reactive Bass Aura (opacity + scale3d only, disabled in 3D mode to keep fullscreen WebGL at 144Hz)
   const is3dMode = visualizerMode === 'monolith3d';
@@ -630,7 +610,7 @@ export const TheaterMode: React.FC = () => {
 
   const toggleTheaterPanel = useCallback(
     (panel: Exclude<TheaterSidePanel, null>) => {
-      setIsIdleHidden(false);
+      setIdleHiddenForKey(null);
       setTheaterPanel((prev) => (prev === panel ? null : panel));
     },
     []
@@ -1024,7 +1004,7 @@ export const TheaterMode: React.FC = () => {
                     onClick={() => {
                       setStageMode('cover');
                       setIsCinemaBackdrop(false);
-                      setIsIdleHidden(false);
+                      setIdleHiddenForKey(null);
                     }}
                     className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-xs font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
                       stageMode === 'cover'

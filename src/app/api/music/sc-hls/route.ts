@@ -16,7 +16,6 @@ import { parseScHlsQuery } from '@/lib/validation/apiSchemas';
 import { createSafeStreamController } from '@/lib/safeReadableStream';
 import {
   invalidateSoundCloudStream,
-  isValidSoundCloudTrackId,
   resolveSoundCloudStream,
   type ResolvedSoundCloudStream,
 } from '@/lib/soundcloud';

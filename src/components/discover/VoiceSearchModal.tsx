@@ -40,6 +40,7 @@ import {
 } from '@/lib/nativeSpeech';
 import type { BrowserWhisperProgress } from '@/lib/browserWhisper';
 import { getCapacitorPlatform, isDesktopApp } from '@/lib/platform';
+import { useMediaQuery } from '@/hooks/useClientEnv';
 import { pickBestTrackMatch } from '@/lib/trackMatchScore';
 import { triggerHaptic } from '@/lib/haptics';
 import { CoverArt } from '@/components/ui/CoverArt';
@@ -356,8 +357,53 @@ function encodeMonoPcmToWavBlob(
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+function buildSpeakEngineContext(params: {
+  nativeCapacitorFailed: boolean;
+  browserWhisperFailed: boolean;
+  webSpeechBroken: boolean;
+  preference: SpeakEnginePreference;
+  overrides?: Partial<SpeakEngineContext>;
+}): SpeakEngineContext {
+  const capPlatform = getCapacitorPlatform();
+  const inNativeShell = capPlatform !== 'web' || isDesktopApp();
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number })
+      : undefined;
+  const deviceMemoryGb =
+    typeof nav?.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
+      ? nav.deviceMemory
+      : null;
+  const ua = nav?.userAgent || '';
+  const isMobileDevice =
+    capPlatform === 'android' ||
+    capPlatform === 'ios' ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+
+  return {
+    hasNativeCapacitorSpeech: isNativeSpeechPluginAvailable(),
+    nativeCapacitorFailed: params.nativeCapacitorFailed,
+    isNativeShell: inNativeShell,
+    hasWebSpeechApi: Boolean(getSpeechRecognitionCtor()),
+    webSpeechBroken: params.webSpeechBroken,
+    preference: params.preference,
+    deviceMemoryGb,
+    isMobileDevice,
+    browserWhisperFailed: params.browserWhisperFailed,
+    ...params.overrides,
+  };
+}
+
 export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   isOpen,
+  onClose,
+  onSubmitQuery,
+}) => {
+  if (!isOpen || typeof document === 'undefined') return null;
+  return <VoiceSearchModalContent onClose={onClose} onSubmitQuery={onSubmitQuery} />;
+};
+
+const VoiceSearchModalContent: React.FC<Omit<VoiceSearchModalProps, 'isOpen'>> = ({
   onClose,
   onSubmitQuery,
 }) => {
@@ -366,9 +412,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const playTrack = useMonolithStore((s) => s.playTrack);
   const streamNodeStatus = useMonolithStore((s) => s.streamNodeStatus);
 
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
-  );
+  const isMobileViewport = useMediaQuery('(max-width: 767px)', false);
   const [activeTab, setActiveTab] = useState<VoiceModalTab>('speak');
   const [speechLang, setSpeechLang] = useState<SttLanguageSelection>(() => loadSavedSpeechLang());
   const [speakEnginePref, setSpeakEnginePref] = useState<SpeakEnginePreference>(() =>
@@ -428,15 +472,6 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   const shouldUploadOnStopRef = useRef(true);
   const recordingPurposeRef = useRef<'speak' | 'recognize'>('recognize');
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const update = () => setIsMobileViewport(mq.matches);
-    update();
-    mq.addEventListener?.('change', update);
-    return () => mq.removeEventListener?.('change', update);
-  }, []);
-
   const pauseActivePlaybackIfNeeded = useCallback(() => {
     const state = useMonolithStore.getState();
     if (state.isPlaying) {
@@ -445,40 +480,14 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   }, []);
 
   const getSpeakEngineContext = useCallback(
-    (overrides?: Partial<SpeakEngineContext>, readLiveRefs = true): SpeakEngineContext => {
-      const capPlatform = getCapacitorPlatform();
-      const inNativeShell = capPlatform !== 'web' || isDesktopApp();
-      const nav =
-        typeof navigator !== 'undefined'
-          ? (navigator as Navigator & { deviceMemory?: number })
-          : undefined;
-      const deviceMemoryGb =
-        typeof nav?.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
-          ? nav.deviceMemory
-          : null;
-      const ua = nav?.userAgent || '';
-      const isMobileDevice =
-        capPlatform === 'android' ||
-        capPlatform === 'ios' ||
-        /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-
-      return {
-        hasNativeCapacitorSpeech: isNativeSpeechPluginAvailable(),
-        nativeCapacitorFailed: readLiveRefs
-          ? nativeCapacitorFailedRef.current || nativeCapFailedUi
-          : nativeCapFailedUi,
-        isNativeShell: inNativeShell,
-        hasWebSpeechApi: Boolean(getSpeechRecognitionCtor()),
+    (overrides?: Partial<SpeakEngineContext>): SpeakEngineContext =>
+      buildSpeakEngineContext({
+        nativeCapacitorFailed: nativeCapacitorFailedRef.current || nativeCapFailedUi,
+        browserWhisperFailed: browserWhisperFailedRef.current || browserWhisperFailedUi,
         webSpeechBroken: isNativeSpeechBroken() || webSpeechBrokenUi,
         preference: speakEnginePref,
-        deviceMemoryGb,
-        isMobileDevice,
-        browserWhisperFailed: readLiveRefs
-          ? browserWhisperFailedRef.current || browserWhisperFailedUi
-          : browserWhisperFailedUi,
-        ...overrides,
-      };
-    },
+        overrides,
+      }),
     [browserWhisperFailedUi, nativeCapFailedUi, speakEnginePref, webSpeechBrokenUi]
   );
 
@@ -560,6 +569,32 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     }
   }, []);
 
+  const abortHardwareOnly = useCallback(() => {
+    manualSpeechStopRef.current = true;
+    if (autoRouteTimerRef.current) {
+      clearTimeout(autoRouteTimerRef.current);
+      autoRouteTimerRef.current = null;
+    }
+    try {
+      recognitionRef.current?.abort();
+    } catch {}
+    recognitionRef.current = null;
+    isListeningNativeCapRef.current = false;
+    void stopNativeSpeechSession({ force: true, cancel: true });
+    shouldUploadOnStopRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+    mediaRecorderRef.current = null;
+    pcmChunksRef.current = [];
+    recordChunksRef.current = [];
+    cleanupMicResources();
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+  }, [cleanupMicResources]);
+
   const abortAllActivity = useCallback(() => {
     stopAllSpeechSessions({ cancelNative: true, forceNative: true });
     shouldUploadOnStopRef.current = false;
@@ -582,20 +617,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
   }, [cleanupMicResources, stopAllSpeechSessions]);
 
   useEffect(() => {
-    if (!isOpen) {
-      abortAllActivity();
-      setLiveTranscript('');
-      setSpeechDecision(null);
-      setSpeechError(null);
-      setRecognized(null);
-      setRecognizeError(null);
-      setSpeakElapsedSec(0);
-      setRecordElapsedSec(0);
-    }
     return () => {
-      abortAllActivity();
+      abortHardwareOnly();
     };
-  }, [isOpen, abortAllActivity]);
+  }, [abortHardwareOnly]);
 
   const handleSwitchTab = useCallback(
     (nextTab: VoiceModalTab) => {
@@ -1560,12 +1585,17 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
     handleClose();
   };
 
-  if (!isOpen || typeof document === 'undefined') return null;
-
   const isSpeakActive = isListeningSpeech || isRecordingSpeakFallback;
   const speakRemainingSec = Math.max(0, RECORD_MAX_SECONDS - speakElapsedSec);
   const recognizeRemainingSec = Math.max(0, RECORD_MAX_SECONDS - recordElapsedSec);
-  const activeSpeakEngine = selectSpeakSttEngine(getSpeakEngineContext(undefined, false));
+  const activeSpeakEngine = selectSpeakSttEngine(
+    buildSpeakEngineContext({
+      nativeCapacitorFailed: nativeCapFailedUi,
+      browserWhisperFailed: browserWhisperFailedUi,
+      webSpeechBroken: isNativeSpeechBroken() || webSpeechBrokenUi,
+      preference: speakEnginePref,
+    })
+  );
   const showSpeakEngineToggle = !isSpeakActive && activeSpeakEngine !== 'native_capacitor';
   const showWhisperQualityToggle =
     showSpeakEngineToggle &&

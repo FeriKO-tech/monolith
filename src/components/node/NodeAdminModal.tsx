@@ -42,6 +42,7 @@ import { buildInviteShareUrl } from '@/lib/accessClient';
 import { AdminUsageTab } from './AdminUsageTab';
 import { AdminSupportTab } from './AdminSupportTab';
 import { useTranslation } from '@/lib/i18n';
+import { useClockTick } from '@/hooks/useClientEnv';
 
 interface TelegramTelemetry {
   configured: boolean;
@@ -144,16 +145,31 @@ function formatUptime(sec: number): string {
 }
 
 export const NodeAdminModal: React.FC = () => {
+  const isAdminModalOpen = useMonolithStore((s) => s.isAdminModalOpen);
+  return (
+    <AnimatePresence>
+      {isAdminModalOpen && <NodeAdminModalContent />}
+    </AnimatePresence>
+  );
+};
+
+const NodeAdminModalContent: React.FC = () => {
   const { t } = useTranslation();
-  const { isAdminModalOpen, setAdminModalOpen } = useMonolithStore(
+  const { setAdminModalOpen } = useMonolithStore(
     useShallow((s) => ({
-      isAdminModalOpen: s.isAdminModalOpen,
       setAdminModalOpen: s.setAdminModalOpen,
     }))
   );
 
   const [activeTab, setActiveTab] = useState<AdminTab>('telemetry');
-  const [token, setToken] = useState('');
+  const [token, setToken] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [committedToken, setCommittedToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
@@ -301,27 +317,48 @@ export const NodeAdminModal: React.FC = () => {
     [rememberSession, fetchAccessState, fetchCookiePool, t]
   );
 
+  const poolClockNowMs = useClockTick(poolSlots.length > 0, 30_000);
+
   useEffect(() => {
-    if (!isAdminModalOpen) return;
-    setCookiesMessage(null);
-    setAlertMessage(null);
-    setAccessMessage(null);
-    setPoolMessage(null);
-    if (typeof window !== 'undefined') {
+    const initialToken = (() => {
+      if (typeof window === 'undefined') return '';
       try {
-        const saved = sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
-        if (saved && !token) {
-          setToken(saved);
-          fetchStatus(saved);
-          return;
+        return sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
+      } catch {
+        return '';
+      }
+    })();
+    if (!initialToken.trim()) return;
+    let cancelled = false;
+
+    async function loadInitialStatus() {
+      try {
+        const res = await fetch(resolveApiUrl('/api/admin/status'), {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${initialToken.trim()}` },
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
         }
-      } catch {}
+        setCommittedToken(initialToken.trim());
+        setTelemetry(data as AdminTelemetry);
+        void fetchAccessState(initialToken.trim());
+        void fetchCookiePool(initialToken.trim());
+      } catch (err) {
+        if (!cancelled) {
+          setStatusError(err instanceof Error ? err.message : t('nodeAdmin.failedAuthNode'));
+        }
+      }
     }
-    if (committedToken.trim()) {
-      fetchStatus(committedToken);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdminModalOpen]);
+
+    void loadInitialStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAccessState, fetchCookiePool, t]);
 
   const postAccessAction = async (payload: Record<string, unknown>, successText?: string) => {
     const cleanToken = committedToken.trim();
@@ -618,8 +655,6 @@ export const NodeAdminModal: React.FC = () => {
   };
 
   return (
-    <AnimatePresence>
-      {isAdminModalOpen && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1071,8 +1106,11 @@ export const NodeAdminModal: React.FC = () => {
                         <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                           {poolSlots.map((slot) => {
                             const cooldownMins =
-                              slot.status === 'cooldown' && slot.cooldownUntil
-                                ? Math.max(1, Math.ceil((slot.cooldownUntil - Date.now()) / 60_000))
+                              slot.status === 'cooldown' && slot.cooldownUntil && poolClockNowMs > 0
+                                ? Math.max(
+                                    1,
+                                    Math.ceil((slot.cooldownUntil - poolClockNowMs) / 60_000)
+                                  )
                                 : null;
 
                             return (
@@ -1561,8 +1599,6 @@ export const NodeAdminModal: React.FC = () => {
             )}
           </motion.div>
         </motion.div>
-      )}
-    </AnimatePresence>
   );
 };
 

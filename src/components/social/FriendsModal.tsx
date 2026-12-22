@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -41,9 +41,17 @@ import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { useTranslation } from '@/lib/i18n';
 
 export const FriendsModal: React.FC = () => {
+  const isFriendsModalOpen = useMonolithStore((s) => s.isFriendsModalOpen);
+  const authUid = useMonolithStore((s) => s.authUser?.uid ?? 'guest');
+
+  if (!isFriendsModalOpen) return null;
+
+  return <FriendsModalContent key={authUid} />;
+};
+
+const FriendsModalContent: React.FC = () => {
   const { t, formatTracksCount } = useTranslation();
   const {
-    isFriendsModalOpen,
     setFriendsModalOpen,
     activeFriendUid,
     openFriendProfile,
@@ -63,7 +71,6 @@ export const FriendsModal: React.FC = () => {
     showPlaylistToast,
   } = useMonolithStore(
     useShallow((s) => ({
-      isFriendsModalOpen: s.isFriendsModalOpen,
       setFriendsModalOpen: s.setFriendsModalOpen,
       activeFriendUid: s.activeFriendUid,
       openFriendProfile: s.openFriendProfile,
@@ -84,88 +91,90 @@ export const FriendsModal: React.FC = () => {
     }))
   );
 
-  const [tab, setTab] = useState<'friends' | 'profile'>('friends');
+  const [tabOverride, setTabOverride] = useState<{
+    forUid: string | null;
+    tab: 'friends' | 'profile';
+  } | null>(null);
   const [friendProfiles, setFriendProfiles] = useState<Record<string, PublicUserProfile>>({});
-  const [viewedProfile, setViewedProfile] = useState<PublicUserProfile | null>(null);
-  const [addInput, setAddInput] = useState('');
-  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [fetchedProfiles, setFetchedProfiles] = useState<Record<string, PublicUserProfile>>({});
+  const [profileFetchStatus, setProfileFetchStatus] = useState<{
+    uid: string;
+    done: boolean;
+  }>({ uid: '', done: true });
+  const [manualViewedProfile, setManualViewedProfile] = useState<PublicUserProfile | null>(null);
+  const [addInput, setAddInput] = useState(() => pendingFriendCode || '');
+  const [isFormLookingUp, setIsFormLookingUp] = useState(false);
   const [isBlending, setIsBlending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [busyRequestIds, setBusyRequestIds] = useState<Record<string, boolean>>({});
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
-  const friendProfilesRef = useRef<Record<string, PublicUserProfile>>({});
-  friendProfilesRef.current = friendProfiles;
-  const prevAuthUidRef = useRef<string | null>(authUser?.uid ?? null);
+  const tab: 'friends' | 'profile' =
+    tabOverride && tabOverride.forUid === activeFriendUid
+      ? tabOverride.tab
+      : activeFriendUid
+      ? 'profile'
+      : 'friends';
 
-  // Reset modal internal state on logout or account switch
+  const setTab = (nextTab: 'friends' | 'profile') => {
+    setTabOverride({ forUid: activeFriendUid, tab: nextTab });
+  };
+
+  // Clear initial pendingFriendCode & react to deep-links arriving while already open
   useEffect(() => {
-    const nextUid = authUser?.uid ?? null;
-    if (prevAuthUidRef.current !== nextUid) {
-      prevAuthUidRef.current = nextUid;
-      setTab('friends');
-      setFriendProfiles({});
-      setViewedProfile(null);
-      setAddInput('');
-      setErrorMsg(null);
-      setInfoMsg(null);
-      setBusyRequestIds({});
-      setCopiedType(null);
+    if (pendingFriendCode) {
+      setPendingFriendCode(null);
     }
-  }, [authUser?.uid]);
-
-  // Prefill friend code arriving via /?friend=MNL-XXXXXX deep-link
-  useEffect(() => {
-    if (!isFriendsModalOpen || !pendingFriendCode) return;
-    setTab('friends');
-    setAddInput(pendingFriendCode);
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setPendingFriendCode(null);
-  }, [isFriendsModalOpen, pendingFriendCode, setPendingFriendCode]);
+    return useMonolithStore.subscribe((state, prev) => {
+      if (state.pendingFriendCode && state.pendingFriendCode !== prev.pendingFriendCode) {
+        setTabOverride({ forUid: state.activeFriendUid, tab: 'friends' });
+        setAddInput(state.pendingFriendCode);
+        setErrorMsg(null);
+        setInfoMsg(null);
+        state.setPendingFriendCode(null);
+      }
+    });
+  }, [pendingFriendCode, setPendingFriendCode]);
 
   const myCode = authUser ? getFriendCodeForUid(authUser.uid) : '';
   const myLink = authUser ? buildFriendShareUrl(myCode) : '';
 
+  const activeFriendProfiles = useMemo(
+    () => (friendUids.length === 0 ? {} : friendProfiles),
+    [friendUids.length, friendProfiles]
+  );
+
   // Subscribe to all added friends' public profiles while modal is open
   useEffect(() => {
-    if (!isFriendsModalOpen) return;
-    if (friendUids.length === 0) {
-      setFriendProfiles({});
-      return;
-    }
+    if (friendUids.length === 0) return;
     const unsub = subscribeFriendProfiles(
       friendUids,
       (map) => setFriendProfiles(map),
       (err) => setErrorMsg(formatFirestoreSocialError(err, 'Friends'))
     );
     return () => unsub();
-  }, [isFriendsModalOpen, friendUids]);
+  }, [friendUids]);
 
-  // Switch to profile tab & load profile when activeFriendUid is set (e.g. via ?profile= deep-link)
+  const profileNotFoundText = t('friends.profileNotFound');
+  const needsProfileFetch = Boolean(
+    activeFriendUid &&
+      !activeFriendProfiles[activeFriendUid] &&
+      !fetchedProfiles[activeFriendUid]
+  );
+
+  // Load uncached friend profile when activeFriendUid is set (e.g. via ?profile= deep-link)
   useEffect(() => {
-    if (!isFriendsModalOpen) return;
-    if (!activeFriendUid) {
-      setTab('friends');
-      return;
-    }
-    setTab('profile');
-    const cached = friendProfilesRef.current[activeFriendUid];
-    if (cached) {
-      setViewedProfile(cached);
-      return;
-    }
+    if (!activeFriendUid || !needsProfileFetch) return;
     let cancelled = false;
-    setIsLookingUp(true);
-    setErrorMsg(null);
     fetchPublicProfileByUid(activeFriendUid)
       .then((prof) => {
         if (cancelled) return;
         if (prof) {
-          setViewedProfile(prof);
+          setErrorMsg(null);
+          setFetchedProfiles((prev) => ({ ...prev, [activeFriendUid]: prof }));
         } else {
-          setErrorMsg(t('friends.profileNotFound'));
+          setErrorMsg(profileNotFoundText);
         }
       })
       .catch((err) => {
@@ -174,33 +183,38 @@ export const FriendsModal: React.FC = () => {
         }
       })
       .finally(() => {
-        if (!cancelled) setIsLookingUp(false);
+        if (!cancelled) {
+          setProfileFetchStatus({ uid: activeFriendUid, done: true });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [isFriendsModalOpen, activeFriendUid, t]);
+  }, [activeFriendUid, needsProfileFetch, profileNotFoundText]);
 
-  // Keep currently viewed friend profile live-updated without forcing tab switches
-  useEffect(() => {
-    setViewedProfile((prev) => {
-      if (!prev?.uid) return prev;
-      const live = friendProfiles[prev.uid];
-      return live || prev;
-    });
-  }, [friendProfiles]);
+  const isLookingUp =
+    isFormLookingUp ||
+    (needsProfileFetch && !(profileFetchStatus.uid === activeFriendUid && profileFetchStatus.done));
 
-  const myTastePayload = useMemo(
-    () => (isFriendsModalOpen ? buildForYouPayloadFromStore() : null),
-    [isFriendsModalOpen]
-  );
+  const viewedProfile: PublicUserProfile | null = useMemo(() => {
+    if (activeFriendUid) {
+      const fromLive = activeFriendProfiles[activeFriendUid];
+      if (fromLive) return fromLive;
+      const fromFetched = fetchedProfiles[activeFriendUid];
+      if (fromFetched) return fromFetched;
+    }
+    if (manualViewedProfile?.uid) {
+      return activeFriendProfiles[manualViewedProfile.uid] || manualViewedProfile;
+    }
+    return null;
+  }, [activeFriendUid, activeFriendProfiles, fetchedProfiles, manualViewedProfile]);
+
+  const myTastePayload = useMemo(() => buildForYouPayloadFromStore(), []);
 
   const compatibilityPct = useMemo(() => {
     if (!viewedProfile || !myTastePayload) return 65;
     return computeTasteCompatibility(myTastePayload.favoriteArtists, viewedProfile.topArtists || []);
   }, [viewedProfile, myTastePayload]);
-
-  if (!isFriendsModalOpen) return null;
 
   const handleCopy = async (val: string, kind: 'code' | 'link') => {
     if (!val) return;
@@ -220,7 +234,7 @@ export const FriendsModal: React.FC = () => {
       promptAuthForAction('auth.guestPromptSocial');
       return;
     }
-    setIsLookingUp(true);
+    setIsFormLookingUp(true);
     setErrorMsg(null);
     setInfoMsg(null);
     try {
@@ -267,12 +281,13 @@ export const FriendsModal: React.FC = () => {
           : t('friends.fallbackAddedToast', { name: found.displayName });
       setInfoMsg(msg);
       showPlaylistToast(msg);
-      setViewedProfile(found);
+      setManualViewedProfile(found);
+      setTabOverride({ forUid: found.uid, tab: 'profile' });
       openFriendProfile(found.uid);
     } catch (err) {
       setErrorMsg(formatFirestoreSocialError(err, 'Friends'));
     } finally {
-      setIsLookingUp(false);
+      setIsFormLookingUp(false);
     }
   };
 
@@ -663,14 +678,15 @@ export const FriendsModal: React.FC = () => {
                 ) : (
                   <div className="space-y-2.5">
                     {friendUids.map((uid) => {
-                      const prof = friendProfiles[uid];
+                      const prof = activeFriendProfiles[uid];
                       const live = prof && isNowPlayingLive(prof.nowPlaying);
                       return (
                         <div
                           key={uid}
                           onClick={() => {
                             if (prof) {
-                              setViewedProfile(prof);
+                              setManualViewedProfile(prof);
+                              setTabOverride({ forUid: uid, tab: 'profile' });
                               openFriendProfile(uid);
                             }
                           }}

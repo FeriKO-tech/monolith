@@ -3,23 +3,26 @@
 import React, { useEffect, useState } from 'react';
 import { loadSettingsFromStorage } from '@/lib/storage';
 import { detectBrowserLocale, t, type Locale } from '@/lib/i18n/core';
+import { useClientValue } from '@/hooks/useClientEnv';
 
 const DISCORD_WIDGET_URL =
   'https://discord.com/api/guilds/1580349992344879268/widget.json';
 const FETCH_TIMEOUT_MS = 4000;
 
+function readSavedOrBrowserLocale(): Locale {
+  try {
+    const saved = loadSettingsFromStorage();
+    return saved.locale || detectBrowserLocale();
+  } catch {
+    return 'en';
+  }
+}
+
 export const DiscordLiveBadge: React.FC = () => {
   const [onlineCount, setOnlineCount] = useState<number | null>(null);
-  const [locale, setLocale] = useState<Locale>('en');
+  const locale = useClientValue<Locale>(readSavedOrBrowserLocale, 'en');
 
   useEffect(() => {
-    try {
-      const saved = loadSettingsFromStorage();
-      setLocale(saved.locale || detectBrowserLocale());
-    } catch {
-      setLocale('en');
-    }
-
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     let active = true;

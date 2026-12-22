@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -69,16 +69,20 @@ export const PulseModal: React.FC = () => {
   const { t, formatDurationHuman, formatDaysCount, formatPlaysCount, formatTracksCount } =
     useTranslation();
 
-  const [snapshot, setSnapshot] = useState<PulseSnapshot | null>(null);
+  const [tasteRev, setTasteRev] = useState(0);
 
   useEffect(() => {
     if (!isPulseModalOpen) return;
-    setSnapshot(getPulseSnapshot());
-
-    const handleUpdate = () => setSnapshot(getPulseSnapshot());
+    const handleUpdate = () => setTasteRev((v) => v + 1);
     window.addEventListener('monolith-taste-updated', handleUpdate);
     return () => window.removeEventListener('monolith-taste-updated', handleUpdate);
   }, [isPulseModalOpen]);
+
+  const snapshot = useMemo<PulseSnapshot | null>(() => {
+    void tasteRev;
+    if (!isPulseModalOpen) return null;
+    return getPulseSnapshot();
+  }, [isPulseModalOpen, tasteRev]);
 
   const toPlayableTrack = (stat: PulseTrackStat): TrackItem => {
     const existing =

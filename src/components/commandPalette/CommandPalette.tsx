@@ -128,25 +128,40 @@ export const CommandPalette: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [onlineTracks, setOnlineTracks] = useState<TrackItem[]>([]);
-  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const [onlineSearchState, setOnlineSearchState] = useState<{
+    query: string;
+    tracks: TrackItem[];
+  }>({ query: '', tracks: [] });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const selectedItemRef = useRef<HTMLDivElement | null>(null);
   const shouldScrollSelectionRef = useRef(false);
 
+  const trimmedQuery = commandPaletteOpen ? query.trim() : '';
+  const onlineTracks = useMemo(
+    () =>
+      trimmedQuery.length >= 2 && onlineSearchState.query === trimmedQuery
+        ? onlineSearchState.tracks
+        : [],
+    [trimmedQuery, onlineSearchState]
+  );
+  const isSearchingOnline =
+    trimmedQuery.length >= 2 && onlineSearchState.query !== trimmedQuery;
+
+  const closePalette = () => {
+    setQuery('');
+    setSelectedIndex(0);
+    setCommandPaletteOpen(false);
+  };
+
   // Debounce online search in Command Palette (with Stream Node resolution + AbortController)
   useEffect(() => {
-    if (!commandPaletteOpen || query.trim().length < 2) {
-      setOnlineTracks([]);
-      setIsSearchingOnline(false);
+    if (!commandPaletteOpen || trimmedQuery.length < 2) {
       return;
     }
 
-    const cleanQuery = query.trim();
+    const cleanQuery = trimmedQuery;
     const controller = new AbortController();
     let isCancelled = false;
-    setOnlineTracks([]);
-    setIsSearchingOnline(true);
 
     const timer = setTimeout(async () => {
       try {
@@ -156,7 +171,7 @@ export const CommandPalette: React.FC = () => {
           if (node.status === 'offline' || !node.activeUrl) {
             const direct = await searchAudiusDirect(cleanQuery, 8);
             if (!isCancelled && !controller.signal.aborted) {
-              setOnlineTracks(direct);
+              setOnlineSearchState({ query: cleanQuery, tracks: direct });
             }
             return;
           }
@@ -168,11 +183,14 @@ export const CommandPalette: React.FC = () => {
         );
         if (res.ok) {
           const data = await res.json();
-          if (!isCancelled && !controller.signal.aborted && Array.isArray(data?.tracks)) {
-            setOnlineTracks(data.tracks.slice(0, 8));
+          if (!isCancelled && !controller.signal.aborted) {
+            setOnlineSearchState({
+              query: cleanQuery,
+              tracks: Array.isArray(data?.tracks) ? data.tracks.slice(0, 8) : [],
+            });
           }
         } else if (!isCancelled && !controller.signal.aborted) {
-          setOnlineTracks([]);
+          setOnlineSearchState({ query: cleanQuery, tracks: [] });
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -180,12 +198,12 @@ export const CommandPalette: React.FC = () => {
         try {
           const direct = await searchAudiusDirect(cleanQuery, 8);
           if (!isCancelled && !controller.signal.aborted) {
-            setOnlineTracks(direct);
+            setOnlineSearchState({ query: cleanQuery, tracks: direct });
+            return;
           }
         } catch {}
-      } finally {
         if (!isCancelled && !controller.signal.aborted) {
-          setIsSearchingOnline(false);
+          setOnlineSearchState({ query: cleanQuery, tracks: [] });
         }
       }
     }, 320);
@@ -195,17 +213,19 @@ export const CommandPalette: React.FC = () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, commandPaletteOpen]);
+  }, [trimmedQuery, commandPaletteOpen]);
 
   // Global hotkeys are unified inside src/hooks/useKeyboardShortcuts.ts
 
-  // Focus input when opened
+  // Focus input when opened and clear stale query cleanly on close callback
   useEffect(() => {
-    if (commandPaletteOpen) {
+    if (!commandPaletteOpen) return;
+    const focusTimer = window.setTimeout(() => {
       setQuery('');
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+      inputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(focusTimer);
   }, [commandPaletteOpen]);
 
   // Build Command List
@@ -625,38 +645,39 @@ export const CommandPalette: React.FC = () => {
     });
   }, [commands, query]);
 
-  // Clamp selectedIndex whenever list length changes
-  useEffect(() => {
-    setSelectedIndex((prev) => {
-      if (filteredCommands.length === 0) return 0;
-      return Math.min(prev, filteredCommands.length - 1);
-    });
-  }, [filteredCommands.length]);
+  const effectiveSelectedIndex =
+    filteredCommands.length === 0
+      ? 0
+      : Math.min(selectedIndex, filteredCommands.length - 1);
 
   // Keep keyboard-selected item visible inside the scrollable list
   useEffect(() => {
     if (!commandPaletteOpen || !shouldScrollSelectionRef.current) return;
     shouldScrollSelectionRef.current = false;
     selectedItemRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [selectedIndex, commandPaletteOpen]);
+  }, [effectiveSelectedIndex, commandPaletteOpen]);
 
   // Keyboard navigation inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       shouldScrollSelectionRef.current = true;
-      setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredCommands.length));
+      setSelectedIndex((prev) => {
+        const clamped = filteredCommands.length === 0 ? 0 : Math.min(prev, filteredCommands.length - 1);
+        return (clamped + 1) % Math.max(1, filteredCommands.length);
+      });
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       shouldScrollSelectionRef.current = true;
-      setSelectedIndex((prev) =>
-        prev === 0 ? Math.max(0, filteredCommands.length - 1) : prev - 1
-      );
+      setSelectedIndex((prev) => {
+        const clamped = filteredCommands.length === 0 ? 0 : Math.min(prev, filteredCommands.length - 1);
+        return clamped === 0 ? Math.max(0, filteredCommands.length - 1) : clamped - 1;
+      });
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (filteredCommands[selectedIndex]) {
-        filteredCommands[selectedIndex].action();
-        setCommandPaletteOpen(false);
+      if (filteredCommands[effectiveSelectedIndex]) {
+        filteredCommands[effectiveSelectedIndex].action();
+        closePalette();
       }
     }
   };
@@ -668,7 +689,7 @@ export const CommandPalette: React.FC = () => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={() => setCommandPaletteOpen(false)}
+          onClick={closePalette}
           style={{
             backdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
             WebkitBackdropFilter: 'blur(min(var(--glass-blur, 8px), 8px))',
@@ -717,7 +738,7 @@ export const CommandPalette: React.FC = () => {
               ) : (
                 filteredCommands.map((item, index) => {
                   const Icon = item.icon;
-                  const isSelected = selectedIndex === index;
+                  const isSelected = effectiveSelectedIndex === index;
 
                   return (
                     <div
@@ -725,7 +746,7 @@ export const CommandPalette: React.FC = () => {
                       ref={isSelected ? selectedItemRef : null}
                       onClick={() => {
                         item.action();
-                        setCommandPaletteOpen(false);
+                        closePalette();
                       }}
                       onMouseEnter={() => {
                         shouldScrollSelectionRef.current = false;

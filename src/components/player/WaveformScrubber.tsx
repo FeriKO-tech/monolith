@@ -55,15 +55,12 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
 
   const hoverXRef = useRef<number | null>(null);
   const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
   const pausedRef = useRef(paused);
-  pausedRef.current = paused;
   const isDraggingRef = useRef(false);
   const dragPreviewTimeRef = useRef<number | null>(null);
   const lastThrottledSeekAtRef = useRef(0);
   const pendingSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const durationRef = useRef(duration);
-  durationRef.current = duration;
 
   const drawControllerRef = useRef<{
     draw: (force?: boolean) => void;
@@ -115,6 +112,9 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
   }, []);
 
   useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    pausedRef.current = paused;
+    durationRef.current = duration;
     drawControllerRef.current?.syncLoop();
   }, [isPlaying, paused, duration, currentTrackId, loopA, loopB]);
 

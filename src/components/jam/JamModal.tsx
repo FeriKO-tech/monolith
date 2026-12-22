@@ -42,6 +42,7 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { useTranslation } from '@/lib/i18n';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
+import { useClockTick } from '@/hooks/useClientEnv';
 
 export const JamModal: React.FC = () => {
   const { t } = useTranslation();
@@ -103,7 +104,10 @@ export const JamModal: React.FC = () => {
     }))
   );
 
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCodeDraft, setJoinCodeDraft] = useState<{
+    pendingKey: string | null;
+    value: string;
+  } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -114,21 +118,40 @@ export const JamModal: React.FC = () => {
   const [addedTrackId, setAddedTrackId] = useState<string | null>(null);
 
   // Live Chat, Floating Reactions & Vote-to-Skip UI state
-  const [activeRoomTab, setActiveRoomTab] = useState<'queue' | 'chat'>('queue');
+  const currentRoomId = jamRoom?.roomId ?? null;
+  const [roomTabState, setRoomTabState] = useState<{
+    roomId: string | null;
+    tab: 'queue' | 'chat';
+  }>({ roomId: null, tab: 'queue' });
+  const activeRoomTab: 'queue' | 'chat' =
+    roomTabState.roomId === currentRoomId ? roomTabState.tab : 'queue';
+
   const [chatInput, setChatInput] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [isVotingSkip, setIsVotingSkip] = useState(false);
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [seenMessageByRoom, setSeenMessageByRoom] = useState<Record<string, string | null>>({});
   const [floatingReactions, setFloatingReactions] = useState<
-    Array<{ key: string; emoji: string; name: string; offsetPct: number }>
+    Array<{ key: string; roomId: string; emoji: string; name: string; offsetPct: number }>
   >([]);
 
   const lastSeenReactionIdRef = useRef<string | null>(null);
-  const lastSeenMessageIdRef = useRef<string | null>(null);
   const lastScrolledMessageIdRef = useRef<string | null>(null);
-  const prefilledPendingRoomRef = useRef<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const reactionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const joinCode =
+    joinCodeDraft && joinCodeDraft.pendingKey === (isJamModalOpen ? pendingJamRoomId : null)
+      ? joinCodeDraft.value
+      : isJamModalOpen && pendingJamRoomId
+      ? pendingJamRoomId
+      : '';
+
+  const setJoinCode = (value: string) => {
+    setJoinCodeDraft({
+      pendingKey: isJamModalOpen ? pendingJamRoomId : null,
+      value,
+    });
+  };
 
   useEffect(() => {
     const timers = reactionTimersRef.current;
@@ -138,89 +161,100 @@ export const JamModal: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (!isJamModalOpen) {
-      prefilledPendingRoomRef.current = null;
-      return;
-    }
-    if (pendingJamRoomId && prefilledPendingRoomRef.current !== pendingJamRoomId) {
-      prefilledPendingRoomRef.current = pendingJamRoomId;
-      setJoinCode(pendingJamRoomId);
-    }
-  }, [isJamModalOpen, pendingJamRoomId]);
-
-  // Reset social UI refs on room switch / exit
+  // Reset reaction timers and scroll marker when switching or leaving rooms
   useEffect(() => {
     reactionTimersRef.current.forEach((timer) => clearTimeout(timer));
     reactionTimersRef.current.clear();
-    setActiveRoomTab('queue');
-    setUnreadChatCount(0);
-    setFloatingReactions([]);
-    lastSeenReactionIdRef.current = jamRoom?.lastReaction?.id || null;
-    const msgs = jamRoom?.messages || [];
-    const lastId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
-    lastSeenMessageIdRef.current = lastId;
-    lastScrolledMessageIdRef.current = lastId;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jamRoom?.roomId]);
+    const currentRoom = useMonolithStore.getState().jamRoom;
+    lastSeenReactionIdRef.current = currentRoom?.lastReaction?.id || null;
+    const msgs = currentRoom?.messages || [];
+    lastScrolledMessageIdRef.current = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+  }, [currentRoomId]);
 
-  // Spawn floating emoji reactions whenever a fresh reaction arrives
+  // Subscribe to fresh Jam reactions & room transitions from store without sync setState in effects
   useEffect(() => {
-    const rx = jamRoom?.lastReaction;
-    if (!rx?.id || rx.id === lastSeenReactionIdRef.current) return;
-    lastSeenReactionIdRef.current = rx.id;
+    return useMonolithStore.subscribe((state, prev) => {
+      const nextRoom = state.jamRoom;
+      const prevRoom = prev.jamRoom;
 
-    if (Date.now() - rx.ts > 8000) return;
+      if (nextRoom?.roomId !== prevRoom?.roomId) {
+        if (nextRoom?.roomId) {
+          const msgs = nextRoom.messages || [];
+          const baselineId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+          setSeenMessageByRoom((cur) =>
+            nextRoom.roomId in cur ? cur : { ...cur, [nextRoom.roomId]: baselineId }
+          );
+        }
+        lastSeenReactionIdRef.current = nextRoom?.lastReaction?.id || null;
+        return;
+      }
 
-    const key = `${rx.id}-${Math.random().toString(36).slice(2, 6)}`;
-    const offsetPct = 18 + Math.round(Math.random() * 64);
-    setFloatingReactions((prev) => [...prev.slice(-6), { key, emoji: rx.emoji, name: rx.name, offsetPct }]);
+      const rx = nextRoom?.lastReaction;
+      if (!nextRoom?.roomId || !rx?.id || rx.id === lastSeenReactionIdRef.current) return;
+      lastSeenReactionIdRef.current = rx.id;
 
-    const timer = setTimeout(() => {
-      reactionTimersRef.current.delete(key);
-      setFloatingReactions((prev) => prev.filter((item) => item.key !== key));
-    }, 2300);
-    reactionTimersRef.current.set(key, timer);
-  }, [jamRoom?.lastReaction]);
+      if (Date.now() - rx.ts > 8000) return;
 
-  // Track unread chat messages & auto-scroll chat list only when a genuinely new message arrives
+      const key = `${rx.id}-${Math.random().toString(36).slice(2, 6)}`;
+      const offsetPct = 18 + Math.round(Math.random() * 64);
+      const targetRoomId = nextRoom.roomId;
+      setFloatingReactions((cur) => [
+        ...cur.filter((item) => item.roomId === targetRoomId).slice(-6),
+        { key, roomId: targetRoomId, emoji: rx.emoji, name: rx.name, offsetPct },
+      ]);
+
+      const timer = setTimeout(() => {
+        reactionTimersRef.current.delete(key);
+        setFloatingReactions((cur) => cur.filter((item) => item.key !== key));
+      }, 2300);
+      reactionTimersRef.current.set(key, timer);
+    });
+  }, []);
+
+  const visibleFloatingReactions = currentRoomId
+    ? floatingReactions.filter((item) => item.roomId === currentRoomId)
+    : [];
+
+  // Track unread chat messages via derived state & auto-scroll chat list on new message
   const jamMessages = jamRoom?.messages || [];
-  const jamMessagesRef = useRef(jamMessages);
-  jamMessagesRef.current = jamMessages;
   const latestMessageId = jamMessages.length > 0 ? jamMessages[jamMessages.length - 1].id : null;
+
+  const unreadChatCount = (() => {
+    if (!currentRoomId || !latestMessageId) return 0;
+    if (activeRoomTab === 'chat' && isJamModalOpen) return 0;
+    const seenId = seenMessageByRoom[currentRoomId];
+    if (seenId === undefined) return 0;
+    if (seenId === latestMessageId) return 0;
+    const prevIdx = seenId ? jamMessages.findIndex((m) => m.id === seenId) : -1;
+    return prevIdx >= 0
+      ? Math.max(1, jamMessages.length - 1 - prevIdx)
+      : Math.min(9, jamMessages.length);
+  })();
+
   useEffect(() => {
-    if (!latestMessageId) return;
+    if (!latestMessageId || !currentRoomId) return;
     if (activeRoomTab === 'chat' && isJamModalOpen) {
-      lastSeenMessageIdRef.current = latestMessageId;
-      setUnreadChatCount(0);
       if (lastScrolledMessageIdRef.current !== latestMessageId) {
         lastScrolledMessageIdRef.current = latestMessageId;
         requestAnimationFrame(() => {
+          setSeenMessageByRoom((cur) =>
+            cur[currentRoomId] === latestMessageId
+              ? cur
+              : { ...cur, [currentRoomId]: latestMessageId }
+          );
           chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
         });
       }
-      return;
     }
-
-    if (latestMessageId !== lastSeenMessageIdRef.current) {
-      const msgs = jamMessagesRef.current;
-      const prevIdx = lastSeenMessageIdRef.current
-        ? msgs.findIndex((m) => m.id === lastSeenMessageIdRef.current)
-        : -1;
-      const newCount =
-        prevIdx >= 0 ? Math.max(1, msgs.length - 1 - prevIdx) : Math.min(9, msgs.length);
-      setUnreadChatCount(newCount);
-    }
-  }, [latestMessageId, activeRoomTab, isJamModalOpen]);
+  }, [latestMessageId, currentRoomId, activeRoomTab, isJamModalOpen]);
 
   const handleSelectRoomTab = (tab: 'queue' | 'chat') => {
-    setActiveRoomTab(tab);
-    if (tab === 'chat') {
+    setRoomTabState({ roomId: currentRoomId, tab });
+    if (tab === 'chat' && currentRoomId) {
       if (latestMessageId) {
-        lastSeenMessageIdRef.current = latestMessageId;
         lastScrolledMessageIdRef.current = latestMessageId;
+        setSeenMessageByRoom((cur) => ({ ...cur, [currentRoomId]: latestMessageId }));
       }
-      setUnreadChatCount(0);
       setTimeout(() => {
         chatBottomRef.current?.scrollIntoView({ behavior: 'auto' });
       }, 40);
@@ -265,16 +299,7 @@ export const JamModal: React.FC = () => {
     }
   };
 
-  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    if (!isJamModalOpen || !jamRoom) return;
-    setPresenceNowMs(Date.now());
-    const timer = setInterval(() => {
-      setPresenceNowMs(Date.now());
-    }, 15_000);
-    return () => clearInterval(timer);
-  }, [isJamModalOpen, jamRoom?.roomId]);
+  const presenceNowMs = useClockTick(Boolean(isJamModalOpen && jamRoom), 15_000);
 
   const isHost = Boolean(authUser?.uid && jamRoom?.hostUid === authUser.uid);
   const canControl = Boolean(isHost || jamRoom?.allowGuestControl);
@@ -615,7 +640,7 @@ export const JamModal: React.FC = () => {
                   className="pointer-events-none absolute inset-x-0 top-0 h-28 overflow-visible z-30"
                 >
                   <AnimatePresence>
-                    {floatingReactions.map((rx) => (
+                    {visibleFloatingReactions.map((rx) => (
                       <motion.div
                         key={rx.key}
                         initial={{ opacity: 0, y: 36, scale: 0.7 }}

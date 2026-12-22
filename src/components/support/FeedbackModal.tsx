@@ -24,16 +24,20 @@ import { detectClientUsagePlatform } from '@/lib/usageClient';
 import { useTranslation } from '@/lib/i18n';
 
 export const FeedbackModal: React.FC = () => {
+  const isFeedbackModalOpen = useMonolithStore((s) => s.isFeedbackModalOpen);
+  if (!isFeedbackModalOpen) return null;
+  return <FeedbackModalContent />;
+};
+
+const FeedbackModalContent: React.FC = () => {
   const { t, locale } = useTranslation();
   const {
-    isFeedbackModalOpen,
     setFeedbackModalOpen,
     authUser,
     currentTrack,
     supportConfig,
   } = useMonolithStore(
     useShallow((s) => ({
-      isFeedbackModalOpen: s.isFeedbackModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       authUser: s.authUser,
       currentTrack: s.currentTrack,
@@ -52,31 +56,21 @@ export const FeedbackModal: React.FC = () => {
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (isFeedbackModalOpen) {
-      setErrorMsg(null);
-      setSentSuccess(false);
-    } else if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
     return () => {
       if (closeTimerRef.current) {
         clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
     };
-  }, [isFeedbackModalOpen]);
+  }, []);
 
   useEffect(() => {
-    if (!isFeedbackModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSending) setFeedbackModalOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFeedbackModalOpen, isSending, setFeedbackModalOpen]);
-
-  if (!isFeedbackModalOpen) return null;
+  }, [isSending, setFeedbackModalOpen]);
 
   const trimmedLen = message.trim().length;
 

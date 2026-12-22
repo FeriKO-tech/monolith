@@ -41,10 +41,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   const visualizerMode = useMonolithStore((s) => s.visualizerMode);
   const isPlaying = useMonolithStore((s) => s.isPlaying);
   const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
-
   const pausedRef = useRef(paused);
-  pausedRef.current = paused;
 
   const particlesRef = useRef<Particle[]>([]);
   const loopControlRef = useRef<{ sync: () => void } | null>(null);
@@ -61,6 +58,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
   });
 
   useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    pausedRef.current = paused;
     loopControlRef.current?.sync();
   }, [paused, isPlaying]);
 

@@ -46,6 +46,7 @@ import {
   type RadarScopeMode,
 } from '@/lib/sonicRadarEngine';
 import { useTranslation } from '@/lib/i18n';
+import { useClientValue } from '@/hooks/useClientEnv';
 import { MonolitikHelpButton } from '@/components/onboarding/MonolitikHelpButton';
 
 const RADAR_FETCH_DEBOUNCE_MS = 350;
@@ -104,8 +105,10 @@ export const MoodMatrix: React.FC = () => {
     classifyRadarQuadrant(radarCoords.x, radarCoords.y)
   );
 
-  const [isIosClient, setIsIosClient] = useState(false);
-  const [radarScope, setRadarScope] = useState<RadarScopeMode>('taste');
+  const isIosClient = useClientValue(isIOS, false);
+  const [rawRadarScope, setRadarScope] = useState<RadarScopeMode>('taste');
+  const radarScope: RadarScopeMode =
+    rawRadarScope === 'track' && !currentTrack ? 'taste' : rawRadarScope;
   const [seeker, setSeeker] = useState<{ x: number; y: number }>(() => ({
     x: radarCoords.x,
     y: radarCoords.y,
@@ -116,13 +119,10 @@ export const MoodMatrix: React.FC = () => {
     youtube: 0,
     soundcloud: 0,
   });
-  const [isRadarLoading, setIsRadarLoading] = useState(false);
+  const [rawRadarLoading, setIsRadarLoading] = useState(false);
+  const isRadarLoading = radarScope !== 'vault' && rawRadarLoading;
   const [inspectedBlipId, setInspectedBlipId] = useState<string | null>(null);
   const [showAllPreview, setShowAllPreview] = useState(false);
-
-  useEffect(() => {
-    setIsIosClient(isIOS());
-  }, []);
 
   // Anchor track ID only triggers refetch when scope === 'track'
   const anchoredTrackId = radarScope === 'track' ? currentTrack?.id ?? null : null;
@@ -144,17 +144,9 @@ export const MoodMatrix: React.FC = () => {
     return t(profile.labelKey as Parameters<typeof t>[0]);
   }, [radarAutoVibeEnabled, radarAutoVibeActiveProfile, seeker.x, seeker.y, t]);
 
-  // If user switches to "From Track" while nothing plays, gently fall back to "My Taste"
-  useEffect(() => {
-    if (radarScope === 'track' && !currentTrack) {
-      setRadarScope('taste');
-    }
-  }, [radarScope, currentTrack]);
-
   // Debounced personalized dual-graph fetch (350ms debounce + AbortController race guard)
   useEffect(() => {
     if (radarScope === 'vault') {
-      setIsRadarLoading(false);
       return;
     }
 
@@ -955,7 +947,7 @@ export const MoodMatrix: React.FC = () => {
           <div className="space-y-2">
             {rankedTracks.length === 0 ? (
               <div className="p-6 text-center text-xs font-mono text-white/65 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
-                {isRadarLoading && radarScope !== 'vault'
+                {isRadarLoading
                   ? t('radar.onlineScanning')
                   : radarScope === 'vault'
                   ? t('radar.emptyLocal')

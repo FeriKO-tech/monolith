@@ -62,23 +62,23 @@ const ColorField: React.FC<ColorFieldProps> = ({
   colorPickerAria,
   hexValueAria,
 }) => {
-  const [draft, setDraft] = useState(value);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
+  const [editing, setEditing] = useState<{ base: string; text: string } | null>(null);
+  const draft = editing && editing.base === value ? editing.text : value;
 
   const handleTextChange = (raw: string) => {
-    setDraft(raw);
     const trimmed = raw.trim();
     if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
-      onChange(trimmed.toLowerCase());
+      const normalized = trimmed.toLowerCase();
+      setEditing({ base: normalized, text: raw });
+      onChange(normalized);
+      return;
     }
+    setEditing({ base: value, text: raw });
   };
 
   const handleBlur = () => {
     const normalized = normalizeHex(draft, value);
-    setDraft(normalized);
+    setEditing(null);
     if (normalized !== value) {
       onChange(normalized);
     }

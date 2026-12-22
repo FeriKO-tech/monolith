@@ -106,21 +106,48 @@ export const ArtistView: React.FC = () => {
     }))
   );
 
-  const [profile, setProfile] = useState<ArtistProfileData | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [expandBio, setExpandBio] = useState(false);
-  const [showAllTracks, setShowAllTracks] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const hasArtistTarget = Boolean(
+    artistTarget?.id || artistTarget?.name || artistTarget?.artistUrl
+  );
+  const requestKey = hasArtistTarget
+    ? `${artistTarget?.id || ''}|${artistTarget?.name || ''}|${artistTarget?.source || ''}|${
+        artistTarget?.artistUrl || ''
+      }|${retryCount}`
+    : null;
+  const [fetchState, setFetchState] = useState<{
+    key: string | null;
+    profile: ArtistProfileData | null;
+    error: string | null;
+  }>({ key: null, profile: null, error: null });
+  const [expandedBioKey, setExpandedBioKey] = useState<string | null>(null);
+  const [showAllTracksKey, setShowAllTracksKey] = useState<string | null>(null);
+
+  const isLoading = Boolean(requestKey && fetchState.key !== requestKey);
+  const profile = fetchState.key === requestKey ? fetchState.profile : null;
+  const error = fetchState.key === requestKey ? fetchState.error : null;
+  const expandBio = Boolean(requestKey && expandedBioKey === requestKey);
+  const showAllTracks = Boolean(requestKey && showAllTracksKey === requestKey);
+  const setExpandBio = (next: boolean | ((prev: boolean) => boolean)) => {
+    setExpandedBioKey((prevKey) => {
+      const cur = Boolean(requestKey && prevKey === requestKey);
+      const val = typeof next === 'function' ? next(cur) : next;
+      return val ? requestKey : null;
+    });
+  };
+  const setShowAllTracks = (next: boolean | ((prev: boolean) => boolean)) => {
+    setShowAllTracksKey((prevKey) => {
+      const cur = Boolean(requestKey && prevKey === requestKey);
+      const val = typeof next === 'function' ? next(cur) : next;
+      return val ? requestKey : null;
+    });
+  };
+  const artistLoadErrorText = t('entity.artistLoadError');
 
   useEffect(() => {
-    if (!artistTarget?.id && !artistTarget?.name && !artistTarget?.artistUrl) return;
+    if (!requestKey) return;
 
     let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-    setExpandBio(false);
-    setShowAllTracks(false);
 
     async function loadArtist() {
       try {
@@ -137,29 +164,30 @@ export const ArtistView: React.FC = () => {
         }
         const data = (await res.json()) as ArtistProfileData;
         if (!cancelled) {
-          setProfile(data);
+          setFetchState({ key: requestKey, profile: data, error: null });
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t('entity.artistLoadError'));
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
+          setFetchState({
+            key: requestKey,
+            profile: null,
+            error: err instanceof Error ? err.message : artistLoadErrorText,
+          });
         }
       }
     }
 
-    loadArtist();
+    void loadArtist();
     return () => {
       cancelled = true;
     };
   }, [
+    requestKey,
     artistTarget?.id,
     artistTarget?.name,
     artistTarget?.source,
     artistTarget?.artistUrl,
-    retryCount,
+    artistLoadErrorText,
   ]);
 
   const syncTrackList = (rawTracks: TrackItem[]): TrackItem[] => {

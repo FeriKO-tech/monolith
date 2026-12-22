@@ -597,14 +597,17 @@ export const EdgeModeOverlay: React.FC = () => {
   );
 
   const [isSupported, setIsSupported] = useState<boolean>(() => isMobileEdgeSupported());
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [rawSettingsOpen, setSettingsOpen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
-  const [extractedCoverColors, setExtractedCoverColors] = useState<{
-    accent: string;
-    accentSecondary: string;
+  const [extractedCoverEntry, setExtractedCoverEntry] = useState<{
+    coverUrl: string;
+    colors: { accent: string; accentSecondary: string } | null;
   } | null>(null);
-  const [burnInIndex, setBurnInIndex] = useState(0);
+  const [rawBurnInIndex, setBurnInIndex] = useState(0);
+
+  const settingsOpen = isSupported && edgeModeOpen && rawSettingsOpen;
+  const burnInIndex = isSupported && edgeModeOpen ? rawBurnInIndex : 0;
 
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -622,32 +625,34 @@ export const EdgeModeOverlay: React.FC = () => {
     return () => window.removeEventListener('resize', syncPlatform);
   }, []);
 
+  // Reset transient Edge UI state via store subscription whenever Edge Mode closes
+  useEffect(() => {
+    return useMonolithStore.subscribe((state, prev) => {
+      if (!state.edgeModeOpen && prev.edgeModeOpen) {
+        setSettingsOpen(false);
+        setBurnInIndex(0);
+      }
+    });
+  }, []);
+
   // Extract both primary and secondary dominant colors from album art in 'cover' mode
   useEffect(() => {
     if (!isSupported || !edgeModeOpen || edgeColorMode !== 'cover') return;
-    if (dynamicCoverAccent && dynamicCoverSecondary) {
-      setExtractedCoverColors({
-        accent: dynamicCoverAccent,
-        accentSecondary: dynamicCoverSecondary,
-      });
-      return;
-    }
+    if (dynamicCoverAccent && dynamicCoverSecondary) return;
     const coverUrl = currentTrack?.coverUrl;
-    if (!coverUrl) {
-      setExtractedCoverColors(null);
-      return;
-    }
+    if (!coverUrl) return;
     let cancelled = false;
     void extractDominantCoverColors(coverUrl)
       .then((res) => {
         if (!cancelled) {
-          setExtractedCoverColors(
-            res ? { accent: res.accent, accentSecondary: res.accentSecondary } : null
-          );
+          setExtractedCoverEntry({
+            coverUrl,
+            colors: res ? { accent: res.accent, accentSecondary: res.accentSecondary } : null,
+          });
         }
       })
       .catch(() => {
-        if (!cancelled) setExtractedCoverColors(null);
+        if (!cancelled) setExtractedCoverEntry({ coverUrl, colors: null });
       });
     return () => {
       cancelled = true;
@@ -661,11 +666,19 @@ export const EdgeModeOverlay: React.FC = () => {
     currentTrack?.coverUrl,
   ]);
 
+  const currentCoverUrl = currentTrack?.coverUrl;
+
   const palette = useMemo<NeonPalette>(() => {
     if (edgeColorMode === 'custom') {
       return buildNeonPalette(edgeCustomColor || '#a855f7', null);
     }
     if (edgeColorMode === 'cover') {
+      const extractedCoverColors =
+        dynamicCoverAccent && dynamicCoverSecondary
+          ? { accent: dynamicCoverAccent, accentSecondary: dynamicCoverSecondary }
+          : currentCoverUrl && extractedCoverEntry?.coverUrl === currentCoverUrl
+          ? extractedCoverEntry.colors
+          : null;
       const p = dynamicCoverAccent || extractedCoverColors?.accent || themeAccent || '#a855f7';
       const s = dynamicCoverSecondary || extractedCoverColors?.accentSecondary || null;
       return buildNeonPalette(p, s);
@@ -676,7 +689,8 @@ export const EdgeModeOverlay: React.FC = () => {
     edgeCustomColor,
     dynamicCoverAccent,
     dynamicCoverSecondary,
-    extractedCoverColors,
+    currentCoverUrl,
+    extractedCoverEntry,
     themeAccent,
     themeSecondary,
   ]);
@@ -690,17 +704,6 @@ export const EdgeModeOverlay: React.FC = () => {
     isPlaying,
     bpm: currentTrackBpm,
   });
-  if (renderParamsRef.current.palette !== palette) {
-    paletteVersionRef.current += 1;
-  }
-  renderParamsRef.current = {
-    palette,
-    paletteVersion: paletteVersionRef.current,
-    style: edgeStyle,
-    thickness: edgeThickness,
-    isPlaying,
-    bpm: currentTrackBpm,
-  };
 
   const bumpSettingsAutoHide = useCallback(() => {
     if (settingsTimerRef.current) {
@@ -715,7 +718,6 @@ export const EdgeModeOverlay: React.FC = () => {
 
   useEffect(() => {
     if (!isSupported || !edgeModeOpen) {
-      setSettingsOpen(false);
       if (settingsTimerRef.current) {
         clearTimeout(settingsTimerRef.current);
         settingsTimerRef.current = null;
@@ -739,7 +741,6 @@ export const EdgeModeOverlay: React.FC = () => {
   // Subtle OLED burn-in protection: drift center cluster within +/-4px every 60s
   useEffect(() => {
     if (!isSupported || !edgeModeOpen) {
-      setBurnInIndex(0);
       return;
     }
     const timer = window.setInterval(() => {
@@ -1629,10 +1630,21 @@ export const EdgeModeOverlay: React.FC = () => {
   }, [isSupported, edgeModeOpen]);
 
   useEffect(() => {
+    if (renderParamsRef.current.palette !== palette) {
+      paletteVersionRef.current += 1;
+    }
+    renderParamsRef.current = {
+      palette,
+      paletteVersion: paletteVersionRef.current,
+      style: edgeStyle,
+      thickness: edgeThickness,
+      isPlaying,
+      bpm: currentTrackBpm,
+    };
     if (isSupported && edgeModeOpen) {
       syncCanvasLoopRef.current?.();
     }
-  }, [isSupported, edgeModeOpen, isPlaying, edgeStyle, edgeThickness, palette]);
+  }, [isSupported, edgeModeOpen, isPlaying, edgeStyle, edgeThickness, palette, currentTrackBpm]);
 
   if (!isSupported) {
     return null;

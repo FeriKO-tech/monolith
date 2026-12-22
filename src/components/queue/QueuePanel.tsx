@@ -285,8 +285,9 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
     }
   };
 
-  // Drag-and-drop state (kept in ref + minimal drop-target state so memoized rows stay hot)
+  // Drag-and-drop state (kept minimal so memoized rows stay hot)
   const dragIndexRef = useRef<number | null>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
 
   const handleSaveSubmit = (e: React.FormEvent) => {
@@ -335,6 +336,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
 
   const handleDragStartRow = useCallback((idx: number, e: React.DragEvent<HTMLDivElement>) => {
     dragIndexRef.current = idx;
+    setDragIndex(idx);
     e.dataTransfer.effectAllowed = 'move';
     try {
       e.dataTransfer.setData('text/plain', String(idx));
@@ -355,6 +357,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
         moveInQueue(from, idx);
       }
       dragIndexRef.current = null;
+      setDragIndex(null);
       setDropTargetIndex(null);
     },
     [moveInQueue]
@@ -362,6 +365,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
 
   const handleDragEndRow = useCallback(() => {
     dragIndexRef.current = null;
+    setDragIndex(null);
     setDropTargetIndex(null);
   }, []);
 
@@ -757,7 +761,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                   currentTrackId && idx === queueIndex && track.id === currentTrackId
                 );
                 const isDropTarget =
-                  dropTargetIndex === idx && dragIndexRef.current !== null && dragIndexRef.current !== idx;
+                  dropTargetIndex === idx && dragIndex !== null && dragIndex !== idx;
 
                 return (
                   <QueueRow

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore } from '@/lib/store';
@@ -282,93 +282,129 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pauseRafRef = useRef<number | null>(null);
   const onEmbedRestrictedRef = useRef(onEmbedRestricted);
-  onEmbedRestrictedRef.current = onEmbedRestricted;
 
   const isPlaying = useMonolithStore((s) => s.isPlaying);
   const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
   const playbackRate = useMonolithStore((s) => s.playbackRate);
   const togglePlay = useMonolithStore((s) => s.togglePlay);
   const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
   const isTheaterModeRef = useRef(isTheaterMode);
-  isTheaterModeRef.current = isTheaterMode;
-  const [ytState, setYtState] = useState<number>(-1);
-  const [settleReady, setSettleReady] = useState(false);
 
-  const applySettleReady = (ready: boolean) => {
-    settleReadyRef.current = ready;
-    if (ready) {
-      hasRevealedOnceRef.current = true;
-      pendingShortRevealRef.current = false;
-      autoResumeAttemptsRef.current = 0;
-    }
-    setSettleReady(ready);
-  };
+  useEffect(() => {
+    onEmbedRestrictedRef.current = onEmbedRestricted;
+    isPlayingRef.current = isPlaying;
+    isTheaterModeRef.current = isTheaterMode;
+  }, [onEmbedRestricted, isPlaying, isTheaterMode]);
 
-  const resetFrozenDetector = () => {
+  const [ytStateEntry, setYtStateEntry] = useState<{ videoId: string; state: number }>({
+    videoId: '',
+    state: -1,
+  });
+  const [settleReadyEntry, setSettleReadyEntry] = useState<{ videoId: string; ready: boolean }>({
+    videoId: '',
+    ready: false,
+  });
+  const ytState = ytStateEntry.videoId === videoId ? ytStateEntry.state : -1;
+  const settleReady = settleReadyEntry.videoId === videoId ? settleReadyEntry.ready : false;
+
+  const setYtState = useCallback(
+    (state: number) => {
+      setYtStateEntry({ videoId, state });
+    },
+    [videoId]
+  );
+
+  const applySettleReady = useCallback(
+    (ready: boolean) => {
+      settleReadyRef.current = ready;
+      if (ready) {
+        hasRevealedOnceRef.current = true;
+        pendingShortRevealRef.current = false;
+        autoResumeAttemptsRef.current = 0;
+      }
+      setSettleReadyEntry({ videoId, ready });
+    },
+    [videoId]
+  );
+
+  const resetFrozenDetector = useCallback(() => {
     lastFrozenCheckAtRef.current = 0;
     lastObservedYtTimeRef.current = null;
     lastObservedAudioTimeRef.current = null;
     frozenStreakRef.current = 0;
-  };
+  }, []);
 
-  const pausePlayerIntentionally = (player: YTPlayerInstance) => {
+  const pausePlayerIntentionally = useCallback((player: YTPlayerInstance) => {
     expectedPauseUntilRef.current = Date.now() + 1500;
     try {
       player.pauseVideo();
     } catch {}
-  };
+  }, []);
 
-  const cancelPendingPauseRaf = () => {
+  const cancelPendingPauseRaf = useCallback(() => {
     if (pauseRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pauseRafRef.current);
       pauseRafRef.current = null;
     }
-  };
+  }, []);
 
-  const scheduleIntentionalPause = (player: YTPlayerInstance, checkBeyondVideoEnd = false) => {
-    cancelPendingPauseRaf();
-    if (typeof document !== 'undefined' && document.hidden) {
-      pausePlayerIntentionally(player);
-      return;
-    }
-    pauseRafRef.current = requestAnimationFrame(() => {
-      pauseRafRef.current = null;
-      const latest = useMonolithStore.getState();
-      const vidDur = checkBeyondVideoEnd ? player.getDuration?.() ?? 0 : 0;
-      const liveAudioTime = checkBeyondVideoEnd ? Math.max(0, audioEngine.getCurrentTime()) : 0;
-      const beyondVideoEnd =
-        checkBeyondVideoEnd && vidDur > 1 && liveAudioTime >= vidDur - 0.5;
-      if (!latest.isPlaying || !latest.isTheaterMode || beyondVideoEnd) {
+  const scheduleIntentionalPause = useCallback(
+    (player: YTPlayerInstance, checkBeyondVideoEnd = false) => {
+      cancelPendingPauseRaf();
+      if (typeof document !== 'undefined' && document.hidden) {
         pausePlayerIntentionally(player);
+        return;
       }
-    });
-  };
+      pauseRafRef.current = requestAnimationFrame(() => {
+        pauseRafRef.current = null;
+        const latest = useMonolithStore.getState();
+        const vidDur = checkBeyondVideoEnd ? player.getDuration?.() ?? 0 : 0;
+        const liveAudioTime = checkBeyondVideoEnd ? Math.max(0, audioEngine.getCurrentTime()) : 0;
+        const beyondVideoEnd =
+          checkBeyondVideoEnd && vidDur > 1 && liveAudioTime >= vidDur - 0.5;
+        if (!latest.isPlaying || !latest.isTheaterMode || beyondVideoEnd) {
+          pausePlayerIntentionally(player);
+        }
+      });
+    },
+    [cancelPendingPauseRaf, pausePlayerIntentionally]
+  );
 
-  const clearSettleTimer = () => {
+  const clearSettleTimer = useCallback(() => {
     if (settleTimerRef.current) {
       clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const clearVisualTimers = () => {
+  const clearVisualTimers = useCallback(() => {
     clearSettleTimer();
     if (pauseRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(pauseRafRef.current);
       pauseRafRef.current = null;
     }
-  };
+  }, [clearSettleTimer]);
 
-  const resetSettleState = (preserveShortReveal = false) => {
-    clearSettleTimer();
-    if (!preserveShortReveal) {
-      pendingShortRevealRef.current = false;
-    }
-    applySettleReady(false);
-  };
+  const resetSettleRefsOnly = useCallback(
+    (preserveShortReveal = false) => {
+      clearSettleTimer();
+      if (!preserveShortReveal) {
+        pendingShortRevealRef.current = false;
+      }
+      settleReadyRef.current = false;
+    },
+    [clearSettleTimer]
+  );
 
-  const styleIframeElement = (iframe: HTMLIFrameElement | null | undefined) => {
+  const resetSettleState = useCallback(
+    (preserveShortReveal = false) => {
+      resetSettleRefsOnly(preserveShortReveal);
+      applySettleReady(false);
+    },
+    [resetSettleRefsOnly, applySettleReady]
+  );
+
+  const styleIframeElement = useCallback((iframe: HTMLIFrameElement | null | undefined) => {
     if (!iframe) return;
     iframe.style.width = '100%';
     iframe.style.height = '100%';
@@ -380,46 +416,49 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     iframe.tabIndex = -1;
     iframe.setAttribute('tabindex', '-1');
     iframe.setAttribute('aria-hidden', 'true');
-  };
+  }, []);
 
-  const scheduleSettleReveal = (player: YTPlayerInstance, customDelayMs?: number) => {
-    const st = useMonolithStore.getState();
-    const stateNow = player.getPlayerState?.();
-    if (!st.isPlaying || !st.isTheaterMode || stateNow !== 1) {
-      resetSettleState();
-      return;
-    }
-
-    if (settleReadyRef.current) return;
-
-    // Never start the reveal countdown right after a seekTo; wait for YouTube to settle back into PLAYING
-    if (lastSeekAtRef.current > 0 && Date.now() - lastSeekAtRef.current < POST_SEEK_COOLDOWN_MS) {
-      return;
-    }
-
-    if (settleTimerRef.current) return;
-    const delayMs =
-      typeof customDelayMs === 'number'
-        ? customDelayMs
-        : pendingShortRevealRef.current && hasRevealedOnceRef.current
-        ? RECOVERY_REVEAL_DELAY_MS
-        : SETTLE_REVEAL_DELAY_MS;
-    // Wait 4500ms on initial start / manual seek (or 900ms on focus/decoder recovery after already revealed)
-    settleTimerRef.current = setTimeout(() => {
-      settleTimerRef.current = null;
-      const latest = useMonolithStore.getState();
-      const liveYtState = player.getPlayerState?.();
-      if (latest.isPlaying && latest.isTheaterMode && liveYtState === 1) {
-        ytStateRef.current = 1;
-        setYtState(1);
-        applySettleReady(true);
-      } else {
-        applySettleReady(false);
+  const scheduleSettleReveal = useCallback(
+    (player: YTPlayerInstance, customDelayMs?: number) => {
+      const st = useMonolithStore.getState();
+      const stateNow = player.getPlayerState?.();
+      if (!st.isPlaying || !st.isTheaterMode || stateNow !== 1) {
+        resetSettleRefsOnly();
+        return;
       }
-    }, delayMs);
-  };
 
-  const syncPlayerRate = (player: YTPlayerInstance, rawRate: number) => {
+      if (settleReadyRef.current) return;
+
+      // Never start the reveal countdown right after a seekTo; wait for YouTube to settle back into PLAYING
+      if (lastSeekAtRef.current > 0 && Date.now() - lastSeekAtRef.current < POST_SEEK_COOLDOWN_MS) {
+        return;
+      }
+
+      if (settleTimerRef.current) return;
+      const delayMs =
+        typeof customDelayMs === 'number'
+          ? customDelayMs
+          : pendingShortRevealRef.current && hasRevealedOnceRef.current
+          ? RECOVERY_REVEAL_DELAY_MS
+          : SETTLE_REVEAL_DELAY_MS;
+      // Wait 4500ms on initial start / manual seek (or 900ms on focus/decoder recovery after already revealed)
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        const latest = useMonolithStore.getState();
+        const liveYtState = player.getPlayerState?.();
+        if (latest.isPlaying && latest.isTheaterMode && liveYtState === 1) {
+          ytStateRef.current = 1;
+          setYtState(1);
+          applySettleReady(true);
+        } else {
+          applySettleReady(false);
+        }
+      }, delayMs);
+    },
+    [resetSettleRefsOnly, setYtState, applySettleReady]
+  );
+
+  const syncPlayerRate = useCallback((player: YTPlayerInstance, rawRate: number) => {
     try {
       const snapped = snapToYoutubeRate(rawRate, player.getAvailablePlaybackRates?.());
       const currentRate = player.getPlaybackRate?.();
@@ -427,9 +466,9 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         player.setPlaybackRate(snapped);
       }
     } catch {}
-  };
+  }, []);
 
-  const clampSeekTarget = (player: YTPlayerInstance, targetSec: number) => {
+  const clampSeekTarget = useCallback((player: YTPlayerInstance, targetSec: number) => {
     const safeTarget = Math.max(0, targetSec);
     try {
       const vidDur = player.getDuration?.() ?? 0;
@@ -438,21 +477,44 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       }
     } catch {}
     return safeTarget;
-  };
+  }, []);
 
-  const performSeek = (player: YTPlayerInstance, targetSec: number, shortRecovery = false) => {
-    if (shortRecovery && hasRevealedOnceRef.current) {
-      pendingShortRevealRef.current = true;
-      resetSettleState(true);
-    } else {
-      resetSettleState(false);
-    }
-    resetFrozenDetector();
-    try {
-      player.seekTo(clampSeekTarget(player, targetSec), true);
-      lastSeekAtRef.current = Date.now();
-    } catch {}
-  };
+  const performSeek = useCallback(
+    (player: YTPlayerInstance, targetSec: number, shortRecovery = false) => {
+      if (shortRecovery && hasRevealedOnceRef.current) {
+        pendingShortRevealRef.current = true;
+        resetSettleState(true);
+      } else {
+        resetSettleState(false);
+      }
+      resetFrozenDetector();
+      try {
+        player.seekTo(clampSeekTarget(player, targetSec), true);
+        lastSeekAtRef.current = Date.now();
+      } catch {}
+    },
+    [resetSettleState, resetFrozenDetector, clampSeekTarget]
+  );
+
+  const performSeekDeferredReset = useCallback(
+    (player: YTPlayerInstance, targetSec: number, shortRecovery = false) => {
+      if (shortRecovery && hasRevealedOnceRef.current) {
+        pendingShortRevealRef.current = true;
+        resetSettleRefsOnly(true);
+      } else {
+        resetSettleRefsOnly(false);
+      }
+      resetFrozenDetector();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => applySettleReady(false));
+      }
+      try {
+        player.seekTo(clampSeekTarget(player, targetSec), true);
+        lastSeekAtRef.current = Date.now();
+      } catch {}
+    },
+    [resetSettleRefsOnly, resetFrozenDetector, applySettleReady, clampSeekTarget]
+  );
 
   // Mount & tear down isolated youtube-nocookie IFrame strictly per active videoId
   useEffect(() => {
@@ -469,8 +531,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
     ytStateRef.current = -1;
     lastSeekAtRef.current = 0;
     clearVisualTimers();
-    setYtState(-1);
-    applySettleReady(false);
+    resetSettleRefsOnly(false);
 
     const host = hostRef.current;
     if (!host || !videoId) return;
@@ -705,8 +766,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       playerReadyRef.current = false;
       ytStateRef.current = -1;
       clearVisualTimers();
-      setYtState(-1);
-      applySettleReady(false);
+      resetSettleRefsOnly(false);
       resetFrozenDetector();
       const target = playerRef.current || localPlayer;
       playerRef.current = null;
@@ -718,18 +778,29 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
           target.destroy();
         } catch {}
       }
-      if (hostRef.current) {
-        hostRef.current.innerHTML = '';
-      }
+      host.innerHTML = '';
     };
-  }, [videoId]);
+  }, [
+    videoId,
+    clearVisualTimers,
+    resetSettleRefsOnly,
+    resetFrozenDetector,
+    styleIframeElement,
+    syncPlayerRate,
+    clampSeekTarget,
+    performSeek,
+    setYtState,
+    scheduleSettleReveal,
+    resetSettleState,
+    pausePlayerIntentionally,
+  ]);
 
   // Immediate Play / Pause / Rate reaction (cover mask snaps opaque before pauseVideo())
   useEffect(() => {
     const player = playerRef.current;
 
     if (!isPlaying || !isTheaterMode) {
-      resetSettleState();
+      resetSettleRefsOnly(false);
       if (!player || !playerReadyRef.current) return;
 
       scheduleIntentionalPause(player, false);
@@ -747,7 +818,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       const audioTime = Math.max(0, audioEngine.getCurrentTime());
       const vidDur = player.getDuration?.() ?? 0;
       if (vidDur > 1 && audioTime >= vidDur - 0.5) {
-        resetSettleState();
+        resetSettleRefsOnly(false);
         pausePlayerIntentionally(player);
         return;
       }
@@ -758,7 +829,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         Math.abs(videoTime - audioTime) > BACKGROUND_DRIFT_SEC &&
         Date.now() - lastSeekAtRef.current >= BACKGROUND_SEEK_COOLDOWN_MS
       ) {
-        performSeek(player, audioTime, true);
+        performSeekDeferredReset(player, audioTime, true);
         didSeek = true;
       }
 
@@ -767,11 +838,21 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         player.playVideo();
       } else if (currentYtState === 1 && !didSeek) {
         ytStateRef.current = 1;
-        setYtState(1);
         scheduleSettleReveal(player);
       }
     } catch {}
-  }, [isPlaying, isTheaterMode, playbackRate]);
+  }, [
+    isPlaying,
+    isTheaterMode,
+    playbackRate,
+    resetSettleRefsOnly,
+    scheduleIntentionalPause,
+    cancelPendingPauseRaf,
+    syncPlayerRate,
+    pausePlayerIntentionally,
+    performSeekDeferredReset,
+    scheduleSettleReveal,
+  ]);
 
   // Instant manual seek (re-masks for 4500ms), focus/visibility auto-recovery, soft drift resync & frozen-frame detector
   useEffect(() => {
@@ -1002,6 +1083,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       ) {
         if (!state.isPlaying || !state.isTheaterMode) {
           resetFrozenDetector();
+          applySettleReady(false);
         }
         syncIntervalLifecycle();
       }
@@ -1016,7 +1098,20 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
       unsubscribeStore();
       stopSyncInterval();
     };
-  }, [videoId]);
+  }, [
+    videoId,
+    resetSettleState,
+    cancelPendingPauseRaf,
+    pausePlayerIntentionally,
+    performSeek,
+    clampSeekTarget,
+    syncPlayerRate,
+    scheduleSettleReveal,
+    resetFrozenDetector,
+    applySettleReady,
+    setYtState,
+    scheduleIntentionalPause,
+  ]);
 
   const showVideo = isPlaying && isTheaterMode && ytState === 1 && settleReady;
 

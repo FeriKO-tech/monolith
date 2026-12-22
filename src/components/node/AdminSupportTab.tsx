@@ -93,35 +93,51 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
     setTonAddress(cfg.tonAddress || '');
   }, []);
 
-  const fetchConfig = useCallback(async () => {
-    const cleanToken = token.trim();
-    if (!cleanToken) return;
-    setIsLoading(true);
+  const adminLoadErrorText = t('support.adminLoadError');
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const fetchConfig = useCallback(() => {
     setNotice(null);
-    try {
-      const res = await fetch(resolveApiUrl('/api/admin/support'), {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${cleanToken}` },
-        cache: 'no-store',
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.config) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
-      }
-      hydrateForm(data.config as SupportConfig);
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : t('support.adminLoadError'),
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [token, hydrateForm, t]);
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    void fetchConfig();
-  }, [fetchConfig]);
+    const cleanToken = token.trim();
+    if (!cleanToken) return;
+    let cancelled = false;
+
+    async function loadSupportConfig() {
+      try {
+        const res = await fetch(resolveApiUrl('/api/admin/support'), {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${cleanToken}` },
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.config) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        if (!cancelled) {
+          hydrateForm(data.config as SupportConfig);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setNotice({
+            type: 'error',
+            text: err instanceof Error ? err.message : adminLoadErrorText,
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadSupportConfig();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, reloadNonce, hydrateForm, adminLoadErrorText]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
