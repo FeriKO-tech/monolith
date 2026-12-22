@@ -438,7 +438,7 @@ export const MoodMatrix: React.FC = () => {
             </h2>
             <MonolitikHelpButton topicId="sonic-radar" />
           </div>
-          <p className="text-xs text-white/55 max-w-2xl leading-relaxed">
+          <p className="text-xs text-white/70 max-w-2xl leading-relaxed">
             {t('radar.subtitle')}
           </p>
         </div>
@@ -472,7 +472,7 @@ export const MoodMatrix: React.FC = () => {
               <div className="text-xs font-display font-bold text-white leading-tight truncate">
                 {t('radar.autoVibeTitle')}
               </div>
-              <div className="text-[10px] font-mono text-white/60 truncate mt-0.5">
+              <div className="text-xs font-mono text-white/60 truncate mt-0.5">
                 {isIosClient ? t('radar.autoVibeIosNote') : activeAutoVibeLabel}
               </div>
             </div>
@@ -534,7 +534,7 @@ export const MoodMatrix: React.FC = () => {
                   triggerHaptic('light');
                   setRadarScope(item.id);
                 }}
-                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] font-mono transition-all truncate disabled:opacity-35 disabled:cursor-not-allowed ${
+                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-mono transition-all truncate disabled:opacity-35 disabled:cursor-not-allowed ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                     : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
@@ -550,7 +550,7 @@ export const MoodMatrix: React.FC = () => {
         {/* Active Zone + Vector Telemetry */}
         <div className="flex items-center justify-between md:justify-end gap-3 px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] font-mono">
           <div className="min-w-0">
-            <span className="text-[9px] uppercase tracking-widest text-white/40 block">
+            <span className="text-xs uppercase tracking-widest text-white/65 block">
               {t('radar.activeZoneLabel')}
             </span>
             <span className="text-xs font-bold text-[var(--accent)] truncate block">
@@ -558,15 +558,15 @@ export const MoodMatrix: React.FC = () => {
             </span>
           </div>
           <div className="w-[1px] h-6 bg-white/[0.1] shrink-0" />
-          <div className="flex items-center gap-3 shrink-0 text-[11px]">
+          <div className="flex items-center gap-3 shrink-0 text-xs">
             <div>
-              <span className="text-[9px] text-white/40 block">{t('radar.energyAxis')}</span>
+              <span className="text-xs text-white/65 block">{t('radar.energyAxis')}</span>
               <span className="text-white font-bold tabular-nums">
                 {seeker.x >= 0 ? `+${seeker.x.toFixed(2)}` : seeker.x.toFixed(2)}
               </span>
             </div>
             <div>
-              <span className="text-[9px] text-white/40 block">{t('radar.euphoriaAxis')}</span>
+              <span className="text-xs text-white/65 block">{t('radar.euphoriaAxis')}</span>
               <span className="text-white font-bold tabular-nums">
                 {seeker.y >= 0 ? `+${seeker.y.toFixed(2)}` : seeker.y.toFixed(2)}
               </span>
@@ -597,16 +597,16 @@ export const MoodMatrix: React.FC = () => {
         {/* LEFT: 2D RADAR CANVAS + 4 QUICK PRESETS */}
         <div className="lg:col-span-7 flex flex-col items-center space-y-4">
           {/* Top Horizontal X-Axis Label */}
-          <div className="w-full max-w-[520px] flex items-center justify-between px-6 sm:px-9 text-[9px] sm:text-[10px] font-mono tracking-wider text-white/55 uppercase">
+          <div className="w-full max-w-[520px] flex items-center justify-between px-6 sm:px-9 text-xs font-mono tracking-wider text-white/70 uppercase">
             <span className="truncate">{t('radar.axisAmbient')}</span>
-            <span className="text-white/30 px-2 shrink-0">← · →</span>
+            <span className="text-white/65 px-2 shrink-0">← · →</span>
             <span className="truncate text-right">{t('radar.axisIntense')}</span>
           </div>
 
           <div className="flex items-center justify-center w-full max-w-[520px]">
             {/* Left Vertical Y-Axis Label */}
             <div className="shrink-0 w-5 sm:w-7 flex items-center justify-center">
-              <span className="-rotate-90 whitespace-nowrap text-[8px] sm:text-[9px] font-mono tracking-wider text-white/45 uppercase select-none">
+              <span className="-rotate-90 whitespace-nowrap text-xs font-mono tracking-wider text-white/65 uppercase select-none">
                 {t('radar.axisVerticalHint')}
               </span>
             </div>
@@ -657,37 +657,37 @@ export const MoodMatrix: React.FC = () => {
 
               {/* 4 Localized Quadrant Labels */}
               <div className="absolute top-2.5 left-3 pointer-events-none max-w-[44%]">
-                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
                   {t('radar.quadrantDarkEnergetic')}
                 </div>
-                <div className="text-[8px] font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/25 truncate">
                   {t('radar.quadrantDarkEnergeticSub')}
                 </div>
               </div>
 
               <div className="absolute top-2.5 right-3 pointer-events-none text-right max-w-[44%]">
-                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
                   {t('radar.quadrantBrightEnergetic')}
                 </div>
-                <div className="text-[8px] font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/25 truncate">
                   {t('radar.quadrantBrightEnergeticSub')}
                 </div>
               </div>
 
               <div className="absolute bottom-2.5 left-3 pointer-events-none max-w-[44%]">
-                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
                   {t('radar.quadrantDarkCalm')}
                 </div>
-                <div className="text-[8px] font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/25 truncate">
                   {t('radar.quadrantDarkCalmSub')}
                 </div>
               </div>
 
               <div className="absolute bottom-2.5 right-3 pointer-events-none text-right max-w-[44%]">
-                <div className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-white/45 truncate">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
                   {t('radar.quadrantBrightCalm')}
                 </div>
-                <div className="text-[8px] font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/25 truncate">
                   {t('radar.quadrantBrightCalmSub')}
                 </div>
               </div>
@@ -786,7 +786,7 @@ export const MoodMatrix: React.FC = () => {
 
                         {/* Mini Provider Indicator Badge (SC / YT) */}
                         <span
-                          className={`absolute -bottom-1 -right-1 px-1 py-[1px] rounded-full text-[7px] font-mono font-bold uppercase border shadow ${
+                          className={`absolute -bottom-1 -right-1 px-1 py-[1px] rounded-full text-xs font-mono font-bold uppercase border shadow ${
                             isSc
                               ? 'bg-orange-500/90 border-black text-black'
                               : 'bg-black/90 border-white/25 text-white/90'
@@ -815,10 +815,10 @@ export const MoodMatrix: React.FC = () => {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="text-[11px] font-display font-bold text-white truncate">
+                              <div className="text-xs font-display font-bold text-white truncate">
                                 {track.title}
                               </div>
-                              <div className="text-[10px] font-mono text-white/60 truncate">
+                              <div className="text-xs font-mono text-white/60 truncate">
                                 {track.artist}
                               </div>
                             </div>
@@ -826,7 +826,7 @@ export const MoodMatrix: React.FC = () => {
                               <Play className="w-3 h-3 fill-current ml-0.5" />
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5 mt-1.5 text-[9px] font-mono">
+                          <div className="flex items-center gap-1.5 mt-1.5 text-xs font-mono">
                             <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-white/80 font-bold">
                               {isSc ? 'SC' : 'YT'}
                             </span>
@@ -835,7 +835,7 @@ export const MoodMatrix: React.FC = () => {
                                 {Math.round(track.bpm)} BPM
                               </span>
                             )}
-                            <span className="text-white/45 truncate ml-auto">
+                            <span className="text-white/65 truncate ml-auto">
                               {t('radar.blipTapToPlay')}
                             </span>
                           </div>
@@ -870,9 +870,9 @@ export const MoodMatrix: React.FC = () => {
 
           {/* 4 Quick 1-Tap Vibe Presets */}
           <div className="w-full max-w-[520px] space-y-2 pt-1">
-            <div className="flex items-center justify-between px-1 text-[10px] font-mono uppercase tracking-widest text-white/45">
+            <div className="flex items-center justify-between px-1 text-xs font-mono uppercase tracking-widest text-white/65">
               <span>{t('radar.presetsHeading')}</span>
-              <span className="hidden sm:inline text-white/35">{t('radar.hintClickPlay')}</span>
+              <span className="hidden sm:inline text-white/65">{t('radar.hintClickPlay')}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {RADAR_PRESETS.map((preset) => {
@@ -899,7 +899,7 @@ export const MoodMatrix: React.FC = () => {
                         {t(preset.labelKey as Parameters<typeof t>[0])}
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono text-white/45 truncate w-full">
+                    <span className="text-xs font-mono text-white/65 truncate w-full">
                       {t(preset.descKey as Parameters<typeof t>[0])}
                     </span>
                   </button>
@@ -918,14 +918,14 @@ export const MoodMatrix: React.FC = () => {
                 <div className="text-xs font-display font-bold text-white truncate">
                   {t('radar.previewHeading')} ({rankedTracks.length})
                 </div>
-                <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                   {radarScope === 'vault'
                     ? t('radar.subtitleLocal')
                     : t('radar.subtitleOnline')}
                 </div>
               </div>
               {radarScope !== 'vault' && (sourceMix.youtube > 0 || sourceMix.soundcloud > 0) && (
-                <div className="flex items-center gap-1 text-[9px] font-mono shrink-0">
+                <div className="flex items-center gap-1 text-xs font-mono shrink-0">
                   <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-white/75">
                     YT {sourceMix.youtube}
                   </span>
@@ -954,7 +954,7 @@ export const MoodMatrix: React.FC = () => {
           {/* Live Preview Track List (Top 5 by default, expandable) */}
           <div className="space-y-2">
             {rankedTracks.length === 0 ? (
-              <div className="p-6 text-center text-xs font-mono text-white/45 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
+              <div className="p-6 text-center text-xs font-mono text-white/65 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
                 {isRadarLoading && radarScope !== 'vault'
                   ? t('radar.onlineScanning')
                   : radarScope === 'vault'
@@ -984,8 +984,8 @@ export const MoodMatrix: React.FC = () => {
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
-                        className={`font-mono text-[11px] w-4 text-center shrink-0 ${
-                          isCurrent ? 'text-[var(--accent)] font-bold' : 'text-white/40'
+                        className={`font-mono text-xs w-4 text-center shrink-0 ${
+                          isCurrent ? 'text-[var(--accent)] font-bold' : 'text-white/65'
                         }`}
                       >
                         {index + 1}
@@ -1013,7 +1013,7 @@ export const MoodMatrix: React.FC = () => {
                             {track.title}
                           </span>
                           <span
-                            className={`text-[8px] font-mono font-bold px-1 py-0.2 rounded shrink-0 ${
+                            className={`text-xs font-mono font-bold px-1 py-0.2 rounded shrink-0 ${
                               isSc
                                 ? 'bg-orange-500/20 text-orange-200 border border-orange-400/30'
                                 : 'bg-white/[0.08] text-white/65'
@@ -1022,7 +1022,7 @@ export const MoodMatrix: React.FC = () => {
                             {isSc ? 'SC' : 'YT'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/50 truncate mt-0.5">
+                        <div className="flex items-center gap-1.5 text-xs font-mono text-white/70 truncate mt-0.5">
                           <span className="truncate">{track.artist}</span>
                           {track.bpm > 0 && (
                             <span className="text-[var(--accent)]/90 shrink-0">
@@ -1035,7 +1035,7 @@ export const MoodMatrix: React.FC = () => {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {track.duration > 0 && (
-                        <span className="text-[10px] font-mono text-white/40 tabular-nums hidden sm:inline">
+                        <span className="text-xs font-mono text-white/65 tabular-nums hidden sm:inline">
                           {formatTime(track.duration)}
                         </span>
                       )}
@@ -1046,7 +1046,7 @@ export const MoodMatrix: React.FC = () => {
                           e.stopPropagation();
                           void startRadioForTrack(track, vectorProfile.radioFilter);
                         }}
-                        className="p-1.5 rounded-lg text-white/45 hover:text-[var(--accent)] hover:bg-white/[0.08] transition-colors"
+                        className="p-1.5 rounded-lg text-white/65 hover:text-[var(--accent)] hover:bg-white/[0.08] transition-colors"
                         title={t('radar.startRadioTooltip')}
                         aria-label={t('radar.startRadioTooltip')}
                       >
@@ -1082,7 +1082,7 @@ export const MoodMatrix: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowAllPreview((v) => !v)}
-                className="w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] text-[11px] font-mono text-white/70 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] text-xs font-mono text-white/70 hover:text-white flex items-center justify-center gap-1.5 transition-colors"
               >
                 {showAllPreview ? (
                   <>

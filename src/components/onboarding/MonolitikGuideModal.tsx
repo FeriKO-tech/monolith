@@ -1055,7 +1055,7 @@ export const MonolitikGuideModal: React.FC = () => {
 
   const renderVisualizerDemo = () => (
     <div className="mt-3 pt-3 border-t border-white/[0.08]">
-      <div className="text-[10px] font-mono uppercase tracking-wider text-white/50 mb-2">
+      <div className="text-xs font-mono uppercase tracking-wider text-white/70 mb-2">
         {t('guide.tryVisualizerHint')}
       </div>
       <div className="inline-flex flex-wrap items-center p-1 rounded-2xl sm:rounded-full bg-black/55 border border-[var(--border-active)] gap-1">
@@ -1073,10 +1073,10 @@ export const MonolitikGuideModal: React.FC = () => {
                 setBounceKey((k) => k + 1);
               }}
               title={mode.label}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono transition-all ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-mono transition-all ${
                 isSelected
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                  : 'text-white/55 hover:text-white'
+                  : 'text-white/70 hover:text-white'
               }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1090,7 +1090,7 @@ export const MonolitikGuideModal: React.FC = () => {
 
   const renderLanguageDemo = () => (
     <div className="mt-3 pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 flex-wrap">
-      <span className="text-[10px] font-mono uppercase tracking-wider text-white/50">
+      <span className="text-xs font-mono uppercase tracking-wider text-white/70">
         {t('sidebar.language')}
       </span>
       <div className="inline-flex items-center p-1 rounded-full bg-black/55 border border-[var(--border-active)] gap-1">
@@ -1104,7 +1104,7 @@ export const MonolitikGuideModal: React.FC = () => {
                 setLocale(loc);
                 setBounceKey((k) => k + 1);
               }}
-              className={`px-3 py-1 rounded-full text-[11px] font-mono font-bold transition-all ${
+              className={`px-3 py-1 rounded-full text-xs font-mono font-bold transition-all ${
                 selected
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                   : 'text-white/60 hover:text-white'
@@ -1123,7 +1123,7 @@ export const MonolitikGuideModal: React.FC = () => {
       return (
         <span
           key={spec.id}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[11px] font-mono text-white/55"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono text-white/70"
         >
           <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>{t('guide.alreadyNativeHint')}</span>
@@ -1151,7 +1151,7 @@ export const MonolitikGuideModal: React.FC = () => {
         key={spec.id}
         type="button"
         onClick={() => executeAction(targetAction)}
-        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-mono transition-colors ${
+        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono transition-colors ${
           variant === 'primary'
             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)] hover:opacity-90'
             : 'bg-white/[0.06] hover:bg-[var(--accent)]/20 border border-white/[0.12] hover:border-[var(--border-active)] text-white/90'
@@ -1235,7 +1235,7 @@ export const MonolitikGuideModal: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-widest border shrink-0"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold uppercase tracking-widest border shrink-0"
                     style={{
                       backgroundColor: 'rgba(var(--accent-rgb, 255, 255, 255), 0.16)',
                       borderColor: 'var(--border-active)',
@@ -1245,7 +1245,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     <BrandLogo className="w-3 h-3 shrink-0" />
                     {t('guide.mascotName')}
                   </span>
-                  <span className="text-[11px] font-mono text-white/45 truncate">
+                  <span className="text-xs font-mono text-white/65 truncate">
                     {isDirectory
                       ? t('guide.articlesCount', {
                           shown: filteredArticles.length,
@@ -1260,7 +1260,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={markSeenAndClose}
-                      className="px-2 py-1 rounded-md text-[11px] font-mono text-white/45 hover:text-white/85 hover:bg-white/[0.06] transition-colors"
+                      className="px-2 py-1 rounded-md text-xs font-mono text-white/65 hover:text-white/85 hover:bg-white/[0.06] transition-colors"
                     >
                       {t('guide.skip')}
                     </button>
@@ -1269,7 +1269,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     type="button"
                     onClick={markSeenAndClose}
                     aria-label={t('common.close')}
-                    className="p-2 sm:p-1.5 rounded-lg text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors"
+                    className="p-2 sm:p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1316,10 +1316,10 @@ export const MonolitikGuideModal: React.FC = () => {
                   <BookOpen className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{t('guide.tabDirectory')}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                    className={`px-1.5 py-0.2 rounded-full text-xs font-mono ${
                       isDirectory
                         ? 'bg-black/20 text-[var(--accent-foreground)]'
-                        : 'bg-white/[0.08] text-white/55'
+                        : 'bg-white/[0.08] text-white/70'
                     }`}
                   >
                     {MONOLITIK_CATALOG.length}
@@ -1340,7 +1340,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     className="group relative flex flex-col items-center focus:outline-none shrink-0"
                   >
                     <MonolitikMascot mood={activeStep.mood} bounceKey={bounceKey} />
-                    <span className="mt-0.5 text-[10px] font-mono text-white/35 group-hover:text-[var(--accent)] transition-colors">
+                    <span className="mt-0.5 text-xs font-mono text-white/65 group-hover:text-[var(--accent)] transition-colors">
                       {t('guide.tapHint')}
                     </span>
                   </button>
@@ -1377,7 +1377,7 @@ export const MonolitikGuideModal: React.FC = () => {
                         {activeStep.showVisualizerDemo && renderVisualizerDemo()}
 
                         {/* Tip box */}
-                        <div className="mt-3 flex items-start gap-2 rounded-xl bg-black/40 border border-white/[0.06] px-3 py-2 text-[11px] text-white/65">
+                        <div className="mt-3 flex items-start gap-2 rounded-xl bg-black/40 border border-white/[0.06] px-3 py-2 text-xs text-white/65">
                           <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
                           <span>{activeStep.tip}</span>
                         </div>
@@ -1388,7 +1388,7 @@ export const MonolitikGuideModal: React.FC = () => {
                             <button
                               type="button"
                               onClick={activeStep.onAction}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-[var(--accent)]/20 border border-white/[0.12] hover:border-[var(--border-active)] text-[11px] font-mono text-white/90 transition-colors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-[var(--accent)]/20 border border-white/[0.12] hover:border-[var(--border-active)] text-xs font-mono text-white/90 transition-colors"
                             >
                               <span>{activeStep.actionLabel}</span>
                               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -1399,7 +1399,7 @@ export const MonolitikGuideModal: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => switchToDirectory(true)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-active)] text-[11px] font-mono text-[var(--accent)] hover:bg-[var(--accent)]/15 transition-colors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-active)] text-xs font-mono text-[var(--accent)] hover:bg-[var(--accent)]/15 transition-colors"
                               style={{
                                 backgroundColor: 'rgba(var(--accent-rgb, 255, 255, 255), 0.1)',
                               }}
@@ -1419,7 +1419,7 @@ export const MonolitikGuideModal: React.FC = () => {
                           initial={{ opacity: 0, y: -4 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
-                          className="mt-2 px-3 py-1.5 rounded-xl border border-[var(--border-active)] text-[11px] font-mono text-[var(--accent)]"
+                          className="mt-2 px-3 py-1.5 rounded-xl border border-[var(--border-active)] text-xs font-mono text-[var(--accent)]"
                           style={{
                             backgroundColor: 'rgba(var(--accent-rgb, 255, 255, 255), 0.12)',
                           }}
@@ -1439,7 +1439,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     onClick={() => goStep(stepIndex - 1)}
                     className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-mono border transition-colors ${
                       isFirst
-                        ? 'opacity-30 cursor-not-allowed border-white/[0.06] text-white/40'
+                        ? 'opacity-30 cursor-not-allowed border-white/[0.06] text-white/65'
                         : 'border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.1] text-white/85'
                     }`}
                   >
@@ -1503,7 +1503,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     </button>
 
                     <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="text-[11px] font-mono text-white/60 truncate">
+                      <div className="text-xs font-mono text-white/60 truncate">
                         {quipIndex !== null
                           ? quips[quipIndex]
                           : filteredArticles.length === 0
@@ -1514,7 +1514,7 @@ export const MonolitikGuideModal: React.FC = () => {
                       </div>
 
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-3.5 h-3.5 text-white/65 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           ref={searchInputRef}
                           type="text"
@@ -1522,7 +1522,7 @@ export const MonolitikGuideModal: React.FC = () => {
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder={t('guide.searchPlaceholder')}
                           aria-label={t('guide.searchPlaceholder')}
-                          className="w-full pl-9 pr-9 py-2 rounded-xl bg-black/60 border border-white/[0.12] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none transition-colors"
+                          className="w-full pl-9 pr-9 py-2 rounded-xl bg-black/60 border border-white/[0.12] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none transition-colors"
                         />
                         {searchQuery && (
                           <button
@@ -1532,7 +1532,7 @@ export const MonolitikGuideModal: React.FC = () => {
                               searchInputRef.current?.focus();
                             }}
                             aria-label={t('guide.clearSearch')}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-white/65 hover:text-white hover:bg-white/[0.08] transition-colors"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -1587,7 +1587,7 @@ export const MonolitikGuideModal: React.FC = () => {
                                 inline: 'nearest',
                               });
                             }}
-                            className={`px-3 py-1.5 rounded-full text-[11px] font-mono whitespace-nowrap transition-all border shrink-0 ${
+                            className={`px-3 py-1.5 rounded-full text-xs font-mono whitespace-nowrap transition-all border shrink-0 ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                                 : 'bg-white/[0.04] border-white/[0.09] text-white/65 hover:text-white hover:bg-white/[0.08]'
@@ -1625,7 +1625,7 @@ export const MonolitikGuideModal: React.FC = () => {
                         <h3 className="font-display font-bold text-sm text-white">
                           {t('guide.noResultsTitle')}
                         </h3>
-                        <p className="text-xs text-white/55 max-w-sm mx-auto leading-relaxed">
+                        <p className="text-xs text-white/70 max-w-sm mx-auto leading-relaxed">
                           {t('guide.noResultsDesc')}
                         </p>
                       </div>
@@ -1700,19 +1700,19 @@ export const MonolitikGuideModal: React.FC = () => {
                                     {getLocalizedText(article.title, locale)}
                                   </span>
                                   {article.shortcut && (
-                                    <kbd className="px-1.5 py-0.5 rounded bg-white/[0.08] border border-white/[0.12] font-mono text-[10px] text-white/70 shrink-0">
+                                    <kbd className="px-1.5 py-0.5 rounded bg-white/[0.08] border border-white/[0.12] font-mono text-xs text-white/70 shrink-0">
                                       {article.shortcut}
                                     </kbd>
                                   )}
                                 </div>
-                                <p className="text-[11px] text-white/55 line-clamp-1 mt-0.5">
+                                <p className="text-xs text-white/70 line-clamp-1 mt-0.5">
                                   {getLocalizedText(article.summary, locale)}
                                 </p>
                               </div>
                             </div>
 
                             <ChevronDown
-                              className={`w-4 h-4 text-white/45 shrink-0 transition-transform duration-200 ${
+                              className={`w-4 h-4 text-white/65 shrink-0 transition-transform duration-200 ${
                                 isExpanded ? 'rotate-180 text-[var(--accent)]' : ''
                               }`}
                             />
@@ -1736,21 +1736,21 @@ export const MonolitikGuideModal: React.FC = () => {
 
                                   {/* 2. Where to find (PC + Mobile) */}
                                   <div className="rounded-xl bg-black/40 border border-white/[0.07] p-2.5 sm:p-3 space-y-1.5">
-                                    <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-white/50">
+                                    <div className="flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-white/70">
                                       <MapPin className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                       <span>{t('guide.whereToFind')}</span>
                                     </div>
                                     {article.whereMobile ? (
-                                      <div className="space-y-1 text-[11px] text-white/75 leading-snug">
+                                      <div className="space-y-1 text-xs text-white/75 leading-snug">
                                         <div className="flex items-start gap-2">
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.07] font-mono text-[9px] uppercase text-white/70 shrink-0 mt-0.5">
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.07] font-mono text-xs uppercase text-white/70 shrink-0 mt-0.5">
                                             <Monitor className="w-2.5 h-2.5" />
                                             {t('guide.desktopLabel')}
                                           </span>
                                           <span>{getLocalizedText(article.whereDesktop, locale)}</span>
                                         </div>
                                         <div className="flex items-start gap-2">
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.07] font-mono text-[9px] uppercase text-white/70 shrink-0 mt-0.5">
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.07] font-mono text-xs uppercase text-white/70 shrink-0 mt-0.5">
                                             <Smartphone className="w-2.5 h-2.5" />
                                             {t('guide.mobileLabel')}
                                           </span>
@@ -1758,7 +1758,7 @@ export const MonolitikGuideModal: React.FC = () => {
                                         </div>
                                       </div>
                                     ) : (
-                                      <p className="text-[11px] text-white/75 leading-snug">
+                                      <p className="text-xs text-white/75 leading-snug">
                                         {getLocalizedText(article.whereDesktop, locale)}
                                       </p>
                                     )}
@@ -1766,7 +1766,7 @@ export const MonolitikGuideModal: React.FC = () => {
 
                                   {/* 3. Pro tip / Lifehack */}
                                   <div
-                                    className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-[11px] text-white/75 leading-snug"
+                                    className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs text-white/75 leading-snug"
                                     style={{
                                       backgroundColor:
                                         'rgba(var(--accent-rgb, 255, 255, 255), 0.06)',
@@ -1774,7 +1774,7 @@ export const MonolitikGuideModal: React.FC = () => {
                                   >
                                     <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
                                     <div>
-                                      <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)] font-bold mr-1.5">
+                                      <span className="font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-bold mr-1.5">
                                         {t('guide.tipLabel')}:
                                       </span>
                                       <span>{getLocalizedText(article.tip, locale)}</span>
@@ -1789,7 +1789,7 @@ export const MonolitikGuideModal: React.FC = () => {
                                   {(article.action || article.secondaryAction) && (
                                     <div className="pt-0.5 space-y-1.5">
                                       {(primaryNeedsTrack || primaryNeedsAuth) && (
-                                        <p className="text-[10px] font-mono text-amber-300/85">
+                                        <p className="text-xs font-mono text-amber-300/85">
                                           {primaryNeedsTrack
                                             ? t('guide.requiresTrackHint')
                                             : t('guide.requiresAuthHint')}
@@ -1811,7 +1811,7 @@ export const MonolitikGuideModal: React.FC = () => {
                       );
                     })
                   )}
-                  <div className="pt-2 pb-1 flex items-center justify-between gap-2 border-t border-white/[0.06] text-[10px] font-mono text-white/40">
+                  <div className="pt-2 pb-1 flex items-center justify-between gap-2 border-t border-white/[0.06] text-xs font-mono text-white/65">
                     <span className="inline-flex items-center gap-1.5">
                       <BrandLogo className="w-3 h-3 shrink-0" />
                       ECHOLITH Audio Lab
@@ -1819,7 +1819,7 @@ export const MonolitikGuideModal: React.FC = () => {
                     <a
                       href="/about"
                       onClick={() => markSeenAndClose()}
-                      className="inline-flex items-center gap-1 text-white/55 hover:text-[var(--accent)] transition-colors"
+                      className="inline-flex items-center gap-1 text-white/70 hover:text-[var(--accent)] transition-colors"
                     >
                       <span>
                         {locale === 'ru'

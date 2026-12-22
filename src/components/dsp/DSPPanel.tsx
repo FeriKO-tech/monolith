@@ -472,7 +472,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <button
             type="button"
             onClick={handleResetAllDsp}
-            className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/70 hover:text-white transition-colors"
+            className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/70 hover:text-white transition-colors"
             title={t('dsp.resetTooltip')}
           >
             <RotateCcw className="w-3 h-3" />
@@ -484,7 +484,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
       {/* 1. Crossfade & Auto-Gain Dynamics */}
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex items-center justify-between gap-2 text-xs font-mono">
             <span className="text-white/75 uppercase tracking-wider truncate">
               {t('dsp.seamlessCrossfade')}
             </span>
@@ -513,7 +513,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <div className="flex items-start gap-2 min-w-0 pr-1">
             <Disc3
               className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                autoDjEnabled ? 'text-[var(--accent)] animate-spin' : 'text-white/40'
+                autoDjEnabled ? 'text-[var(--accent)] animate-spin' : 'text-white/65'
               }`}
               style={autoDjEnabled ? { animationDuration: '4s' } : undefined}
             />
@@ -521,12 +521,12 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs font-semibold text-white">{t('dsp.autoDjTitle')}</span>
                 {autoDjEnabled && (
-                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[8px] font-bold uppercase text-[var(--accent)]">
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs font-bold uppercase text-[var(--accent)]">
                     {t('dsp.autoDjActiveBadge')}
                   </span>
                 )}
               </div>
-              <div className="text-[10px] font-mono text-white/45 leading-snug mt-0.5">
+              <div className="text-xs font-mono text-white/65 leading-snug mt-0.5">
                 {t('dsp.autoDjDesc')}
               </div>
             </div>
@@ -554,12 +554,12 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <div className="flex items-start gap-2 min-w-0 pr-1">
             <Activity
               className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                autoGain ? 'text-[var(--accent)]' : 'text-white/40'
+                autoGain ? 'text-[var(--accent)]' : 'text-white/65'
               }`}
             />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white">{t('dsp.autoGainTitle')}</div>
-              <div className="text-[10px] font-mono text-white/45 leading-snug line-clamp-2 mt-0.5">
+              <div className="text-xs font-mono text-white/65 leading-snug line-clamp-2 mt-0.5">
                 {t('dsp.autoGainDesc')}
               </div>
             </div>
@@ -587,13 +587,13 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
       {/* 2. One-Click Studio Presets */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-mono uppercase tracking-widest text-white/45">
+          <span className="text-xs font-mono uppercase tracking-widest text-white/65">
             {t('dsp.masterFxPresets')}
           </span>
           <button
             type="button"
             onClick={() => setIsSavingPreset((v) => !v)}
-            className="flex items-center gap-1 text-[10px] font-mono text-[var(--accent)] hover:underline"
+            className="flex items-center gap-1 text-xs font-mono text-[var(--accent)] hover:underline"
           >
             <Save className="w-3 h-3" />
             <span>{t('dsp.saveCustom')}</span>
@@ -620,14 +620,14 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                   setIsSavingPreset(false);
                   setNewPresetName('');
                 }}
-                className="px-2.5 py-1 text-[10px] font-mono text-white/50 hover:text-white"
+                className="px-2.5 py-1 text-xs font-mono text-white/70 hover:text-white"
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={!newPresetName.trim()}
-                className="px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-semibold disabled:opacity-40"
+                className="px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold disabled:opacity-40"
               >
                 {t('dsp.saveSnapshot')}
               </button>
@@ -652,8 +652,8 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 <div>
                   <div className="text-xs font-bold">{p.label}</div>
                   <div
-                    className={`text-[10px] font-mono ${
-                      isActive ? 'opacity-75' : 'text-white/45'
+                    className={`text-xs font-mono ${
+                      isActive ? 'opacity-75' : 'text-white/65'
                     }`}
                   >
                     {p.desc}
@@ -668,7 +668,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         {/* User Custom Presets */}
         {customDSPPresets.length > 0 && (
           <div className="pt-2 space-y-1.5">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1">
+            <div className="text-xs font-mono uppercase tracking-wider text-white/65 flex items-center gap-1">
               <Bookmark className="w-3 h-3" />
               <span>{t('dsp.customSnapshots', { count: customDSPPresets.length })}</span>
             </div>
@@ -687,14 +687,14 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                     className="flex-1 text-left text-xs text-white/85 hover:text-[var(--accent)] truncate"
                   >
                     {cp.name}{' '}
-                    <span className="font-mono text-[10px] text-white/40">
+                    <span className="font-mono text-xs text-white/65">
                       ({cp.playbackRate.toFixed(2)}x)
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => deleteCustomDSPPreset(cp.id)}
-                    className="p-1 text-white/40 hover:text-rose-400"
+                    className="p-1 text-white/65 hover:text-rose-400"
                     title={t('dsp.deleteCustomTooltip')}
                   >
                     <Trash2 className="w-3 h-3" />
@@ -710,7 +710,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         {/* Tempo Slider */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono">
+          <div className="flex items-center justify-between text-xs font-mono">
             <span className="flex items-center gap-1.5 text-white/75">
               <Gauge className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>{t('dsp.tempoSpeed')}</span>
@@ -721,7 +721,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 <button
                   type="button"
                   onClick={() => handleRateChange(1)}
-                  className="text-[9px] text-white/45 hover:text-white underline"
+                  className="text-xs text-white/65 hover:text-white underline"
                 >
                   1.0x
                 </button>
@@ -743,7 +743,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
           <div className="min-w-0 pr-2">
             <div className="text-xs font-semibold text-white">{t('dsp.preservePitchTitle')}</div>
-            <div className="text-[10px] font-mono text-white/40 leading-snug">
+            <div className="text-xs font-mono text-white/65 leading-snug">
               {preservesPitch ? t('dsp.preservePitchOn') : t('dsp.preservePitchOff')}
             </div>
           </div>
@@ -767,7 +767,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
 
         {/* Stereo Impulse Reverb */}
         <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
-          <div className="flex items-center justify-between text-[11px] font-mono">
+          <div className="flex items-center justify-between text-xs font-mono">
             <span className="flex items-center gap-1.5 text-white/75">
               <Waves className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>{t('dsp.stereoReverb')}</span>
@@ -789,7 +789,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
           <div className="min-w-0 pr-2">
             <div className="text-xs font-semibold text-white">{t('dsp.spatial8dTitle')}</div>
-            <div className="text-[10px] font-mono text-white/40 leading-snug">
+            <div className="text-xs font-mono text-white/65 leading-snug">
               {t('dsp.spatial8dDesc')}
             </div>
           </div>
@@ -814,12 +814,12 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <div className="flex items-start gap-2 min-w-0 pr-2">
             <MicOff
               className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                vocalCutEnabled ? 'text-[var(--accent)]' : 'text-white/40'
+                vocalCutEnabled ? 'text-[var(--accent)]' : 'text-white/65'
               }`}
             />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white">{t('dsp.vocalCutTitle')}</div>
-              <div className="text-[10px] font-mono text-white/40 leading-snug">
+              <div className="text-xs font-mono text-white/65 leading-snug">
                 {t('dsp.vocalCutDesc')}
               </div>
             </div>
@@ -844,12 +844,12 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
 
         {/* Stream Quality (Data Saver) */}
         <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-          <div className="flex items-center justify-between text-[11px] font-mono">
+          <div className="flex items-center justify-between text-xs font-mono">
             <span className="flex items-center gap-1.5 text-white/75">
               <Signal className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>{t('dsp.audioQualityTitle')}</span>
             </span>
-            <span className="text-[10px] text-[var(--accent)] font-bold">
+            <span className="text-xs text-[var(--accent)] font-bold">
               {audioQuality === 'saver' ? t('dsp.qualitySaverBadge') : t('dsp.qualityHighBadge')}
             </span>
           </div>
@@ -857,7 +857,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={() => setAudioQuality('high')}
-              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono font-bold border transition-colors ${
+              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-bold border transition-colors ${
                 audioQuality === 'high'
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                   : 'bg-black/30 text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -868,7 +868,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={() => setAudioQuality('saver')}
-              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono font-bold border transition-colors ${
+              className={`px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-bold border transition-colors ${
                 audioQuality === 'saver'
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                   : 'bg-black/30 text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -886,7 +886,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
               <Wifi className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
               <span>{t('dsp.wifiAutoCacheLikesTitle')}</span>
             </div>
-            <div className="text-[10px] font-mono text-white/40 leading-snug">
+            <div className="text-xs font-mono text-white/65 leading-snug">
               {t('dsp.wifiAutoCacheLikesDesc')}
             </div>
           </div>
@@ -915,10 +915,10 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <div className="flex items-center gap-1.5 min-w-0">
             <CloudRain
               className={`w-3.5 h-3.5 shrink-0 ${
-                ambienceState.layer ? 'text-[var(--accent)]' : 'text-white/45'
+                ambienceState.layer ? 'text-[var(--accent)]' : 'text-white/65'
               }`}
             />
-            <span className="text-[10px] font-mono uppercase tracking-widest text-white/70 truncate">
+            <span className="text-xs font-mono uppercase tracking-widest text-white/70 truncate">
               {t('dsp.ambienceTitle')}
             </span>
           </div>
@@ -926,7 +926,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={() => ambienceEngine.stop()}
-              className="text-[10px] font-mono text-white/50 hover:text-white transition-colors"
+              className="text-xs font-mono text-white/70 hover:text-white transition-colors"
             >
               {t('dsp.off')}
             </button>
@@ -941,7 +941,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 key={item.id}
                 type="button"
                 onClick={() => ambienceEngine.setLayer(active ? null : item.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono border transition-all ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-xs font-mono border transition-all ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                     : 'bg-black/30 text-white/70 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:text-white'
@@ -955,8 +955,8 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         </div>
 
         <div className="space-y-1 pt-0.5">
-          <div className="flex items-center justify-between text-[10px] font-mono">
-            <span className="flex items-center gap-1.5 text-white/55">
+          <div className="flex items-center justify-between text-xs font-mono">
+            <span className="flex items-center gap-1.5 text-white/70">
               <Volume2 className="w-3 h-3 text-[var(--accent)]" />
               <span>{t('dsp.ambienceVolume')}</span>
             </span>
@@ -980,7 +980,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
       {/* 4. 10-Band Parametric Equalizer */}
       <div className="space-y-3 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[10px] font-mono uppercase tracking-widest text-white/50">
+          <span className="text-xs font-mono uppercase tracking-widest text-white/70">
             {t('dsp.eqTitle')}
           </span>
           <div className="flex flex-wrap gap-1">
@@ -989,7 +989,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 key={preset.id}
                 type="button"
                 onClick={() => handleEQPreset(preset.id)}
-                className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase transition-colors ${
+                className={`px-1.5 py-0.5 rounded text-xs font-mono uppercase transition-colors ${
                   activeEQPreset === preset.id
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
                     : 'bg-white/[0.06] text-white/60 hover:text-white'
@@ -1005,7 +1005,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         <div className="space-y-1">
           <label
             htmlFor="monolith-autoeq-select"
-            className="flex items-center gap-1.5 text-[10px] font-mono text-white/55"
+            className="flex items-center gap-1.5 text-xs font-mono text-white/70"
           >
             <Headphones className="w-3 h-3 text-[var(--accent)] shrink-0" />
             <span>{t('dsp.autoEqLabel')}</span>
@@ -1014,7 +1014,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             id="monolith-autoeq-select"
             value={selectedAutoEqId}
             onChange={(e) => handleAutoEqChange(e.target.value)}
-            className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-[11px] font-mono text-white focus:outline-none cursor-pointer"
+            className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white focus:outline-none cursor-pointer"
           >
             <option value="">{t('dsp.autoEqPlaceholder')}</option>
             {AUTO_EQ_PRESETS.map((profile) => (
@@ -1030,7 +1030,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             const val = eqGains[idx] ?? 0;
             return (
               <div key={freq} className="flex flex-col items-center gap-1">
-                <span className="font-mono text-[8px] text-[var(--accent)]">
+                <span className="font-mono text-xs text-[var(--accent)]">
                   {val > 0 ? `+${val}` : val}
                 </span>
                 <input
@@ -1044,7 +1044,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                   className="h-20 w-2 appearance-none accent-[var(--accent)] cursor-pointer"
                   style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
                 />
-                <span className="font-mono text-[8px] text-white/40">{freq}</span>
+                <span className="font-mono text-xs text-white/65">{freq}</span>
               </div>
             );
           })}
@@ -1057,10 +1057,10 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
           <div className="flex items-center gap-1.5">
             <Moon
               className={`w-3.5 h-3.5 ${
-                sleepTimerMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/50'
+                sleepTimerMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/70'
               }`}
             />
-            <span className="text-[10px] font-mono uppercase tracking-widest text-white/65">
+            <span className="text-xs font-mono uppercase tracking-widest text-white/65">
               {t('dsp.sleepTimerTitle')}
             </span>
           </div>
@@ -1068,7 +1068,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={cancelSleepTimer}
-              className="flex items-center gap-1 text-[10px] font-mono text-rose-300 hover:text-rose-200"
+              className="flex items-center gap-1 text-xs font-mono text-rose-300 hover:text-rose-200"
             >
               <X className="w-3 h-3" />
               <span>{t('common.cancel')}</span>
@@ -1102,7 +1102,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 key={item.id}
                 type="button"
                 onClick={() => setSleepTimer(item.id === 'off' ? 'off' : active ? 'off' : item.id)}
-                className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all ${
+                className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono border transition-all ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold'
                     : 'bg-black/30 text-white/70 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:text-white'
@@ -1120,7 +1120,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Scissors className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            <span className="text-[10px] font-mono uppercase tracking-widest text-white/70 truncate">
+            <span className="text-xs font-mono uppercase tracking-widest text-white/70 truncate">
               {t('dsp.abLoopTitle')}
             </span>
           </div>
@@ -1128,7 +1128,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             <button
               type="button"
               onClick={resetAbLoop}
-              className="text-[10px] font-mono text-white/45 hover:text-white transition-colors"
+              className="text-xs font-mono text-white/65 hover:text-white transition-colors"
             >
               {t('dsp.resetBtn')}
             </button>
@@ -1145,7 +1145,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 : useMonolithStore.getState().currentTime;
               setLoopA(nowSec);
             }}
-            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono border transition-all disabled:opacity-40 ${
               loopA !== null
                 ? 'bg-[var(--accent)]/18 border-[var(--border-active)] text-[var(--accent)] font-bold'
                 : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
@@ -1163,7 +1163,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 : useMonolithStore.getState().currentTime;
               setLoopB(nowSec);
             }}
-            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+            className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono border transition-all disabled:opacity-40 ${
               loopB !== null
                 ? 'bg-[var(--accent)]/18 border-[var(--border-active)] text-[var(--accent)] font-bold'
                 : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
@@ -1176,7 +1176,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             type="button"
             disabled={loopA === null || loopB === null || loopB <= loopA + 0.5}
             onClick={() => setAbLoopActive(!isAbLoopActive)}
-            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all disabled:opacity-40 ${
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono border transition-all disabled:opacity-40 ${
               isAbLoopActive
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                 : 'bg-black/30 border-[var(--border-subtle)] text-white/75 hover:text-white'
@@ -1204,7 +1204,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                   exceedsClipCap
                 }
                 onClick={() => void handleExportClipWAV()}
-                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-white font-semibold text-[11px] disabled:opacity-40 transition-all"
+                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-white font-semibold text-xs disabled:opacity-40 transition-all"
               >
                 {isExportingClip ? (
                   <>
@@ -1226,7 +1226,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
                 )}
               </button>
               {exceedsClipCap && (
-                <p className="text-[10px] font-mono text-amber-300 leading-snug">
+                <p className="text-xs font-mono text-amber-300 leading-snug">
                   {t('dsp.clipMaxDurationGuard', { maxSec: MAX_WAV_CLIP_SECONDS })}
                 </p>
               )}
@@ -1237,14 +1237,14 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
 
       {/* 6. Offline Master DSP Render & Export */}
       <div className="space-y-2 p-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between text-[10px] font-mono text-white/50 uppercase gap-2">
+        <div className="flex items-center justify-between text-xs font-mono text-white/70 uppercase gap-2">
           <span>{t('dsp.offlineRenderTitle')}</span>
           <span className="text-[var(--accent)] truncate">{activePresetLabel}</span>
         </div>
 
         {currentTrack ? (
           currentTrack.duration > 900 ? (
-            <div className="text-[11px] font-mono text-white/40 py-1">
+            <div className="text-xs font-mono text-white/65 py-1">
               {t('dsp.exportMemoryGuard')}
             </div>
           ) : (
@@ -1272,7 +1272,7 @@ export const DSPPanel: React.FC<DSPPanelProps> = ({ compact = false }) => {
             </button>
           )
         ) : (
-          <div className="text-[11px] font-mono text-white/40">
+          <div className="text-xs font-mono text-white/65">
             {t('dsp.selectTrackExportHint')}
           </div>
         )}

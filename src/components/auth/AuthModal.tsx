@@ -202,7 +202,7 @@ export const AuthModal: React.FC = () => {
                   <h3 className="font-display font-bold text-base text-white tracking-tight truncate">
                     {t('auth.vaultTitle')}
                   </h3>
-                  <p className="text-[10px] font-mono text-white/45 uppercase tracking-wider truncate">
+                  <p className="text-xs font-mono text-white/65 uppercase tracking-wider truncate">
                     {t('auth.vaultSubtitle')}
                   </p>
                 </div>
@@ -216,10 +216,10 @@ export const AuthModal: React.FC = () => {
                       key={loc}
                       type="button"
                       onClick={() => setLocale(loc)}
-                      className={`px-1 py-0.5 rounded text-[9px] font-mono transition-colors cursor-pointer ${
+                      className={`px-1 py-0.5 rounded text-xs font-mono transition-colors cursor-pointer ${
                         locale === loc
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
-                          : 'text-white/50 hover:text-white'
+                          : 'text-white/70 hover:text-white'
                       }`}
                     >
                       {LOCALE_BUTTON_LABELS[loc]}
@@ -230,7 +230,7 @@ export const AuthModal: React.FC = () => {
                   type="button"
                   onClick={handleClose}
                   disabled={isLoading && isFirebaseConfigured}
-                  className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer pointer-events-auto"
+                  className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer pointer-events-auto"
                   aria-label={t('common.close')}
                 >
                   <X className="w-4 h-4 pointer-events-none" />
@@ -244,7 +244,7 @@ export const AuthModal: React.FC = () => {
                   <ShieldAlert className="w-4 h-4 text-[var(--accent)] shrink-0" />
                   <span>{t('auth.localOnlyTitle')}</span>
                 </div>
-                <p className="text-white/50 leading-relaxed">{t('auth.localOnlyDesc')}</p>
+                <p className="text-white/70 leading-relaxed">{t('auth.localOnlyDesc')}</p>
                 <button
                   type="button"
                   onClick={handleClose}
@@ -256,7 +256,7 @@ export const AuthModal: React.FC = () => {
             ) : (
               <>
                 {/* Honest Local-First Notice */}
-                <p className="px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] text-[11px] font-mono text-white/65 leading-relaxed">
+                <p className="px-3 py-2 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] text-xs font-mono text-white/65 leading-relaxed">
                   {t('auth.localFirstNotice')}
                 </p>
 
@@ -266,10 +266,10 @@ export const AuthModal: React.FC = () => {
                     <div className="flex items-start gap-2.5 min-w-0">
                       <Ticket className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
                       <div className="min-w-0">
-                        <div className="font-mono font-bold text-white text-[11px]">
+                        <div className="font-mono font-bold text-white text-xs">
                           {t('auth.inviteReady', { code: pendingInviteCode })}
                         </div>
-                        <p className="text-[11px] text-white/65 mt-0.5">
+                        <p className="text-xs text-white/65 mt-0.5">
                           {t('auth.inviteReadyDesc')}
                         </p>
                       </div>
@@ -277,7 +277,7 @@ export const AuthModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleApplyManualInvite('')}
-                      className="text-white/40 hover:text-white p-0.5 shrink-0"
+                      className="text-white/65 hover:text-white p-0.5 shrink-0"
                       title={t('auth.clearInvite')}
                     >
                       <X className="w-3.5 h-3.5" />
@@ -321,7 +321,7 @@ export const AuthModal: React.FC = () => {
                     className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                       providerTab === 'google'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                        : 'text-white/55 hover:text-white'
+                        : 'text-white/70 hover:text-white'
                     }`}
                   >
                     <Cloud className="w-3.5 h-3.5" />
@@ -336,7 +336,7 @@ export const AuthModal: React.FC = () => {
                     className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                       providerTab === 'email'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                        : 'text-white/55 hover:text-white'
+                        : 'text-white/70 hover:text-white'
                     }`}
                   >
                     <Mail className="w-3.5 h-3.5" />
@@ -360,7 +360,7 @@ export const AuthModal: React.FC = () => {
                       <span>{t('auth.continueGoogle')}</span>
                     </button>
 
-                    <p className="text-[11px] font-mono text-white/45 text-center leading-relaxed">
+                    <p className="text-xs font-mono text-white/65 text-center leading-relaxed">
                       {t('auth.nonGoogleHint')}{' '}
                       <button
                         type="button"
@@ -387,7 +387,7 @@ export const AuthModal: React.FC = () => {
                           className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                             emailMode === 'signin'
                               ? 'bg-white text-black font-bold'
-                              : 'text-white/55 hover:text-white'
+                              : 'text-white/70 hover:text-white'
                           }`}
                         >
                           {t('auth.signInTab')}
@@ -402,7 +402,7 @@ export const AuthModal: React.FC = () => {
                           className={`flex-1 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                             emailMode === 'signup'
                               ? 'bg-white text-black font-bold'
-                              : 'text-white/55 hover:text-white'
+                              : 'text-white/70 hover:text-white'
                           }`}
                         >
                           {t('auth.createAccountTab')}
@@ -412,7 +412,7 @@ export const AuthModal: React.FC = () => {
 
                     <form onSubmit={handleEmailSubmit} className="space-y-3">
                       <div className="relative">
-                        <Mail className="w-3.5 h-3.5 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Mail className="w-3.5 h-3.5 text-white/65 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="email"
                           required
@@ -420,13 +420,13 @@ export const AuthModal: React.FC = () => {
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder={t('auth.emailPlaceholder')}
                           disabled={isLoading}
-                          className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)] transition-colors"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] transition-colors"
                         />
                       </div>
 
                       {emailMode !== 'reset' && (
                         <div className="relative">
-                          <Lock className="w-3.5 h-3.5 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <Lock className="w-3.5 h-3.5 text-white/65 absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type="password"
                             required
@@ -435,12 +435,12 @@ export const AuthModal: React.FC = () => {
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder={t('auth.passwordPlaceholder')}
                             disabled={isLoading}
-                            className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)] transition-colors"
+                            className="w-full pl-10 pr-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/55 border border-[var(--border-subtle)] text-xs text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] transition-colors"
                           />
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between text-[11px] font-mono">
+                      <div className="flex items-center justify-between text-xs font-mono">
                         {emailMode === 'reset' ? (
                           <button
                             type="button"
@@ -448,7 +448,7 @@ export const AuthModal: React.FC = () => {
                               setEmailMode('signin');
                               setLocalError(null);
                             }}
-                            className="text-white/55 hover:text-white"
+                            className="text-white/70 hover:text-white"
                           >
                             {t('auth.backToSignIn')}
                           </button>
@@ -460,7 +460,7 @@ export const AuthModal: React.FC = () => {
                               setLocalError(null);
                               setInfoMessage(null);
                             }}
-                            className="text-white/50 hover:text-[var(--accent)] flex items-center gap-1"
+                            className="text-white/70 hover:text-[var(--accent)] flex items-center gap-1"
                           >
                             <KeyRound className="w-3 h-3" />
                             <span>{t('auth.forgotPassword')}</span>
@@ -500,14 +500,14 @@ export const AuthModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowInviteInput(true)}
-                      className="text-[11px] font-mono text-white/45 hover:text-[var(--accent)] flex items-center gap-1.5 mx-auto"
+                      className="text-xs font-mono text-white/65 hover:text-[var(--accent)] flex items-center gap-1.5 mx-auto"
                     >
                       <Ticket className="w-3 h-3" />
                       <span>{t('auth.haveInvite')}</span>
                     </button>
                   ) : (
                     <div className="space-y-1.5">
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-white/45">
+                      <label className="block text-xs font-mono uppercase tracking-wider text-white/65">
                         {t('auth.inviteLabel')}
                       </label>
                       <div className="flex gap-2">
@@ -516,13 +516,13 @@ export const AuthModal: React.FC = () => {
                           value={manualInvite}
                           onChange={(e) => handleApplyManualInvite(e.target.value)}
                           placeholder={t('auth.invitePlaceholder')}
-                          className="flex-1 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white uppercase placeholder-white/25 focus:outline-none"
+                          className="flex-1 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white uppercase placeholder-white/65 focus:outline-none"
                         />
                         {showInviteInput && !manualInvite && (
                           <button
                             type="button"
                             onClick={() => setShowInviteInput(false)}
-                            className="px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono text-white/50 hover:text-white"
+                            className="px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono text-white/70 hover:text-white"
                           >
                             {t('common.hide')}
                           </button>

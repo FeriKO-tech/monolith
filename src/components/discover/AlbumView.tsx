@@ -208,7 +208,7 @@ export const AlbumView: React.FC = () => {
           <span>{t('entity.backBtn')}</span>
         </button>
 
-        <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
+        <span className="text-xs font-mono uppercase tracking-widest text-white/65 truncate">
           {t('entity.releasePrefix', { title: album?.title || albumTargetId || '' })}
         </span>
       </div>
@@ -265,11 +265,11 @@ export const AlbumView: React.FC = () => {
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                  <span className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
                     {album.isPlaylist ? t('entity.playlistSetTag') : t('entity.albumReleaseTag')}
                   </span>
                   {album.source === 'soundcloud' && (
-                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[9px] font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
                       SC
                     </span>
                   )}
@@ -296,11 +296,11 @@ export const AlbumView: React.FC = () => {
                   />
                   {album.year && (
                     <>
-                      <span className="text-white/30">•</span>
+                      <span className="text-white/65">•</span>
                       <span>{album.year}</span>
                     </>
                   )}
-                  <span className="text-white/30">•</span>
+                  <span className="text-white/65">•</span>
                   <span>{formatTracksCount(album.tracks.length)}</span>
                 </div>
 
@@ -354,7 +354,7 @@ export const AlbumView: React.FC = () => {
                 <h3 className="font-display font-bold text-sm text-white">
                   {t('entity.albumEmptyTitle')}
                 </h3>
-                <p className="text-xs font-mono text-white/55 leading-relaxed">
+                <p className="text-xs font-mono text-white/70 leading-relaxed">
                   {t('entity.albumEmptyDesc')}
                 </p>
               </div>

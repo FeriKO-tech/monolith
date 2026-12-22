@@ -55,7 +55,7 @@ export const DiscordLiveBadge: React.FC = () => {
   return (
     <span
       data-discord-live-badge="true"
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/30 text-[11px] font-mono text-emerald-200 whitespace-nowrap"
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/30 text-xs font-mono text-emerald-200 whitespace-nowrap"
     >
       <span
         aria-hidden="true"

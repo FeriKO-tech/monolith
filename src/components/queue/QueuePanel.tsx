@@ -123,8 +123,8 @@ const QueueRow = React.memo<QueueRowProps>(
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold truncate">{track.title}</div>
           <div
-            className={`text-[10px] truncate flex items-center gap-1.5 ${
-              isCurrent ? 'opacity-75' : 'text-white/45'
+            className={`text-xs truncate flex items-center gap-1.5 ${
+              isCurrent ? 'opacity-75' : 'text-white/65'
             }`}
           >
             <span className="truncate">{track.artist}</span>
@@ -146,7 +146,7 @@ const QueueRow = React.memo<QueueRowProps>(
             className={`p-1.5 rounded transition-colors disabled:opacity-20 ${
               isCurrent
                 ? 'hover:bg-black/15'
-                : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/65 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={moveUpTitle}
             aria-label={moveUpTitle}
@@ -160,7 +160,7 @@ const QueueRow = React.memo<QueueRowProps>(
             className={`p-1.5 rounded transition-colors disabled:opacity-20 ${
               isCurrent
                 ? 'hover:bg-black/15'
-                : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/65 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={moveDownTitle}
             aria-label={moveDownTitle}
@@ -173,7 +173,7 @@ const QueueRow = React.memo<QueueRowProps>(
             className={`p-1.5 rounded transition-colors ${
               isCurrent
                 ? 'hover:bg-black/15'
-                : 'text-white/45 hover:text-rose-300 hover:bg-white/[0.08]'
+                : 'text-white/65 hover:text-rose-300 hover:bg-white/[0.08]'
             }`}
             title={removeTitle}
             aria-label={removeTitle}
@@ -378,23 +378,23 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
           <button
             type="button"
             onClick={() => setSubTab('upnext')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[var(--radius-sm)] text-xs font-mono font-semibold transition-all ${
               subTab === 'upnext'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                : 'text-white/55 hover:text-white/90 hover:bg-white/[0.04]'
+                : 'text-white/70 hover:text-white/90 hover:bg-white/[0.04]'
             }`}
           >
             <ListMusic className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t('queue.subTabUpNext')}</span>
-            <span className="text-[10px] opacity-75">({queue.length})</span>
+            <span className="text-xs opacity-75">({queue.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setSubTab('related')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[var(--radius-sm)] text-xs font-mono font-semibold transition-all ${
               subTab === 'related'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                : 'text-white/55 hover:text-white/90 hover:bg-white/[0.04]'
+                : 'text-white/70 hover:text-white/90 hover:bg-white/[0.04]'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -408,12 +408,12 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
           {!currentTrackId ? (
             <div className="py-12 text-center space-y-2">
               <Sparkles className="w-7 h-7 text-white/20 mx-auto" />
-              <p className="text-xs font-mono text-white/45 px-4">
+              <p className="text-xs font-mono text-white/65 px-4">
                 {t('queue.relatedEmptyHint')}
               </p>
             </div>
           ) : relatedTabLoading && relatedTabTracks.length === 0 ? (
-            <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-xs font-mono text-white/55">
+            <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-xs font-mono text-white/70">
               <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
               <span>{t('queue.relatedLoading')}</span>
             </div>
@@ -422,7 +422,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
               {/* Similar Tracks */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-white/55 flex items-center gap-1.5">
+                  <span className="text-xs font-mono uppercase tracking-widest text-white/70 flex items-center gap-1.5">
                     <Radio className="w-3 h-3 text-[var(--accent)]" />
                     <span>{t('queue.relatedTracksTitle')}</span>
                   </span>
@@ -430,7 +430,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                     type="button"
                     onClick={() => void fetchRelatedForCurrentTrack(true)}
                     disabled={relatedTabLoading}
-                    className="inline-flex items-center gap-1 text-[10px] font-mono text-white/45 hover:text-white transition-colors disabled:opacity-40"
+                    className="inline-flex items-center gap-1 text-xs font-mono text-white/65 hover:text-white transition-colors disabled:opacity-40"
                     title={t('queue.relatedRefreshBtn')}
                   >
                     <RefreshCw className={`w-3 h-3 ${relatedTabLoading ? 'animate-spin' : ''}`} />
@@ -439,7 +439,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                 </div>
 
                 {relatedTabTracks.length === 0 ? (
-                  <div className="py-6 text-center text-xs font-mono text-white/40 rounded-[var(--radius-md)] bg-white/[0.02] border border-[var(--border-subtle)]">
+                  <div className="py-6 text-center text-xs font-mono text-white/65 rounded-[var(--radius-md)] bg-white/[0.02] border border-[var(--border-subtle)]">
                     {t('queue.relatedNoResults')}
                   </div>
                 ) : (
@@ -471,12 +471,12 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                                 {tr.title}
                               </span>
                               {isSc && (
-                                <span className="font-mono text-[8px] px-1 rounded bg-white/[0.07] border border-white/15 text-white/65 shrink-0">
+                                <span className="font-mono text-xs px-1 rounded bg-white/[0.07] border border-white/15 text-white/65 shrink-0">
                                   SC
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] text-white/45 truncate flex items-center gap-1.5">
+                            <div className="text-xs text-white/65 truncate flex items-center gap-1.5">
                               <span className="truncate">{tr.artist}</span>
                               {tr.duration > 0 && (
                                 <span className="font-mono shrink-0">• {formatTime(tr.duration)}</span>
@@ -506,7 +506,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
               {/* Similar Artists */}
               {relatedTabArtists.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-white/55 flex items-center gap-1.5 px-0.5">
+                  <div className="text-xs font-mono uppercase tracking-widest text-white/70 flex items-center gap-1.5 px-0.5">
                     <Users className="w-3 h-3 text-[var(--accent)]" />
                     <span>{t('queue.relatedArtistsTitle')}</span>
                   </div>
@@ -534,7 +534,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                           className="rounded-full group-hover:scale-105 transition-transform"
                           alt={artist.name}
                         />
-                        <span className="text-[11px] font-display font-semibold text-white/85 group-hover:text-[var(--accent)] truncate w-full">
+                        <span className="text-xs font-display font-semibold text-white/85 group-hover:text-[var(--accent)] truncate w-full">
                           {artist.name}
                         </span>
                       </button>
@@ -563,7 +563,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                     ) : (
                       <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     )}
-                    <span className="text-[11px] font-display font-bold text-white truncate">
+                    <span className="text-xs font-display font-bold text-white truncate">
                       {radioContext.isLoading
                         ? t('queue.radioTuning')
                         : t('queue.radioSeedHeader', { title: radioContext.title })}
@@ -574,7 +574,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                     type="button"
                     onClick={handleSaveRadioClick}
                     disabled={queue.length === 0}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-[var(--accent)] text-white/90 hover:text-[var(--accent-foreground)] border border-white/15 text-[10px] font-mono font-semibold transition-colors shrink-0 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-[var(--accent)] text-white/90 hover:text-[var(--accent-foreground)] border border-white/15 text-xs font-mono font-semibold transition-colors shrink-0 disabled:opacity-40"
                     title={t('queue.saveTooltip')}
                   >
                     {radioSavedNotice ? (
@@ -601,7 +601,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                         type="button"
                         onClick={() => void setRadioFilter(chip.id)}
                         disabled={radioContext.isLoading}
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-mono whitespace-nowrap shrink-0 border transition-all disabled:opacity-60 ${
+                        className={`px-2.5 py-1 rounded-full text-xs font-mono whitespace-nowrap shrink-0 border transition-all disabled:opacity-60 ${
                           active
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                             : 'bg-black/35 text-white/65 border-white/10 hover:text-white hover:border-[var(--border-active)]'
@@ -621,7 +621,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                 <h3 className="font-display font-bold text-sm text-white truncate">
                   {t('queue.playQueue')}
                 </h3>
-                <span className="font-mono text-[11px] text-white/40 shrink-0">
+                <span className="font-mono text-xs text-white/65 shrink-0">
                   ({queue.length})
                 </span>
               </div>
@@ -631,7 +631,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                   <button
                     type="button"
                     onClick={handleArrangeBpmFlow}
-                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[10px] font-mono font-semibold transition-colors shrink-0"
+                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-xs font-mono font-semibold transition-colors shrink-0"
                     title={t('queue.bpmFlowTooltip')}
                   >
                     <Sparkles className="w-3 h-3 shrink-0" />
@@ -643,7 +643,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                   <button
                     type="button"
                     onClick={() => setShowSaveForm((v) => !v)}
-                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 transition-colors shrink-0"
+                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/80 transition-colors shrink-0"
                     title={t('queue.saveTooltip')}
                   >
                     {savedNotice ? (
@@ -664,7 +664,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                   <button
                     type="button"
                     onClick={clearQueue}
-                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-[10px] font-mono text-white/60 hover:text-rose-200 transition-colors shrink-0"
+                    className="flex items-center gap-1 px-2 py-1.5 min-h-[30px] rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-rose-500/20 border border-[var(--border-subtle)] hover:border-rose-400/40 text-xs font-mono text-white/60 hover:text-rose-200 transition-colors shrink-0"
                     title={t('queue.clearTooltip')}
                   >
                     <Trash2 className="w-3 h-3" />
@@ -690,7 +690,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                     onChange={(e) => setSaveName(e.target.value)}
                     placeholder={t('queue.playlistNamePlaceholder')}
                     autoFocus
-                    className="min-w-0 flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                    className="min-w-0 flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none font-mono"
                   />
                   <button
                     type="submit"
@@ -707,13 +707,13 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
             <div className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
               <div className="flex items-center gap-2 min-w-0">
                 <Radio
-                  className={`w-3.5 h-3.5 shrink-0 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/40'}`}
+                  className={`w-3.5 h-3.5 shrink-0 ${autoRadio ? 'text-[var(--accent)]' : 'text-white/65'}`}
                 />
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-white truncate">
+                  <div className="text-xs font-semibold text-white truncate">
                     {t('queue.autoRadioTitle')}
                   </div>
-                  <div className="text-[9px] font-mono text-white/40 truncate">
+                  <div className="text-xs font-mono text-white/65 truncate">
                     {t('queue.autoRadioDesc')}
                   </div>
                 </div>
@@ -747,7 +747,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
             {queue.length === 0 ? (
               <div className="py-12 text-center space-y-2">
                 <ListMusic className="w-7 h-7 text-white/20 mx-auto" />
-                <p className="text-xs font-mono text-white/40">
+                <p className="text-xs font-mono text-white/65">
                   {t('queue.emptyQueue')}
                 </p>
               </div>
@@ -791,7 +791,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                 <button
                   type="button"
                   onClick={() => setShowHistory((v) => !v)}
-                  className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] font-mono text-white/50 hover:text-white transition-colors"
+                  className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-mono text-white/70 hover:text-white transition-colors"
                 >
                   <span className="flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5" />
@@ -822,10 +822,10 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({ compact = false }) => {
                             className="rounded-[var(--radius-sm)] shrink-0 opacity-75"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="text-[11px] font-medium text-white/75 truncate">
+                            <div className="text-xs font-medium text-white/75 truncate">
                               {item.title}
                             </div>
-                            <div className="text-[10px] text-white/40 truncate">{item.artist}</div>
+                            <div className="text-xs text-white/65 truncate">{item.artist}</div>
                           </div>
                         </button>
                       ))}

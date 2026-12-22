@@ -688,7 +688,7 @@ export const CommandPalette: React.FC = () => {
               {isSearchingOnline ? (
                 <Loader2 className="w-5 h-5 text-white animate-spin" />
               ) : (
-                <Search className="w-5 h-5 text-white/50" />
+                <Search className="w-5 h-5 text-white/70" />
               )}
               <input
                 ref={inputRef}
@@ -701,9 +701,9 @@ export const CommandPalette: React.FC = () => {
                   setSelectedIndex(0);
                 }}
                 onKeyDown={handleKeyDown}
-                className="flex-1 bg-transparent text-sm text-white placeholder-white/40 focus:outline-none font-mono"
+                className="flex-1 bg-transparent text-sm text-white placeholder-white/65 focus:outline-none font-mono"
               />
-              <kbd className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/50 border border-white/[0.1]">
+              <kbd className="px-2 py-0.5 rounded text-xs font-mono bg-white/[0.08] text-white/70 border border-white/[0.1]">
                 ESC
               </kbd>
             </div>
@@ -711,7 +711,7 @@ export const CommandPalette: React.FC = () => {
             {/* Results List */}
             <div className="max-h-[380px] overflow-y-auto p-2 space-y-1">
               {filteredCommands.length === 0 ? (
-                <div className="py-12 text-center text-xs text-white/40 font-mono">
+                <div className="py-12 text-center text-xs text-white/65 font-mono">
                   {t('commandPalette.noResults')}
                 </div>
               ) : (
@@ -752,8 +752,8 @@ export const CommandPalette: React.FC = () => {
                           </div>
                           {item.subtitle && (
                             <div
-                              className={`text-[10px] font-mono truncate ${
-                                isSelected ? 'opacity-75' : 'text-white/40'
+                              className={`text-xs font-mono truncate ${
+                                isSelected ? 'opacity-75' : 'text-white/65'
                               }`}
                             >
                               {item.subtitle}
@@ -764,17 +764,17 @@ export const CommandPalette: React.FC = () => {
 
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[var(--radius-sm)] ${
+                          className={`text-xs font-mono uppercase px-1.5 py-0.5 rounded-[var(--radius-sm)] ${
                             isSelected
                               ? 'bg-black/15 text-[var(--accent-foreground)]'
-                              : 'bg-white/[0.05] text-white/40'
+                              : 'bg-white/[0.05] text-white/65'
                           }`}
                         >
                           {item.category}
                         </span>
                         {item.shortcut && (
                           <kbd
-                            className={`px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[10px] font-mono ${
+                            className={`px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono ${
                               isSelected
                                 ? 'bg-black/20 text-[var(--accent-foreground)]'
                                 : 'bg-white/[0.08] text-white/60'
@@ -791,7 +791,7 @@ export const CommandPalette: React.FC = () => {
             </div>
 
             {/* Footer Guide */}
-            <div className="px-4 py-2 border-t border-white/[0.06] bg-black/40 flex items-center justify-between text-[10px] font-mono text-white/40">
+            <div className="px-4 py-2 border-t border-white/[0.06] bg-black/40 flex items-center justify-between text-xs font-mono text-white/65">
               <span>{t('commandPalette.navGuide')}</span>
               <span>{t('commandPalette.selectGuide')}</span>
               <span>{t('commandPalette.closeGuide')}</span>

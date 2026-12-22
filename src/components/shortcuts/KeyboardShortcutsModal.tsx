@@ -68,7 +68,7 @@ export const KeyboardShortcutsModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.06]"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.06]"
                 aria-label={t('shortcuts.closeAria')}
               >
                 <X className="w-4 h-4" />
@@ -78,7 +78,7 @@ export const KeyboardShortcutsModal: React.FC = () => {
             <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 sm:py-5 space-y-5">
               {shortcutGroups.map((group) => (
                 <div key={group.title} className="space-y-2.5">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
+                  <div className="text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
                     {group.title}
                   </div>
                   <div className="space-y-1.5">
@@ -91,8 +91,8 @@ export const KeyboardShortcutsModal: React.FC = () => {
                         <div className="flex items-center gap-1 shrink-0 ml-3">
                           {item.keys.map((k, idx) => (
                             <React.Fragment key={`${k}-${idx}`}>
-                              {idx > 0 && <span className="text-[10px] text-white/30">+</span>}
-                              <kbd className="px-2 py-0.5 rounded bg-black/60 border border-[var(--border-active)] font-mono text-[10px] text-white font-semibold">
+                              {idx > 0 && <span className="text-xs text-white/65">+</span>}
+                              <kbd className="px-2 py-0.5 rounded bg-black/60 border border-[var(--border-active)] font-mono text-xs text-white font-semibold">
                                 {k}
                               </kbd>
                             </React.Fragment>

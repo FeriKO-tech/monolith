@@ -21,6 +21,7 @@ export interface HomeShelfCarouselProps {
   subtitle?: string;
   icon?: React.ReactNode;
   action?: React.ReactNode;
+  isFirstShelf?: boolean;
   children: React.ReactNode;
 }
 
@@ -29,6 +30,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
   subtitle,
   icon,
   action,
+  isFirstShelf = false,
   children,
 }) => {
   const { t } = useTranslation();
@@ -64,11 +66,14 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
   };
 
   return (
-    <section className="space-y-3">
+    <section
+      data-first-music-shelf={isFirstShelf ? 'true' : undefined}
+      className="space-y-2.5"
+    >
       <div className="flex items-end justify-between gap-3 px-0.5">
         <div className="min-w-0">
           {subtitle && (
-            <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[var(--accent)]/90 flex items-center gap-1.5 mb-0.5">
+            <div className="text-xs font-mono uppercase tracking-[0.14em] text-[var(--accent)] flex items-center gap-1.5 mb-0.5">
               {icon}
               <span className="truncate">{subtitle}</span>
             </div>
@@ -86,7 +91,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
               onClick={() => scrollByAmount(-1)}
               disabled={!canLeft}
               aria-label={t('discover.shelfScrollLeft')}
-              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none"
+              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -95,7 +100,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
               onClick={() => scrollByAmount(1)}
               disabled={!canRight}
               aria-label={t('discover.shelfScrollRight')}
-              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none"
+              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -130,7 +135,7 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
       <button
         type="button"
         onClick={onPlay}
-        className="group snap-start shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-all duration-200 text-left flex flex-col gap-2.5"
+        className="group snap-start shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-all duration-200 text-left flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <div className="relative w-full aspect-square rounded-[var(--radius-md)] overflow-hidden bg-black/60 border border-white/10">
           {covers.length >= 4 ? (
@@ -162,11 +167,11 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
-          <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-black/75 border border-white/15 text-[9px] font-mono uppercase tracking-wider text-white/90">
+          <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-black/80 border border-white/15 text-xs font-mono uppercase tracking-wider text-white/95">
             {isArchive ? (
-              <Clock className="w-2.5 h-2.5 text-[var(--accent)]" />
+              <Clock className="w-3 h-3 text-[var(--accent)]" />
             ) : (
-              <Sparkles className="w-2.5 h-2.5 text-[var(--accent)]" />
+              <Sparkles className="w-3 h-3 text-[var(--accent)]" />
             )}
             <span>MIX</span>
           </span>
@@ -177,13 +182,13 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
         </div>
 
         <div className="min-w-0 space-y-0.5 px-0.5">
-          <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+          <div className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
             {title}
           </div>
-          <div className="text-[10px] font-mono text-white/55 line-clamp-2 leading-snug">
+          <div className="text-xs font-mono text-white/70 line-clamp-2 leading-snug">
             {description}
           </div>
-          <div className="text-[9px] font-mono uppercase tracking-wider text-[var(--accent)]/80 pt-0.5">
+          <div className="text-xs font-mono uppercase tracking-wider text-[var(--accent)] pt-0.5">
             {tracksCountLabel}
           </div>
         </div>
@@ -239,7 +244,7 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
             onPlay(track);
           }
         }}
-        className={`group snap-start shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-all duration-200 cursor-pointer flex flex-col gap-2 ${
+        className={`group snap-start shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-all duration-200 cursor-pointer flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
           isCurrent
             ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
             : 'bg-[var(--bg-surface)]/90 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05]'
@@ -257,7 +262,7 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
           />
 
           {isSc && (
-            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[8px] font-mono uppercase bg-black/75 border border-white/15 text-white/80">
+            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase bg-black/80 border border-white/15 text-white/90">
               SC
             </span>
           )}
@@ -276,7 +281,7 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
         </div>
 
         <div className="min-w-0 px-0.5">
-          <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+          <div className="text-sm font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
             {track.title}
           </div>
           <button
@@ -285,7 +290,7 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
               e.stopPropagation();
               onOpenArtist?.(track);
             }}
-            className="block w-full text-left text-[10px] font-mono text-white/50 hover:text-white/90 truncate mt-0.5 transition-colors"
+            className="block w-full text-left text-xs font-mono text-white/70 hover:text-white truncate mt-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-sm"
           >
             {track.artist}
           </button>
@@ -309,7 +314,7 @@ export const ShelfArtistCircleCard: React.FC<ShelfArtistCircleCardProps> = React
       <button
         type="button"
         onClick={() => onOpen(artist)}
-        className="group snap-start shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all duration-200 flex flex-col items-center justify-center text-center gap-2.5"
+        className="group snap-start shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all duration-200 flex flex-col items-center justify-center text-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <div className="relative">
           <CoverArt
@@ -321,16 +326,16 @@ export const ShelfArtistCircleCard: React.FC<ShelfArtistCircleCardProps> = React
             alt={artist.name}
           />
           {artist.source === 'soundcloud' && (
-            <span className="absolute -bottom-1 right-0 px-1.5 py-0.5 rounded-full text-[8px] font-mono uppercase bg-black/85 border border-white/20 text-white/80">
+            <span className="absolute -bottom-1 right-0 px-1.5 py-0.5 rounded-full text-xs font-mono uppercase bg-black/85 border border-white/20 text-white/90">
               SC
             </span>
           )}
         </div>
         <div className="w-full min-w-0">
-          <div className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+          <div className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
             {artist.name}
           </div>
-          <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+          <div className="text-xs font-mono text-white/70 truncate mt-0.5">
             {subtitle}
           </div>
         </div>

@@ -353,7 +353,7 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={handleBrandSecretClick}
-            className="flex items-center gap-2 min-w-0 text-left focus:outline-none"
+            className="flex items-center gap-2 min-w-0 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label="ECHOLITH"
           >
             <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)]">
@@ -367,7 +367,7 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={handleBrandSecretClick}
-            className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)] focus:outline-none"
+            className="w-7 h-7 mx-auto rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label="ECHOLITH"
           >
             <BrandLogo className="w-4 h-4" />
@@ -375,9 +375,10 @@ export const Sidebar: React.FC = () => {
         )}
 
         <button
+          type="button"
           onClick={toggleSidebar}
           aria-label={sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
-          className="p-1.5 rounded-md text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0 ml-1"
+          className="p-1.5 rounded-md text-white/70 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0 ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           {sidebarCollapsed ? (
             <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
@@ -389,7 +390,7 @@ export const Sidebar: React.FC = () => {
 
       {/* Main Navigation */}
       <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
-        <div className="px-3 mb-2 text-[10px] font-mono-num font-semibold uppercase tracking-widest text-white/40">
+        <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/65">
           {!sidebarCollapsed && t('nav.navigation')}
         </div>
 
@@ -400,17 +401,18 @@ export const Sidebar: React.FC = () => {
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => setActivePage(item.id)}
               title={sidebarCollapsed ? item.label : undefined}
-              className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-[var(--radius-md)] text-sm transition-colors duration-150 group ${
+              className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-[var(--radius-md)] text-sm transition-colors duration-150 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 isActive
                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.04]'
+                  : 'text-white/75 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <Icon
                 className={`w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
-                  isActive ? 'text-[var(--accent-foreground)]' : 'text-white/70'
+                  isActive ? 'text-[var(--accent-foreground)]' : 'text-white/80'
                 }`}
                 strokeWidth={1.5}
               />
@@ -424,18 +426,19 @@ export const Sidebar: React.FC = () => {
         {/* Pinned Playlists Section */}
         {!sidebarCollapsed && (
           <div className="pt-6">
-            <div className="px-3 mb-2 text-[10px] font-mono-num font-semibold uppercase tracking-widest text-white/40 truncate">
+            <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/65 truncate">
               {t('nav.playlists')} ({playlists.length})
             </div>
             <div className="space-y-0.5">
               {playlists.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-white/30 italic">
+                <div className="px-3 py-2 text-xs text-white/65 italic">
                   {t('nav.noSavedPlaylists')}
                 </div>
               ) : (
                 playlists.map((pl) => (
                   <button
                     key={pl.id}
+                    type="button"
                     onClick={() => {
                       try {
                         sessionStorage.setItem('monolith_open_playlist_id', pl.id);
@@ -447,9 +450,9 @@ export const Sidebar: React.FC = () => {
                       }
                       setActivePage('playlists');
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs text-white/60 hover:text-white hover:bg-white/[0.04] transition-colors truncate text-left"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs text-white/75 hover:text-white hover:bg-white/[0.04] transition-colors truncate text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
-                    <Disc3 className="w-3.5 h-3.5 shrink-0 text-white/40" />
+                    <Disc3 className="w-3.5 h-3.5 shrink-0 text-white/65" />
                     <span className="truncate">{pl.name}</span>
                   </button>
                 ))
@@ -497,15 +500,15 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setFriendsModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="font-medium truncate">{t('friends.navLabel')}</span>
                   </span>
-                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                  <span className="font-mono text-xs uppercase text-[var(--accent)] shrink-0 whitespace-nowrap flex items-center gap-1.5">
                     {incomingFriendRequestCount > 0 ? (
-                      <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-black text-[9px] shadow-[0_0_8px_var(--accent)]">
+                      <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-black text-xs shadow-[0_0_8px_var(--accent)] leading-none">
                         {incomingFriendRequestCount}
                       </span>
                     ) : friendUids.length > 0 ? (
@@ -524,13 +527,13 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setPulseModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Activity className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="font-medium truncate">{t('header.pulseLabel')}</span>
                   </span>
-                  <span className="font-mono text-[9px] uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
+                  <span className="font-mono text-xs uppercase text-[var(--accent)] shrink-0 whitespace-nowrap">
                     {t('sidebar.pulseStatsBadge')}
                   </span>
                 </button>
@@ -543,7 +546,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setThemeStudioOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Palette className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -566,7 +569,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setScrobbleModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -587,7 +590,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setSupportModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Heart className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -605,7 +608,7 @@ export const Sidebar: React.FC = () => {
                       setProfileMenuOpen(false);
                       setIsInstallModalOpen(true);
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Smartphone className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -622,7 +625,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setFeedbackModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -638,13 +641,13 @@ export const Sidebar: React.FC = () => {
                   role="menuitem"
                   data-discord-link="profile-menu"
                   onClick={() => setProfileMenuOpen(false)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <DiscordIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="font-medium truncate">{t('support.discordNavLabel')}</span>
                   </span>
-                  <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+                  <ExternalLink className="w-3.5 h-3.5 text-white/65 shrink-0" />
                 </a>
 
                 {/* 9. Telegram Community Chat */}
@@ -656,19 +659,19 @@ export const Sidebar: React.FC = () => {
                     role="menuitem"
                     data-telegram-link="profile-menu"
                     onClick={() => setProfileMenuOpen(false)}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/90 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <TelegramIcon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                       <span className="font-medium truncate">{t('support.telegramNavLabel')}</span>
                     </span>
-                    <ExternalLink className="w-3 h-3 text-white/35 shrink-0" />
+                    <ExternalLink className="w-3.5 h-3.5 text-white/65 shrink-0" />
                   </a>
                 )}
 
                 {/* 8. Inline Language Switcher (EN | UA | RU) */}
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-white/[0.05]">
-                  <span className="flex items-center gap-1.5 text-[10px] font-mono text-white/60 min-w-0 truncate">
+                  <span className="flex items-center gap-1.5 text-xs font-mono text-white/75 min-w-0 truncate">
                     <Globe className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="truncate">{t('sidebar.language')}</span>
                   </span>
@@ -680,10 +683,10 @@ export const Sidebar: React.FC = () => {
                           key={loc}
                           type="button"
                           onClick={() => setLocale(loc)}
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition-colors ${
+                          className={`px-1.5 py-0.5 rounded text-xs font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                             isSelected
                               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-sm'
-                              : 'text-white/55 hover:text-white'
+                              : 'text-white/75 hover:text-white'
                           }`}
                         >
                           {LOCALE_BUTTON_LABELS[loc]}
@@ -701,7 +704,7 @@ export const Sidebar: React.FC = () => {
                     setProfileMenuOpen(false);
                     setNodeModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 font-mono text-[10px]"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${nodeDotColorClass}`} />
@@ -709,7 +712,7 @@ export const Sidebar: React.FC = () => {
                       {t('sidebar.nodeLabel')}: {nodeStatusText}
                     </span>
                   </span>
-                  <Server className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                  <Server className="w-3.5 h-3.5 text-white/65 shrink-0" />
                 </button>
 
                 {/* 7. Check for Updates (Desktop / Mobile Native + Web UI) */}
@@ -727,7 +730,7 @@ export const Sidebar: React.FC = () => {
                       }
                     });
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 disabled:opacity-65"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] hover:bg-white/[0.06] text-white/85 transition-colors duration-150 disabled:opacity-65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <RefreshCw
@@ -739,7 +742,7 @@ export const Sidebar: React.FC = () => {
                       {isCheckingUpdates ? t('update.checkingStatus') : t('update.checkUpdatesBtn')}
                     </span>
                   </span>
-                  <span className="font-mono text-[10px] text-white/40 shrink-0">
+                  <span className="font-mono text-xs text-white/70 shrink-0">
                     {appVersionLabel}
                   </span>
                 </button>
@@ -755,7 +758,7 @@ export const Sidebar: React.FC = () => {
                         setProfileMenuOpen(false);
                         signOutUser();
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-rose-300/90 hover:text-rose-200 hover:bg-rose-500/15 transition-colors duration-150 font-mono text-[11px]"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-rose-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors duration-150 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       <LogOut className="w-3.5 h-3.5 shrink-0" />
                       <span>{t('sidebar.signOut')}</span>
@@ -773,13 +776,13 @@ export const Sidebar: React.FC = () => {
                           setAuthModalOpen(true);
                         }}
                         title={t('sidebar.signInSyncTooltip')}
-                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white font-mono text-[11px] transition-colors"
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-white font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <span className="flex items-center gap-2 truncate">
                           <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
                           <span className="truncate">{t('sidebar.localSignIn')}</span>
                         </span>
-                        <LogIn className="w-3.5 h-3.5 text-white/55 shrink-0" />
+                        <LogIn className="w-3.5 h-3.5 text-white/70 shrink-0" />
                       </button>
                     </>
                   )
@@ -797,7 +800,7 @@ export const Sidebar: React.FC = () => {
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t('header.menuLabel')}
-                className={`w-full flex items-center justify-between gap-2 p-2 rounded-[var(--radius-md)] border transition-colors duration-150 ${
+                className={`w-full flex items-center justify-between gap-2 p-2 rounded-[var(--radius-md)] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   profileMenuOpen
                     ? 'bg-white/[0.08] border-[var(--border-active)]'
                     : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08]'
@@ -835,11 +838,11 @@ export const Sidebar: React.FC = () => {
                       </span>
                       <SupporterBadge tier={supporterTier} compact />
                     </div>
-                    <div className="flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider text-white/50 truncate">
+                    <div className="flex items-center gap-1 text-xs font-mono uppercase tracking-wider text-white/70 truncate">
                       {cloudSyncStatus === 'syncing' ? (
-                        <RefreshCw className="w-2.5 h-2.5 animate-spin text-white shrink-0" />
+                        <RefreshCw className="w-3 h-3 animate-spin text-white shrink-0" />
                       ) : (
-                        <Cloud className="w-2.5 h-2.5 text-white/80 shrink-0" />
+                        <Cloud className="w-3 h-3 text-white/80 shrink-0" />
                       )}
                       <span className="truncate">
                         {cloudSyncStatus === 'syncing'
@@ -851,7 +854,7 @@ export const Sidebar: React.FC = () => {
                 </div>
 
                 <ChevronUp
-                  className={`w-4 h-4 text-white/45 shrink-0 transition-transform duration-200 ${
+                  className={`w-4 h-4 text-white/70 shrink-0 transition-transform duration-200 ${
                     profileMenuOpen ? 'rotate-180 text-white' : ''
                   }`}
                 />
@@ -863,7 +866,7 @@ export const Sidebar: React.FC = () => {
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t('header.menuLabel')}
-                className={`relative w-9 h-9 mx-auto rounded-full border flex items-center justify-center transition-colors duration-150 ${
+                className={`relative w-9 h-9 mx-auto rounded-full border flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   profileMenuOpen
                     ? 'bg-white/[0.16] border-[var(--border-active)]'
                     : 'bg-white/[0.08] border-white/20 hover:bg-white/[0.15]'
@@ -896,13 +899,13 @@ export const Sidebar: React.FC = () => {
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
                 title={t('sidebar.signInSyncTooltip')}
-                className="flex-1 min-w-0 flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white font-mono text-[11px] active:scale-[0.98] transition-colors"
+                className="flex-1 min-w-0 flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-white font-mono text-xs active:scale-[0.98] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <span className="flex items-center gap-2 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
                   <span className="truncate">{t('sidebar.localSignIn')}</span>
                 </span>
-                <LogIn className="w-3.5 h-3.5 text-white/55 shrink-0" />
+                <LogIn className="w-3.5 h-3.5 text-white/70 shrink-0" />
               </button>
 
               <button
@@ -911,10 +914,10 @@ export const Sidebar: React.FC = () => {
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t('header.menuLabel')}
-                className={`relative w-9 h-9 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 transition-colors duration-150 ${
+                className={`relative w-9 h-9 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   profileMenuOpen
                     ? 'bg-white/[0.12] border-[var(--border-active)] text-white'
-                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-[var(--border-subtle)] text-white/75 hover:text-white'
+                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-[var(--border-subtle)] text-white/80 hover:text-white'
                 }`}
               >
                 <Settings className="w-4 h-4" />
@@ -930,10 +933,10 @@ export const Sidebar: React.FC = () => {
               aria-expanded={profileMenuOpen}
               aria-haspopup="menu"
               aria-label={t('header.menuLabel')}
-              className={`relative w-9 h-9 mx-auto rounded-[var(--radius-md)] border flex items-center justify-center transition-colors duration-150 ${
+              className={`relative w-9 h-9 mx-auto rounded-[var(--radius-md)] border flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 profileMenuOpen
                   ? 'bg-white/[0.14] border-[var(--border-active)] text-white'
-                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-[var(--border-subtle)] text-white/80 hover:text-white'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-[var(--border-subtle)] text-white/85 hover:text-white'
               }`}
             >
               <User className="w-4 h-4" />
@@ -950,7 +953,7 @@ export const Sidebar: React.FC = () => {
         {!sidebarCollapsed ? (
           <div className="flex flex-col gap-1.5 p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-white/50 truncate">
+              <span className="text-xs font-mono uppercase tracking-wider text-white/70 truncate">
                 {t('sidebar.telemetry')}
               </span>
               <span
@@ -966,29 +969,29 @@ export const Sidebar: React.FC = () => {
             <span className="font-mono text-xs font-semibold text-white tracking-tight truncate">
               {telemetry.sourceLabel}
             </span>
-            <span className="font-mono text-[10px] text-white/45 truncate">
+            <span className="font-mono text-xs text-white/70 truncate">
               {telemetry.detailLabel}
             </span>
             {currentTrack && (
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 <span
-                  className={`px-1.5 py-0.2 rounded font-mono text-[9px] font-semibold border ${
+                  className={`px-1.5 py-0.5 rounded font-mono text-xs font-semibold border leading-none ${
                     telemetry.dspActive
                       ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
-                      : 'bg-black/35 border-[var(--border-subtle)] text-white/45'
+                      : 'bg-black/35 border-[var(--border-subtle)] text-white/70'
                   }`}
                 >
                   {telemetry.dspActive ? t('sidebar.dspActiveOn') : t('sidebar.dspActiveOff')}
                 </span>
                 {telemetry.standbyReady && (
-                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/35 font-mono text-[9px] text-emerald-300 font-semibold">
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 font-mono text-xs text-emerald-300 font-semibold leading-none">
                     {t('sidebar.standbyReady')}
                   </span>
                 )}
                 {telemetry.dspFlags.map((flag) => (
                   <span
                     key={flag}
-                    className="px-1.5 py-0.2 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[9px] text-[var(--accent)] font-semibold"
+                    className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs text-[var(--accent)] font-semibold leading-none"
                   >
                     {flag}
                   </span>

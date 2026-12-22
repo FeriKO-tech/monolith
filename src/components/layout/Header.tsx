@@ -306,7 +306,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setActivePage('discover')}
-            className="md:hidden flex items-center gap-2 min-w-0"
+            className="md:hidden flex items-center gap-2 min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label="ECHOLITH"
           >
             <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)]">
@@ -323,7 +323,7 @@ export const Header: React.FC = () => {
             onClick={() => setNodeModalOpen(true)}
             title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
             aria-label={t('sidebar.nodeTooltip', { status: nodeStatusText })}
-            className="md:hidden w-7 h-7 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0"
+            className="md:hidden w-7 h-7 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
@@ -338,7 +338,7 @@ export const Header: React.FC = () => {
 
           <h1 className="hidden md:flex font-display text-lg font-bold tracking-tight text-white items-center gap-2 min-w-0 truncate">
             <span className="truncate">{getPageTitle()}</span>
-            <span className="hidden xl:inline-block px-2 py-0.5 text-[9px] font-mono tracking-widest uppercase rounded-full bg-white/[0.08] text-white/60 shrink-0">
+            <span className="hidden xl:inline-block px-2 py-0.5 text-xs font-mono tracking-wider uppercase rounded-full bg-white/[0.08] text-white/75 shrink-0">
               {t('header.audioLab')}
             </span>
           </h1>
@@ -354,10 +354,10 @@ export const Header: React.FC = () => {
                 setLibraryFilterTab('offline');
                 setActivePage('library');
               }}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-amber-500/15 border border-amber-400/40 text-amber-200 font-mono text-[10px] font-bold hover:bg-amber-500/25 transition-colors"
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-amber-500/15 border border-amber-400/40 text-amber-200 font-mono text-xs font-bold hover:bg-amber-500/25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               title={t('header.offlineModeTooltip')}
             >
-              <WifiOff className="w-3 h-3 shrink-0" />
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
               <span>{t('header.offlineMode')}</span>
               <span className="hidden xl:inline opacity-85">{t('header.offlineVaultShort')}</span>
             </button>
@@ -370,9 +370,9 @@ export const Header: React.FC = () => {
                 <button
                   type="button"
                   onClick={tapToSyncJamAudio}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold shadow-[var(--glow-shadow)] animate-pulse"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold shadow-[var(--glow-shadow)] animate-pulse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <Volume2 className="w-3 h-3" />
+                  <Volume2 className="w-3.5 h-3.5" />
                   <span>{t('header.tapToSyncAudio')}</span>
                 </button>
               )}
@@ -380,9 +380,9 @@ export const Header: React.FC = () => {
                 type="button"
                 onClick={() => setJamModalOpen(true)}
                 title={t('header.jamTooltip', { roomId: jamRoom.roomId })}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-[10px] font-bold hover:bg-[var(--accent)]/25 transition-colors"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] font-mono text-xs font-bold hover:bg-[var(--accent)]/25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <Radio className="w-3 h-3 animate-pulse shrink-0" />
+                <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
                 <span>
                   {t('header.listeningCount', {
                     count: Object.keys(jamRoom.participants || {}).length,
@@ -396,16 +396,16 @@ export const Header: React.FC = () => {
                 type="button"
                 onClick={() => void rejoinLastJamRoom()}
                 title={t('jam.rejoinCardTitle', { roomId: rejoinableJamRoom.roomId })}
-                className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[var(--accent)] hover:text-white transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 text-xs font-mono font-bold text-[var(--accent)] hover:text-white transition-colors whitespace-nowrap rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                 <span>{t('jam.returnToJamBtn')}</span>
-                <span className="hidden xl:inline text-white/60">({rejoinableJamRoom.roomId})</span>
+                <span className="hidden xl:inline text-white/70">({rejoinableJamRoom.roomId})</span>
               </button>
               <button
                 type="button"
                 onClick={dismissRejoinJam}
-                className="p-1 rounded-full text-white/45 hover:text-white transition-colors"
+                className="p-1 rounded-full text-white/70 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 aria-label={t('common.close')}
               >
                 <X className="w-3 h-3" />
@@ -416,17 +416,17 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setJamModalOpen(true)}
               title={t('sidebar.jamTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/75 hover:text-white transition-all"
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <Radio className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
-              <span className="hidden lg:inline text-[11px] font-mono text-white/75">
+              <span className="hidden lg:inline text-xs font-mono text-white/85">
                 {t('header.jamLabel')}
               </span>
             </button>
           )}
 
-          {/* Mobile Connect Devices Button (< md, signed-in users only) */}
-          {authUser && <ConnectDevicesButton variant="header" />}
+          {/* Global Connect Devices modal listener + mobile header button (< md when signed in) */}
+          <ConnectDevicesButton variant="header" />
 
           {/* Mobile Quick Search / Command Icon (< md) */}
           <button
@@ -434,26 +434,27 @@ export const Header: React.FC = () => {
             onClick={() => setCommandPaletteOpen(true)}
             title={t('header.quickCommandTooltip')}
             aria-label={t('header.quickCommand')}
-            className="md:hidden h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/80 hover:text-white transition-colors shrink-0"
+            className="md:hidden h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/85 hover:text-white transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} />
           </button>
 
           {/* Desktop Quick Command Palette Launcher */}
           <button
+            type="button"
             onClick={() => setCommandPaletteOpen(true)}
-            className="hidden md:flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group shrink-0"
+            className="hidden md:flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             title={t('header.quickCommandTooltip')}
             aria-label={t('header.quickCommand')}
           >
             <Search
-              className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-colors"
+              className="w-3.5 h-3.5 text-white/75 group-hover:text-white transition-colors"
               strokeWidth={1.5}
             />
-            <span className="hidden xl:inline text-xs text-white/50 group-hover:text-white/90 transition-colors">
+            <span className="hidden xl:inline text-xs text-white/75 group-hover:text-white transition-colors">
               {t('header.quickCommand')}
             </span>
-            <kbd className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/[0.08] text-white/60 border border-white/[0.1]">
+            <kbd className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-mono bg-white/[0.08] text-white/80 border border-white/[0.12] leading-none">
               {isMac ? '⌘K' : 'Ctrl+K'}
             </kbd>
           </button>
@@ -469,12 +470,14 @@ export const Header: React.FC = () => {
               return (
                 <button
                   key={mode.id}
+                  type="button"
                   onClick={() => setVisualizerMode(mode.id)}
                   title={mode.label}
-                  className={`p-1.5 rounded-[var(--radius-sm)] transition-all ${
+                  aria-label={mode.label}
+                  className={`p-1.5 rounded-[var(--radius-sm)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     isSelected
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                      : 'text-white/40 hover:text-white/80'
+                      : 'text-white/70 hover:text-white'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -489,7 +492,7 @@ export const Header: React.FC = () => {
             onClick={() => setGuideModalOpen(true)}
             title={t('guide.navTooltip')}
             aria-label={t('guide.navLabel')}
-            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-[var(--accent)] transition-all shrink-0"
+            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-[var(--accent)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
               <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.6" />
@@ -498,16 +501,18 @@ export const Header: React.FC = () => {
             </svg>
           </button>
 
-          {/* Desktop Quick DSP Studio Toggle (mobile accesses FX inside Menu drawer) */}
+          {/* Desktop Primary DSP Studio Toggle (single desktop entry; mobile accesses FX in Menu sheet) */}
           <button
             type="button"
+            data-header-dsp-btn="true"
             onClick={() => setRightPanel(rightPanel === 'dsp' ? null : 'dsp')}
             title={t('header.dspFx')}
             aria-label={t('header.dspFx')}
-            className={`hidden md:flex items-center justify-center gap-1.5 px-2 lg:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 ${
+            aria-pressed={rightPanel === 'dsp'}
+            className={`hidden md:flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               rightPanel === 'dsp'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                : 'bg-white/[0.05] text-white/80 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.08]'
+                : 'bg-white/[0.05] text-white/85 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.08]'
             }`}
           >
             <Sliders className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
@@ -520,7 +525,7 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setAuthModalOpen(true)}
               title={t('sidebar.signInSyncTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/80 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-[11px] transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/85 shrink-0" />
               <span>{t('header.localSignIn')}</span>
@@ -534,14 +539,14 @@ export const Header: React.FC = () => {
             title={t('header.menuLabel')}
             aria-label={t('header.menuLabel')}
             aria-expanded={mobileMenuOpen}
-            className={`relative md:hidden h-9 px-2.5 flex items-center justify-center gap-1 rounded-[var(--radius-md)] border transition-colors shrink-0 ${
+            className={`relative md:hidden h-9 px-2.5 flex items-center justify-center gap-1 rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               mobileMenuOpen
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                 : 'bg-white/[0.05] border-white/[0.1] text-white/85 hover:text-white'
             }`}
           >
             {authUser ? (
-              <span className="w-5 h-5 rounded-full bg-white text-black font-bold text-[10px] flex items-center justify-center shrink-0">
+              <span className="w-5 h-5 rounded-full bg-white text-black font-bold text-xs flex items-center justify-center shrink-0">
                 {userInitial}
               </span>
             ) : (
@@ -662,10 +667,10 @@ export const Header: React.FC = () => {
                             </span>
                           )}
                           <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">
+                            <div className="text-sm font-semibold text-white truncate">
                               {authUser.displayName || authUser.email}
                             </div>
-                            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] truncate">
+                            <div className="text-xs font-mono uppercase tracking-wider text-[var(--accent)] truncate">
                               {cloudSyncStatus === 'syncing'
                                 ? t('sidebar.cloudSyncing')
                                 : t('sidebar.cloudSynced')}
@@ -679,7 +684,7 @@ export const Header: React.FC = () => {
                             closeMobileMenu();
                             setAuthModalOpen(true);
                           }}
-                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-[var(--border-subtle)] text-white/85 font-mono text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition-all"
+                          className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-[var(--border-subtle)] text-white/90 font-mono text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
                           <span className="truncate">{t('header.localSignIn')}</span>
@@ -695,7 +700,7 @@ export const Header: React.FC = () => {
                           }}
                           title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
                           aria-label={`${t('header.nodePrefix')}: ${nodeStatusText}`}
-                          className="h-9 px-2.5 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-white/[0.09] flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-white/80 transition-colors"
+                          className="h-10 px-2.5 rounded-xl bg-white/[0.05] active:bg-white/[0.1] border border-white/[0.09] flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-white/85 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <span className={`w-2 h-2 rounded-full shrink-0 ${nodeDotClass}`} />
                           <span>{t('header.nodePrefix')}</span>
@@ -710,7 +715,7 @@ export const Header: React.FC = () => {
                             }}
                             title={t('sidebar.signOut')}
                             aria-label={t('sidebar.signOut')}
-                            className="h-9 w-9 rounded-xl bg-white/[0.04] hover:bg-rose-500/15 active:bg-rose-500/20 border border-white/[0.08] active:border-rose-400/35 text-white/65 hover:text-rose-300 active:text-rose-300 flex items-center justify-center transition-colors"
+                            className="h-10 w-10 rounded-xl bg-white/[0.04] hover:bg-rose-500/15 active:bg-rose-500/20 border border-white/[0.08] active:border-rose-400/35 text-white/75 hover:text-rose-300 active:text-rose-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           >
                             <LogOut className="w-4 h-4 shrink-0" />
                           </button>
@@ -727,7 +732,7 @@ export const Header: React.FC = () => {
                           setActivePage('library');
                           closeMobileMenu();
                         }}
-                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-mono text-[11px] active:scale-[0.99] transition-transform"
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-mono text-xs active:scale-[0.99] transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <WifiOff className="w-3.5 h-3.5 shrink-0" />
@@ -735,7 +740,7 @@ export const Header: React.FC = () => {
                             {t('header.offlineMode')} {t('header.offlineVaultShort')}
                           </span>
                         </span>
-                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
                       </button>
                     )}
 
@@ -747,7 +752,7 @@ export const Header: React.FC = () => {
                             void rejoinLastJamRoom();
                             closeMobileMenu();
                           }}
-                          className="flex-1 flex items-center gap-2 min-w-0 text-left text-[11px] font-mono font-bold text-[var(--accent)]"
+                          className="flex-1 flex items-center gap-2 min-w-0 text-left text-xs font-mono font-bold text-[var(--accent)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                           <span className="truncate">
@@ -757,7 +762,7 @@ export const Header: React.FC = () => {
                         <button
                           type="button"
                           onClick={dismissRejoinJam}
-                          className="p-1 text-white/55 hover:text-white shrink-0"
+                          className="p-1 rounded text-white/70 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           aria-label={t('common.close')}
                         >
                           <X className="w-3.5 h-3.5" />
@@ -772,7 +777,7 @@ export const Header: React.FC = () => {
                           tapToSyncJamAudio();
                           closeMobileMenu();
                         }}
-                        className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-mono font-bold text-[11px]"
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] font-mono font-bold text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <Volume2 className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">{t('header.tapToSyncAudio')}</span>
@@ -788,7 +793,7 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setRightPanel(rightPanel === 'dsp' ? null : 'dsp');
                         }}
-                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all ${
+                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                           rightPanel === 'dsp'
                             ? 'bg-[var(--accent)]/18 border-[var(--accent)] text-[var(--accent)] shadow-[var(--glow-shadow)]'
                             : 'bg-white/[0.04] border-white/[0.08] text-white/90 active:bg-white/[0.08]'
@@ -799,7 +804,7 @@ export const Header: React.FC = () => {
                             rightPanel === 'dsp' ? 'text-[var(--accent)]' : 'text-[var(--accent)]'
                           }`}
                         />
-                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                        <span className="text-xs font-medium leading-none truncate max-w-full">
                           {t('header.tileDsp')}
                         </span>
                       </button>
@@ -813,10 +818,10 @@ export const Header: React.FC = () => {
                             closeMobileMenu();
                             setEdgeModeOpen(true);
                           }}
-                          className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                          className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <ScanLine className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
-                          <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                          <span className="text-xs font-medium leading-none truncate max-w-full">
                             {t('header.tileEdge')}
                           </span>
                         </button>
@@ -829,10 +834,10 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setCarModeOpen(true);
                         }}
-                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <Car className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
-                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                        <span className="text-xs font-medium leading-none truncate max-w-full">
                           {t('header.tileCar')}
                         </span>
                       </button>
@@ -844,14 +849,14 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setJamModalOpen(true);
                         }}
-                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all ${
+                        className={`relative h-16 px-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                           jamRoom
                             ? 'bg-[var(--accent)]/14 border-[var(--border-active)] text-white'
                             : 'bg-white/[0.04] border-white/[0.08] text-white/90 active:bg-white/[0.08]'
                         }`}
                       >
                         {jamRoom && (
-                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black leading-none">
+                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-black leading-none">
                             <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                             <span>{jamParticipantCount}</span>
                           </span>
@@ -861,7 +866,7 @@ export const Header: React.FC = () => {
                             jamRoom ? 'animate-pulse' : ''
                           }`}
                         />
-                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                        <span className="text-xs font-medium leading-none truncate max-w-full">
                           {t('header.jamLabel')}
                         </span>
                       </button>
@@ -873,15 +878,15 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setFriendsModalOpen(true);
                         }}
-                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         {incomingFriendRequestCount > 0 && (
-                          <span className="absolute top-1.5 right-1.5 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-black leading-none">
+                          <span className="absolute top-1.5 right-1.5 inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-black leading-none">
                             {incomingFriendRequestCount}
                           </span>
                         )}
                         <Users className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
-                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                        <span className="text-xs font-medium leading-none truncate max-w-full">
                           {t('header.tileFriends')}
                         </span>
                       </button>
@@ -893,10 +898,10 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setPulseModalOpen(true);
                         }}
-                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all"
+                        className="relative h-16 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <Activity className="w-[18px] h-[18px] text-[var(--accent)] shrink-0" />
-                        <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                        <span className="text-xs font-medium leading-none truncate max-w-full">
                           {t('header.pulseLabel')}
                         </span>
                       </button>
@@ -910,7 +915,7 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setThemeStudioOpen(true);
                         }}
-                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all"
+                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <Palette className="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -929,13 +934,13 @@ export const Header: React.FC = () => {
                         type="button"
                         data-mobile-menu-settings-btn="true"
                         onClick={() => setMobileMenuView('settings')}
-                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all"
+                        className="h-11 px-3 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] active:scale-[0.98] flex items-center justify-between gap-2 text-xs font-medium text-white/90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <Settings className="w-4 h-4 text-[var(--accent)] shrink-0" />
                           <span className="truncate">{t('header.settingsLabel')}</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-white/65 shrink-0" />
                       </button>
                     </div>
 
@@ -952,10 +957,10 @@ export const Header: React.FC = () => {
                           rel="noopener noreferrer"
                           data-telegram-link="mobile-menu"
                           onClick={closeMobileMenu}
-                          className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                          className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/85 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <TelegramIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                          <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                          <span className="text-xs font-mono leading-none truncate max-w-full">
                             {t('header.telegramShort')}
                           </span>
                         </a>
@@ -967,10 +972,10 @@ export const Header: React.FC = () => {
                         rel="noopener noreferrer"
                         data-discord-link="mobile-menu"
                         onClick={closeMobileMenu}
-                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/85 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <DiscordIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                        <span className="text-xs font-mono leading-none truncate max-w-full">
                           {t('header.discordShort')}
                         </span>
                       </a>
@@ -981,10 +986,10 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setFeedbackModalOpen(true);
                         }}
-                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/85 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <MessageSquarePlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                        <span className="text-xs font-mono leading-none truncate max-w-full">
                           {t('feedback.navLabel')}
                         </span>
                       </button>
@@ -995,10 +1000,10 @@ export const Header: React.FC = () => {
                           closeMobileMenu();
                           setSupportModalOpen(true);
                         }}
-                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/80 transition-all"
+                        className="h-[52px] px-1 rounded-xl bg-white/[0.03] border border-white/[0.07] active:bg-white/[0.08] active:scale-[0.97] flex flex-col items-center justify-center gap-1 text-white/85 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <Heart className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="text-[10px] font-mono leading-none truncate max-w-full">
+                        <span className="text-xs font-mono leading-none truncate max-w-full">
                           {t('header.supportShort')}
                         </span>
                       </button>
@@ -1012,7 +1017,7 @@ export const Header: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setMobileMenuView('main')}
-                        className="inline-flex items-center gap-1 px-2 py-1 -ml-2 rounded-lg text-xs font-mono text-white/75 hover:text-white active:bg-white/[0.08] transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-1 -ml-2 rounded-lg text-xs font-mono text-white/80 hover:text-white active:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <ChevronLeft className="w-4 h-4 shrink-0" />
                         <span>{t('common.back')}</span>
@@ -1025,7 +1030,7 @@ export const Header: React.FC = () => {
                       <button
                         type="button"
                         onClick={closeMobileMenu}
-                        className="p-1.5 -mr-1 rounded-lg text-white/50 hover:text-white active:bg-white/[0.08] transition-colors"
+                        className="p-1.5 -mr-1 rounded-lg text-white/70 hover:text-white active:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         aria-label={t('common.close')}
                       >
                         <X className="w-4 h-4" />
@@ -1034,9 +1039,9 @@ export const Header: React.FC = () => {
 
                     {/* 1. Language Switcher */}
                     <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                      <span className="flex items-center gap-2.5 text-white/80">
+                      <span className="flex items-center gap-2.5 text-white/85">
                         <Globe className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="font-mono text-[11px] uppercase tracking-wider">
+                        <span className="font-mono text-xs uppercase tracking-wider">
                           {t('sidebar.language')}
                         </span>
                       </span>
@@ -1048,10 +1053,10 @@ export const Header: React.FC = () => {
                               key={loc}
                               type="button"
                               onClick={() => setLocale(loc)}
-                              className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition-all ${
+                              className={`px-2.5 py-1 rounded-md font-mono text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                                 active
                                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                                  : 'text-white/55 hover:text-white'
+                                  : 'text-white/75 hover:text-white'
                               }`}
                             >
                               {LOCALE_BUTTON_LABELS[loc]}
@@ -1063,9 +1068,9 @@ export const Header: React.FC = () => {
 
                     {/* 2. Visualizer Mode Switcher */}
                     <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                      <span className="flex items-center gap-2.5 text-white/80 min-w-0">
+                      <span className="flex items-center gap-2.5 text-white/85 min-w-0">
                         <Waves className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="font-mono text-[11px] uppercase tracking-wider truncate">
+                        <span className="font-mono text-xs uppercase tracking-wider truncate">
                           {t('guide.visualizerLabel')}
                         </span>
                       </span>
@@ -1082,10 +1087,10 @@ export const Header: React.FC = () => {
                               onClick={() => setVisualizerMode(mode.id)}
                               title={mode.label}
                               aria-label={mode.label}
-                              className={`w-8 h-8 flex items-center justify-center rounded-full transition-all ${
+                              className={`w-8 h-8 flex items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                                 isSelected
                                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                                  : 'text-white/50 hover:text-white'
+                                  : 'text-white/70 hover:text-white'
                               }`}
                             >
                               <Icon className="w-4 h-4" />
@@ -1102,13 +1107,13 @@ export const Header: React.FC = () => {
                         closeMobileMenu();
                         setScrobbleModalOpen(true);
                       }}
-                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Radio className="w-4 h-4 text-[var(--accent)] shrink-0" />
                         <span className="truncate">{t('scrobble.navLabel')}</span>
                       </span>
-                      <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-white/65 shrink-0" />
                     </button>
 
                     {/* 4. Stream Node */}
@@ -1118,15 +1123,15 @@ export const Header: React.FC = () => {
                         closeMobileMenu();
                         setNodeModalOpen(true);
                       }}
-                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-white/90 transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-white/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${nodeDotClass}`} />
-                        <span className="font-mono text-[11px] uppercase tracking-wider truncate">
+                        <span className="font-mono text-xs uppercase tracking-wider truncate">
                           {t('header.nodePrefix')}: {nodeStatusText}
                         </span>
                       </span>
-                      <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-white/65 shrink-0" />
                     </button>
 
                     {/* 5. Check for Updates (Android APK / Mobile Web UI) */}
@@ -1143,7 +1148,7 @@ export const Header: React.FC = () => {
                           }
                         });
                       }}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors disabled:opacity-65"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors disabled:opacity-65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <RefreshCw
@@ -1157,7 +1162,7 @@ export const Header: React.FC = () => {
                             : t('update.checkUpdatesBtn')}
                         </span>
                       </span>
-                      <span className="font-mono text-[10px] text-white/45 shrink-0">
+                      <span className="font-mono text-xs text-white/70 shrink-0">
                         {appVersionLabel}
                       </span>
                     </button>
@@ -1169,7 +1174,7 @@ export const Header: React.FC = () => {
                         closeMobileMenu();
                         setGuideModalOpen(true);
                       }}
-                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--accent)]/10 border border-[var(--border-active)] active:bg-[var(--accent)]/18 text-xs font-medium text-white transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--accent)]/10 border border-[var(--border-active)] active:bg-[var(--accent)]/18 text-xs font-medium text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <svg
@@ -1204,13 +1209,13 @@ export const Header: React.FC = () => {
                           setIsInstallModalOpen(true);
                         }}
                         title={t('install.appsTooltip')}
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors"
+                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
                           <Smartphone className="w-4 h-4 text-[var(--accent)] shrink-0" />
                           <span className="truncate">{t('install.appsBtn')}</span>
                         </span>
-                        <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-white/65 shrink-0" />
                       </button>
                     )}
                   </div>

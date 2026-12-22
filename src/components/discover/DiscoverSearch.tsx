@@ -217,6 +217,7 @@ export const DiscoverSearch: React.FC = () => {
     addImportedPlaylist,
     setNodeModalOpen,
     setTasteMigrationOpen,
+    isOnline,
   } = useMonolithStore(
     useShallow((s) => ({
       library: s.library,
@@ -245,6 +246,7 @@ export const DiscoverSearch: React.FC = () => {
       addImportedPlaylist: s.addImportedPlaylist,
       setNodeModalOpen: s.setNodeModalOpen,
       setTasteMigrationOpen: s.setTasteMigrationOpen,
+      isOnline: s.isOnline,
     }))
   );
 
@@ -289,6 +291,20 @@ export const DiscoverSearch: React.FC = () => {
   const [resolvingLyricId, setResolvingLyricId] = useState<string | null>(null);
   const [lyricStatusNotice, setLyricStatusNotice] = useState<string | null>(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [greetingKey, setGreetingKey] = useState<
+    | 'discover.greetingMorning'
+    | 'discover.greetingAfternoon'
+    | 'discover.greetingEvening'
+    | 'discover.greetingNight'
+  >('discover.greetingEvening');
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    if (hour >= 5 && hour < 12) setGreetingKey('discover.greetingMorning');
+    else if (hour >= 12 && hour < 18) setGreetingKey('discover.greetingAfternoon');
+    else if (hour >= 18 && hour < 23) setGreetingKey('discover.greetingEvening');
+    else setGreetingKey('discover.greetingNight');
+  }, []);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -1502,11 +1518,180 @@ export const DiscoverSearch: React.FC = () => {
     !isOnlineLoading &&
     (!showEntityFilters || resultFilter === 'all' || resultFilter === 'tracks');
 
+  const firstForYouShelfKind: 'listenAgain' | 'quickPicks' | 'forgotten' | 'because' | 'table' =
+    showForYouShelves
+      ? listenAgainShelf
+        ? 'listenAgain'
+        : quickPicksTracks.length >= 4
+        ? 'quickPicks'
+        : forgottenShelf
+        ? 'forgotten'
+        : becauseShelves.length > 0
+        ? 'because'
+        : 'table'
+      : 'table';
+
+  const statusLineContent = lyricSearchMode ? (
+    isLyricLoading ? (
+      <span className="flex items-center gap-1.5 text-white/85">
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
+        <span className="truncate">{t('discover.byLyricsSearching')}</span>
+      </span>
+    ) : (
+      <span className="truncate">
+        <strong className="text-white/90">{t('discover.byLyricsHeading')}</strong>
+        {lyricResults.length > 0 ? ` // ${formatTracksCount(lyricResults.length)}` : ''}
+      </span>
+    )
+  ) : isLoading ? (
+    <span className="flex items-center gap-1.5 text-white/85">
+      <Loader2 className="w-3.5 h-3.5 animate-spin text-white shrink-0" />
+      <span>{t('discover.computingStreams')}</span>
+    </span>
+  ) : activeTab === 'vault' ? (
+    <span>
+      {t('discover.vaultStoragePrefix')}:{' '}
+      <strong className="text-white/90">{t('discover.localArchive')}</strong> {'// '}
+      {formatTracksCount(displayedTracks.length)}
+    </span>
+  ) : activeTab === 'foryou' && !debouncedQuery ? (
+    <span className="flex items-center gap-1.5 truncate">
+      <strong className="text-white/90">{t('discover.tabForYou')}</strong> {'// '}
+      {formatTracksCount(displayedTracks.length)}
+      {isForYouRefreshing && (
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0 ml-1" />
+      )}
+    </span>
+  ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
+    <span>
+      {t('discover.streamNodePrefix')}:{' '}
+      <strong className="text-white/90">{activeTabLabel}</strong> {'// '}
+      {formatTracksCount(displayedTracks.length)}
+      {searchArtists.length > 0
+        ? ` • ${searchArtists.length} ${t('common.artists').toLowerCase()}`
+        : ''}
+      {searchPlaylists.length > 0
+        ? ` • ${searchPlaylists.length} ${t('common.playlists').toLowerCase()}`
+        : ''}
+    </span>
+  ) : (
+    <span className="text-white/70">
+      {t('discover.streamNodePrefix')}:{' '}
+      <strong className="text-white/90">{activeTabLabel}</strong> {'// '}
+      {hasSearched && debouncedQuery
+        ? t('discover.noResultsFor', { query: debouncedQuery })
+        : activeTab === 'all' && streamNodeStatus === 'offline'
+        ? t('discover.nodeOfflineHint')
+        : t('discover.calibratingWave')}
+    </span>
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Live Search & Provider Filter Bar */}
-      <div className="p-3 sm:p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-2.5 sm:space-y-3 relative z-20">
-        {/* Top Row: Search Input + Compact By Lyrics Toggle on same horizontal row */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* Unified Compact Top Block (Desktop Greeting + Single My Wave CTA + Search + Tabs) */}
+      <div
+        data-discover-top-block="true"
+        className="p-3 sm:p-3.5 md:p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/92 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-2.5 relative z-20"
+      >
+        {/* Desktop Unified Greeting & Primary Wave CTA Row (hidden on mobile where HeroSection is above) */}
+        <div
+          data-desktop-greeting-bar="true"
+          className="hidden md:flex items-center justify-between gap-3 pb-2 border-b border-white/[0.07]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent)]/15 border border-[var(--accent)]/35 flex items-center justify-center text-[var(--accent)] shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display font-extrabold text-lg text-white tracking-tight leading-tight truncate">
+                {t(greetingKey)}
+              </h2>
+              <p className="text-xs font-mono text-white/70 truncate">
+                {!isOnline
+                  ? t('header.offlineMode')
+                  : activeTab === 'foryou' && !searchQuery
+                  ? forYouStatusLabel
+                  : t('discover.heroTag')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {activeMixMode !== 'wave' && activeTab === 'foryou' && !searchQuery && (
+              <button
+                type="button"
+                onClick={() => handleSelectMixMode('wave')}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/85 hover:text-white border border-[var(--border-subtle)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>{t('discover.backToMyWave')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-desktop-my-wave-cta="true"
+              onClick={() => {
+                if (activeMixMode !== 'wave' && mixTracks && mixTracks.length > 0) {
+                  setAutoRadio(true);
+                  void playTrack(mixTracks[0], 0, mixTracks);
+                } else {
+                  void handleLaunchMyWave();
+                }
+              }}
+              disabled={isLaunchingWave || isMixLoading}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+              title={t('discover.playMyWaveTooltip')}
+            >
+              {isLaunchingWave ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current" />
+              )}
+              <span>{t('discover.playMyWave')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTasteMigrationOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono bg-[var(--accent)]/14 hover:bg-[var(--accent)]/24 text-white border border-[var(--border-active)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>{t('discover.transferTasteBtn')}</span>
+            </button>
+
+            {activeTab === 'foryou' && !searchQuery && !lyricSearchMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeMixMode !== 'wave') {
+                    void handleSelectMixMode(activeMixMode);
+                  } else {
+                    handleRefreshWave();
+                  }
+                }}
+                disabled={isLoading || isForYouRefreshing || isLaunchingWave || isMixLoading}
+                className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/85 hover:text-white border border-white/[0.1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                title={t('discover.refreshMixTooltip')}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    isLoading || isForYouRefreshing || isMixLoading ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>{t('discover.refreshMix')}</span>
+                {forYouStale && !isLoading && !isForYouRefreshing && activeMixMode === 'wave' && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Search Input + Compact By Lyrics Toggle on same horizontal row */}
         <div className="flex flex-row items-center gap-2 sm:gap-2.5 w-full">
           {/* Search Input + Dropdown */}
           <div ref={searchBoxRef} className="relative flex-1 min-w-0 sm:min-w-[260px]">
@@ -1522,7 +1707,7 @@ export const DiscoverSearch: React.FC = () => {
               }}
               className="relative"
             >
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 z-10" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/65 z-10" />
               <input
                 ref={inputRef}
                 type="search"
@@ -1570,7 +1755,7 @@ export const DiscoverSearch: React.FC = () => {
                 }
                 className={`w-full pl-10 ${
                   searchQuery ? 'pr-[104px]' : 'pr-12'
-                } py-2.5 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--border-active)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
+                } py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-sm text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
               />
               <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                 {searchQuery && (
@@ -1591,14 +1776,14 @@ export const DiscoverSearch: React.FC = () => {
                         setSuggestions([]);
                         setActiveDropdownIdx(-1);
                       }}
-                      className="p-1.5 text-white/40 hover:text-white transition-colors"
+                      className="p-1.5 rounded text-white/65 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       aria-label={t('discover.clearSearch')}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="submit"
-                      className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors"
+                      className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       aria-label={t('common.find')}
                     >
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -1613,7 +1798,7 @@ export const DiscoverSearch: React.FC = () => {
                   }}
                   title={t('discover.voiceSearchTooltip')}
                   aria-label={t('discover.voiceSearchBtn')}
-                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-white/65 hover:text-[var(--accent)] hover:bg-white/[0.08] active:scale-95 transition-all"
+                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-white/75 hover:text-[var(--accent)] hover:bg-white/[0.08] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                   <Mic className="w-4 h-4" />
                 </button>
@@ -1624,15 +1809,15 @@ export const DiscoverSearch: React.FC = () => {
             {showDropdown && (
               <div className="absolute left-0 right-0 top-full mt-1.5 rounded-[var(--radius-md)] bg-[#0d0e15]/[0.98] border border-[var(--border-active)] shadow-2xl overflow-hidden z-40">
                 <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)] bg-black/30">
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-white/45 flex items-center gap-1.5">
+                  <span className="text-xs font-mono uppercase tracking-wider text-white/70 flex items-center gap-1.5">
                     {isTyping ? (
                       <>
-                        <Search className="w-3 h-3 text-[var(--accent)]" />
+                        <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
                         <span>{t('discover.liveSuggestions')}</span>
                       </>
                     ) : (
                       <>
-                        <Clock className="w-3 h-3 text-[var(--accent)]" />
+                        <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
                         <span>{t('discover.recentSearches')}</span>
                       </>
                     )}
@@ -1647,7 +1832,7 @@ export const DiscoverSearch: React.FC = () => {
                         setRecentSearches([]);
                         setIsDropdownOpen(false);
                       }}
-                      className="text-[10px] font-mono text-white/45 hover:text-white transition-colors"
+                      className="text-xs font-mono text-white/70 hover:text-white transition-colors rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                       {t('common.clear')}
                     </button>
@@ -1664,19 +1849,19 @@ export const DiscoverSearch: React.FC = () => {
                         className={`flex items-center justify-between gap-2 px-2 text-xs font-mono transition-colors ${
                           isHighlighted
                             ? 'bg-[var(--accent)]/20 text-white'
-                            : 'text-white/80 hover:bg-white/[0.06] hover:text-white'
+                            : 'text-white/85 hover:bg-white/[0.06] hover:text-white'
                         }`}
                       >
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => executeImmediateSearch(item)}
-                          className="flex-1 flex items-center gap-2.5 min-w-0 px-1 py-2.5 text-left"
+                          className="flex-1 flex items-center gap-2.5 min-w-0 px-1 py-2.5 text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           {isTyping ? (
-                            <Search className="w-3.5 h-3.5 text-white/35 shrink-0" />
+                            <Search className="w-3.5 h-3.5 text-white/65 shrink-0" />
                           ) : (
-                            <Clock className="w-3.5 h-3.5 text-white/35 shrink-0" />
+                            <Clock className="w-3.5 h-3.5 text-white/65 shrink-0" />
                           )}
                           <span className="truncate">{item}</span>
                         </button>
@@ -1689,10 +1874,10 @@ export const DiscoverSearch: React.FC = () => {
                               e.stopPropagation();
                               setRecentSearches(removeRecentSearchFromStorage(item));
                             }}
-                            className="p-1.5 text-white/35 hover:text-white transition-colors shrink-0"
+                            className="p-1.5 rounded text-white/65 hover:text-white transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                             aria-label={t('common.delete')}
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -1725,10 +1910,10 @@ export const DiscoverSearch: React.FC = () => {
             }}
             title={t('discover.byLyricsTooltip')}
             aria-label={t('discover.byLyricsBtn')}
-            className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-auto sm:w-auto sm:px-3 sm:py-2.5 rounded-[var(--radius-md)] border text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-all ${
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-auto sm:w-auto sm:px-3 sm:py-2 rounded-[var(--radius-md)] border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               lyricSearchMode
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                : 'bg-white/[0.04] text-white/70 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
+                : 'bg-white/[0.04] text-white/80 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
             }`}
           >
             <Quote className="w-3.5 h-3.5 shrink-0" />
@@ -1736,33 +1921,39 @@ export const DiscoverSearch: React.FC = () => {
           </button>
         </div>
 
-        {/* Bottom Row: Source Provider Tabs (clean full-width row underneath search input) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 md:flex-wrap scrollbar-none w-full">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] text-[11px] font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border ${
-                  isActive
-                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                    : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Source Provider Tabs + Inline Desktop Status Summary */}
+        <div className="flex items-center justify-between gap-3 w-full">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 md:flex-wrap scrollbar-none min-w-0">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
+                      : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-white/70 shrink-0 max-w-[340px] truncate">
+            {statusLineContent}
+          </div>
         </div>
 
         {/* Result Type Filter Chips when Searching Online */}
         {showEntityFilters && (
           <div className="flex items-center gap-1.5 flex-wrap pt-1">
-            <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 mr-1">
+            <span className="text-xs font-mono uppercase tracking-wider text-white/70 mr-1">
               {t('discover.filterLabel')}
             </span>
             {filterChips.map((chip) => {
@@ -1773,13 +1964,13 @@ export const DiscoverSearch: React.FC = () => {
                   key={chip.id}
                   type="button"
                   onClick={() => setResultFilter(chip.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-[10px] font-mono uppercase tracking-wider transition-colors duration-150 border ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-xs font-mono uppercase tracking-wider transition-colors duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     isActive
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
-                      : 'bg-white/[0.03] text-white/55 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
+                      : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className="w-3.5 h-3.5" />
                   <span>{chip.label}</span>
                 </button>
               );
@@ -1787,84 +1978,23 @@ export const DiscoverSearch: React.FC = () => {
           </div>
         )}
 
-        {/* Personal Wave Panel + 4 Auto-Mix Cards (visible on FOR YOU tab) */}
+        {/* 4 Compact Themed Auto-Mixes Strip (visible on FOR YOU tab; duplicate mobile CTA row removed) */}
         {!lyricSearchMode && activeTab === 'foryou' && !searchQuery && (
-          <div className="pt-2.5 border-t border-white/[0.06] space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <span className="text-[10px] font-mono tracking-widest text-white/70 uppercase flex items-center gap-1.5 min-w-0">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span className="truncate">{forYouStatusLabel}</span>
-              </span>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {activeMixMode !== 'wave' && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMixMode('wave')}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white border border-[var(--border-subtle)] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
-                    <span>{t('discover.backToMyWave')}</span>
-                  </button>
-                )}
-
+          <div className="pt-2 border-t border-white/[0.06] space-y-2">
+            {/* Mobile-only compact return pill when a sub-mix is active */}
+            {activeMixMode !== 'wave' && (
+              <div className="flex md:hidden items-center justify-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (activeMixMode !== 'wave' && mixTracks && mixTracks.length > 0) {
-                      setAutoRadio(true);
-                      void playTrack(mixTracks[0], 0, mixTracks);
-                    } else {
-                      void handleLaunchMyWave();
-                    }
-                  }}
-                  disabled={isLaunchingWave || isMixLoading}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-[11px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 disabled:opacity-60"
-                  title={t('discover.playMyWaveTooltip')}
+                  onClick={() => handleSelectMixMode('wave')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-xs font-mono bg-white/[0.06] hover:bg-white/[0.12] text-white/85 hover:text-white border border-[var(--border-subtle)] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  {isLaunchingWave ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Play className="w-3 h-3 fill-current" />
-                  )}
-                  <span>{t('discover.playMyWave')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTasteMigrationOpen(true)}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-[var(--accent)]/14 hover:bg-[var(--accent)]/24 text-white border border-[var(--border-active)] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
-                  <span>{t('discover.transferTasteBtn')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeMixMode !== 'wave') {
-                      void handleSelectMixMode(activeMixMode);
-                    } else {
-                      handleRefreshWave();
-                    }
-                  }}
-                  disabled={isLoading || isForYouRefreshing || isLaunchingWave || isMixLoading}
-                  className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] text-[10px] font-mono bg-white/[0.05] hover:bg-white/[0.12] text-white/80 hover:text-white border border-white/[0.1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-                  title={t('discover.refreshMixTooltip')}
-                >
-                  <RefreshCw className={`w-3 h-3 ${isLoading || isForYouRefreshing || isMixLoading ? 'animate-spin' : ''}`} />
-                  <span>{t('discover.refreshMix')}</span>
-                  {forYouStale && !isLoading && !isForYouRefreshing && activeMixMode === 'wave' && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span>{t('discover.backToMyWave')}</span>
                 </button>
               </div>
-            </div>
+            )}
 
-            {/* 4 Themed Auto-Mixes Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(
                 [
@@ -1900,10 +2030,11 @@ export const DiscoverSearch: React.FC = () => {
                   <button
                     key={mix.id}
                     type="button"
+                    title={mix.desc}
                     onClick={() =>
                       void handleSelectMixMode(isActive ? 'wave' : mix.id)
                     }
-                    className={`flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] border text-left transition-all ${
+                    className={`flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       isActive
                         ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-white/[0.03] border-[var(--border-subtle)] hover:bg-white/[0.07] hover:border-[var(--border-active)]'
@@ -1922,7 +2053,7 @@ export const DiscoverSearch: React.FC = () => {
                       <div className="text-xs font-display font-bold text-white truncate">
                         {mix.title}
                       </div>
-                      <div className="text-[10px] font-mono text-white/50 truncate">
+                      <div className="md:hidden text-xs font-mono text-white/70 truncate">
                         {mix.desc}
                       </div>
                     </div>
@@ -1933,59 +2064,10 @@ export const DiscoverSearch: React.FC = () => {
           </div>
         )}
 
-        {/* Status Line */}
-        <div className="flex items-center justify-between text-[10px] font-mono text-white/40 px-1 pt-1 border-t border-white/[0.04]">
-          <div className="flex items-center gap-2 min-w-0 truncate">
-            {lyricSearchMode ? (
-              isLyricLoading ? (
-                <span className="flex items-center gap-1.5 text-white/80">
-                  <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0" />
-                  <span className="truncate">{t('discover.byLyricsSearching')}</span>
-                </span>
-              ) : (
-                <span className="truncate">
-                  <strong className="text-white/75">{t('discover.byLyricsHeading')}</strong>
-                  {lyricResults.length > 0 ? ` // ${formatTracksCount(lyricResults.length)}` : ''}
-                </span>
-              )
-            ) : isLoading ? (
-              <span className="flex items-center gap-1.5 text-white/80">
-                <Loader2 className="w-3 h-3 animate-spin text-white shrink-0" />
-                <span>{t('discover.computingStreams')}</span>
-              </span>
-            ) : activeTab === 'vault' ? (
-              <span>
-                {t('discover.vaultStoragePrefix')}: <strong className="text-white/70">{t('discover.localArchive')}</strong> {'// '}
-                {formatTracksCount(displayedTracks.length)}
-              </span>
-            ) : activeTab === 'foryou' && !debouncedQuery ? (
-              <span className="flex items-center gap-1.5 truncate">
-                <strong className="text-white/75">{t('discover.tabForYou')}</strong> {'// '}
-                {formatTracksCount(displayedTracks.length)}
-                {isForYouRefreshing && (
-                  <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0 ml-1" />
-                )}
-              </span>
-            ) : displayedTracks.length > 0 || searchArtists.length > 0 || searchPlaylists.length > 0 ? (
-              <span>
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> {'// '}
-                {formatTracksCount(displayedTracks.length)}
-                {searchArtists.length > 0 ? ` • ${searchArtists.length} ${t('common.artists').toLowerCase()}` : ''}
-                {searchPlaylists.length > 0 ? ` • ${searchPlaylists.length} ${t('common.playlists').toLowerCase()}` : ''}
-              </span>
-            ) : (
-              <span className="text-white/50">
-                {t('discover.streamNodePrefix')}: <strong className="text-white/70">{activeTabLabel}</strong> {'// '}
-                {hasSearched && debouncedQuery
-                  ? t('discover.noResultsFor', { query: debouncedQuery })
-                  : activeTab === 'all' && streamNodeStatus === 'offline'
-                  ? t('discover.nodeOfflineHint')
-                  : t('discover.calibratingWave')}
-              </span>
-            )}
-          </div>
-
-          <span className="hidden sm:inline-block">{t('discover.recommendActive')}</span>
+        {/* Compact Status Line (< lg only, since lg+ shows status inline beside tabs) */}
+        <div className="flex lg:hidden items-center justify-between text-xs font-mono text-white/70 px-1 pt-1 border-t border-white/[0.04]">
+          <div className="flex items-center gap-2 min-w-0 truncate">{statusLineContent}</div>
+          <span className="hidden sm:inline-block shrink-0">{t('discover.recommendActive')}</span>
         </div>
       </div>
 
@@ -2000,23 +2082,23 @@ export const DiscoverSearch: React.FC = () => {
               </h3>
             </div>
             {lyricStatusNotice && (
-              <span className="text-[11px] font-mono text-amber-300">{lyricStatusNotice}</span>
+              <span className="text-xs font-mono text-amber-300">{lyricStatusNotice}</span>
             )}
           </div>
 
           {debouncedQuery.trim().length < 3 ? (
             <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center space-y-1.5">
-              <Quote className="w-6 h-6 text-[var(--accent)] mx-auto opacity-75" />
-              <p className="text-xs font-medium text-white/85">{t('discover.byLyricsHintTitle')}</p>
-              <p className="text-[11px] font-mono text-white/45">{t('discover.byLyricsHintDesc')}</p>
+              <Quote className="w-6 h-6 text-[var(--accent)] mx-auto opacity-80" />
+              <p className="text-sm font-medium text-white/90">{t('discover.byLyricsHintTitle')}</p>
+              <p className="text-xs font-mono text-white/70">{t('discover.byLyricsHintDesc')}</p>
             </div>
           ) : isLyricLoading ? (
-            <div className="p-8 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] flex items-center justify-center gap-2 text-xs font-mono text-white/65">
+            <div className="p-8 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] flex items-center justify-center gap-2 text-xs font-mono text-white/75">
               <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
               <span>{t('discover.byLyricsSearching')}</span>
             </div>
           ) : lyricResults.length === 0 ? (
-            <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center text-xs font-mono text-white/50">
+            <div className="p-6 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] text-center text-xs font-mono text-white/70">
               {t('discover.byLyricsEmpty', { query: debouncedQuery })}
             </div>
           ) : (
@@ -2029,7 +2111,7 @@ export const DiscoverSearch: React.FC = () => {
                     type="button"
                     onClick={() => void handlePlayLyricMatch(match)}
                     disabled={Boolean(resolvingLyricId)}
-                    className="group p-3.5 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-left transition-all flex items-start gap-3 disabled:opacity-60"
+                    className="group p-3.5 rounded-[var(--radius-lg)] glass-panel border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-left transition-all flex items-start gap-3 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[var(--accent)] flex items-center justify-center shrink-0 group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)] transition-colors">
                       {isResolving ? (
@@ -2044,17 +2126,17 @@ export const DiscoverSearch: React.FC = () => {
                           {match.title}
                         </span>
                         {match.duration > 0 && (
-                          <span className="text-[10px] font-mono text-white/45 shrink-0 tabular-nums">
+                          <span className="text-xs font-mono text-white/70 shrink-0 tabular-nums">
                             {formatTime(match.duration)}
                           </span>
                         )}
                       </div>
-                      <div className="text-xs font-mono text-white/60 truncate">
+                      <div className="text-xs font-mono text-white/70 truncate">
                         {match.artist}
                         {match.album ? ` • ${match.album}` : ''}
                       </div>
                       {match.matchedSnippet && (
-                        <p className="text-[11px] text-white/75 leading-relaxed line-clamp-2 pt-0.5 italic">
+                        <p className="text-xs text-white/80 leading-relaxed line-clamp-2 pt-0.5 italic">
                           «{renderHighlightedSnippet(match.matchedSnippet, debouncedQuery)}»
                         </p>
                       )}
@@ -2078,7 +2160,7 @@ export const DiscoverSearch: React.FC = () => {
           </div>
 
           {searchArtists.length === 0 ? (
-            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
+            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/70">
               {t('discover.noArtistsMatch', { query: debouncedQuery })}
             </div>
           ) : (
@@ -2101,7 +2183,7 @@ export const DiscoverSearch: React.FC = () => {
                       artistUrl: artist.artistUrl,
                     })
                   }
-                  className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 text-left ${
+                  className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     resultFilter === 'artists' ? '' : 'shrink-0 w-60'
                   }`}
                 >
@@ -2114,16 +2196,16 @@ export const DiscoverSearch: React.FC = () => {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                      <span className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                         {artist.name}
                       </span>
                       {artist.source === 'soundcloud' && (
-                        <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                        <span className="font-mono text-xs px-1.5 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/75 shrink-0">
                           SC
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                    <div className="text-xs font-mono text-white/70 truncate mt-0.5">
                       {artist.subscribers || t('discover.artistPage')}
                     </div>
                   </div>
@@ -2145,7 +2227,7 @@ export const DiscoverSearch: React.FC = () => {
           </div>
 
           {searchPlaylists.length === 0 ? (
-            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/45">
+            <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-white/70">
               {t('discover.noPlaylistsMatch', { query: debouncedQuery })}
             </div>
           ) : (
@@ -2162,6 +2244,8 @@ export const DiscoverSearch: React.FC = () => {
                 return (
                   <div
                     key={pl.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       if (pl.source === 'soundcloud' || pl.id.startsWith('sc-pl-')) {
                         openAlbumPage(pl.id);
@@ -2169,7 +2253,17 @@ export const DiscoverSearch: React.FC = () => {
                         void handlePlaylistAction(pl, false);
                       }
                     }}
-                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 cursor-pointer ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (pl.source === 'soundcloud' || pl.id.startsWith('sc-pl-')) {
+                          openAlbumPage(pl.id);
+                        } else {
+                          void handlePlaylistAction(pl, false);
+                        }
+                      }
+                    }}
+                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       resultFilter === 'playlists' ? '' : 'shrink-0 w-72'
                     }`}
                   >
@@ -2182,16 +2276,16 @@ export const DiscoverSearch: React.FC = () => {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                        <span className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                           {pl.title}
                         </span>
                         {pl.source === 'soundcloud' && (
-                          <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                          <span className="font-mono text-xs px-1.5 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/75 shrink-0">
                             SC
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                      <div className="text-xs font-mono text-white/70 truncate mt-0.5">
                         {[pl.author, pl.itemCount].filter(Boolean).join(' • ') || t('common.playlist')}
                       </div>
                     </div>
@@ -2201,7 +2295,7 @@ export const DiscoverSearch: React.FC = () => {
                         type="button"
                         onClick={() => handlePlaylistAction(pl, true)}
                         disabled={isPlLoading}
-                        className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-white/70 hover:text-white transition-colors"
+                        className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-white/75 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         title={t('discover.importPlaylistToVault')}
                       >
                         {isSaved ? (
@@ -2215,7 +2309,7 @@ export const DiscoverSearch: React.FC = () => {
                         type="button"
                         onClick={() => handlePlaylistAction(pl, false)}
                         disabled={isPlLoading}
-                        className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)]"
+                        className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         title={t('discover.playPlaylist')}
                       >
                         {isPlLoading ? (
@@ -2297,7 +2391,7 @@ export const DiscoverSearch: React.FC = () => {
                 type="button"
                 onClick={() => void handleRetryNodeSearch()}
                 disabled={isRetryingNode}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55 transition-opacity"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRetryingNode ? 'animate-spin' : ''}`} />
                 <span>{t('discover.retryBtn')}</span>
@@ -2305,9 +2399,9 @@ export const DiscoverSearch: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setNodeModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-mono text-white/85 hover:text-white transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-mono text-white/90 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <Server className="w-3.5 h-3.5 text-white/65" />
+                <Server className="w-3.5 h-3.5 text-white/75" />
                 <span>{t('discover.nodeSettingsBtn')}</span>
               </button>
             </div>
@@ -2333,7 +2427,7 @@ export const DiscoverSearch: React.FC = () => {
               <h3 className="font-display font-bold text-sm text-white">
                 {t('discover.loadErrorTitle')}
               </h3>
-              <p className="text-xs font-mono text-white/55 leading-relaxed">
+              <p className="text-xs font-mono text-white/70 leading-relaxed">
                 {t('discover.loadErrorDesc')}
               </p>
             </div>
@@ -2342,7 +2436,7 @@ export const DiscoverSearch: React.FC = () => {
                 type="button"
                 onClick={() => void handleRetryNodeSearch()}
                 disabled={isRetryingNode}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRetryingNode ? 'animate-spin' : ''}`} />
                 <span>{t('discover.retryBtn')}</span>
@@ -2350,9 +2444,9 @@ export const DiscoverSearch: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setNodeModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-mono text-white/85"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--radius-md)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-mono text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <Server className="w-3.5 h-3.5 text-white/65" />
+                <Server className="w-3.5 h-3.5 text-white/75" />
                 <span>{t('discover.nodeSettingsBtn')}</span>
               </button>
             </div>
@@ -2361,13 +2455,14 @@ export const DiscoverSearch: React.FC = () => {
 
       {/* FOR YOU Local Horizontal Shelves (Replay Radar, Quick Picks, Time Capsule, Similar to <Artist>) */}
       {showForYouShelves && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* 1. Replay Radar ("Listen again") */}
           {listenAgainShelf && (
             <HomeShelfCarousel
               title={t('discover.shelfListenAgainTitle')}
               subtitle={t('discover.shelfListenAgainSub')}
-              icon={<Repeat className="w-3 h-3" />}
+              icon={<Repeat className="w-3.5 h-3.5" />}
+              isFirstShelf={firstForYouShelfKind === 'listenAgain'}
             >
               <AutoMixCard
                 mix={listenAgainShelf.mix}
@@ -2399,11 +2494,14 @@ export const DiscoverSearch: React.FC = () => {
 
           {/* 2. Quick Picks Compact Grid (2-3 cols x 4 rows desktop, swipe columns mobile) */}
           {quickPicksTracks.length >= 4 && (
-            <section className="space-y-3">
+            <section
+              data-first-music-shelf={firstForYouShelfKind === 'quickPicks' ? 'true' : undefined}
+              className="space-y-2.5"
+            >
               <div className="flex items-end justify-between gap-3 px-0.5">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[var(--accent)]/90 flex items-center gap-1.5 mb-0.5">
-                    <Zap className="w-3 h-3" />
+                  <div className="text-xs font-mono uppercase tracking-[0.14em] text-[var(--accent)] flex items-center gap-1.5 mb-0.5">
+                    <Zap className="w-3.5 h-3.5" />
                     <span className="truncate">{t('discover.shelfQuickPicksSub')}</span>
                   </div>
                   <h3 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
@@ -2428,7 +2526,7 @@ export const DiscoverSearch: React.FC = () => {
                           handlePlayShelfTrack(tr);
                         }
                       }}
-                      className={`group snap-start flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all duration-150 ${
+                      className={`group snap-start flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] border cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         isActive
                           ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
                           : 'bg-[var(--bg-surface)]/85 border-[var(--border-subtle)] hover:bg-white/[0.06] hover:border-[var(--border-active)]'
@@ -2456,11 +2554,11 @@ export const DiscoverSearch: React.FC = () => {
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                          <span className="text-sm font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                             {tr.title}
                           </span>
                           {isSc && (
-                            <span className="font-mono text-[8px] px-1 rounded bg-white/[0.07] border border-white/15 text-white/65 shrink-0">
+                            <span className="font-mono text-xs px-1.5 rounded bg-white/[0.07] border border-white/15 text-white/80 shrink-0">
                               SC
                             </span>
                           )}
@@ -2471,7 +2569,7 @@ export const DiscoverSearch: React.FC = () => {
                             e.stopPropagation();
                             handleOpenShelfTrackArtist(tr);
                           }}
-                          className="block max-w-full text-left text-[10px] font-mono text-white/50 hover:text-white/90 truncate mt-0.5 transition-colors"
+                          className="block max-w-full text-left text-xs font-mono text-white/70 hover:text-white truncate mt-0.5 transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           {tr.artist}
                         </button>
@@ -2484,7 +2582,7 @@ export const DiscoverSearch: React.FC = () => {
                           addToQueue(tr as unknown as TrackItem);
                           showPlaylistToast(t('table.addedToQueueToast', { title: tr.title }));
                         }}
-                        className="p-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)] text-white/55 hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                        className="p-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)] text-white/70 hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-all shrink-0"
                         title={t('table.addToQueueTooltip')}
                         aria-label={t('table.addToQueueTooltip')}
                       >
@@ -2502,7 +2600,8 @@ export const DiscoverSearch: React.FC = () => {
             <HomeShelfCarousel
               title={t('discover.shelfForgottenTitle')}
               subtitle={t('discover.shelfForgottenSub')}
-              icon={<History className="w-3 h-3" />}
+              icon={<History className="w-3.5 h-3.5" />}
+              isFirstShelf={firstForYouShelfKind === 'forgotten'}
             >
               <AutoMixCard
                 mix={forgottenShelf.mix}
@@ -2525,12 +2624,13 @@ export const DiscoverSearch: React.FC = () => {
           )}
 
           {/* 4. Optional "Because you listened to <Artist>" Shelves */}
-          {becauseShelves.map((shelf) => (
+          {becauseShelves.map((shelf, shelfIdx) => (
             <HomeShelfCarousel
               key={`because-${shelf.anchorName}`}
               title={t('discover.shelfBecauseListened', { name: shelf.anchorName })}
               subtitle={t('discover.tabForYou')}
-              icon={<Sparkles className="w-3 h-3" />}
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              isFirstShelf={firstForYouShelfKind === 'because' && shelfIdx === 0}
             >
               {shelf.tracks.map((tr) => (
                 <ShelfTrackCard
@@ -2550,7 +2650,9 @@ export const DiscoverSearch: React.FC = () => {
       {/* Track Table Display */}
       {showTracksSection &&
         !(loadError && displayedTracks.length === 0 && activeTab !== 'vault') && (
-          <TrackTable tracks={displayedTracks} title={tableTitle} />
+          <div data-first-music-shelf={firstForYouShelfKind === 'table' ? 'true' : undefined}>
+            <TrackTable tracks={displayedTracks} title={tableTitle} />
+          </div>
         )}
 
       {/* Voice Search & Audio / Voice-Note Recognition Modal */}

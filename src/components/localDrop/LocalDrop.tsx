@@ -191,7 +191,7 @@ export const LocalDrop: React.FC = () => {
           </h2>
           <MonolitikHelpButton topicId="local-drop" />
         </div>
-        <p className="text-xs text-white/50 max-w-xl">
+        <p className="text-xs text-white/70 max-w-xl">
           {t('localDrop.subtitle')}
         </p>
       </div>
@@ -226,7 +226,7 @@ export const LocalDrop: React.FC = () => {
           {t('localDrop.dropHeading')}
         </h3>
 
-        <p className="text-xs text-white/40 font-mono mb-4 text-center">
+        <p className="text-xs text-white/65 font-mono mb-4 text-center">
           {t('localDrop.formatsSupport')}
         </p>
 
@@ -270,13 +270,13 @@ export const LocalDrop: React.FC = () => {
           <span className="font-mono text-xs uppercase tracking-wider text-white/60 font-semibold">
             {t('localDrop.listHeader', { count: localTracks.length })}
           </span>
-          <span className="text-[10px] font-mono text-white/40">
+          <span className="text-xs font-mono text-white/65">
             {t('localDrop.runtimeHint')}
           </span>
         </div>
 
         {localTracks.length === 0 ? (
-          <div className="py-12 text-center text-xs text-white/30 font-mono border border-white/[0.04] rounded-2xl">
+          <div className="py-12 text-center text-xs text-white/65 font-mono border border-white/[0.04] rounded-2xl">
             {t('localDrop.emptyList')}
           </div>
         ) : (
@@ -309,7 +309,7 @@ export const LocalDrop: React.FC = () => {
                       </div>
                       <div
                         className={`text-xs font-mono ${
-                          isCurrent ? 'text-black/70' : 'text-white/50'
+                          isCurrent ? 'text-black/70' : 'text-white/70'
                         }`}
                       >
                         {track.artist} • {track.sampleRate}
@@ -335,7 +335,7 @@ export const LocalDrop: React.FC = () => {
                       className={`p-1.5 rounded-lg transition-colors ${
                         isCurrent
                           ? 'text-black/50 hover:text-black hover:bg-black/10'
-                          : 'text-white/40 hover:text-white hover:bg-white/[0.08]'
+                          : 'text-white/65 hover:text-white hover:bg-white/[0.08]'
                       }`}
                       title={t('localDrop.deleteTooltip')}
                     >

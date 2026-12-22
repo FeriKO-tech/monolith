@@ -383,7 +383,7 @@ const TrackRow = React.memo<TrackRowProps>(
         className={`relative rounded-[var(--radius-md)] ${swipeX > 0 ? 'overflow-hidden' : ''}`}
       >
         {swipeX > 0 && (
-          <div className="md:hidden pointer-events-none absolute inset-y-0 left-0 w-24 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center gap-1.5 pl-3 font-mono text-[10px] font-bold uppercase tracking-wider">
+          <div className="md:hidden pointer-events-none absolute inset-y-0 left-0 w-24 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center gap-1.5 pl-3 font-mono text-xs font-bold uppercase tracking-wider">
             <ListPlus className="w-4 h-4 shrink-0" />
             <span>{t('table.swipeQueueLabel')}</span>
           </div>
@@ -464,7 +464,7 @@ const TrackRow = React.memo<TrackRowProps>(
           {canReorderHere && (
             <GripVertical
               className={`w-3.5 h-3.5 hidden mr-0.5 cursor-grab ${
-                isCurrent ? 'opacity-65' : 'text-white/30'
+                isCurrent ? 'opacity-65' : 'text-white/65'
               }`}
             />
           )}
@@ -472,7 +472,7 @@ const TrackRow = React.memo<TrackRowProps>(
             {isCurrent ? (
               <MiniEqualizer isPlaying={isPlaying} />
             ) : (
-              <span className="font-mono text-xs text-white/40">
+              <span className="font-mono text-xs text-white/65">
                 {index + 1}
               </span>
             )}
@@ -503,7 +503,7 @@ const TrackRow = React.memo<TrackRowProps>(
           <div className="min-w-0 flex-1 pr-1">
             <div
               className={`font-display font-semibold truncate ${
-                compactMode ? 'text-xs' : 'text-xs sm:text-sm'
+                compactMode ? 'text-xs' : 'text-sm'
               }`}
               title={displayTitle}
             >
@@ -512,8 +512,8 @@ const TrackRow = React.memo<TrackRowProps>(
             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
               {/* Mobile (< md): plain non-clickable text so tapping row center always plays the track */}
               <span
-                className={`md:hidden min-w-0 max-w-full block truncate text-[11px] text-left ${
-                  isCurrent ? 'opacity-80' : 'text-white/50'
+                className={`md:hidden min-w-0 max-w-full block truncate text-xs text-left ${
+                  isCurrent ? 'opacity-80' : 'text-white/70'
                 }`}
               >
                 {track.artist}
@@ -525,8 +525,8 @@ const TrackRow = React.memo<TrackRowProps>(
                   onOpenArtist={(name) => onOpenArtist(name, track)}
                   stopPropagation
                   titlePrefix={t('nav.artistProfile')}
-                  className={`text-[11px] truncate text-left ${
-                    isCurrent ? 'opacity-80' : 'text-white/50'
+                  className={`text-xs truncate text-left ${
+                    isCurrent ? 'opacity-80' : 'text-white/70'
                   }`}
                   buttonClassName={
                     isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
@@ -534,10 +534,10 @@ const TrackRow = React.memo<TrackRowProps>(
                 />
               </span>
               <span
-                className={`font-mono text-[8px] sm:text-[9px] px-1 py-0.2 rounded-[var(--radius-sm)] border shrink-0 ${
+                className={`font-mono text-xs px-1 py-0.2 rounded-[var(--radius-sm)] border shrink-0 ${
                   isCurrent
                     ? 'border-current/25 bg-black/10 opacity-80'
-                    : 'border-[var(--border-subtle)] bg-white/[0.04] text-white/50'
+                    : 'border-[var(--border-subtle)] bg-white/[0.04] text-white/70'
                 }`}
               >
                 {track.source === 'audius'
@@ -554,7 +554,7 @@ const TrackRow = React.memo<TrackRowProps>(
               </span>
               {isOffline && (
                 <span
-                  className={`font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] font-bold shrink-0 ${
+                  className={`font-mono text-xs px-1 py-0.2 rounded-[var(--radius-sm)] font-bold shrink-0 ${
                     isCurrent
                       ? 'bg-black/20 text-[var(--accent-foreground)]'
                       : 'bg-[var(--accent)] text-[var(--accent-foreground)]'
@@ -568,8 +568,8 @@ const TrackRow = React.memo<TrackRowProps>(
               const localizedReason = localizeRecommendReason(track.recommendReason, t);
               return (
                 <div
-                  className={`hidden sm:flex text-[9px] font-mono mt-0.5 truncate items-center gap-1 ${
-                    isCurrent ? 'opacity-65' : 'text-white/40'
+                  className={`hidden sm:flex text-xs font-mono mt-0.5 truncate items-center gap-1 ${
+                    isCurrent ? 'opacity-65' : 'text-white/65'
                   }`}
                   title={localizedReason}
                 >
@@ -585,8 +585,8 @@ const TrackRow = React.memo<TrackRowProps>(
         <div className="hidden lg:block w-36 shrink-0 min-w-0">
           {albumGenreMeta.primaryIsGenreOnly ? (
             <span
-              className={`text-[10px] font-mono uppercase block truncate ${
-                isCurrent ? 'opacity-70' : 'text-white/45'
+              className={`text-xs font-mono uppercase block truncate ${
+                isCurrent ? 'opacity-70' : 'text-white/65'
               }`}
               title={albumGenreMeta.primary}
             >
@@ -604,8 +604,8 @@ const TrackRow = React.memo<TrackRowProps>(
               </span>
               {albumGenreMeta.secondary && (
                 <span
-                  className={`text-[10px] font-mono uppercase block truncate ${
-                    isCurrent ? 'opacity-55' : 'text-white/30'
+                  className={`text-xs font-mono uppercase block truncate ${
+                    isCurrent ? 'opacity-55' : 'text-white/65'
                   }`}
                   title={albumGenreMeta.secondary}
                 >
@@ -619,12 +619,12 @@ const TrackRow = React.memo<TrackRowProps>(
         {/* Column 4: BPM & Tags (lg+) */}
         <div className="hidden lg:flex w-24 shrink-0 items-center gap-1.5">
           <span
-            className={`font-mono text-[10px] px-2 py-0.5 rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 ${
+            className={`font-mono text-xs px-2 py-0.5 rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 ${
               isCurrent
                 ? 'bg-black/15 font-semibold'
                 : resolvedBpm > 0
                 ? 'bg-white/[0.06] text-white/60'
-                : 'bg-white/[0.04] text-white/30'
+                : 'bg-white/[0.04] text-white/65'
             } ${resolvedBpm === 0 && isCurrent && isPlaying ? 'animate-pulse' : ''}`}
             title={
               resolvedBpm > 0
@@ -685,7 +685,7 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'hover:bg-black/15 hover:text-rose-700'
-                  : 'text-white/55 hover:text-rose-400 hover:bg-rose-500/15'
+                  : 'text-white/70 hover:text-rose-400 hover:bg-rose-500/15'
               }`}
               title={t('table.removeFromPlaylist')}
               aria-label={t('table.removeFromPlaylist')}
@@ -705,7 +705,7 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'hover:bg-black/15 hover:text-rose-700'
-                  : 'text-white/55 hover:text-rose-400 hover:bg-rose-500/15'
+                  : 'text-white/70 hover:text-rose-400 hover:bg-rose-500/15'
               }`}
               title={removeRowTooltip}
               aria-label={removeRowTooltip}
@@ -729,7 +729,7 @@ const TrackRow = React.memo<TrackRowProps>(
                   ? 'opacity-100 text-[var(--accent)]'
                   : isCurrent
                   ? 'text-[var(--accent-foreground)]/70 hover:bg-black/15'
-                  : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
               }`}
               title={isSavedOnline ? t('table.savedInVaultTooltip') : t('table.saveToVaultTooltip')}
             >
@@ -751,7 +751,7 @@ const TrackRow = React.memo<TrackRowProps>(
             className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={t('table.startRadioTooltip')}
           >
@@ -768,7 +768,7 @@ const TrackRow = React.memo<TrackRowProps>(
             className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={t('table.playNextTooltip')}
           >
@@ -789,7 +789,7 @@ const TrackRow = React.memo<TrackRowProps>(
             className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={t('table.addToQueueTooltip')}
           >
@@ -811,7 +811,7 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                  : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
               }`}
               title={t('table.shareTrackTooltip')}
             >
@@ -834,7 +834,7 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:text-rose-600 hover:bg-black/15'
-                  : 'text-white/45 hover:text-rose-400 hover:bg-white/[0.08]'
+                  : 'text-white/65 hover:text-rose-400 hover:bg-white/[0.08]'
               }`}
               title={t('table.dislikeTooltip')}
             >
@@ -853,7 +853,7 @@ const TrackRow = React.memo<TrackRowProps>(
               className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
                 isCurrent
                   ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                  : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
               }`}
               title={t('table.addToPlaylistTooltip')}
             >
@@ -869,11 +869,11 @@ const TrackRow = React.memo<TrackRowProps>(
                 onClick={(e) => e.stopPropagation()}
                 className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[#0c0c10]/[0.97] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
               >
-                <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-white/40 border-b border-[var(--border-subtle)] mb-1">
+                <div className="px-2 py-1 text-xs font-mono uppercase tracking-wider text-white/65 border-b border-[var(--border-subtle)] mb-1">
                   {t('table.addToPlaylistHeader')}
                 </div>
                 {playlists.length === 0 ? (
-                  <div className="px-2 py-1.5 text-[11px] text-white/30 italic">
+                  <div className="px-2 py-1.5 text-xs text-white/65 italic">
                     {t('table.noPlaylistsYet')}
                   </div>
                 ) : (
@@ -887,7 +887,7 @@ const TrackRow = React.memo<TrackRowProps>(
                       >
                         <span className="truncate">{pl.name}</span>
                         {alreadyIn && (
-                          <span className="font-mono text-[8px] text-[var(--accent)] shrink-0 ml-1.5">
+                          <span className="font-mono text-xs text-[var(--accent)] shrink-0 ml-1.5">
                             {t('table.inList')}
                           </span>
                         )}
@@ -902,7 +902,7 @@ const TrackRow = React.memo<TrackRowProps>(
           {/* Duration */}
           <span
             className={`font-mono text-xs ml-1.5 w-10 text-right ${
-              isCurrent ? 'opacity-80 font-bold' : 'text-white/50'
+              isCurrent ? 'opacity-80 font-bold' : 'text-white/70'
             }`}
           >
             {formatDuration(resolvedDuration)}
@@ -944,7 +944,7 @@ const TrackRow = React.memo<TrackRowProps>(
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   {typeof dlPct === 'number' && dlPct > 0 && (
-                    <span className="font-mono text-[9px]">{dlPct}%</span>
+                    <span className="font-mono text-xs">{dlPct}%</span>
                   )}
                 </>
               ) : isOffline ? (
@@ -969,7 +969,7 @@ const TrackRow = React.memo<TrackRowProps>(
                   : 'text-[var(--accent)]'
                 : isCurrent
                 ? 'opacity-60 hover:opacity-100'
-                : 'text-white/35 hover:text-white'
+                : 'text-white/65 hover:text-white'
             }`}
             title={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
             aria-label={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
@@ -991,7 +991,7 @@ const TrackRow = React.memo<TrackRowProps>(
             className={`md:hidden w-9 h-9 flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
-                : 'text-white/55 hover:text-white hover:bg-white/[0.08]'
+                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
             }`}
             title={t('table.trackActionsTooltip')}
             aria-label={t('table.trackActionsTooltip')}
@@ -1451,7 +1451,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
             <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight truncate min-w-0">
               {resolvedTitle}
             </h2>
-            <span className="font-mono text-xs text-white/40 shrink-0">
+            <span className="font-mono text-xs text-white/65 shrink-0">
               ({displayedTracks.length})
             </span>
           </div>
@@ -1463,7 +1463,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                 placeholder={t('table.filterPlaceholder')}
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                className="min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/30 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
+                className="min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/65 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
               />
 
               <select
@@ -1485,7 +1485,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       {/* Table Container */}
       <div className="w-full">
         {/* Header Columns (desktop only >= md; mobile stays Spotify-clean) */}
-        <div className="hidden md:flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-[10px] font-mono uppercase tracking-wider text-white/40 border-b border-white/[0.04]">
+        <div className="hidden md:flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-xs font-mono uppercase tracking-wider text-white/65 border-b border-white/[0.04]">
           <div className="hidden sm:block w-7 text-center shrink-0">#</div>
           <div className="min-w-0 flex-1">{t('table.colTitleArtist')}</div>
           <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>
@@ -1497,7 +1497,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
         {/* Track Rows */}
         <div className={compactMode ? 'space-y-0.5 mt-1' : 'space-y-1 mt-1'}>
           {displayedTracks.length === 0 ? (
-            <div className="py-16 text-center text-xs text-white/30 font-mono">
+            <div className="py-16 text-center text-xs text-white/65 font-mono">
               {t('table.noMatchingTracks')}
             </div>
           ) : (
@@ -1662,10 +1662,10 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
               >
                 {/* Compact Track Header */}
                 <div className="px-3 py-1.5 mb-1 border-b border-white/[0.07]">
-                  <div className="font-semibold text-[11px] text-white truncate">
+                  <div className="font-semibold text-xs text-white truncate">
                     {ctxDisplayTitle}
                   </div>
-                  <div className="text-[10px] font-mono text-white/45 truncate">
+                  <div className="text-xs font-mono text-white/65 truncate">
                     {ctxTrack.artist}
                   </div>
                 </div>
@@ -1753,7 +1753,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                       <span className="truncate">{t('entity.addToPlaylist')}</span>
                     </span>
                     <ChevronRight
-                      className={`w-3.5 h-3.5 text-white/45 shrink-0 transition-transform ${
+                      className={`w-3.5 h-3.5 text-white/65 shrink-0 transition-transform ${
                         ctxPlaylistOpen ? 'rotate-90' : ''
                       }`}
                     />
@@ -1761,7 +1761,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                   {ctxPlaylistOpen && (
                     <div className="mx-2 mb-1 rounded-lg bg-white/[0.04] border border-white/[0.07] max-h-36 overflow-y-auto py-1">
                       {playlists.length === 0 ? (
-                        <div className="px-2.5 py-1.5 text-[11px] font-mono text-white/40">
+                        <div className="px-2.5 py-1.5 text-xs font-mono text-white/65">
                           {t('table.noPlaylistsYet')}
                         </div>
                       ) : (
@@ -1775,7 +1775,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                                 handleRequestAddToPlaylist(pl.id, ctxTrack);
                                 setContextMenu(null);
                               }}
-                              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] text-white/80 hover:bg-white/[0.08] hover:text-white transition-colors"
+                              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left text-xs text-white/80 hover:bg-white/[0.08] hover:text-white transition-colors"
                             >
                               <span className="truncate">{pl.name}</span>
                               {alreadyIn && (

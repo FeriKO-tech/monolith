@@ -117,7 +117,7 @@ export const ScrobbleModal: React.FC = () => {
                 <h2 className="font-display font-black text-base text-white truncate">
                   {t('scrobble.modalTitle')}
                 </h2>
-                <p className="text-[10px] font-mono text-white/45 truncate">
+                <p className="text-xs font-mono text-white/65 truncate">
                   {t('scrobble.modalSubtitle')}
                 </p>
               </div>
@@ -127,7 +127,7 @@ export const ScrobbleModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.08]"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.08]"
                 aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
@@ -146,7 +146,7 @@ export const ScrobbleModal: React.FC = () => {
                     href="https://listenbrainz.org/settings/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--accent)] hover:underline mt-0.5"
+                    className="inline-flex items-center gap-1 text-xs font-mono text-[var(--accent)] hover:underline mt-0.5"
                   >
                     <span>listenbrainz.org/settings/</span>
                     <ExternalLink className="w-2.5 h-2.5" />
@@ -166,7 +166,7 @@ export const ScrobbleModal: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50">
+                <label className="block text-xs font-mono uppercase tracking-wider text-white/70">
                   {t('scrobble.lbTokenLabel')}
                 </label>
                 <div className="flex gap-1.5">
@@ -178,13 +178,13 @@ export const ScrobbleModal: React.FC = () => {
                       updateAndPersist({ listenBrainzToken: e.target.value });
                     }}
                     placeholder={t('scrobble.lbTokenPlaceholder')}
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleValidateToken}
                     disabled={isValidating || !config.listenBrainzToken.trim()}
-                    className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono text-white disabled:opacity-40 shrink-0 transition-colors"
+                    className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white disabled:opacity-40 shrink-0 transition-colors"
                   >
                     {isValidating ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -195,7 +195,7 @@ export const ScrobbleModal: React.FC = () => {
                 </div>
                 {tokenStatus && (
                   <div
-                    className={`flex items-center gap-1.5 text-[11px] font-mono ${
+                    className={`flex items-center gap-1.5 text-xs font-mono ${
                       tokenStatus.type === 'success' ? 'text-emerald-300' : 'text-rose-300'
                     }`}
                   >
@@ -219,13 +219,13 @@ export const ScrobbleModal: React.FC = () => {
                   className="flex items-center gap-1.5 text-left min-w-0"
                 >
                   <span className="text-xs font-bold text-white">Last.fm</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55 border border-[var(--border-subtle)]">
+                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-white/70 border border-[var(--border-subtle)]">
                     {t('scrobble.advancedBadge')}
                   </span>
                   {showAdvancedLastFm ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-white/45" />
+                    <ChevronUp className="w-3.5 h-3.5 text-white/65" />
                   ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-white/45" />
+                    <ChevronDown className="w-3.5 h-3.5 text-white/65" />
                   )}
                 </button>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -246,7 +246,7 @@ export const ScrobbleModal: React.FC = () => {
               {showAdvancedLastFm && (
                 <div className="space-y-2.5 pt-1">
                   <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
+                    <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1">
                       {t('scrobble.lastFmApiKeyLabel')}
                     </label>
                     <input
@@ -254,11 +254,11 @@ export const ScrobbleModal: React.FC = () => {
                       value={config.lastFmApiKey}
                       onChange={(e) => updateAndPersist({ lastFmApiKey: e.target.value })}
                       placeholder={t('scrobble.lastFmApiKeyPlaceholder')}
-                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
+                    <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1">
                       {t('scrobble.lastFmApiSecretLabel')}
                     </label>
                     <input
@@ -266,11 +266,11 @@ export const ScrobbleModal: React.FC = () => {
                       value={config.lastFmApiSecret}
                       onChange={(e) => updateAndPersist({ lastFmApiSecret: e.target.value })}
                       placeholder={t('scrobble.lastFmApiSecretPlaceholder')}
-                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1">
+                    <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1">
                       {t('scrobble.lastFmSessionKeyLabel')}
                     </label>
                     <input
@@ -278,7 +278,7 @@ export const ScrobbleModal: React.FC = () => {
                       value={config.lastFmSessionKey}
                       onChange={(e) => updateAndPersist({ lastFmSessionKey: e.target.value })}
                       placeholder={t('scrobble.lastFmSessionKeyPlaceholder')}
-                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none"
+                      className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -289,7 +289,7 @@ export const ScrobbleModal: React.FC = () => {
             <div className="p-3 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] flex items-start gap-2.5 text-xs">
               <Clock className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-white/45">
+                <div className="text-xs font-mono uppercase tracking-wider text-white/65">
                   {t('scrobble.lastScrobbleLabel')}
                 </div>
                 {lastScrobble ? (
@@ -297,13 +297,13 @@ export const ScrobbleModal: React.FC = () => {
                     <div className="text-white font-medium truncate">
                       {lastScrobble.artist} - {lastScrobble.title}
                     </div>
-                    <div className="text-[10px] font-mono text-white/45">
+                    <div className="text-xs font-mono text-white/65">
                       {new Date(lastScrobble.at).toLocaleString()} •{' '}
                       {lastScrobble.providers.join(', ')}
                     </div>
                   </div>
                 ) : (
-                  <div className="text-white/45 text-[11px] mt-0.5">
+                  <div className="text-white/65 text-xs mt-0.5">
                     {t('scrobble.noScrobblesYet')}
                   </div>
                 )}
@@ -311,7 +311,7 @@ export const ScrobbleModal: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-              <span className="text-[11px] font-mono text-emerald-300">
+              <span className="text-xs font-mono text-emerald-300">
                 {savedToast ? t('scrobble.savedToast') : ''}
               </span>
               <button

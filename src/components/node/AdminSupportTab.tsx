@@ -226,7 +226,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
   if (isLoading && !config) {
     return (
-      <div className="py-12 flex items-center justify-center gap-2 text-xs font-mono text-white/50">
+      <div className="py-12 flex items-center justify-center gap-2 text-xs font-mono text-white/70">
         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
         <span>{t('nodeAdmin.refreshBtn')}</span>
       </div>
@@ -266,7 +266,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
             type="button"
             onClick={() => void fetchConfig()}
             disabled={isLoading}
-            className="p-1 rounded text-white/45 hover:text-white"
+            className="p-1 rounded text-white/65 hover:text-white"
             title={t('nodeAdmin.refreshBtn')}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -276,7 +276,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* RU | UA | EN Language Switcher for Goal Title & Description */}
           <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-0.5">
-            <label className="text-[10px] font-mono uppercase text-white/50">
+            <label className="text-xs font-mono uppercase text-white/70">
               {t('support.adminGoalTitleLabel')}
             </label>
             <div className="flex items-center p-0.5 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] gap-0.5">
@@ -287,10 +287,10 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
                     key={tab.id}
                     type="button"
                     onClick={() => setEditLocale(tab.id)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                    className={`px-2 py-0.5 rounded text-xs font-mono font-bold transition-colors ${
                       active
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
-                        : 'text-white/55 hover:text-white'
+                        : 'text-white/70 hover:text-white'
                     }`}
                   >
                     {tab.label}
@@ -312,7 +312,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.adminGoalDescLabel')} ({editLocale === 'uk' ? 'UA' : editLocale.toUpperCase()})
             </label>
             <textarea
@@ -326,7 +326,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.adminCurrentAmountLabel')}
             </label>
             <input
@@ -341,7 +341,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
 
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
-              <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+              <label className="block text-xs font-mono uppercase text-white/70 mb-1">
                 {t('support.adminGoalAmountLabel')}
               </label>
               <input
@@ -354,7 +354,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               />
             </div>
             <div>
-              <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+              <label className="block text-xs font-mono uppercase text-white/70 mb-1">
                 {t('support.adminCurrencyLabel')}
               </label>
               <input
@@ -367,7 +367,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.adminContactTelegramLabel')}
             </label>
             <input
@@ -375,12 +375,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={contactTelegram}
               onChange={(e) => setContactTelegram(e.target.value)}
               placeholder="@username"
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.adminTelegramChatUrlLabel')}
             </label>
             <input
@@ -388,12 +388,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={telegramChatUrl}
               onChange={(e) => setTelegramChatUrl(e.target.value)}
               placeholder="https://t.me/echolith_chat"
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.methodMonobankJar')} (https://)
             </label>
             <input
@@ -401,12 +401,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={monobankJarUrl}
               onChange={(e) => setMonobankJarUrl(e.target.value)}
               placeholder="https://send.monobank.ua/jar/..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.methodMonobankBase')} (https://)
             </label>
             <input
@@ -414,12 +414,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={monobankBaseUrl}
               onChange={(e) => setMonobankBaseUrl(e.target.value)}
               placeholder="https://base.monobank.ua/..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.methodTribute')} (https://)
             </label>
             <input
@@ -427,12 +427,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={tributeUrl}
               onChange={(e) => setTributeUrl(e.target.value)}
               placeholder="https://t.me/tribute/..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               {t('support.methodKofi')} (https://)
             </label>
             <input
@@ -440,12 +440,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={kofiUrl}
               onChange={(e) => setKofiUrl(e.target.value)}
               placeholder="https://ko-fi.com/..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               USDT (TRC-20)
             </label>
             <input
@@ -453,12 +453,12 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={usdtTrc20}
               onChange={(e) => setUsdtTrc20(e.target.value)}
               placeholder="T..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase text-white/50 mb-1">
+            <label className="block text-xs font-mono uppercase text-white/70 mb-1">
               TON
             </label>
             <input
@@ -466,7 +466,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
               value={tonAddress}
               onChange={(e) => setTonAddress(e.target.value)}
               placeholder="UQ..."
-              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+              className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
             />
           </div>
         </div>
@@ -503,7 +503,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             placeholder={t('support.adminEmailPlaceholder')}
-            className="sm:col-span-5 px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+            className="sm:col-span-5 px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
           />
           <select
             value={newTier}
@@ -522,7 +522,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
             placeholder={t('support.adminNotePlaceholder')}
-            className="sm:col-span-2 px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+            className="sm:col-span-2 px-3 py-2 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
           />
           <button
             type="submit"
@@ -535,7 +535,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
         </form>
 
         {supporterEntries.length === 0 ? (
-          <p className="text-[11px] font-mono text-white/40">{t('support.adminNoSupportersHint')}</p>
+          <p className="text-xs font-mono text-white/65">{t('support.adminNoSupportersHint')}</p>
         ) : (
           <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
             {supporterEntries.map(([email, rec]) => {
@@ -550,7 +550,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
                     <span className="font-mono text-white truncate">{email}</span>
                     <SupporterBadge tier={rec.tier} compact />
                     {rec.note && (
-                      <span className="text-[10px] font-mono text-white/45 truncate">
+                      <span className="text-xs font-mono text-white/65 truncate">
                         • {rec.note}
                       </span>
                     )}
@@ -560,7 +560,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
                       type="button"
                       disabled={isBusySupporter}
                       onClick={() => void handleMutateSupporter(email, nextTier, rec.note)}
-                      className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80"
+                      className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white/80"
                     >
                       {nextTier === 'founder'
                         ? t('support.adminPromoteFounder')
@@ -570,7 +570,7 @@ export const AdminSupportTab: React.FC<AdminSupportTabProps> = ({ token }) => {
                       type="button"
                       disabled={isBusySupporter}
                       onClick={() => void handleMutateSupporter(email, 'none')}
-                      className="p-1.5 rounded text-white/45 hover:text-rose-300 hover:bg-rose-500/15"
+                      className="p-1.5 rounded text-white/65 hover:text-rose-300 hover:bg-rose-500/15"
                       title={t('support.adminRevokeTooltip')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />

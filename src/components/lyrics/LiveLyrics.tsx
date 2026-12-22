@@ -1137,14 +1137,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
   if (!currentTrack) {
     return (
       <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-3 select-none">
-        <div className="w-12 h-12 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center text-white/30">
+        <div className="w-12 h-12 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center text-white/65">
           <AlignLeft className="w-5 h-5" />
         </div>
         <div className="space-y-1">
           <p className="font-display font-bold text-sm text-white/80">
             {t('lyrics.noActiveStream')}
           </p>
-          <p className="text-xs font-mono text-white/40">{t('lyrics.playAnyTrackHint')}</p>
+          <p className="text-xs font-mono text-white/65">{t('lyrics.playAnyTrackHint')}</p>
         </div>
       </div>
     );
@@ -1235,7 +1235,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   onClick={() =>
                     setPlainDisplayMode((prev) => (prev === 'auto-flow' ? 'static' : 'auto-flow'))
                   }
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] text-[10px] font-mono uppercase tracking-wider whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] text-xs font-mono uppercase tracking-wider whitespace-nowrap shrink-0"
                   title={isAutoFlowActive ? t('lyrics.autoFlowHint') : t('lyrics.staticToggle')}
                 >
                   <Sparkles className="w-2.5 h-2.5 shrink-0" />
@@ -1243,14 +1243,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 </button>
               ) : (
                 <span
-                  className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0"
                   title={badgeLabel}
                 >
                   <Sparkles className="w-2.5 h-2.5 shrink-0" />
                   <span>{compactBadgeLabel}</span>
                 </span>
               )}
-              <span className="text-[11px] text-white/50 truncate min-w-0 hidden min-[400px]:inline">
+              <span className="text-xs text-white/70 truncate min-w-0 hidden min-[400px]:inline">
                 {resolvedMeta?.title || currentTrack.title}
               </span>
             </div>
@@ -1261,7 +1261,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   type="button"
                   onClick={handleToggleTranslate}
                   disabled={isTranslating}
-                  className={`inline-flex items-center justify-center gap-1 h-7 px-2 rounded-full text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                  className={`inline-flex items-center justify-center gap-1 h-7 px-2 rounded-full text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
                     showTranslation
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                       : 'bg-white/[0.08] text-white/80 hover:text-white'
@@ -1306,7 +1306,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
 
               {showOffsetControls && (
                 <div
-                  className="inline-flex items-center h-7 rounded-full bg-white/[0.07] overflow-hidden text-[10px] font-mono shrink-0"
+                  className="inline-flex items-center h-7 rounded-full bg-white/[0.07] overflow-hidden text-xs font-mono shrink-0"
                   title={t('lyrics.syncOffsetLabel')}
                 >
                   <button
@@ -1379,7 +1379,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 initial={{ opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-[var(--border-active)] text-[11px] font-mono text-white/90 text-center self-center max-w-full truncate"
+                className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-[var(--border-active)] text-xs font-mono text-white/90 text-center self-center max-w-full truncate"
               >
                 {statusNotice}
               </motion.div>
@@ -1400,7 +1400,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     value={candidateQuery}
                     onChange={(e) => setCandidateQuery(e.target.value)}
                     placeholder={t('lyrics.searchQueryPlaceholder')}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-white/15 focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/55 border border-white/15 focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none font-mono"
                   />
                   <button
                     type="submit"
@@ -1426,7 +1426,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 </form>
 
                 {isSearchingCandidates ? (
-                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                  <div className="py-2 text-center text-xs font-mono text-white/65">
                     {t('lyrics.searchingCandidates')}
                   </div>
                 ) : candidates.length > 0 ? (
@@ -1442,21 +1442,21 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                           <div className="text-xs font-semibold text-white truncate">
                             {cand.trackName}
                           </div>
-                          <div className="text-[10px] font-mono text-white/45 truncate">
+                          <div className="text-xs font-mono text-white/65 truncate">
                             {cand.artistName}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {cand.duration > 0 && (
-                            <span className="text-[10px] font-mono text-white/40 tabular-nums">
+                            <span className="text-xs font-mono text-white/65 tabular-nums">
                               {formatTime(cand.duration)}
                             </span>
                           )}
                           <span
-                            className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
+                            className={`px-1.5 py-0.5 rounded font-mono text-xs font-bold border ${
                               cand.hasSynced
                                 ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
-                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/55'
+                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/70'
                             }`}
                           >
                             {cand.hasSynced
@@ -1468,7 +1468,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     ))}
                   </div>
                 ) : hasSearchedCandidates ? (
-                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                  <div className="py-2 text-center text-xs font-mono text-white/65">
                     {t('lyrics.noCandidatesFound')}
                   </div>
                 ) : null}
@@ -1486,7 +1486,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
           <div className="flex flex-col min-w-0 w-full">
             <div className={`flex items-center justify-between gap-2 min-w-0 ${hideTrackMeta ? 'pr-8' : ''}`}>
               <div
-                className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
+                className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-[var(--accent)] whitespace-nowrap shrink-0 max-w-full"
                 title={isAutoFlowActive ? t('lyrics.autoFlowHint') : undefined}
               >
                 <Sparkles className="w-3 h-3 shrink-0" />
@@ -1494,14 +1494,14 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               </div>
 
               {!hasSynced && Boolean(plainLyrics) && !instrumental && (
-                <div className="inline-flex items-center rounded-full bg-black/45 border border-[var(--border-subtle)] p-0.5 text-[9px] font-mono shrink-0">
+                <div className="inline-flex items-center rounded-full bg-black/45 border border-[var(--border-subtle)] p-0.5 text-xs font-mono shrink-0">
                   <button
                     type="button"
                     onClick={() => setPlainDisplayMode('auto-flow')}
                     className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
                       plainDisplayMode === 'auto-flow'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
-                        : 'text-white/55 hover:text-white'
+                        : 'text-white/70 hover:text-white'
                     }`}
                   >
                     {t('lyrics.autoFlowToggle')}
@@ -1512,7 +1512,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     className={`px-2 py-0.5 rounded-full transition-colors whitespace-nowrap ${
                       plainDisplayMode === 'static'
                         ? 'bg-white/15 text-white font-bold'
-                        : 'text-white/55 hover:text-white'
+                        : 'text-white/70 hover:text-white'
                     }`}
                   >
                     {t('lyrics.staticToggle')}
@@ -1522,7 +1522,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
             </div>
 
             {isAutoFlowActive && (
-              <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+              <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                 {t('lyrics.autoFlowHint')}
               </div>
             )}
@@ -1532,7 +1532,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 <div className="text-xs font-semibold text-white truncate min-w-0 w-full mt-1">
                   {resolvedMeta?.title || currentTrack.title}
                 </div>
-                <div className="text-[11px] text-white/45 truncate min-w-0 w-full">
+                <div className="text-xs text-white/65 truncate min-w-0 w-full">
                   {resolvedMeta?.artist || currentTrack.artist}
                 </div>
               </>
@@ -1593,7 +1593,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
             <div className="flex items-center gap-1 shrink-0 ml-auto">
               {showOffsetControls && (
                 <div
-                  className="inline-flex items-center h-7 rounded-full bg-black/45 border border-[var(--border-subtle)] overflow-hidden text-[10px] font-mono shrink-0"
+                  className="inline-flex items-center h-7 rounded-full bg-black/45 border border-[var(--border-subtle)] overflow-hidden text-xs font-mono shrink-0"
                   title={t('lyrics.syncOffsetLabel')}
                 >
                   <button
@@ -1678,7 +1678,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 initial={{ opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-[11px] font-mono text-white/85"
+                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/12 border border-[var(--border-active)] text-xs font-mono text-white/85"
               >
                 {statusNotice}
               </motion.div>
@@ -1700,7 +1700,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     value={candidateQuery}
                     onChange={(e) => setCandidateQuery(e.target.value)}
                     placeholder={t('lyrics.searchQueryPlaceholder')}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none font-mono"
                   />
                   <button
                     type="submit"
@@ -1716,7 +1716,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 </form>
 
                 {isSearchingCandidates ? (
-                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                  <div className="py-2 text-center text-xs font-mono text-white/65">
                     {t('lyrics.searchingCandidates')}
                   </div>
                 ) : candidates.length > 0 ? (
@@ -1732,21 +1732,21 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                           <div className="text-xs font-semibold text-white truncate">
                             {cand.trackName}
                           </div>
-                          <div className="text-[10px] font-mono text-white/45 truncate">
+                          <div className="text-xs font-mono text-white/65 truncate">
                             {cand.artistName}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {cand.duration > 0 && (
-                            <span className="text-[10px] font-mono text-white/40 tabular-nums">
+                            <span className="text-xs font-mono text-white/65 tabular-nums">
                               {formatTime(cand.duration)}
                             </span>
                           )}
                           <span
-                            className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border ${
+                            className={`px-1.5 py-0.5 rounded font-mono text-xs font-bold border ${
                               cand.hasSynced
                                 ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
-                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/55'
+                                : 'bg-white/[0.06] border-[var(--border-subtle)] text-white/70'
                             }`}
                           >
                             {cand.hasSynced
@@ -1758,7 +1758,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     ))}
                   </div>
                 ) : hasSearchedCandidates ? (
-                  <div className="py-2 text-center text-[11px] font-mono text-white/45">
+                  <div className="py-2 text-center text-xs font-mono text-white/65">
                     {t('lyrics.noCandidatesFound')}
                   </div>
                 ) : null}
@@ -1789,7 +1789,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
           {isLoading ? (
             <div className="flex flex-col items-center justify-center h-48 space-y-3">
               <Loader2 className="w-6 h-6 text-[var(--accent)] animate-spin" />
-              <p className="text-xs font-mono text-white/45 tracking-wider">
+              <p className="text-xs font-mono text-white/65 tracking-wider">
                 {t('lyrics.syncingStream')}
               </p>
             </div>
@@ -1802,7 +1802,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 <p className="font-display font-bold text-sm text-white">
                   {t('lyrics.instrumentalTitle')}
                 </p>
-                <p className="text-xs font-mono text-white/45 mt-1">
+                <p className="text-xs font-mono text-white/65 mt-1">
                   {t('lyrics.instrumentalDesc')}
                 </p>
               </div>
@@ -1918,7 +1918,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                           (line.text || '').trim().toLowerCase() && (
                           <span
                             className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
-                              isActive ? 'text-white/80' : 'text-white/55'
+                              isActive ? 'text-white/80' : 'text-white/70'
                             }`}
                           >
                             {translatedLines[idx]}
@@ -1945,7 +1945,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     return (
                       <div
                         key={`af-sec-${line.index}`}
-                        className={`relative z-10 pt-3 pb-0.5 px-3.5 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                        className={`relative z-10 pt-3 pb-0.5 px-3.5 text-xs font-mono uppercase tracking-[0.2em] text-white/65 select-none ${
                           isTheaterMobile ? 'text-center' : ''
                         }`}
                       >
@@ -2058,7 +2058,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                           line.text.trim().toLowerCase() && (
                           <span
                             className={`block font-sans font-normal text-xs sm:text-sm leading-snug mt-0.5 transition-opacity duration-300 ${
-                              isActive ? 'text-white/80' : 'text-white/55'
+                              isActive ? 'text-white/80' : 'text-white/70'
                             }`}
                           >
                             {translatedLines[line.index]}
@@ -2080,7 +2080,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                   return (
                     <div
                       key={`plain-sec-${idx}`}
-                      className={`pt-3 pb-0.5 px-2 text-[10px] font-mono uppercase tracking-[0.2em] text-white/35 select-none ${
+                      className={`pt-3 pb-0.5 px-2 text-xs font-mono uppercase tracking-[0.2em] text-white/65 select-none ${
                         isTheaterMobile ? 'text-center' : ''
                       }`}
                     >
@@ -2100,7 +2100,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                     {showTranslation &&
                       translatedLines?.[idx] &&
                       translatedLines[idx].trim().toLowerCase() !== trimmed.toLowerCase() && (
-                        <span className="block text-xs text-white/45 mt-0.5 leading-snug">
+                        <span className="block text-xs text-white/65 mt-0.5 leading-snug">
                           {translatedLines[idx]}
                         </span>
                       )}
@@ -2115,7 +2115,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
                 <p className="font-display font-bold text-sm text-white/80">
                   {t('lyrics.unavailableTitle')}
                 </p>
-                <p className="text-xs font-mono text-white/40 max-w-xs">
+                <p className="text-xs font-mono text-white/65 max-w-xs">
                   {t('lyrics.unavailableDesc')}
                 </p>
               </div>
@@ -2154,7 +2154,7 @@ export const LiveLyrics: React.FC<LiveLyricsProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               onClick={handleReturnToActive}
-              className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-[var(--accent)] text-[11px] font-mono font-semibold shadow-xl hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors"
+              className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-active)] text-[var(--accent)] text-xs font-mono font-semibold shadow-xl hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t('lyrics.returnToActiveBtn')}</span>

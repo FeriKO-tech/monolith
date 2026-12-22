@@ -115,13 +115,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             </span>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">{heading}</div>
-              <p className="text-[11px] text-white/55 truncate">{desc}</p>
+              <p className="text-xs text-white/70 truncate">{desc}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={this.handleReset}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-[11px] font-medium text-white shrink-0 transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-medium text-white shrink-0 transition-colors"
           >
             <RotateCcw className="w-3 h-3 shrink-0" />
             <span>{t(locale, 'errorBoundary.retryBtn')}</span>

@@ -1060,7 +1060,7 @@ export const SyncedYouTubeVideo: React.FC<SyncedYouTubeVideoProps> = ({
         />
 
         {!cinema && isPlaying && !showVideo && (
-          <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/80 border border-white/15 text-[10px] font-mono text-white/85">
+          <div className="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/80 border border-white/15 text-xs font-mono text-white/85">
             <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
             <span>{t('theater.bufferingVideo')}</span>
           </div>

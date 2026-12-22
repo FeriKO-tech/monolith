@@ -24,7 +24,7 @@ export const SupporterBadge: React.FC<SupporterBadgeProps> = ({
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-mono uppercase tracking-wider font-bold shrink-0 border ${
-        compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 text-[10px]'
+        compact ? 'px-1.5 py-0.5 text-xs' : 'px-2 py-0.5 text-xs'
       } ${
         isFounder
           ? 'bg-amber-500/18 text-amber-300 border-amber-400/45 shadow-[0_0_10px_rgba(245,158,11,0.28)]'

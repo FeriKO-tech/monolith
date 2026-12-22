@@ -85,8 +85,8 @@ export const MobileNav: React.FC = () => {
         <button
           type="button"
           onClick={handleGoHome}
-          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative ${
-            activePage === 'discover' ? 'text-[var(--accent)]' : 'text-white/45 hover:text-white/75'
+          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+            activePage === 'discover' ? 'text-[var(--accent)]' : 'text-white/70 hover:text-white'
           }`}
         >
           {activePage === 'discover' && (
@@ -96,7 +96,7 @@ export const MobileNav: React.FC = () => {
             />
           )}
           <Compass className="w-4 h-4" strokeWidth={activePage === 'discover' ? 2.1 : 1.6} />
-          <span className="text-[10px] font-mono tracking-tight truncate max-w-full">
+          <span className="text-xs font-mono leading-none tracking-tighter truncate max-w-full">
             {t('nav.homeShort')}
           </span>
         </button>
@@ -105,10 +105,10 @@ export const MobileNav: React.FC = () => {
         <button
           type="button"
           onClick={handleGoSearch}
-          className="flex flex-col items-center justify-center h-full gap-1 transition-colors relative text-white/45 hover:text-white/80 active:text-[var(--accent)]"
+          className="flex flex-col items-center justify-center h-full gap-1 transition-colors relative text-white/70 hover:text-white active:text-[var(--accent)] rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Search className="w-4 h-4" strokeWidth={1.7} />
-          <span className="text-[10px] font-mono tracking-tight truncate max-w-full">
+          <span className="text-xs font-mono leading-none tracking-tighter truncate max-w-full">
             {t('nav.searchShort')}
           </span>
         </button>
@@ -119,7 +119,7 @@ export const MobileNav: React.FC = () => {
           onClick={handleToggleWave}
           disabled={isLaunchingMyWave}
           aria-label={t('discover.mobileWaveTitle')}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 group focus:outline-none"
+          className="relative flex flex-col items-center justify-end h-full pb-1.5 group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <span
             className={`absolute -top-5 w-[52px] h-[52px] rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] ring-[3px] ring-[var(--bg-base)] flex items-center justify-center transition-transform duration-150 group-active:scale-90 ${
@@ -136,7 +136,7 @@ export const MobileNav: React.FC = () => {
               <Sparkles className="w-5 h-5" strokeWidth={2.2} />
             )}
           </span>
-          <span className="text-[10px] font-mono font-bold tracking-tight text-[var(--accent)] truncate max-w-full">
+          <span className="text-xs font-mono font-bold leading-none tracking-tighter text-[var(--accent)] truncate max-w-full">
             {t('nav.waveShort')}
           </span>
         </button>
@@ -148,8 +148,8 @@ export const MobileNav: React.FC = () => {
             if (activePage !== 'playlists') triggerHaptic('light');
             setActivePage('playlists');
           }}
-          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative ${
-            activePage === 'playlists' ? 'text-[var(--accent)]' : 'text-white/45 hover:text-white/75'
+          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+            activePage === 'playlists' ? 'text-[var(--accent)]' : 'text-white/70 hover:text-white'
           }`}
         >
           {activePage === 'playlists' && (
@@ -159,7 +159,7 @@ export const MobileNav: React.FC = () => {
             />
           )}
           <ListMusic className="w-4 h-4" strokeWidth={activePage === 'playlists' ? 2.1 : 1.6} />
-          <span className="text-[10px] font-mono tracking-tight truncate max-w-full">
+          <span className="text-xs font-mono leading-none tracking-tighter truncate max-w-full">
             {t('nav.playlists')}
           </span>
         </button>
@@ -171,8 +171,8 @@ export const MobileNav: React.FC = () => {
             if (activePage !== 'library') triggerHaptic('light');
             setActivePage('library');
           }}
-          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative ${
-            activePage === 'library' ? 'text-[var(--accent)]' : 'text-white/45 hover:text-white/75'
+          className={`flex flex-col items-center justify-center h-full gap-1 transition-colors relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+            activePage === 'library' ? 'text-[var(--accent)]' : 'text-white/70 hover:text-white'
           }`}
         >
           {activePage === 'library' && (
@@ -182,7 +182,7 @@ export const MobileNav: React.FC = () => {
             />
           )}
           <Library className="w-4 h-4" strokeWidth={activePage === 'library' ? 2.1 : 1.6} />
-          <span className="text-[10px] font-mono tracking-tight truncate max-w-full">
+          <span className="text-xs font-mono leading-none tracking-tighter truncate max-w-full">
             {t('nav.library')}
           </span>
         </button>

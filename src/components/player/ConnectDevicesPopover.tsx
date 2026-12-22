@@ -96,6 +96,10 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
     promptAuthForAction,
     playTrack,
     setIsPlaying,
+    handoffCandidate,
+    isPlaying,
+    resumeFromHandoff,
+    dismissHandoff,
   } = useMonolithStore(
     useShallow((s) => ({
       authUser: s.authUser,
@@ -105,6 +109,10 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
       promptAuthForAction: s.promptAuthForAction,
       playTrack: s.playTrack,
       setIsPlaying: s.setIsPlaying,
+      handoffCandidate: s.handoffCandidate,
+      isPlaying: s.isPlaying,
+      resumeFromHandoff: s.resumeFromHandoff,
+      dismissHandoff: s.dismissHandoff,
     }))
   );
 
@@ -125,9 +133,12 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   useEffect(() => {
     const handleClose = () => setOpen(false);
     const handleOpen = () => {
-      if (variant === 'header' && authUser) {
-        setOpen(true);
+      if (variant !== 'header') return;
+      if (!authUser) {
+        promptAuthForAction('auth.guestPromptConnect');
+        return;
       }
+      setOpen(true);
     };
     window.addEventListener('monolith-close-connect-modal', handleClose);
     window.addEventListener('monolith-open-connect-modal', handleOpen);
@@ -135,7 +146,16 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
       window.removeEventListener('monolith-close-connect-modal', handleClose);
       window.removeEventListener('monolith-open-connect-modal', handleOpen);
     };
-  }, [variant, authUser]);
+  }, [variant, authUser, promptAuthForAction]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   const onlineDevices = useMemo(() => {
     if (!nowMs || connectDevices.length === 0) return [];
@@ -203,7 +223,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                       <div className="font-display font-bold text-sm text-white truncate">
                         {t('connect.title')}
                       </div>
-                      <div className="text-[10px] font-mono text-white/45 truncate">
+                      <div className="text-xs font-mono text-white/70 truncate">
                         {t('connect.onlineCount', { count: onlineDevices.length })}
                       </div>
                     </div>
@@ -213,7 +233,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                     <button
                       type="button"
                       onClick={() => setOpen(false)}
-                      className="p-1 rounded text-white/45 hover:text-white hover:bg-white/[0.08]"
+                      className="p-1.5 rounded text-white/70 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       aria-label={t('common.close')}
                     >
                       <X className="w-4 h-4" />
@@ -222,8 +242,45 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                 </div>
 
                 <div className="p-3 space-y-2 max-h-[65vh] overflow-y-auto">
+                  {/* Re-openable Handoff resume card (stays accessible after 12s auto-hide) */}
+                  {handoffCandidate?.track?.id && !isPlaying && (
+                    <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-active)] bg-[var(--accent)]/12 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-bold text-[var(--accent)]">
+                          {t('player.handoffTitle')}
+                        </span>
+                        <span className="text-xs font-mono text-white/70 tabular-nums">
+                          {formatTime(handoffCandidate.positionSec)}
+                        </span>
+                      </div>
+                      <div className="text-sm font-semibold text-white truncate">
+                        {handoffCandidate.track.artist} - {handoffCandidate.track.title}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            resumeFromHandoff();
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>{t('player.handoffResume')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={dismissHandoff}
+                          className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-white/80 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        >
+                          {t('player.handoffDismiss')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {onlineDevices.length === 0 ? (
-                    <div className="py-6 text-center text-xs font-mono text-white/45">
+                    <div className="py-6 text-center text-xs font-mono text-white/70">
                       {t('connect.noOtherDevices')}
                     </div>
                   ) : (
@@ -248,16 +305,16 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                               </div>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-bold text-white truncate">
+                                  <span className="text-sm font-bold text-white truncate">
                                     {dev.name}
                                   </span>
                                   {isSelf && (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] shrink-0">
+                                    <span className="px-1.5 py-0.5 rounded text-xs font-mono uppercase bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] shrink-0">
                                       {t('connect.thisDevice')}
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] font-mono text-white/50 truncate mt-0.5">
+                                <div className="text-xs font-mono text-white/70 truncate mt-0.5">
                                   {dev.track
                                     ? `${dev.isPlaying ? '▶ ' : '⏸ '}${dev.track.artist} - ${
                                         dev.track.title
@@ -277,13 +334,13 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                                     ? setRemoteTargetDeviceId(null)
                                     : handleStartRemote(dev)
                                 }
-                                className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold border transition-colors ${
+                                className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                                   isControlled
                                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
-                                    : 'bg-[var(--surface-2)] text-white/85 border-[var(--border-subtle)] hover:border-[var(--border-active)]'
+                                    : 'bg-[var(--surface-2)] text-white/90 border-[var(--border-subtle)] hover:border-[var(--border-active)]'
                                 }`}
                               >
-                                <Radio className="w-3 h-3 shrink-0" />
+                                <Radio className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
                                   {isControlled
                                     ? t('connect.stopRemoteBtn')
@@ -294,9 +351,9 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
                                 type="button"
                                 onClick={() => void handleTakeOver(dev)}
                                 disabled={!canTakeOverTrack(dev.track)}
-                                className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[11px] font-mono text-white/85 disabled:opacity-40 transition-colors"
+                                className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white/90 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                               >
-                                <ArrowDownToLine className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                                <ArrowDownToLine className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
                                 <span className="truncate">{t('connect.takeOverBtn')}</span>
                               </button>
                             </div>
@@ -313,32 +370,36 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
         )
       : null;
 
+  const hasHandoffAvailable = Boolean(handoffCandidate?.track?.id && !isPlaying);
+
   return (
     <>
-      <button
-        type="button"
-        onClick={handleOpenClick}
-        title={t('connect.title')}
-        aria-label={t('connect.title')}
-        className={
-          variant === 'header'
-            ? `md:hidden relative h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] border transition-colors shrink-0 ${
-                isRemoteActive
-                  ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)]'
-                  : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-white/80 hover:text-white'
-              }`
-            : `relative p-1.5 rounded-[var(--radius-sm)] transition-colors shrink-0 ${
-                isRemoteActive
-                  ? 'bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--border-active)]'
-                  : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-              }`
-        }
-      >
-        <Laptop className="w-4 h-4" />
-        {hasMultiDevices && (
-          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.95)]" />
-        )}
-      </button>
+      {authUser && (
+        <button
+          type="button"
+          onClick={handleOpenClick}
+          title={t('connect.title')}
+          aria-label={t('connect.title')}
+          className={
+            variant === 'header'
+              ? `md:hidden relative h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  isRemoteActive
+                    ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)]'
+                    : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-white/85 hover:text-white'
+                }`
+              : `relative p-1.5 rounded-[var(--radius-sm)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  isRemoteActive
+                    ? 'bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--border-active)]'
+                    : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
+                }`
+          }
+        >
+          <Laptop className="w-4 h-4" />
+          {(hasMultiDevices || hasHandoffAvailable) && (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.95)]" />
+          )}
+        </button>
+      )}
       {modalContent}
     </>
   );
@@ -474,10 +535,10 @@ export const RemoteControlBar: React.FC = () => {
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           <div className="min-w-0">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--accent)] truncate">
+            <div className="text-xs font-mono uppercase tracking-wider text-[var(--accent)] truncate">
               {t('connect.remoteBannerTitle', { device: targetDevice.name })}
             </div>
-            <div className="text-xs font-semibold text-white truncate">
+            <div className="text-sm font-semibold text-white truncate">
               {targetDevice.track
                 ? `${targetDevice.track.artist} - ${targetDevice.track.title}`
                 : t('connect.idleStatus')}
@@ -490,7 +551,7 @@ export const RemoteControlBar: React.FC = () => {
             <button
               type="button"
               onClick={() => void handleTakeOver()}
-              className="px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.15] text-[10px] font-mono text-white transition-colors"
+              className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.15] text-xs font-mono text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               {t('connect.takeOverBtn')}
             </button>
@@ -498,7 +559,7 @@ export const RemoteControlBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setRemoteTargetDeviceId(null)}
-            className="p-1 rounded text-white/50 hover:text-white hover:bg-white/[0.08]"
+            className="p-1.5 rounded text-white/70 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label={t('common.close')}
           >
             <X className="w-3.5 h-3.5" />
@@ -512,7 +573,7 @@ export const RemoteControlBar: React.FC = () => {
           <button
             type="button"
             onClick={() => send('prev')}
-            className="p-1.5 rounded text-white/75 hover:text-white hover:bg-white/[0.08]"
+            className="p-1.5 rounded text-white/80 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label={t('player.previous')}
           >
             <SkipBack className="w-3.5 h-3.5" />
@@ -520,7 +581,7 @@ export const RemoteControlBar: React.FC = () => {
           <button
             type="button"
             onClick={() => send(targetDevice.isPlaying ? 'pause' : 'play')}
-            className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)]"
+            className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label={targetDevice.isPlaying ? t('player.pause') : t('player.play')}
           >
             {targetDevice.isPlaying ? (
@@ -532,7 +593,7 @@ export const RemoteControlBar: React.FC = () => {
           <button
             type="button"
             onClick={() => send('next')}
-            className="p-1.5 rounded text-white/75 hover:text-white hover:bg-white/[0.08]"
+            className="p-1.5 rounded text-white/80 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label={t('player.next')}
           >
             <SkipForward className="w-3.5 h-3.5" />
@@ -541,7 +602,7 @@ export const RemoteControlBar: React.FC = () => {
 
         {/* Remote Seek */}
         <div className="flex items-center gap-2 flex-1 min-w-[140px]">
-          <span className="text-[10px] font-mono text-white/50 tabular-nums">
+          <span className="text-xs font-mono text-white/70 tabular-nums">
             {formatTime(displayedSeekSec)}
           </span>
           <input
@@ -573,14 +634,14 @@ export const RemoteControlBar: React.FC = () => {
             }}
             className="flex-1 accent-[var(--accent)]"
           />
-          <span className="text-[10px] font-mono text-white/50 tabular-nums">
+          <span className="text-xs font-mono text-white/70 tabular-nums">
             {formatTime(duration)}
           </span>
         </div>
 
         {/* Remote Volume */}
         <div className="flex items-center gap-1.5">
-          <Volume2 className="w-3.5 h-3.5 text-white/55 shrink-0" />
+          <Volume2 className="w-3.5 h-3.5 text-white/75 shrink-0" />
           <input
             type="range"
             min={0}

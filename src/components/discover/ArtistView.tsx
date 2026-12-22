@@ -279,7 +279,7 @@ export const ArtistView: React.FC = () => {
         </button>
 
         {artistTarget?.name && (
-          <span className="text-[10px] font-mono uppercase tracking-widest text-white/40 truncate">
+          <span className="text-xs font-mono uppercase tracking-widest text-white/65 truncate">
             {t('entity.artistNodePrefix', { name: artistTarget.name })}
           </span>
         )}
@@ -347,13 +347,13 @@ export const ArtistView: React.FC = () => {
 
               <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+                  <span className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
                     {profile.source === 'soundcloud'
                       ? t('entity.soundcloudArtistTag')
                       : t('entity.verifiedArtistTag')}
                   </span>
                   {(profile.source === 'soundcloud' || profile.source === 'merged') && (
-                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[9px] font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase tracking-wider bg-white/[0.08] border border-white/15 text-white/75">
                       {profile.source === 'merged' ? 'YT + SC' : 'SC'}
                     </span>
                   )}
@@ -374,7 +374,7 @@ export const ArtistView: React.FC = () => {
                             key={part}
                             type="button"
                             onClick={() => openArtistPage({ name: part })}
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border transition-colors ${
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-mono border transition-colors ${
                               isActivePart
                                 ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)] font-semibold'
                                 : 'bg-white/[0.05] border-[var(--border-subtle)] text-white/75 hover:text-white hover:border-[var(--border-active)]'
@@ -404,7 +404,7 @@ export const ArtistView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setExpandBio((b) => !b)}
-                        className="mt-1 text-[10px] font-mono uppercase text-[var(--accent)] hover:underline"
+                        className="mt-1 text-xs font-mono uppercase text-[var(--accent)] hover:underline"
                       >
                         {expandBio ? t('entity.showLessBtn') : t('entity.readBioBtn')}
                       </button>
@@ -539,7 +539,7 @@ export const ArtistView: React.FC = () => {
                         alt={album.title}
                       />
                       {album.source === 'soundcloud' && (
-                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[8px] font-mono uppercase bg-black/75 border border-white/15 text-white/80">
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase bg-black/75 border border-white/15 text-white/80">
                           SC
                         </span>
                       )}
@@ -548,7 +548,7 @@ export const ArtistView: React.FC = () => {
                       <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                         {album.title}
                       </div>
-                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                      <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                         {album.subtitle ||
                           [album.year, album.type].filter(Boolean).join(' • ') ||
                           t('entity.releaseFallback')}
@@ -588,7 +588,7 @@ export const ArtistView: React.FC = () => {
                         alt={pl.title}
                       />
                       {pl.source === 'soundcloud' && (
-                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-[8px] font-mono uppercase bg-black/75 border border-white/15 text-white/80">
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase bg-black/75 border border-white/15 text-white/80">
                           SC
                         </span>
                       )}
@@ -597,7 +597,7 @@ export const ArtistView: React.FC = () => {
                       <div className="text-xs font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                         {pl.title}
                       </div>
-                      <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                      <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                         {pl.subtitle ||
                           [pl.year, pl.type].filter(Boolean).join(' • ') ||
                           t('common.playlist')}
@@ -647,13 +647,13 @@ export const ArtistView: React.FC = () => {
                           {rel.name}
                         </span>
                         {rel.source === 'soundcloud' && (
-                          <span className="font-mono text-[8px] px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
+                          <span className="font-mono text-xs px-1 py-0.2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/60 shrink-0">
                             SC
                           </span>
                         )}
                       </div>
                       {rel.subscribers && (
-                        <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                        <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                           {rel.subscribers}
                         </div>
                       )}

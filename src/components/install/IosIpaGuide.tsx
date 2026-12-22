@@ -56,13 +56,13 @@ function BreadcrumbTrail({
   highlightLast?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1 text-[11px] sm:text-xs font-mono leading-snug">
+    <div className="flex flex-wrap items-center gap-1 text-xs font-mono leading-snug">
       {items.map((segment, index) => {
         const isLast = index === items.length - 1;
         return (
           <React.Fragment key={`${segment}-${index}`}>
             {index > 0 && (
-              <ChevronRight className="w-3 h-3 text-white/30 shrink-0" aria-hidden="true" />
+              <ChevronRight className="w-3 h-3 text-white/65 shrink-0" aria-hidden="true" />
             )}
             <span
               className={
@@ -85,8 +85,8 @@ function IosSettingsVisualBlock() {
 
   return (
     <div className="rounded-2xl bg-[#09090e] border border-white/[0.08] p-3.5 space-y-2.5">
-      <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-white/45">
-        <Settings className="w-3.5 h-3.5 text-white/55 shrink-0" />
+      <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-white/65">
+        <Settings className="w-3.5 h-3.5 text-white/70 shrink-0" />
         <span>{t('install.ipaGuideSettingsTitle')}</span>
       </div>
 
@@ -123,7 +123,7 @@ function IosSettingsVisualBlock() {
             ]}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-mono font-semibold text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-xs font-mono font-semibold text-emerald-300">
               <span
                 aria-hidden="true"
                 className="relative inline-flex items-center w-6 h-3.5 rounded-full bg-emerald-500 p-0.5"
@@ -132,7 +132,7 @@ function IosSettingsVisualBlock() {
               </span>
               <span>{t('install.ipaGuideSettingsOn')}</span>
             </span>
-            <span className="text-[11px] font-mono text-white/45">
+            <span className="text-xs font-mono text-white/65">
               ({t('install.ipaGuideSettingsRebootNote')})
             </span>
           </div>
@@ -256,18 +256,18 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
               <h3 className="font-display font-bold text-base sm:text-lg text-white leading-tight">
                 {t('install.ipaGuideToggleTitle')}
               </h3>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/35 font-mono text-[10px] font-semibold text-[#c4b5fd]">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/35 font-mono text-xs font-semibold text-[#c4b5fd]">
                 {t('install.ipaGuideMethodsPill')}
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-white/55 leading-relaxed">
+            <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
               {t('install.ipaGuideToggleSubtitle')}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden sm:inline text-xs font-mono text-white/55">
+          <span className="hidden sm:inline text-xs font-mono text-white/70">
             {isOpen ? t('install.ipaGuideHideBtn') : t('install.ipaGuideShowBtn')}
           </span>
           <span className="w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-white/75">
@@ -316,7 +316,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                           {tab.name}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold ${
+                          className={`px-2 py-0.5 rounded-full font-mono text-xs font-semibold ${
                             tab.recommended
                               ? 'bg-[#8B5CF6]/25 border border-[#8B5CF6]/50 text-[#d8b4fe]'
                               : 'bg-white/[0.06] border border-white/[0.1] text-white/75'
@@ -325,7 +325,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                           {tab.badge}
                         </span>
                       </div>
-                      <div className="text-[11px] font-mono text-white/50">{tab.time}</div>
+                      <div className="text-xs font-mono text-white/70">{tab.time}</div>
                     </button>
                   );
                 })}
@@ -341,7 +341,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
 
                   {/* Requirements Chips */}
                   <div className="space-y-2">
-                    <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-white/45">
+                    <div className="text-xs font-mono uppercase tracking-[0.14em] text-white/65">
                       {t('install.ipaGuideRequirementsLabel')}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-white/80">
@@ -381,7 +381,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                           <ExternalLink className="w-3.5 h-3.5 text-white/70 shrink-0" />
                         </a>
                       </div>
-                      <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[11px] font-mono text-white/60 leading-relaxed">
+                      <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-xs font-mono text-white/60 leading-relaxed">
                         <Info className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0 mt-0.5" />
                         <span>{t('install.ipaGuideSsWinNote')}</span>
                       </div>
@@ -433,12 +433,12 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                           <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                         </a>
                       </div>
-                      <p className="text-[11px] font-mono text-white/55 leading-relaxed">
+                      <p className="text-xs font-mono text-white/70 leading-relaxed">
                         {t('install.ipaGuideSsStep3ManualHint')}
                       </p>
                       <div
                         data-allow-select="true"
-                        className="px-3 py-2 rounded-xl bg-[#07070c] border border-white/[0.08] font-mono text-[11px] text-white/50 break-all"
+                        className="px-3 py-2 rounded-xl bg-[#07070c] border border-white/[0.08] font-mono text-xs text-white/70 break-all"
                       >
                         {ALTSTORE_SOURCE_URL}
                       </div>
@@ -458,12 +458,12 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                             <div className="font-display font-bold text-xs text-white truncate">
                               ECHOLITH
                             </div>
-                            <div className="text-[10px] font-mono text-white/45 truncate">
+                            <div className="text-xs font-mono text-white/65 truncate">
                               {t('install.ipaGuideSsBrowsePreviewTag')} · {versionLabel}
                             </div>
                           </div>
                         </div>
-                        <span className="px-3 py-1 rounded-full bg-[#0a84ff] text-white font-mono text-[10px] font-bold tracking-wide shrink-0">
+                        <span className="px-3 py-1 rounded-full bg-[#0a84ff] text-white font-mono text-xs font-bold tracking-wide shrink-0">
                           FREE / GET
                         </span>
                       </div>
@@ -489,7 +489,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
 
                   {/* Requirements Chips */}
                   <div className="space-y-2">
-                    <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-white/45">
+                    <div className="text-xs font-mono uppercase tracking-[0.14em] text-white/65">
                       {t('install.ipaGuideRequirementsLabel')}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-white/80">
@@ -531,7 +531,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                             <ExternalLink className="w-4 h-4 shrink-0" />
                           )}
                           <span>{t('install.ipaGuideSlDownloadIpaBtn')}</span>
-                          <span className="px-1.5 py-0.5 rounded-md bg-black/15 font-mono text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded-md bg-black/15 font-mono text-xs">
                             {versionLabel}
                           </span>
                         </a>
@@ -627,7 +627,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                           <ExternalLink className="w-4 h-4 shrink-0" />
                         )}
                         <span>{t('install.ipaGuideSlDownloadIpaBtn')}</span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/15 font-mono text-[10px]">
+                        <span className="px-1.5 py-0.5 rounded-md bg-black/15 font-mono text-xs">
                           {versionLabel}
                         </span>
                       </a>
@@ -644,7 +644,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
 
               {/* Compact 3-Question FAQ Accordion */}
               <div className="pt-4 border-t border-white/[0.08] space-y-3">
-                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-white/50">
+                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-white/70">
                   <HelpCircle className="w-3.5 h-3.5 text-[#c4b5fd]" />
                   <span>{t('install.ipaGuideFaqHeading')}</span>
                 </div>
@@ -665,7 +665,7 @@ export const IosIpaGuide: React.FC<IosIpaGuideProps> = ({
                         >
                           <span>{item.question}</span>
                           <ChevronDown
-                            className={`w-4 h-4 text-white/50 shrink-0 transition-transform duration-200 ${
+                            className={`w-4 h-4 text-white/70 shrink-0 transition-transform duration-200 ${
                               expanded ? 'rotate-180' : ''
                             }`}
                           />

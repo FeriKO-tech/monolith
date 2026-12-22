@@ -992,7 +992,7 @@ export const ShareCardModal: React.FC = () => {
                   <h2 className="font-display text-base font-bold text-white truncate">
                     {t('shareCard.title')}
                   </h2>
-                  <p className="text-[10px] font-mono text-white/50 truncate">
+                  <p className="text-xs font-mono text-white/70 truncate">
                     {currentTrack.title} - {currentTrack.artist}
                   </p>
                 </div>
@@ -1001,7 +1001,7 @@ export const ShareCardModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShareCardModalOpen(false)}
-                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                 aria-label={t('shareCard.closeAria')}
               >
                 <X className="w-4 h-4" />
@@ -1017,7 +1017,7 @@ export const ShareCardModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setFormat('square')}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono uppercase border transition-all ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase border transition-all ${
                         format === 'square'
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                           : 'bg-white/[0.04] text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -1029,7 +1029,7 @@ export const ShareCardModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setFormat('story')}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[10px] font-mono uppercase border transition-all ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase border transition-all ${
                         format === 'story'
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                           : 'bg-white/[0.04] text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -1043,10 +1043,10 @@ export const ShareCardModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setMonochromeArt((v) => !v)}
-                    className={`px-2 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-colors ${
+                    className={`px-2 py-1 rounded-[var(--radius-sm)] text-xs font-mono border transition-colors ${
                       monochromeArt
                         ? 'bg-white/15 text-white border-white/30'
-                        : 'bg-white/[0.03] text-white/50 border-[var(--border-subtle)]'
+                        : 'bg-white/[0.03] text-white/70 border-[var(--border-subtle)]'
                     }`}
                   >
                     {monochromeArt ? t('shareCard.noirArt') : t('shareCard.colorArt')}
@@ -1083,7 +1083,7 @@ export const ShareCardModal: React.FC = () => {
                           }
                           setFrameStyle(st.id);
                         }}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono border transition-all ${
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs font-mono border transition-all ${
                           active
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold'
                             : st.locked
@@ -1156,7 +1156,7 @@ export const ShareCardModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSelectedIndices([])}
-                      className="text-[10px] font-mono text-white/50 hover:text-white underline shrink-0"
+                      className="text-xs font-mono text-white/70 hover:text-white underline shrink-0"
                     >
                       {t('shareCard.coverOnly')}
                     </button>
@@ -1165,7 +1165,7 @@ export const ShareCardModal: React.FC = () => {
 
                 <div className="h-[240px] sm:h-[340px] md:h-[400px] overflow-y-auto rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] p-2.5 space-y-1.5 touch-pan-y">
                   {isLoadingLyrics ? (
-                    <div className="flex flex-col items-center justify-center h-full gap-2 text-xs font-mono text-white/50">
+                    <div className="flex flex-col items-center justify-center h-full gap-2 text-xs font-mono text-white/70">
                       <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
                       <span>{t('shareCard.loadingLyrics')}</span>
                     </div>
@@ -1174,7 +1174,7 @@ export const ShareCardModal: React.FC = () => {
                       <p className="text-xs font-display font-bold text-white/75">
                         {t('shareCard.noLyricsTitle')}
                       </p>
-                      <p className="text-[11px] font-mono text-white/45">
+                      <p className="text-xs font-mono text-white/65">
                         {t('shareCard.noLyricsDesc')}
                       </p>
                     </div>
@@ -1194,7 +1194,7 @@ export const ShareCardModal: React.FC = () => {
                         >
                           <span className="leading-snug">{line}</span>
                           {isPicked && (
-                            <span className="w-4 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] text-[9px] font-mono font-bold flex items-center justify-center shrink-0">
+                            <span className="w-4 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold flex items-center justify-center shrink-0">
                               ✓
                             </span>
                           )}

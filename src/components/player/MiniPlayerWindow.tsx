@@ -250,7 +250,7 @@ export const MiniPlayerWindow: React.FC = () => {
           </div>
           <div
             data-tauri-drag-region
-            className="text-[11px] leading-snug text-white/60 truncate"
+            className="text-xs leading-snug text-white/60 truncate"
           >
             {hasTrack ? state.artist || 'ECHOLITH' : 'ECHOLITH'}
           </div>
@@ -267,10 +267,10 @@ export const MiniPlayerWindow: React.FC = () => {
             />
             <span
               data-tauri-drag-region
-              className={`text-[11px] truncate leading-none min-w-0 ${
+              className={`text-xs truncate leading-none min-w-0 ${
                 state.lyricLine
                   ? 'text-[var(--accent)] font-medium'
-                  : 'text-white/35 font-mono text-[10px]'
+                  : 'text-white/65 font-mono text-xs'
               }`}
             >
               {state.lyricLine || (state.isPlaying ? 'ECHOLITH // LIVE' : 'ECHOLITH')}
@@ -287,7 +287,7 @@ export const MiniPlayerWindow: React.FC = () => {
         <div
           ref={timeLabelRef}
           data-tauri-drag-region
-          className="font-mono text-[10px] text-white/45 tabular-nums shrink-0 whitespace-nowrap"
+          className="font-mono text-xs text-white/65 tabular-nums shrink-0 whitespace-nowrap"
         />
 
         <div
@@ -347,7 +347,7 @@ export const MiniPlayerWindow: React.FC = () => {
             className={`w-7 h-7 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0 disabled:opacity-30 ${
               state.isLiked
                 ? 'text-[var(--accent)] bg-[var(--accent)]/15'
-                : 'text-white/55 hover:text-white hover:bg-white/[0.1]'
+                : 'text-white/70 hover:text-white hover:bg-white/[0.1]'
             }`}
           >
             <Heart className={`w-3.5 h-3.5 ${state.isLiked ? 'fill-current' : ''}`} />
@@ -362,7 +362,7 @@ export const MiniPlayerWindow: React.FC = () => {
             onClick={(e) => handleAction(e, 'show_main')}
             title={t('miniPlayer.expandMain')}
             aria-label={t('miniPlayer.expandMain')}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -374,7 +374,7 @@ export const MiniPlayerWindow: React.FC = () => {
             onClick={(e) => handleAction(e, 'close_mini')}
             title={t('miniPlayer.hideMini')}
             aria-label={t('miniPlayer.hideMini')}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.1] active:scale-90 transition-all cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>

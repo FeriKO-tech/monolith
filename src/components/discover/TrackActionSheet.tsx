@@ -159,10 +159,10 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                   <div className="font-display font-bold text-sm text-white truncate">
                     {track.title}
                   </div>
-                  <div className="text-xs text-white/55 truncate flex items-center gap-1.5">
+                  <div className="text-xs text-white/70 truncate flex items-center gap-1.5">
                     <span className="truncate">{track.artist}</span>
                     {track.duration > 0 && (
-                      <span className="font-mono text-[10px] text-white/40 shrink-0">
+                      <span className="font-mono text-xs text-white/65 shrink-0">
                         • {formatTime(track.duration)}
                       </span>
                     )}
@@ -173,7 +173,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-[var(--radius-sm)] text-white/50 hover:text-white bg-white/[0.04]"
+                className="p-2 rounded-[var(--radius-sm)] text-white/70 hover:text-white bg-white/[0.04]"
                 aria-label={t('entity.closeTrackMenuAria')}
               >
                 <X className="w-4 h-4" />
@@ -294,7 +294,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                     <FolderPlus className="w-4 h-4 text-white/75 shrink-0" />
                     <span>{t('entity.addToPlaylist')}</span>
                   </span>
-                  <span className="font-mono text-[10px] text-white/45">
+                  <span className="font-mono text-xs text-white/65">
                     {t('entity.listsCount', { count: playlists.length })}
                   </span>
                 </button>
@@ -302,7 +302,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                 {showPlaylistPicker && (
                   <div className="ml-4 pl-3 border-l border-[var(--border-subtle)] space-y-1 py-1">
                     {playlists.length === 0 ? (
-                      <div className="px-2 py-2 text-xs text-white/40 italic">
+                      <div className="px-2 py-2 text-xs text-white/65 italic">
                         {t('entity.createPlaylistFirstHint')}
                       </div>
                     ) : (
@@ -320,7 +320,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
                           >
                             <span className="truncate">{pl.name}</span>
                             {alreadyIn && (
-                              <span className="font-mono text-[9px] text-[var(--accent)] shrink-0 ml-2">
+                              <span className="font-mono text-xs text-[var(--accent)] shrink-0 ml-2">
                                 {t('entity.inListBadge')}
                               </span>
                             )}

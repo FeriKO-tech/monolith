@@ -417,12 +417,12 @@ export const JamModal: React.FC = () => {
                   <h2 className="font-display text-base font-bold text-white flex items-center gap-2 flex-wrap">
                     <span className="truncate">{t('jam.title')}</span>
                     {jamRoom && (
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-mono uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-mono uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shrink-0">
                         {t('jam.liveCount', { count: activeParticipantsCount })}
                       </span>
                     )}
                   </h2>
-                  <p className="text-[10px] font-mono text-white/50 truncate">
+                  <p className="text-xs font-mono text-white/70 truncate">
                     {t('jam.subtitle')}
                   </p>
                 </div>
@@ -433,7 +433,7 @@ export const JamModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setJamModalOpen(false)}
-                  className="w-9 h-9 flex items-center justify-center rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                   aria-label={t('jam.closeAria')}
                 >
                   <X className="w-4 h-4" />
@@ -487,7 +487,7 @@ export const JamModal: React.FC = () => {
                       ? t('jam.signInToJoin', { roomId: pendingJamRoomId })
                       : t('jam.signInToHostJoin')}
                   </div>
-                  <p className="text-xs font-mono text-white/50">
+                  <p className="text-xs font-mono text-white/70">
                     {t('jam.signInSyncDesc')}
                   </p>
                 </div>
@@ -511,7 +511,7 @@ export const JamModal: React.FC = () => {
                         <div className="text-xs font-display font-bold text-white truncate">
                           {t('jam.rejoinCardTitle', { roomId: rejoinableJamRoom.roomId })}
                         </div>
-                        <div className="text-[10px] font-mono text-white/60 truncate">
+                        <div className="text-xs font-mono text-white/60 truncate">
                           {t('jam.rejoinCardDesc', {
                             host: rejoinableJamRoom.hostName,
                             count: rejoinableJamRoom.participantCount,
@@ -549,13 +549,13 @@ export const JamModal: React.FC = () => {
                 {/* Host New Jam */}
                 <div className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col justify-between gap-4">
                   <div className="space-y-1.5">
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
+                    <div className="text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
                       {t('jam.hostSessionLabel')}
                     </div>
                     <h3 className="font-display font-bold text-sm text-white">
                       {t('jam.startLiveRoomTitle')}
                     </h3>
-                    <p className="text-xs text-white/55 leading-relaxed">
+                    <p className="text-xs text-white/70 leading-relaxed">
                       {t('jam.startLiveRoomDesc')}
                     </p>
                   </div>
@@ -580,7 +580,7 @@ export const JamModal: React.FC = () => {
                   className="p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-2">
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-white/50">
+                    <div className="text-xs font-mono uppercase tracking-widest text-white/70">
                       {t('jam.joinSessionLabel')}
                     </div>
                     <h3 className="font-display font-bold text-sm text-white">
@@ -592,7 +592,7 @@ export const JamModal: React.FC = () => {
                       onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                       placeholder="MNL-4K9A"
                       maxLength={12}
-                      className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-sm font-mono uppercase tracking-widest text-white placeholder-white/25 focus:outline-none"
+                      className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-sm font-mono uppercase tracking-widest text-white placeholder-white/65 focus:outline-none"
                     />
                   </div>
                   <button
@@ -626,7 +626,7 @@ export const JamModal: React.FC = () => {
                         className="absolute -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-base)]/90 border border-[var(--border-active)] shadow-[var(--glow-shadow)] backdrop-blur-md whitespace-nowrap"
                       >
                         <span className="text-base leading-none">{rx.emoji}</span>
-                        <span className="text-[10px] font-mono text-white/85 max-w-[100px] truncate">
+                        <span className="text-xs font-mono text-white/85 max-w-[100px] truncate">
                           {rx.name}
                         </span>
                       </motion.div>
@@ -637,7 +637,7 @@ export const JamModal: React.FC = () => {
                 {/* Room Identity & Actions Bar */}
                 <div className="p-3.5 sm:p-4 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-active)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--accent)] truncate">
+                    <div className="text-xs font-mono uppercase tracking-widest text-[var(--accent)] truncate">
                       {t('jam.activeRoomCode')}
                     </div>
                     <div className="font-mono text-xl sm:text-2xl font-black tracking-widest text-white mt-0.5 truncate">
@@ -707,16 +707,16 @@ export const JamModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={toggleJamAllowGuestControl}
-                      className={`px-3 py-1.5 rounded-full text-[10px] font-mono font-bold border transition-all shrink-0 ${
+                      className={`px-3 py-1.5 rounded-full text-xs font-mono font-bold border transition-all shrink-0 ${
                         jamRoom.allowGuestControl
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
-                          : 'bg-white/[0.05] text-white/55 border-[var(--border-subtle)]'
+                          : 'bg-white/[0.05] text-white/70 border-[var(--border-subtle)]'
                       }`}
                     >
                       {jamRoom.allowGuestControl ? t('jam.enabledBadge') : t('jam.hostOnlyBadge')}
                     </button>
                   ) : (
-                    <span className="text-[10px] font-mono uppercase text-white/50 shrink-0">
+                    <span className="text-xs font-mono uppercase text-white/70 shrink-0">
                       {jamRoom.allowGuestControl ? t('jam.enabledStatus') : t('jam.hostOnlyStatus')}
                     </span>
                   )}
@@ -724,7 +724,7 @@ export const JamModal: React.FC = () => {
 
                 {/* Participants (Active < 90s vs Away/Offline) */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest text-white/45">
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono uppercase tracking-widest text-white/65">
                     <span className="flex items-center gap-1.5 min-w-0 truncate">
                       <Users className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                       <span className="truncate">
@@ -762,7 +762,7 @@ export const JamModal: React.FC = () => {
                                 className="w-5 h-5 rounded-full object-cover"
                               />
                             ) : (
-                              <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-[10px] flex items-center justify-center">
+                              <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs flex items-center justify-center">
                                 {p.name.charAt(0).toUpperCase()}
                               </span>
                             )}
@@ -780,13 +780,13 @@ export const JamModal: React.FC = () => {
                           </span>
                           <SupporterBadge tier={p.supporterTier} compact />
                           {pIsHost && (
-                            <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-[9px] font-mono font-bold shrink-0">
+                            <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/20 text-[var(--accent)] text-xs font-mono font-bold shrink-0">
                               <Crown className="w-2.5 h-2.5" />
                               {t('jam.hostBadge')}
                             </span>
                           )}
                           {!p.isOnlineActive && (
-                            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55 text-[9px] font-mono shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-white/70 text-xs font-mono shrink-0">
                               {t('jam.awayBadge')}
                             </span>
                           )}
@@ -811,7 +811,7 @@ export const JamModal: React.FC = () => {
                           <div className="text-xs font-semibold text-white truncate">
                             {jamRoom.currentTrack.title}
                           </div>
-                          <div className="text-[10px] font-mono text-white/50 truncate">
+                          <div className="text-xs font-mono text-white/70 truncate">
                             {jamRoom.currentTrack.artist}
                           </div>
                         </div>
@@ -823,7 +823,7 @@ export const JamModal: React.FC = () => {
                           disabled={hasVotedSkip || isVotingSkip}
                           onClick={() => void handleVoteSkip()}
                           title={t('jam.voteSkipTooltip')}
-                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-[10px] font-mono transition-all shrink-0 ${
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-xs font-mono transition-all shrink-0 ${
                             hasVotedSkip
                               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                               : 'bg-white/[0.06] hover:bg-white/[0.12] border-[var(--border-active)] text-white/85'
@@ -847,7 +847,7 @@ export const JamModal: React.FC = () => {
 
                   {/* Quick Reactions Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] min-w-0">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-white/45 shrink-0">
+                    <span className="text-xs font-mono uppercase tracking-wider text-white/65 shrink-0">
                       {t('jam.reactionsLabel')}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -874,7 +874,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleSelectRoomTab('queue')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-semibold transition-all ${
                           activeRoomTab === 'queue'
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                             : 'text-white/60 hover:text-white'
@@ -888,7 +888,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleSelectRoomTab('chat')}
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono font-semibold transition-all ${
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-semibold transition-all ${
                           activeRoomTab === 'chat'
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
                             : 'text-white/60 hover:text-white'
@@ -897,7 +897,7 @@ export const JamModal: React.FC = () => {
                         <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                         <span>{t('jam.tabChat')}</span>
                         {unreadChatCount > 0 && activeRoomTab !== 'chat' && (
-                          <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] text-[9px] font-bold">
+                          <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-bold">
                             {unreadChatCount > 9 ? '9+' : unreadChatCount}
                           </span>
                         )}
@@ -908,7 +908,7 @@ export const JamModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleQueueTrack(currentTrack)}
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-[11px] font-mono font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-[var(--accent-foreground)] border border-[var(--border-active)] text-xs font-mono font-semibold transition-colors"
                       >
                         <Plus className="w-3 h-3" />
                         <span>{t('jam.addPlayingTrack')}</span>
@@ -921,13 +921,13 @@ export const JamModal: React.FC = () => {
                       {/* Quick Search to Queue inside Jam */}
                       <form onSubmit={handleSearchTracks} className="flex gap-2 min-w-0">
                         <div className="relative flex-1 min-w-0">
-                          <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Search className="w-3.5 h-3.5 text-white/65 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder={t('jam.searchPlaceholder')}
-                            className="w-full min-w-0 pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
+                            className="w-full min-w-0 pl-9 pr-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                           />
                         </div>
                         <button
@@ -948,14 +948,14 @@ export const JamModal: React.FC = () => {
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="text-white font-semibold truncate">{resTrack.title}</div>
-                                <div className="text-[10px] font-mono text-white/45 truncate">
+                                <div className="text-xs font-mono text-white/65 truncate">
                                   {resTrack.artist}
                                 </div>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => handleQueueTrack(resTrack)}
-                                className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-mono font-bold shrink-0"
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shrink-0"
                               >
                                 {addedTrackId === resTrack.id ? (
                                   <>
@@ -977,7 +977,7 @@ export const JamModal: React.FC = () => {
                       {/* Queue Rows */}
                       <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                         {(jamRoom.queue || []).length === 0 ? (
-                          <div className="p-4 text-center text-xs font-mono text-white/40 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)]">
+                          <div className="p-4 text-center text-xs font-mono text-white/65 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)]">
                             {t('jam.emptyQueue')}
                           </div>
                         ) : (
@@ -1005,7 +1005,7 @@ export const JamModal: React.FC = () => {
                                     <div className="font-semibold text-white truncate">
                                       {item.title}
                                     </div>
-                                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/50 min-w-0">
+                                    <div className="flex items-center gap-1.5 text-xs font-mono text-white/70 min-w-0">
                                       <span className="truncate min-w-0">{item.artist}</span>
                                       <span className="shrink-0">•</span>
                                       <span className="text-[var(--accent)] truncate max-w-[120px] sm:max-w-[160px] shrink-0">
@@ -1036,7 +1036,7 @@ export const JamModal: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => removeTrackFromJam(idx)}
-                                      className="w-8 h-8 flex items-center justify-center rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
+                                      className="w-8 h-8 flex items-center justify-center rounded text-white/65 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
                                       title={t('jam.removeFromJamTooltip')}
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -1054,7 +1054,7 @@ export const JamModal: React.FC = () => {
                     <div className="space-y-2.5">
                       <div className="h-60 overflow-y-auto rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] p-3 space-y-2">
                         {jamMessages.length === 0 ? (
-                          <div className="h-full flex flex-col items-center justify-center text-center gap-1.5 text-white/40">
+                          <div className="h-full flex flex-col items-center justify-center text-center gap-1.5 text-white/65">
                             <MessageSquare className="w-5 h-5 opacity-60" />
                             <p className="text-xs font-mono">{t('jam.chatEmpty')}</p>
                           </div>
@@ -1066,7 +1066,7 @@ export const JamModal: React.FC = () => {
                                 key={msg.id}
                                 className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                               >
-                                <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 mb-0.5 px-1">
+                                <div className="flex items-center gap-1.5 text-xs font-mono text-white/65 mb-0.5 px-1">
                                   <span className={isMine ? 'text-[var(--accent)] font-semibold' : 'text-white/70 font-semibold'}>
                                     {msg.name}
                                   </span>
@@ -1095,7 +1095,7 @@ export const JamModal: React.FC = () => {
                           onChange={(e) => setChatInput(e.target.value)}
                           maxLength={240}
                           placeholder={t('jam.chatPlaceholder')}
-                          className="min-w-0 flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs text-white placeholder-white/35 focus:outline-none"
+                          className="min-w-0 flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs text-white placeholder-white/65 focus:outline-none"
                         />
                         <button
                           type="submit"

@@ -120,7 +120,7 @@ export const StreamNodeModal: React.FC = () => {
                   <h3 className="font-display font-bold text-base text-white tracking-tight">
                     {t('streamNode.title')}
                   </h3>
-                  <p className="text-[10px] font-mono text-white/40 uppercase tracking-wider">
+                  <p className="text-xs font-mono text-white/65 uppercase tracking-wider">
                     {t('streamNode.subtitle')}
                   </p>
                 </div>
@@ -130,7 +130,7 @@ export const StreamNodeModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setNodeModalOpen(false)}
-                  className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors"
+                  className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.06] transition-colors"
                   aria-label={t('streamNode.closeAria')}
                 >
                   <X className="w-4 h-4" />
@@ -141,7 +141,7 @@ export const StreamNodeModal: React.FC = () => {
             {/* Status Summary */}
             <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-white/50">
+                <span className="text-xs font-mono uppercase tracking-wider text-white/70">
                   {t('streamNode.currentStatus')}
                 </span>
                 <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
@@ -167,34 +167,34 @@ export const StreamNodeModal: React.FC = () => {
               </div>
 
               {localMode ? (
-                <p className="text-[11px] font-mono text-white/50">
+                <p className="text-xs font-mono text-white/70">
                   {t('streamNode.localModeDesc')}
                 </p>
               ) : streamNodeStatus === 'online' ? (
-                <div className="text-[11px] font-mono text-white/70 space-y-1">
+                <div className="text-xs font-mono text-white/70 space-y-1">
                   <div className="flex items-center gap-1.5 text-white">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span>{t('streamNode.connectedDesc')}</span>
                   </div>
-                  <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
+                  <div className="text-white/65 truncate">URL: {streamNodeUrl}</div>
                 </div>
               ) : isChecking ? (
-                <div className="text-[11px] font-mono text-white/65 space-y-1">
+                <div className="text-xs font-mono text-white/65 space-y-1">
                   <div className="flex items-center gap-1.5 text-amber-200">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span>{t('streamNode.statusChecking')}</span>
                   </div>
                   {streamNodeUrl && (
-                    <div className="text-white/40 truncate">URL: {streamNodeUrl}</div>
+                    <div className="text-white/65 truncate">URL: {streamNodeUrl}</div>
                   )}
                 </div>
               ) : (
-                <div className="text-[11px] font-mono text-white/60 space-y-1">
+                <div className="text-xs font-mono text-white/60 space-y-1">
                   <div className="flex items-center gap-1.5 text-white/80">
                     <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     <span>{t('streamNode.offlineModeTitle')}</span>
                   </div>
-                  <p className="text-[10px] text-white/40">
+                  <p className="text-xs text-white/65">
                     {t('streamNode.offlineModeDesc')}
                   </p>
                 </div>
@@ -203,8 +203,8 @@ export const StreamNodeModal: React.FC = () => {
 
             {!localMode && (
               <>
-                <div className="text-[11px] font-mono space-y-1">
-                  <span className="text-white/40 uppercase text-[10px]">
+                <div className="text-xs font-mono space-y-1">
+                  <span className="text-white/65 uppercase text-xs">
                     {t('streamNode.cloudTunnelLabel')}
                   </span>
                   <div className="p-2 rounded-lg bg-black/60 border border-white/[0.08] text-white/70 truncate">
@@ -214,7 +214,7 @@ export const StreamNodeModal: React.FC = () => {
 
                 <form onSubmit={handleSaveAndTest} className="space-y-3">
                   <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-white/50 mb-1.5">
+                    <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1.5">
                       {t('streamNode.manualOverrideLabel')}
                     </label>
                     <input
@@ -222,7 +222,7 @@ export const StreamNodeModal: React.FC = () => {
                       value={inputUrl}
                       onChange={(e) => setInputUrl(e.target.value)}
                       placeholder="https://xxxx.trycloudflare.com"
-                      className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.12] text-xs font-mono text-white placeholder-white/25 focus:outline-none focus:border-white transition-colors"
+                      className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.12] text-xs font-mono text-white placeholder-white/65 focus:outline-none focus:border-white transition-colors"
                     />
                   </div>
 
@@ -257,7 +257,7 @@ export const StreamNodeModal: React.FC = () => {
                 type="button"
                 onClick={handleRecheck}
                 disabled={isChecking}
-                className="flex items-center gap-1.5 text-[11px] font-mono text-white/60 hover:text-white transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 text-xs font-mono text-white/60 hover:text-white transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
                 <span>{t('streamNode.pingHealth')}</span>

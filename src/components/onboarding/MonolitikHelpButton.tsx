@@ -26,8 +26,8 @@ export const MonolitikHelpButton: React.FC<MonolitikHelpButtonProps> = ({
     size === 'md'
       ? 'w-8 h-8 text-[12px]'
       : size === 'xs'
-      ? 'w-6 h-6 text-[10px]'
-      : 'w-7 h-7 text-[11px]';
+      ? 'w-6 h-6 text-xs'
+      : 'w-7 h-7 text-xs';
 
   return (
     <button
@@ -39,7 +39,7 @@ export const MonolitikHelpButton: React.FC<MonolitikHelpButtonProps> = ({
       title={label}
       aria-label={label}
       data-guide-topic={topicId}
-      className={`inline-flex items-center justify-center rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)]/15 border border-white/[0.1] hover:border-[var(--border-active)] text-white/55 hover:text-[var(--accent)] font-mono font-bold transition-colors shrink-0 ${dims} ${className}`}
+      className={`inline-flex items-center justify-center rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)]/15 border border-white/[0.1] hover:border-[var(--border-active)] text-white/70 hover:text-[var(--accent)] font-mono font-bold transition-colors shrink-0 ${dims} ${className}`}
     >
       <span aria-hidden="true">?</span>
     </button>

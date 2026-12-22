@@ -52,6 +52,30 @@ const MOCK_TRACKS = [
     externalId: 'kXYiU_JCYtU',
     bpm: 118,
   },
+  {
+    id: 'yt-fJ9rUzIMcZQ',
+    title: 'Neon Pulse',
+    artist: 'Velvet Wire',
+    album: 'Night Grid',
+    duration: 204,
+    coverUrl: '/icons/icon-192.png',
+    source: 'youtube',
+    streamUrl: '/api/music/stream?provider=youtube&id=fJ9rUzIMcZQ',
+    externalId: 'fJ9rUzIMcZQ',
+    bpm: 122,
+  },
+  {
+    id: 'yt-tW8H1qlcXQc',
+    title: 'Subzero Drift',
+    artist: 'Chrome Echo',
+    album: 'Neon Archive',
+    duration: 210,
+    coverUrl: '/icons/icon-192.png',
+    source: 'youtube',
+    streamUrl: '/api/music/stream?provider=youtube&id=tW8H1qlcXQc',
+    externalId: 'tW8H1qlcXQc',
+    bpm: 128,
+  },
 ];
 
 function attachErrorCollectors(page: Page): { pageErrors: string[]; consoleErrors: string[] } {
@@ -70,16 +94,20 @@ function attachErrorCollectors(page: Page): { pageErrors: string[]; consoleError
   return { pageErrors, consoleErrors };
 }
 
-async function installDeterministicApiMocks(page: Page): Promise<void> {
-  // Force English locale and suppress first-run onboarding popups deterministically
-  await page.addInitScript(() => {
+async function installDeterministicApiMocks(
+  page: Page,
+  locale: 'en' | 'ru' | 'uk' = 'en'
+): Promise<void> {
+  // Force deterministic locale and suppress first-run onboarding popups
+  await page.addInitScript((loc) => {
     try {
-      localStorage.setItem('monolith_locale_v1', 'en');
+      localStorage.setItem('monolith_locale_v1', loc);
       localStorage.setItem('monolith_onboarding_done_v1', '1');
       localStorage.setItem('monolith_taste_onboarding_done_v1', '1');
+      localStorage.setItem('monolith_guide_v1_seen', '1');
       localStorage.setItem('monolith_ios_install_dismissed_v1', String(Date.now()));
     } catch {}
-  });
+  }, locale);
 
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -469,6 +497,154 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     } finally {
       await context.setOffline(false);
     }
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('5. Mobile UX (360x800): zero overflow and zero clipped Hero chips across en, ru, uk', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+
+    for (const loc of ['en', 'ru', 'uk'] as const) {
+      const { pageErrors, consoleErrors } = attachErrorCollectors(page);
+      await installDeterministicApiMocks(page, loc);
+
+      await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+      const mobileHero = page.locator('[data-mobile-quick-hero="true"]');
+      await expect(mobileHero).toBeVisible();
+
+      // Desktop greeting / Wave action row must stay hidden on mobile (no duplicate CTAs)
+      await expect(page.locator('[data-desktop-greeting-bar="true"]')).toBeHidden();
+
+      // Zero horizontal scroll at 360px
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(overflow.scrollWidth, `overflow in locale=${loc}`).toBeLessThanOrEqual(
+        overflow.clientWidth
+      );
+
+      // Every Hero action chip must have height >= 44px, font >= 12px, and zero clipping
+      const chipButtons = page.locator('[data-mobile-hero-chips="true"] button');
+      await expect(chipButtons).toHaveCount(3);
+
+      const chipMetrics = await chipButtons.evaluateAll((els) =>
+        els.map((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const span = el.querySelector('span');
+          return {
+            text: (el.textContent || '').trim(),
+            height: rect.height,
+            fontSize: parseFloat(style.fontSize),
+            btnScrollW: el.scrollWidth,
+            btnClientW: el.clientWidth,
+            spanScrollW: span ? span.scrollWidth : 0,
+            spanClientW: span ? span.clientWidth : 0,
+          };
+        })
+      );
+
+      for (const chip of chipMetrics) {
+        expect(chip.height, `height of "${chip.text}" (${loc})`).toBeGreaterThanOrEqual(44);
+        expect(chip.fontSize, `fontSize of "${chip.text}" (${loc})`).toBeGreaterThanOrEqual(12);
+        expect(chip.btnScrollW, `button clip "${chip.text}" (${loc})`).toBeLessThanOrEqual(
+          chip.btnClientW + 1
+        );
+        expect(chip.spanScrollW, `label clip "${chip.text}" (${loc})`).toBeLessThanOrEqual(
+          chip.spanClientW + 1
+        );
+      }
+
+      // MobileNav buttons must also have >= 12px labels
+      const navFontSizes = await page
+        .locator('nav[aria-label="Mobile Navigation"] button span')
+        .evaluateAll((els) =>
+          els
+            .filter((el) => (el.textContent || '').trim().length > 0)
+            .map((el) => parseFloat(getComputedStyle(el).fontSize))
+        );
+      for (const fs of navFontSizes) {
+        expect(fs, `MobileNav fontSize (${loc})`).toBeGreaterThanOrEqual(12);
+      }
+
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+
+  test('6. Desktop UX (1366x768 & 1280x800): compact top block, first shelf above fold, single DSP, accessible Dock overflow menu', async ({
+    page,
+  }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(page);
+    await installDeterministicApiMocks(page, 'en');
+
+    for (const vp of [
+      { width: 1366, height: 768 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+      const topBlock = page.locator('[data-discover-top-block="true"]');
+      await expect(topBlock).toBeVisible();
+
+      // Single My Wave CTA in top block; zero duplicate Sonic Radar / Local Drop buttons inside Discover top block
+      await expect(topBlock.locator('[data-desktop-my-wave-cta="true"]')).toHaveCount(1);
+      await expect(topBlock.getByRole('button', { name: /Sonic Radar/i })).toHaveCount(0);
+      await expect(topBlock.getByRole('button', { name: /Local Drop/i })).toHaveCount(0);
+
+      // Wait for first music shelf to render and confirm the ENTIRE first shelf fits inside the viewport without scrolling
+      const firstShelf = page.locator('[data-first-music-shelf="true"]').first();
+      await expect(firstShelf).toBeVisible();
+      const shelfBox = await firstShelf.boundingBox();
+      expect(shelfBox, `shelf box at ${vp.width}x${vp.height}`).not.toBeNull();
+      if (shelfBox) {
+        expect(shelfBox.y, `shelf top at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(0);
+        expect(
+          shelfBox.y + shelfBox.height,
+          `shelf bottom at ${vp.width}x${vp.height}`
+        ).toBeLessThanOrEqual(vp.height);
+      }
+    }
+
+    // Play a track so Desktop DockPlayer renders
+    const trackCard = page.getByText('Midnight Signal').first();
+    await expect(trackCard).toBeVisible();
+    await trackCard.click();
+
+    const dockPlayer = page.locator('[data-desktop-dock-player="true"]');
+    await expect(dockPlayer).toBeVisible();
+
+    // Single DSP entry on desktop: in Header, NOT duplicated in DockPlayer
+    await expect(page.locator('[data-header-dsp-btn="true"]')).toBeVisible();
+    await expect(dockPlayer.locator('button[title*="DSP" i]')).toHaveCount(0);
+
+    // Dock "..." overflow menu opens with labeled actions, closes on Escape, and closes on outside click
+    const moreTrigger = dockPlayer.locator('[data-dock-more-menu-trigger="true"]');
+    await expect(moreTrigger).toBeVisible();
+    await moreTrigger.click();
+
+    const moreMenu = page.locator('[data-dock-more-menu="true"]');
+    await expect(moreMenu).toBeVisible();
+    await expect(moreMenu).toContainText('Shuffle');
+    await expect(moreMenu).toContainText('Live Lyrics');
+    await expect(moreMenu).toContainText('Connect Devices');
+
+    // Close with Escape
+    await page.keyboard.press('Escape');
+    await expect(moreMenu).toBeHidden();
+
+    // Reopen and close with outside click
+    await moreTrigger.click();
+    await expect(moreMenu).toBeVisible();
+    await page.locator('header').first().click({ position: { x: 20, y: 20 } });
+    await expect(moreMenu).toBeHidden();
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

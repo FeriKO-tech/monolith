@@ -1148,7 +1148,7 @@ export const PlaylistsView: React.FC = () => {
             <ListMusic className="w-5 h-5 text-[var(--accent)]" />
             <span>{t('playlists.title')}</span>
           </h2>
-          <p className="text-xs text-white/40 font-mono">
+          <p className="text-xs text-white/65 font-mono">
             {t('playlists.subtitle')}
           </p>
         </div>
@@ -1240,7 +1240,7 @@ export const PlaylistsView: React.FC = () => {
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
               <div className="space-y-1">
-                <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
+                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
                   <Users className="w-3.5 h-3.5" />
                   <span>
                     {t('playlists.collabInviteHeader', { owner: incomingCollabPlaylist.ownerName })}
@@ -1249,7 +1249,7 @@ export const PlaylistsView: React.FC = () => {
                 <h3 className="font-display font-black text-lg text-white">
                   {incomingCollabPlaylist.name}
                 </h3>
-                <p className="text-xs font-mono text-white/45">
+                <p className="text-xs font-mono text-white/65">
                   {formatTracksCount(incomingCollabPlaylist.tracks.length)} •{' '}
                   {t('playlists.collaboratorsCount', {
                     count: incomingCollabPlaylist.memberUids.length,
@@ -1300,7 +1300,7 @@ export const PlaylistsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={dismissIncomingCollabPlaylist}
-                  className="p-2 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.06]"
+                  className="p-2 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.06]"
                   aria-label={t('common.close')}
                 >
                   <X className="w-4 h-4" />
@@ -1316,13 +1316,13 @@ export const PlaylistsView: React.FC = () => {
                     className="flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)] text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                      <span className="font-mono text-xs text-[var(--accent)] w-5 shrink-0">
                         {idx + 1}
                       </span>
                       <span className="font-semibold text-white truncate">{ct.title}</span>
-                      <span className="text-white/45 truncate">- {ct.artist}</span>
+                      <span className="text-white/65 truncate">- {ct.artist}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-[var(--accent)] shrink-0 ml-2">
+                    <span className="text-xs font-mono text-[var(--accent)] shrink-0 ml-2">
                       {t('playlists.addedBy', { name: ct.addedByName })}
                     </span>
                   </div>
@@ -1346,7 +1346,7 @@ export const PlaylistsView: React.FC = () => {
               />
               <div className="space-y-2 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-mono tracking-widest text-white/40 uppercase">
+                  <span className="text-xs font-mono tracking-widest text-white/65 uppercase">
                     {activePlaylist.isSystem
                       ? t('playlists.curatedArchive')
                       : activePlaylist.collabDoc
@@ -1354,7 +1354,7 @@ export const PlaylistsView: React.FC = () => {
                       : t('playlists.userVaultPlaylist')}
                   </span>
                   {activePlaylist.collabDoc && (
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold">
                       {t('playlists.collabMembersBadge', {
                         count: activePlaylist.collabDoc.memberUids.length,
                       })}
@@ -1376,7 +1376,7 @@ export const PlaylistsView: React.FC = () => {
                   const isSyncing = syncingPlaylistIds.includes(activePlaylist.id);
                   return (
                     <div className="pt-1 flex flex-wrap items-center gap-2">
-                      <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] font-mono">
+                      <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs font-mono">
                         <span className="inline-flex items-center gap-1.5 text-white font-semibold">
                           <RefreshCw
                             className={`w-3 h-3 text-[var(--accent)] shrink-0 ${
@@ -1388,7 +1388,7 @@ export const PlaylistsView: React.FC = () => {
                         <span className="text-white/25">•</span>
                         <span
                           className={
-                            src.autoSync ? 'text-emerald-300' : 'text-white/45'
+                            src.autoSync ? 'text-emerald-300' : 'text-white/65'
                           }
                         >
                           {src.autoSync
@@ -1396,7 +1396,7 @@ export const PlaylistsView: React.FC = () => {
                             : t('playlists.syncAutoOff')}
                         </span>
                         <span className="text-white/25">•</span>
-                        <span className="text-white/50">
+                        <span className="text-white/70">
                           {formatLastSyncedLabel(src.lastSyncedAt)}
                         </span>
                       </div>
@@ -1407,7 +1407,7 @@ export const PlaylistsView: React.FC = () => {
                         onClick={() =>
                           void syncPlaylistFromSource(activePlaylist.id, { force: true })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono font-semibold text-white transition-colors disabled:opacity-55"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono font-semibold text-white transition-colors disabled:opacity-55"
                       >
                         <RefreshCw
                           className={`w-3 h-3 text-[var(--accent)] ${
@@ -1428,7 +1428,7 @@ export const PlaylistsView: React.FC = () => {
                         onClick={() =>
                           setPlaylistAutoSync(activePlaylist.id, !src.autoSync)
                         }
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] border text-[11px] font-mono transition-colors ${
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] border text-xs font-mono transition-colors ${
                           src.autoSync
                             ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-white'
                             : 'bg-white/[0.03] border-[var(--border-subtle)] text-white/60 hover:text-white'
@@ -1527,7 +1527,7 @@ export const PlaylistsView: React.FC = () => {
 
                         {notice && (
                           <span
-                            className={`text-[11px] font-mono px-2.5 py-1 rounded-[var(--radius-sm)] border ${
+                            className={`text-xs font-mono px-2.5 py-1 rounded-[var(--radius-sm)] border ${
                               notice.isError
                                 ? 'bg-amber-500/10 border-amber-400/35 text-amber-200'
                                 : 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
@@ -1669,19 +1669,19 @@ export const PlaylistsView: React.FC = () => {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 flex-1">
                 <div className="relative flex-1 min-w-[200px] max-w-md">
-                  <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-white/65 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={playlistSearch}
                     onChange={(e) => setPlaylistSearch(e.target.value)}
                     placeholder={t('playlists.searchInsidePlaceholder')}
-                    className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/35 focus:outline-none font-mono"
+                    className="w-full pl-9 pr-8 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none font-mono"
                   />
                   {playlistSearch && (
                     <button
                       type="button"
                       onClick={() => setPlaylistSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/65 hover:text-white"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1747,7 +1747,7 @@ export const PlaylistsView: React.FC = () => {
               </div>
 
               {!activePlaylist.isSystem && (!activePlaylist.collabDoc || playlistSearch.trim()) && (
-                <div className="text-[11px] font-mono text-white/40 shrink-0">
+                <div className="text-xs font-mono text-white/65 shrink-0">
                   {playlistSearch.trim()
                     ? t('playlists.showingOfTracks', {
                         shown: filteredActiveTracks.length,
@@ -1804,7 +1804,7 @@ export const PlaylistsView: React.FC = () => {
                   value={collabSearchQuery}
                   onChange={(e) => setCollabSearchQuery(e.target.value)}
                   placeholder={t('playlists.collabSearchPlaceholder')}
-                  className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
+                  className="flex-1 px-3 py-2 rounded-[var(--radius-sm)] bg-black/55 border border-[var(--border-subtle)] focus:border-[var(--border-active)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -1824,7 +1824,7 @@ export const PlaylistsView: React.FC = () => {
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-white font-semibold truncate">{rt.title}</div>
-                        <div className="text-[10px] font-mono text-white/45 truncate">
+                        <div className="text-xs font-mono text-white/65 truncate">
                           {rt.artist}
                         </div>
                       </div>
@@ -1841,7 +1841,7 @@ export const PlaylistsView: React.FC = () => {
                             setTimeout(() => setCollabAddedId(null), 1600);
                           }
                         }}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[10px] font-mono font-bold shrink-0"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shrink-0"
                       >
                         {collabAddedId === rt.id ? (
                           <>
@@ -1863,7 +1863,7 @@ export const PlaylistsView: React.FC = () => {
               {/* Contributor Attribution List */}
               {activePlaylist.collabDoc.tracks.length > 0 && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-white/45">
+                  <div className="text-xs font-mono uppercase tracking-widest text-white/65">
                     {t('playlists.collaboratorLog', {
                       tracksLabel: formatTracksCount(activePlaylist.collabDoc.tracks.length),
                     })}
@@ -1882,12 +1882,12 @@ export const PlaylistsView: React.FC = () => {
                           className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-black/35 hover:bg-white/[0.06] border border-[var(--border-subtle)] text-xs cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <span className="font-mono text-[10px] text-white/40 w-5 shrink-0">
+                            <span className="font-mono text-xs text-white/65 w-5 shrink-0">
                               {idx + 1}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="font-semibold text-white truncate">{ct.title}</div>
-                              <div className="flex items-center gap-2 text-[10px] font-mono text-white/45 truncate">
+                              <div className="flex items-center gap-2 text-xs font-mono text-white/65 truncate">
                                 <span className="truncate">{ct.artist}</span>
                                 <span>•</span>
                                 <span className="text-[var(--accent)] shrink-0">
@@ -1904,7 +1904,7 @@ export const PlaylistsView: React.FC = () => {
                                 e.stopPropagation();
                                 removeTrackFromCollab(activePlaylist.collabDoc!.id, idx);
                               }}
-                              className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 shrink-0"
+                              className="p-1.5 rounded text-white/65 hover:text-rose-300 hover:bg-rose-500/15 shrink-0"
                               title={t('table.removeFromPlaylist')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1931,7 +1931,7 @@ export const PlaylistsView: React.FC = () => {
           <p className="font-display font-bold text-sm text-white/80">
             {t('playlists.noPlaylistsTitle')}
           </p>
-          <p className="font-mono text-xs text-white/40 max-w-md mx-auto">
+          <p className="font-mono text-xs text-white/65 max-w-md mx-auto">
             {t('playlists.noPlaylistsDesc')}
           </p>
         </div>
@@ -2020,11 +2020,11 @@ export const PlaylistsView: React.FC = () => {
                     </button>
 
                     {pl.collabDoc ? (
-                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[9px] font-bold shadow-[var(--glow-shadow)] z-20">
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold shadow-[var(--glow-shadow)] z-20">
                         {t('playlists.collabCardBadge')} · {pl.collabDoc.memberUids.length}
                       </span>
                     ) : pl.importSource ? (
-                      <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-[var(--border-active)] text-white font-mono text-[9px] font-semibold z-20">
+                      <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-[var(--border-active)] text-white font-mono text-xs font-semibold z-20">
                         <RefreshCw
                           className={`w-2.5 h-2.5 text-[var(--accent)] ${
                             syncingPlaylistIds.includes(pl.id) ? 'animate-spin' : ''
@@ -2039,17 +2039,17 @@ export const PlaylistsView: React.FC = () => {
                     <h3 className="font-display font-bold text-sm text-white group-hover:underline truncate">
                       {pl.name}
                     </h3>
-                    <p className="text-[11px] text-white/50 line-clamp-2 mt-1">
+                    <p className="text-xs text-white/70 line-clamp-2 mt-1">
                       {pl.description}
                     </p>
                   </div>
                 </div>
 
                 <div className="pt-3 mt-3 border-t border-white/[0.06] space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-white/40">
+                  <div className="flex items-center justify-between text-xs font-mono text-white/65">
                     <span>{formatTracksCount(pl.tracks.length)}</span>
                     <span
-                      className={`uppercase text-[9px] px-1.5 py-0.5 rounded ${
+                      className={`uppercase text-xs px-1.5 py-0.5 rounded ${
                         pl.collabDoc
                           ? 'bg-[var(--accent)]/20 text-[var(--accent)] font-bold'
                           : 'bg-white/[0.04]'
@@ -2071,7 +2071,7 @@ export const PlaylistsView: React.FC = () => {
                     >
                       {prog ? (
                         <>
-                          <div className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-[10px] font-mono text-[var(--accent)] flex items-center gap-1.5 truncate">
+                          <div className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] text-xs font-mono text-[var(--accent)] flex items-center gap-1.5 truncate">
                             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                             <span className="truncate">
                               {prog.completed}/{prog.total}
@@ -2080,7 +2080,7 @@ export const PlaylistsView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => cancelPlaylistDownload(pl.id)}
-                            className="px-2 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[10px] font-mono text-rose-200 shrink-0"
+                            className="px-2 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200 shrink-0"
                           >
                             {t('common.cancel')}
                           </button>
@@ -2089,7 +2089,7 @@ export const PlaylistsView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => removePlaylistOffline(pl.id, pl.tracks)}
-                          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-rose-500/15 border border-[var(--border-active)] hover:border-rose-400/40 text-[10px] font-mono text-[var(--accent)] hover:text-rose-200 transition-colors"
+                          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 hover:bg-rose-500/15 border border-[var(--border-active)] hover:border-rose-400/40 text-xs font-mono text-[var(--accent)] hover:text-rose-200 transition-colors"
                         >
                           <CheckCircle2 className="w-3 h-3" />
                           <span>{t('playlists.offlineSavedRemove')}</span>
@@ -2098,7 +2098,7 @@ export const PlaylistsView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => downloadPlaylistOffline(pl.id, pl.tracks)}
-                          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 hover:text-white transition-colors"
+                          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-colors"
                         >
                           <Download className="w-3 h-3 text-[var(--accent)]" />
                           <span>
@@ -2113,7 +2113,7 @@ export const PlaylistsView: React.FC = () => {
                   )}
 
                   {notice && (
-                    <div className="text-[10px] font-mono text-[var(--accent)] truncate">
+                    <div className="text-xs font-mono text-[var(--accent)] truncate">
                       {notice.message}
                     </div>
                   )}
@@ -2143,7 +2143,7 @@ export const PlaylistsView: React.FC = () => {
                 </div>
                 <button
                   onClick={() => setShowCreateModal(false)}
-                  className="p-1 rounded-lg text-white/50 hover:text-white"
+                  className="p-1 rounded-lg text-white/70 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2160,7 +2160,7 @@ export const PlaylistsView: React.FC = () => {
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder={t('playlists.playlistTitlePlaceholder')}
                     autoFocus
-                    className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors"
+                    className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/65 focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -2177,7 +2177,7 @@ export const PlaylistsView: React.FC = () => {
                         <Heart className="w-3.5 h-3.5 fill-current text-[var(--accent)]" />
                         <span>{t('playlists.populateLikedTitle')}</span>
                       </div>
-                      <div className="text-[11px] text-white/50 font-mono mt-0.5">
+                      <div className="text-xs text-white/70 font-mono mt-0.5">
                         {t('playlists.populateLikedDesc', {
                           tracksLabel: formatTracksCount(likedCount),
                         })}
@@ -2227,7 +2227,7 @@ export const PlaylistsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setEditingPlaylistId(null)}
-                  className="p-1 rounded-lg text-white/50 hover:text-white"
+                  className="p-1 rounded-lg text-white/70 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2235,7 +2235,7 @@ export const PlaylistsView: React.FC = () => {
 
               <form onSubmit={handleSaveEdit} className="space-y-4">
                 <div>
-                  <label className="block text-[10px] font-mono uppercase tracking-wider text-white/60 mb-1">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1">
                     {t('playlists.playlistTitleLabel')}
                   </label>
                   <input
@@ -2248,7 +2248,7 @@ export const PlaylistsView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-mono uppercase tracking-wider text-white/60 mb-1">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-1">
                     {t('playlists.descriptionLabel')}
                   </label>
                   <textarea
@@ -2256,13 +2256,13 @@ export const PlaylistsView: React.FC = () => {
                     value={editDesc}
                     onChange={(e) => setEditDesc(e.target.value)}
                     placeholder={t('playlists.descriptionPlaceholder')}
-                    className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none resize-none"
+                    className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none resize-none"
                   />
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
+                    <label className="text-xs font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                       <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
                       <span>{t('playlists.customCoverLabel')}</span>
                     </label>
@@ -2270,7 +2270,7 @@ export const PlaylistsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setEditCoverUrl('')}
-                        className="text-[10px] font-mono text-white/45 hover:text-white underline"
+                        className="text-xs font-mono text-white/65 hover:text-white underline"
                       >
                         {t('playlists.resetCover')}
                       </button>
@@ -2282,7 +2282,7 @@ export const PlaylistsView: React.FC = () => {
                       value={editCoverUrl}
                       onChange={(e) => setEditCoverUrl(e.target.value)}
                       placeholder={t('playlists.customCoverPlaceholder')}
-                      className="flex-1 px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none font-mono"
+                      className="flex-1 px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none font-mono"
                     />
                     <label className="flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white cursor-pointer shrink-0 transition-colors">
                       <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -2305,7 +2305,7 @@ export const PlaylistsView: React.FC = () => {
                           className="w-full h-full object-cover"
                         />
                       </div>
-                      <span className="text-[10px] font-mono text-white/45 truncate">
+                      <span className="text-xs font-mono text-white/65 truncate">
                         {editCoverUrl.startsWith('data:')
                           ? t('playlists.coverUploadedReady')
                           : editCoverUrl}
@@ -2315,7 +2315,7 @@ export const PlaylistsView: React.FC = () => {
 
                   {editCandidateCovers.length > 0 && (
                     <div className="space-y-1.5 pt-1">
-                      <div className="text-[10px] font-mono text-white/40">
+                      <div className="text-xs font-mono text-white/65">
                         {t('playlists.pickCoverHint')}
                       </div>
                       <div className="grid grid-cols-6 gap-2">
@@ -2354,27 +2354,27 @@ export const PlaylistsView: React.FC = () => {
                   <div className="p-3 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-white/55 flex items-center gap-1.5">
+                        <div className="text-xs font-mono uppercase tracking-wider text-white/70 flex items-center gap-1.5">
                           <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
                           <span>
                             {t('playlists.syncLinkedSourceLabel')} •{' '}
                             {formatProviderLabel(editingPlaylist.importSource.provider)}
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono text-white/45 truncate mt-0.5">
+                        <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                           {editingPlaylist.importSource.url}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => unlinkPlaylistImportSource(editingPlaylist.id)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[11px] font-mono text-rose-200 shrink-0 transition-colors"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200 shrink-0 transition-colors"
                       >
                         <Link2Off className="w-3 h-3" />
                         <span>{t('playlists.syncUnlinkBtn')}</span>
                       </button>
                     </div>
-                    <p className="text-[10px] font-mono text-white/40">
+                    <p className="text-xs font-mono text-white/65">
                       {t('playlists.syncUnlinkHint')}
                     </p>
                   </div>
@@ -2416,14 +2416,14 @@ export const PlaylistsView: React.FC = () => {
                 <>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)]">
+                      <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>{t('playlists.sharedSnapshotBadge')}</span>
                       </div>
                       <h3 className="font-display font-black text-lg text-white">
                         {incomingSharedPlaylist.name}
                       </h3>
-                      <p className="text-xs font-mono text-white/45">
+                      <p className="text-xs font-mono text-white/65">
                         {t('playlists.playableTracksIncluded', {
                           tracksLabel: formatTracksCount(hydrated.length),
                         })}
@@ -2457,7 +2457,7 @@ export const PlaylistsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setIncomingSharedPlaylist(null)}
-                        className="p-2 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.06]"
+                        className="p-2 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.06]"
                         aria-label={t('common.close')}
                       >
                         <X className="w-4 h-4" />
@@ -2472,14 +2472,14 @@ export const PlaylistsView: React.FC = () => {
                         className="flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/30 border border-[var(--border-subtle)] text-xs"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                          <span className="font-mono text-xs text-[var(--accent)] w-5 shrink-0">
                             {idx + 1}
                           </span>
                           <span className="font-semibold text-white truncate">{t.title}</span>
-                          <span className="text-white/45 truncate">- {t.artist}</span>
+                          <span className="text-white/65 truncate">- {t.artist}</span>
                         </div>
                         {t.duration > 0 && (
-                          <span className="font-mono text-[10px] text-white/40 shrink-0 ml-2">
+                          <span className="font-mono text-xs text-white/65 shrink-0 ml-2">
                             {formatTime(t.duration)}
                           </span>
                         )}
@@ -2564,7 +2564,7 @@ export const PlaylistsView: React.FC = () => {
                           }
                         }}
                         disabled={importBusy}
-                        className="p-1 rounded-lg text-white/50 hover:text-white disabled:opacity-30"
+                        className="p-1 rounded-lg text-white/70 hover:text-white disabled:opacity-30"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2592,10 +2592,10 @@ export const PlaylistsView: React.FC = () => {
                               setSoundcloudError(null);
                               setUniversalError(null);
                             }}
-                            className={`py-1.5 px-2 rounded-[var(--radius-sm)] text-[11px] font-mono transition-colors disabled:opacity-50 truncate ${
+                            className={`py-1.5 px-2 rounded-[var(--radius-sm)] text-xs font-mono transition-colors disabled:opacity-50 truncate ${
                               importTab === tab.id
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                                : 'text-white/55 hover:text-white'
+                                : 'text-white/70 hover:text-white'
                             }`}
                           >
                             {tab.label}
@@ -2613,7 +2613,7 @@ export const PlaylistsView: React.FC = () => {
                           </div>
                           <div className="grid grid-cols-3 gap-2 pt-1">
                             <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
-                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                              <div className="text-xs font-mono text-white/65 uppercase">
                                 {t('playlists.summaryLoaded')}
                               </div>
                               <div className="text-sm font-mono font-bold text-white">
@@ -2624,7 +2624,7 @@ export const PlaylistsView: React.FC = () => {
                               </div>
                             </div>
                             <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
-                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                              <div className="text-xs font-mono text-white/65 uppercase">
                                 {t('playlists.summaryMatched')}
                               </div>
                               <div className="text-sm font-mono font-bold text-emerald-300">
@@ -2632,14 +2632,14 @@ export const PlaylistsView: React.FC = () => {
                               </div>
                             </div>
                             <div className="p-2 rounded-[var(--radius-sm)] bg-black/40 border border-white/[0.06]">
-                              <div className="text-[10px] font-mono text-white/45 uppercase">
+                              <div className="text-xs font-mono text-white/65 uppercase">
                                 {t('playlists.summaryUnmatched')}
                               </div>
                               <div
                                 className={`text-sm font-mono font-bold ${
                                   externalImportSummary.unmatched.length > 0
                                     ? 'text-amber-300'
-                                    : 'text-white/50'
+                                    : 'text-white/70'
                                 }`}
                               >
                                 {externalImportSummary.unmatched.length}
@@ -2648,7 +2648,7 @@ export const PlaylistsView: React.FC = () => {
                           </div>
                           {(externalImportSummary.matchedSoundcloud > 0 ||
                             externalImportSummary.matchedCatalog > 0) && (
-                            <div className="pt-1 text-[11px] font-mono text-white/65">
+                            <div className="pt-1 text-xs font-mono text-white/65">
                               {externalImportSummary.matchedCatalog > 0
                                 ? t('playlists.externalMatchedBreakdownCatalog', {
                                     yt: externalImportSummary.matchedYoutube,
@@ -2687,7 +2687,7 @@ export const PlaylistsView: React.FC = () => {
                                 setSpotifyPreview(null);
                                 setImportTab('text');
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-mono font-bold text-amber-100 transition-colors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-mono font-bold text-amber-100 transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>{t('playlists.switchToCsvImportBtn')}</span>
@@ -2719,7 +2719,7 @@ export const PlaylistsView: React.FC = () => {
                                 type="button"
                                 onClick={handleRetryUnmatchedExternal}
                                 disabled={isRetryingUnmatched}
-                                className="flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[11px] font-mono font-bold text-amber-200 transition-colors disabled:opacity-50"
+                                className="flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-xs font-mono font-bold text-amber-200 transition-colors disabled:opacity-50"
                               >
                                 <RefreshCw
                                   className={`w-3 h-3 ${isRetryingUnmatched ? 'animate-spin' : ''}`}
@@ -2741,12 +2741,12 @@ export const PlaylistsView: React.FC = () => {
                                   >
                                     <div className="min-w-0 flex-1">
                                       <div className="font-medium text-white truncate">{ut.title}</div>
-                                      <div className="text-[10px] text-white/45 truncate">
+                                      <div className="text-xs text-white/65 truncate">
                                         {ut.artist}
                                       </div>
                                     </div>
                                     {ut.durationSec > 0 && (
-                                      <span className="font-mono text-[10px] text-white/40 shrink-0">
+                                      <span className="font-mono text-xs text-white/65 shrink-0">
                                         {formatTime(ut.durationSec)}
                                       </span>
                                     )}
@@ -2777,10 +2777,10 @@ export const PlaylistsView: React.FC = () => {
                     ) : importTab === 'text' ? (
                       <div className="flex flex-col flex-1 min-h-0 space-y-3.5 overflow-y-auto">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-[11px] font-mono uppercase tracking-wider text-white/60">
+                          <label className="text-xs font-mono uppercase tracking-wider text-white/60">
                             {t('playlists.universalNameLabel')}
                           </label>
-                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono text-white cursor-pointer transition-colors">
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white cursor-pointer transition-colors">
                             <Upload className="w-3 h-3 text-[var(--accent)]" />
                             <span>{t('playlists.universalUploadFileBtn')}</span>
                             <input
@@ -2799,12 +2799,12 @@ export const PlaylistsView: React.FC = () => {
                           onChange={(e) => setUniversalPlaylistName(e.target.value)}
                           placeholder={t('playlists.universalNamePlaceholder')}
                           disabled={isMatchingExternal}
-                          className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none disabled:opacity-50"
+                          className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none disabled:opacity-50"
                         />
 
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-mono">
-                            <span className="text-white/55 uppercase tracking-wider">
+                          <div className="flex items-center justify-between text-xs font-mono">
+                            <span className="text-white/70 uppercase tracking-wider">
                               {t('playlists.universalPasteLabel')}
                             </span>
                             <span className="text-[var(--accent)] font-bold">
@@ -2822,9 +2822,9 @@ export const PlaylistsView: React.FC = () => {
                             }}
                             disabled={isMatchingExternal}
                             placeholder={t('playlists.universalPlaceholder')}
-                            className="w-full px-3 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/25 focus:outline-none resize-none disabled:opacity-50"
+                            className="w-full px-3 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none resize-none disabled:opacity-50"
                           />
-                          <p className="text-[10px] font-mono text-white/40">
+                          <p className="text-xs font-mono text-white/65">
                             {t('playlists.universalHint')}
                           </p>
                         </div>
@@ -2842,7 +2842,7 @@ export const PlaylistsView: React.FC = () => {
                               <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                               <span>{t('playlists.keepRareTracksLabel')}</span>
                             </div>
-                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                            <div className="text-xs font-mono text-white/65 mt-0.5">
                               {t('playlists.keepRareTracksDesc')}
                             </div>
                           </div>
@@ -2861,7 +2861,7 @@ export const PlaylistsView: React.FC = () => {
                               <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                               <span>{t('playlists.trainWaveCheckboxLabel')}</span>
                             </div>
-                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                            <div className="text-xs font-mono text-white/65 mt-0.5">
                               {t('playlists.trainWaveCheckboxDesc')}
                             </div>
                           </div>
@@ -2883,7 +2883,7 @@ export const PlaylistsView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => externalAbortRef.current?.abort()}
-                                className="flex items-center gap-1 text-[11px] text-rose-300 hover:text-rose-200"
+                                className="flex items-center gap-1 text-xs text-rose-300 hover:text-rose-200"
                               >
                                 <StopCircle className="w-3.5 h-3.5" />
                                 <span>{t('common.cancel')}</span>
@@ -2953,9 +2953,9 @@ export const PlaylistsView: React.FC = () => {
                               placeholder="https://music.youtube.com/playlist?list=..."
                               autoFocus
                               disabled={isImporting}
-                              className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
+                              className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/65 focus:outline-none transition-colors disabled:opacity-50"
                             />
-                            <p className="text-[10px] text-white/40 font-mono mt-1.5">
+                            <p className="text-xs text-white/65 font-mono mt-1.5">
                               {t('playlists.ytUrlHint')}
                             </p>
                           </div>
@@ -2973,7 +2973,7 @@ export const PlaylistsView: React.FC = () => {
                                 <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                 <span>{t('playlists.autoSyncCheckboxLabel')}</span>
                               </div>
-                              <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                              <div className="text-xs font-mono text-white/65 mt-0.5">
                                 {t('playlists.autoSyncCheckboxDesc')}
                               </div>
                             </div>
@@ -3017,7 +3017,7 @@ export const PlaylistsView: React.FC = () => {
                       ) : (
                         <div className="flex flex-col flex-1 min-h-0 space-y-4">
                           <div>
-                            <label className="block text-[10px] font-mono uppercase tracking-wider text-white/55 mb-1">
+                            <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1">
                               {t('playlists.savePlaylistTitleLabel', {
                                 tracksLabel: formatTracksCount(importPreview.tracks.length),
                               })}
@@ -3047,7 +3047,7 @@ export const PlaylistsView: React.FC = () => {
                                 key={`prev-${t.id}-${idx}`}
                                 className="flex items-center gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
                               >
-                                <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                                <span className="font-mono text-xs text-[var(--accent)] w-5 shrink-0">
                                   {idx + 1}
                                 </span>
                                 <CoverArt
@@ -3060,12 +3060,12 @@ export const PlaylistsView: React.FC = () => {
                                   <div className="text-xs font-semibold text-white truncate">
                                     {t.title}
                                   </div>
-                                  <div className="text-[10px] text-white/45 truncate">
+                                  <div className="text-xs text-white/65 truncate">
                                     {t.artist}
                                   </div>
                                 </div>
                                 {t.duration > 0 && (
-                                  <span className="font-mono text-[10px] text-white/40 shrink-0">
+                                  <span className="font-mono text-xs text-white/65 shrink-0">
                                     {formatTime(t.duration)}
                                   </span>
                                 )}
@@ -3086,7 +3086,7 @@ export const PlaylistsView: React.FC = () => {
                                   <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                   <span>{t('playlists.autoSyncCheckboxLabel')}</span>
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                <div className="text-xs font-mono text-white/65 mt-0.5">
                                   {t('playlists.autoSyncCheckboxDesc')}
                                 </div>
                               </div>
@@ -3103,7 +3103,7 @@ export const PlaylistsView: React.FC = () => {
                                   <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                   <span>{t('playlists.trainWaveCheckboxLabel')}</span>
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                <div className="text-xs font-mono text-white/65 mt-0.5">
                                   {t('playlists.trainWaveCheckboxDesc')}
                                 </div>
                               </div>
@@ -3161,9 +3161,9 @@ export const PlaylistsView: React.FC = () => {
                             }
                             autoFocus
                             disabled={activeExternalLoading}
-                            className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/30 focus:outline-none transition-colors disabled:opacity-50"
+                            className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm text-white placeholder-white/65 focus:outline-none transition-colors disabled:opacity-50"
                           />
-                          <p className="text-[10px] text-white/40 font-mono mt-1.5">
+                          <p className="text-xs text-white/65 font-mono mt-1.5">
                             {isSoundcloudTab
                               ? t('playlists.soundcloudUrlHint')
                               : t('playlists.spotifyUrlHint')}
@@ -3183,7 +3183,7 @@ export const PlaylistsView: React.FC = () => {
                               <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
                               <span>{t('playlists.autoSyncCheckboxLabel')}</span>
                             </div>
-                            <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                            <div className="text-xs font-mono text-white/65 mt-0.5">
                               {t('playlists.autoSyncCheckboxDesc')}
                             </div>
                           </div>
@@ -3262,7 +3262,7 @@ export const PlaylistsView: React.FC = () => {
                               disabled={isMatchingExternal}
                               className="w-full px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm font-bold text-white focus:outline-none disabled:opacity-60"
                             />
-                            <div className="text-[10px] font-mono text-white/45 truncate">
+                            <div className="text-xs font-mono text-white/65 truncate">
                               {isSoundcloudTab
                                 ? `${t('playlists.soundcloudSourceLabel')} • ${formatTracksCount(
                                     activeExternalPreview.tracks.length
@@ -3349,7 +3349,7 @@ export const PlaylistsView: React.FC = () => {
                                 setSpotifyError(null);
                                 setImportTab('text');
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-mono font-bold text-amber-100 transition-colors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-mono font-bold text-amber-100 transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>{t('playlists.switchToCsvImportBtn')}</span>
@@ -3364,31 +3364,31 @@ export const PlaylistsView: React.FC = () => {
                               className="flex items-center justify-between gap-2.5 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border-subtle)]"
                             >
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                <span className="font-mono text-[10px] text-[var(--accent)] w-5 shrink-0">
+                                <span className="font-mono text-xs text-[var(--accent)] w-5 shrink-0">
                                   {idx + 1}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <div className="text-xs font-semibold text-white truncate">
                                     {st.title}
                                   </div>
-                                  <div className="text-[10px] text-white/45 truncate">
+                                  <div className="text-xs text-white/65 truncate">
                                     {st.artist}
                                   </div>
                                 </div>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {'nativeTrack' in st && st.nativeTrack && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[9px] font-bold text-[var(--accent)]">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs font-bold text-[var(--accent)]">
                                     SC
                                   </span>
                                 )}
                                 {'needsYoutubeMatch' in st && st.needsYoutubeMatch && (
-                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/15 font-mono text-[9px] text-white/55">
+                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/15 font-mono text-xs text-white/70">
                                     YT
                                   </span>
                                 )}
                                 {st.durationSec > 0 && (
-                                  <span className="font-mono text-[10px] text-white/40">
+                                  <span className="font-mono text-xs text-white/65">
                                     {formatTime(st.durationSec)}
                                   </span>
                                 )}
@@ -3411,7 +3411,7 @@ export const PlaylistsView: React.FC = () => {
                                   <RefreshCw className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                   <span>{t('playlists.autoSyncCheckboxLabel')}</span>
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                <div className="text-xs font-mono text-white/65 mt-0.5">
                                   {t('playlists.autoSyncCheckboxDesc')}
                                 </div>
                               </div>
@@ -3428,7 +3428,7 @@ export const PlaylistsView: React.FC = () => {
                                   <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                   <span>{t('playlists.keepRareTracksLabel')}</span>
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                <div className="text-xs font-mono text-white/65 mt-0.5">
                                   {t('playlists.keepRareTracksDesc')}
                                 </div>
                               </div>
@@ -3445,7 +3445,7 @@ export const PlaylistsView: React.FC = () => {
                                   <Sparkles className="w-3 h-3 text-[var(--accent)] shrink-0" />
                                   <span>{t('playlists.trainWaveCheckboxLabel')}</span>
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45 mt-0.5">
+                                <div className="text-xs font-mono text-white/65 mt-0.5">
                                   {t('playlists.trainWaveCheckboxDesc')}
                                 </div>
                               </div>

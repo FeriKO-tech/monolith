@@ -268,7 +268,7 @@ export const CarModeOverlay: React.FC = () => {
                   {t('carMode.title')}
                 </div>
                 {wakeLockActive && (
-                  <div className="flex items-center gap-1 text-[11px] font-mono text-emerald-300">
+                  <div className="flex items-center gap-1 text-xs font-mono text-emerald-300">
                     <Sun className="w-3 h-3 shrink-0" />
                     <span className="truncate">{t('carMode.screenAwakeBadge')}</span>
                   </div>
@@ -318,7 +318,7 @@ export const CarModeOverlay: React.FC = () => {
                 <p className="font-display text-2xl font-bold text-white/80">
                   {t('carMode.noTrackTitle')}
                 </p>
-                <p className="text-sm font-mono text-white/50">
+                <p className="text-sm font-mono text-white/70">
                   {t('carMode.noTrackDesc')}
                 </p>
               </div>

@@ -151,12 +151,12 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     {t('install.modalTitle')}
                   </h2>
                   {releaseLinks.tag && (
-                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[10px] font-semibold text-[var(--accent)] shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs font-semibold text-[var(--accent)] shrink-0">
                       {releaseLinks.tag}
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] font-mono text-white/50">
+                <p className="text-xs font-mono text-white/70">
                   {t('install.modalSubtitle')}
                 </p>
               </div>
@@ -164,7 +164,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                 aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
@@ -189,7 +189,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                         {t('install.windowsTitle')}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-white/60 leading-relaxed">
+                    <p className="text-xs text-white/60 leading-relaxed">
                       {t('install.windowsDesc')}
                     </p>
                   </div>
@@ -213,7 +213,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                         {t('install.androidTitle')}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-white/60 leading-relaxed">
+                    <p className="text-xs text-white/60 leading-relaxed">
                       {t('install.androidDesc')}
                     </p>
                   </div>
@@ -245,14 +245,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                       {t('install.iosTitle')}
                     </h3>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-[9px] text-[var(--accent)] uppercase tracking-wider font-semibold">
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs text-[var(--accent)] uppercase tracking-wider font-semibold">
                     {t('install.iosPwaBadge')}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-sm)] bg-black/40 border border-[var(--border-subtle)]">
-                    <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold flex items-center justify-center shrink-0">
                       1
                     </span>
                     <div className="flex items-start gap-1.5 text-xs text-white/85 leading-snug">
@@ -262,7 +262,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                   </div>
 
                   <div className="flex items-start gap-2.5 p-2.5 rounded-[var(--radius-sm)] bg-black/40 border border-[var(--border-subtle)]">
-                    <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold flex items-center justify-center shrink-0">
                       2
                     </span>
                     <div className="flex items-start gap-1.5 text-xs text-white/85 leading-snug">
@@ -273,7 +273,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                 </div>
 
                 <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2.5">
-                  <p className="text-[10px] font-mono text-white/50 leading-relaxed">
+                  <p className="text-xs font-mono text-white/70 leading-relaxed">
                     {t('install.iosSideloadNote')}
                   </p>
 
@@ -299,7 +299,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     <button
                       type="button"
                       onClick={() => void handleCopySourceUrl()}
-                      className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/40 hover:bg-white/[0.08] border border-[var(--border-subtle)] text-[11px] font-mono text-white/85 hover:text-white transition-colors"
+                      className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-black/40 hover:bg-white/[0.08] border border-[var(--border-subtle)] text-xs font-mono text-white/85 hover:text-white transition-colors"
                     >
                       {sourceCopied ? (
                         <>
@@ -318,7 +318,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                       href={releaseLinks.iosUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-[11px] font-mono text-white transition-colors shrink-0"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-xs font-mono text-white transition-colors shrink-0"
                     >
                       {hasDirectIos && <Download className="w-3 h-3 text-[var(--accent)] shrink-0" />}
                       <span>{t('install.iosIpaBtn')}</span>
@@ -345,12 +345,12 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                 <Link
                   href="/install"
                   onClick={onClose}
-                  className="text-[11px] font-mono text-white/55 hover:text-white underline underline-offset-4 transition-colors"
+                  className="text-xs font-mono text-white/70 hover:text-white underline underline-offset-4 transition-colors"
                 >
                   {t('install.openInstallPageBtn')}
                 </Link>
                 <div className="flex items-center gap-2">
-                  <span className="hidden sm:inline text-[11px] font-mono text-white/40">
+                  <span className="hidden sm:inline text-xs font-mono text-white/65">
                     {t('support.installFooterHint')}
                   </span>
                   <button

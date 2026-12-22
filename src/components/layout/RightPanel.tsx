@@ -102,7 +102,7 @@ export const RightPanel: React.FC = () => {
                         className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                           active
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                            : 'text-white/50 hover:text-white/80 hover:bg-white/[0.04]'
+                            : 'text-white/70 hover:text-white/80 hover:bg-white/[0.04]'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
@@ -114,7 +114,7 @@ export const RightPanel: React.FC = () => {
 
                 <button
                   onClick={() => setRightPanel(null)}
-                  className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                  className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
                   aria-label={t('queue.closeDrawer')}
                 >
                   <X className="w-4 h-4" />
@@ -146,7 +146,7 @@ export const RightPanel: React.FC = () => {
                       className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                         active
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                          : 'text-white/50 hover:text-white/80 hover:bg-white/[0.04]'
+                          : 'text-white/70 hover:text-white/80 hover:bg-white/[0.04]'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
@@ -158,7 +158,7 @@ export const RightPanel: React.FC = () => {
 
               <button
                 onClick={() => setRightPanel(null)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
                 title={t('queue.closeDrawer')}
                 aria-label={t('queue.closeDrawer')}
               >

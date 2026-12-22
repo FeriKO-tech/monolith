@@ -586,7 +586,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
               className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent)]"
               style={{ left: `${Math.min(100, Math.max(0, (loopA / duration) * 100))}%` }}
             >
-              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[8px] font-black leading-tight shadow">
+              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-black leading-tight shadow">
                 A
               </span>
             </div>
@@ -596,7 +596,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
               className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent)]"
               style={{ left: `${Math.min(100, Math.max(0, (loopB / duration) * 100))}%` }}
             >
-              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[8px] font-black leading-tight shadow">
+              <span className="absolute -top-2.5 -left-1.5 px-1 rounded bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-black leading-tight shadow">
                 B
               </span>
             </div>
@@ -607,7 +607,7 @@ export const WaveformScrubber: React.FC<WaveformScrubberProps> = ({
       {/* Hover Timecode Pill (updated purely via DOM refs for 0 React re-renders) */}
       <div
         ref={hoverPillRef}
-        className="absolute -top-7 left-0 px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-[10px] font-bold shadow-md pointer-events-none z-30 will-change-transform"
+        className="absolute -top-7 left-0 px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-mono text-xs font-bold shadow-md pointer-events-none z-30 will-change-transform"
         style={{
           opacity: 0,
           visibility: 'hidden',

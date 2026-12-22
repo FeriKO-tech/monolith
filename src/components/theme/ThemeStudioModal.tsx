@@ -87,7 +87,7 @@ const ColorField: React.FC<ColorFieldProps> = ({
   return (
     <div className="p-3 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-mono uppercase tracking-wider text-white/75">
+        <span className="text-xs font-mono uppercase tracking-wider text-white/75">
           {label}
         </span>
         <div className="flex items-center gap-2">
@@ -106,7 +106,7 @@ const ColorField: React.FC<ColorFieldProps> = ({
             maxLength={7}
             spellCheck={false}
             aria-label={hexValueAria}
-            className="w-20 px-2 py-1 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-[11px] font-mono text-white focus:outline-none focus:border-[var(--border-active)] uppercase"
+            className="w-20 px-2 py-1 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-xs font-mono text-white focus:outline-none focus:border-[var(--border-active)] uppercase"
           />
         </div>
       </div>
@@ -243,7 +243,7 @@ export const ThemeStudioModal: React.FC = () => {
                   <h2 className="font-display font-black text-sm tracking-tight text-white truncate">
                     {t('theme.title')}
                   </h2>
-                  <p className="text-[10px] font-mono uppercase tracking-wider text-white/45 truncate">
+                  <p className="text-xs font-mono uppercase tracking-wider text-white/65 truncate">
                     {t('theme.subtitlePrefix')} {'//'} {themeConfig.presetId.replace('-', ' ')}
                   </p>
                 </div>
@@ -254,7 +254,7 @@ export const ThemeStudioModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setThemeStudioOpen(false)}
-                  className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors"
+                  className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors"
                   aria-label={t('theme.closeAria')}
                 >
                   <X className="w-4 h-4" />
@@ -278,7 +278,7 @@ export const ThemeStudioModal: React.FC = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-md)] text-[10px] font-mono uppercase tracking-wider transition-all border ${
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-md)] text-xs font-mono uppercase tracking-wider transition-all border ${
                       isActive
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                         : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.07]'
@@ -368,7 +368,7 @@ export const ThemeStudioModal: React.FC = () => {
                           <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         ) : null}
                       </div>
-                      <p className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                      <p className="text-xs font-mono text-white/65 truncate mt-0.5">
                         {preset.tagline}
                       </p>
                     </button>
@@ -384,7 +384,7 @@ export const ThemeStudioModal: React.FC = () => {
                     {supporterPresets.length > 0 && (
                       <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-amber-300/90 font-bold">
+                          <span className="flex items-center gap-1.5 text-xs font-mono uppercase tracking-widest text-amber-300/90 font-bold">
                             <Crown className="w-3 h-3" />
                             <span>{t('support.supporterThemesHeading')}</span>
                           </span>
@@ -395,7 +395,7 @@ export const ThemeStudioModal: React.FC = () => {
                                 setThemeStudioOpen(false);
                                 useMonolithStore.getState().setSupportModalOpen(true);
                               }}
-                              className="text-[10px] font-mono text-[var(--accent)] hover:underline"
+                              className="text-xs font-mono text-[var(--accent)] hover:underline"
                             >
                               {t('support.unlockPerksLink')}
                             </button>
@@ -421,7 +421,7 @@ export const ThemeStudioModal: React.FC = () => {
                           <div className="text-xs font-semibold text-white">
                             {t('theme.adaptiveCoverTitle')}
                           </div>
-                          <div className="text-[10px] font-mono text-white/45">
+                          <div className="text-xs font-mono text-white/65">
                             {t('theme.adaptiveCoverDesc')}
                           </div>
                         </div>
@@ -448,7 +448,7 @@ export const ThemeStudioModal: React.FC = () => {
                     </div>
 
                     {themeConfig.adaptiveCover && (
-                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] font-mono text-white/55">
+                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-xs font-mono text-white/70">
                         <span>
                           {dynamicCoverColors
                             ? t('theme.livePaletteActive')
@@ -476,14 +476,14 @@ export const ThemeStudioModal: React.FC = () => {
                       <div className="text-xs font-medium text-white">
                         {t('theme.monochromeFilterTitle')}
                       </div>
-                      <div className="text-[10px] font-mono text-white/40">
+                      <div className="text-xs font-mono text-white/65">
                         {isMonochromeCover ? t('theme.monochromeNoirDesc') : t('theme.monochromeRgbDesc')}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setMonochromeCover(!isMonochromeCover)}
-                      className="px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono uppercase bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-white"
+                      className="px-2.5 py-1 rounded-[var(--radius-sm)] text-xs font-mono uppercase bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-white"
                     >
                       {isMonochromeCover ? t('theme.bwBadge') : t('theme.rgbBadge')}
                     </button>
@@ -529,10 +529,10 @@ export const ThemeStudioModal: React.FC = () => {
                   {/* Corner Radius */}
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-white/75">
+                      <span className="text-xs font-mono uppercase tracking-wider text-white/75">
                         {t('theme.cornerGeometry')}
                       </span>
-                      <span className="text-[10px] font-mono text-white/45 uppercase">
+                      <span className="text-xs font-mono text-white/65 uppercase">
                         {themeConfig.radius === 'sharp'
                           ? t('theme.radiusSharp')
                           : themeConfig.radius === 'balanced'
@@ -554,7 +554,7 @@ export const ThemeStudioModal: React.FC = () => {
                             key={r.id}
                             type="button"
                             onClick={() => setThemeConfig({ radius: r.id })}
-                            className={`py-2 px-2.5 rounded-[var(--radius-sm)] text-[11px] font-mono uppercase border transition-all ${
+                            className={`py-2 px-2.5 rounded-[var(--radius-sm)] text-xs font-mono uppercase border transition-all ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                                 : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -570,7 +570,7 @@ export const ThemeStudioModal: React.FC = () => {
                   {/* Sliders */}
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-4">
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono">
+                      <div className="flex items-center justify-between text-xs font-mono">
                         <span className="text-white/75 uppercase">{t('theme.glassBlur')}</span>
                         <span className="text-white">{themeConfig.glassBlur} px</span>
                       </div>
@@ -588,7 +588,7 @@ export const ThemeStudioModal: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono">
+                      <div className="flex items-center justify-between text-xs font-mono">
                         <span className="text-white/75 uppercase">{t('theme.surfaceOpacity')}</span>
                         <span className="text-white">{themeConfig.glassOpacity}%</span>
                       </div>
@@ -604,7 +604,7 @@ export const ThemeStudioModal: React.FC = () => {
                         className="w-full"
                       />
                       {themeConfig.glassBlur > 0 && themeConfig.glassOpacity > 88 && (
-                        <div className="flex items-center justify-between gap-2 pt-1 text-[10px] font-mono text-amber-300/90">
+                        <div className="flex items-center justify-between gap-2 pt-1 text-xs font-mono text-amber-300/90">
                           <span>{t('theme.highOpacityHint')}</span>
                           <button
                             type="button"
@@ -618,7 +618,7 @@ export const ThemeStudioModal: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono">
+                      <div className="flex items-center justify-between text-xs font-mono">
                         <span className="text-white/75 uppercase">{t('theme.borderGlow')}</span>
                         <span className="text-white">{themeConfig.borderGlow}%</span>
                       </div>
@@ -639,10 +639,10 @@ export const ThemeStudioModal: React.FC = () => {
                   {/* Ambient Background */}
                   <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-white/75">
+                      <span className="text-xs font-mono uppercase tracking-wider text-white/75">
                         {t('theme.ambientBackground')}
                       </span>
-                      <span className="text-[10px] font-mono text-white/45 uppercase">
+                      <span className="text-xs font-mono text-white/65 uppercase">
                         {themeConfig.ambientBg === 'none'
                           ? t('theme.ambientNone')
                           : themeConfig.ambientBg === 'radial-glow'
@@ -664,7 +664,7 @@ export const ThemeStudioModal: React.FC = () => {
                             key={opt.id}
                             type="button"
                             onClick={() => setThemeConfig({ ambientBg: opt.id })}
-                            className={`py-2 px-2 rounded-[var(--radius-sm)] text-[10px] font-mono uppercase border transition-all ${
+                            className={`py-2 px-2 rounded-[var(--radius-sm)] text-xs font-mono uppercase border transition-all ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
                                 : 'bg-white/[0.03] text-white/60 border-[var(--border-subtle)] hover:text-white'
@@ -685,7 +685,7 @@ export const ThemeStudioModal: React.FC = () => {
                         <div className="text-xs font-semibold text-white">
                           {t('theme.compactTableTitle')}
                         </div>
-                        <div className="text-[10px] font-mono text-white/45">
+                        <div className="text-xs font-mono text-white/65">
                           {t('theme.compactTableDesc')}
                         </div>
                       </div>
@@ -727,18 +727,18 @@ export const ThemeStudioModal: React.FC = () => {
                         setImportStatus(null);
                       }}
                       placeholder={t('theme.pastePlaceholder')}
-                      className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-[11px] font-mono text-white placeholder-white/30 focus:outline-none focus:border-[var(--border-active)]"
+                      className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-black/60 border border-[var(--border-subtle)] text-xs font-mono text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)]"
                     />
                     <button
                       type="submit"
-                      className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold"
+                      className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold"
                     >
                       {t('theme.applyBtn')}
                     </button>
                   </div>
                   {importStatus && (
                     <div
-                      className={`text-[10px] font-mono ${
+                      className={`text-xs font-mono ${
                         importStatus.ok ? 'text-emerald-400' : 'text-rose-400'
                       }`}
                     >
@@ -752,7 +752,7 @@ export const ThemeStudioModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCopyCode}
-                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/85 transition-colors"
+                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/85 transition-colors"
                 >
                   {copiedCode ? (
                     <>
@@ -773,7 +773,7 @@ export const ThemeStudioModal: React.FC = () => {
                     setShowImportBox((prev) => !prev);
                     setImportStatus(null);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/85 transition-colors"
+                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/85 transition-colors"
                 >
                   <Upload className="w-3 h-3" />
                   <span>{t('theme.importCodeBtn')}</span>
@@ -782,7 +782,7 @@ export const ThemeStudioModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={resetThemeToDefault}
-                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/65 hover:text-white transition-colors"
+                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/65 hover:text-white transition-colors"
                   title={t('theme.resetTooltip')}
                 >
                   <RotateCcw className="w-3 h-3" />

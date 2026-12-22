@@ -397,7 +397,7 @@ export const FriendsModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setFriendsModalOpen(false)}
-              className="p-1.5 rounded-[var(--radius-sm)] text-white/50 hover:text-white hover:bg-white/[0.08]"
+              className="p-1.5 rounded-[var(--radius-sm)] text-white/70 hover:text-white hover:bg-white/[0.08]"
               aria-label={t('common.close')}
             >
               <X className="w-4 h-4" />
@@ -418,7 +418,7 @@ export const FriendsModal: React.FC = () => {
               <span>{t('friends.tabMyFriends', { count: friendUids.length })}</span>
               {incomingFriendRequests.length > 0 && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-mono font-black ${
+                  className={`px-1.5 py-0.5 rounded-full text-xs leading-none font-mono font-black ${
                     tab === 'friends'
                       ? 'bg-black/25 text-[var(--accent-foreground)]'
                       : 'bg-[var(--accent)] text-[var(--accent-foreground)]'
@@ -479,7 +479,7 @@ export const FriendsModal: React.FC = () => {
                   <div className="p-4 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)] space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-white/45">
+                        <div className="text-xs font-mono uppercase tracking-wider text-white/65">
                           {t('friends.myFriendCodeLabel')}
                         </div>
                         <div className="font-mono text-lg font-black text-[var(--accent)] tracking-widest">
@@ -566,7 +566,7 @@ export const FriendsModal: React.FC = () => {
                     value={addInput}
                     onChange={(e) => setAddInput(e.target.value)}
                     placeholder={t('friends.addFriendPlaceholder')}
-                    className="flex-1 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/35 focus:outline-none"
+                    className="flex-1 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                   />
                   <button
                     type="submit"
@@ -585,7 +585,7 @@ export const FriendsModal: React.FC = () => {
                 {/* Incoming Mutual Friend Requests */}
                 {incomingFriendRequests.length > 0 && (
                   <div className="space-y-2 p-3.5 rounded-[var(--radius-md)] bg-[var(--accent)]/[0.06] border border-[var(--border-active)]">
-                    <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-widest text-[var(--accent)] font-bold">
+                    <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-[var(--accent)] font-bold">
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
                       <span>
                         {t('friends.incomingRequestsTitle', {
@@ -613,7 +613,7 @@ export const FriendsModal: React.FC = () => {
                                 <div className="font-display font-bold text-xs text-white truncate">
                                   {req.fromName}
                                 </div>
-                                <div className="text-[10px] font-mono text-white/45">
+                                <div className="text-xs font-mono text-white/65">
                                   {req.fromCode}
                                 </div>
                               </div>
@@ -623,7 +623,7 @@ export const FriendsModal: React.FC = () => {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleRespondRequest(req, 'accepted')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold disabled:opacity-45"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold disabled:opacity-45"
                               >
                                 {isBusy ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -636,7 +636,7 @@ export const FriendsModal: React.FC = () => {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleRespondRequest(req, 'declined')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-[11px] font-mono text-white/75 hover:text-white disabled:opacity-45"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white/75 hover:text-white disabled:opacity-45"
                               >
                                 <X className="w-3 h-3" />
                                 <span>{t('friends.declineRequestBtn')}</span>
@@ -656,7 +656,7 @@ export const FriendsModal: React.FC = () => {
                     <p className="font-display font-bold text-sm text-white/80">
                       {t('friends.emptyFriendsTitle')}
                     </p>
-                    <p className="text-xs font-mono text-white/45 max-w-sm mx-auto">
+                    <p className="text-xs font-mono text-white/65 max-w-sm mx-auto">
                       {t('friends.emptyFriendsDesc')}
                     </p>
                   </div>
@@ -691,13 +691,13 @@ export const FriendsModal: React.FC = () => {
                                 </span>
                                 <SupporterBadge tier={prof?.supporterTier} compact />
                                 {prof?.friendCode && (
-                                  <span className="text-[10px] font-mono text-white/40">
+                                  <span className="text-xs font-mono text-white/65">
                                     {prof.friendCode}
                                   </span>
                                 )}
                               </div>
                               {live && prof.nowPlaying ? (
-                                <div className="flex items-center gap-1.5 text-[11px] font-mono text-[var(--accent)] truncate">
+                                <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--accent)] truncate">
                                   <Radio className="w-3 h-3 animate-pulse shrink-0" />
                                   <span className="truncate">
                                     {t('friends.listeningNowLabel', {
@@ -707,7 +707,7 @@ export const FriendsModal: React.FC = () => {
                                   </span>
                                 </div>
                               ) : (
-                                <div className="text-[11px] font-mono text-white/40 truncate">
+                                <div className="text-xs font-mono text-white/65 truncate">
                                   {t('friends.offlineStatus')}
                                 </div>
                               )}
@@ -720,7 +720,7 @@ export const FriendsModal: React.FC = () => {
                               e.stopPropagation();
                               removeFriendUid(uid);
                             }}
-                            className="p-1.5 rounded text-white/40 hover:text-rose-300 hover:bg-rose-500/15 shrink-0"
+                            className="p-1.5 rounded text-white/65 hover:text-rose-300 hover:bg-rose-500/15 shrink-0"
                             title={t('common.delete')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -754,7 +754,7 @@ export const FriendsModal: React.FC = () => {
                         {t('friends.tasteCompatibility', { percent: compatibilityPct })}
                       </div>
                       {viewedProfile.topArtists?.length > 0 && (
-                        <div className="text-[11px] font-mono text-white/50 truncate mt-0.5">
+                        <div className="text-xs font-mono text-white/70 truncate mt-0.5">
                           {viewedProfile.topArtists.slice(0, 4).join(' • ')}
                         </div>
                       )}
@@ -791,11 +791,11 @@ export const FriendsModal: React.FC = () => {
 
                 {/* Friend's Public Playlists */}
                 <div className="space-y-2.5">
-                  <div className="text-[11px] font-mono uppercase tracking-widest text-white/50">
+                  <div className="text-xs font-mono uppercase tracking-widest text-white/70">
                     {t('friends.publicPlaylistsTitle')}
                   </div>
                   {!viewedProfile.publicPlaylists || viewedProfile.publicPlaylists.length === 0 ? (
-                    <div className="p-6 rounded-[var(--radius-md)] bg-black/25 border border-[var(--border-subtle)] text-center text-xs font-mono text-white/45">
+                    <div className="p-6 rounded-[var(--radius-md)] bg-black/25 border border-[var(--border-subtle)] text-center text-xs font-mono text-white/65">
                       {t('friends.noPublicPlaylists')}
                     </div>
                   ) : (
@@ -819,7 +819,7 @@ export const FriendsModal: React.FC = () => {
                                 <div className="font-display font-bold text-sm text-white truncate">
                                   {pl.name}
                                 </div>
-                                <div className="text-[11px] font-mono text-white/45">
+                                <div className="text-xs font-mono text-white/65">
                                   {formatTracksCount(hydratedTracks.length)}
                                 </div>
                               </div>

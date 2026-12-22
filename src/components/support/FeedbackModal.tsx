@@ -165,7 +165,7 @@ export const FeedbackModal: React.FC = () => {
             <button
               type="button"
               onClick={() => !isSending && setFeedbackModalOpen(false)}
-              className="p-1.5 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.08]"
+              className="p-1.5 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.08]"
               aria-label={t('common.close')}
             >
               <X className="w-4 h-4" />
@@ -182,7 +182,7 @@ export const FeedbackModal: React.FC = () => {
                 <div className="font-display font-bold text-base text-white">
                   {t('feedback.sentTitle')}
                 </div>
-                <p className="text-xs font-mono text-white/55">{t('feedback.sentDesc')}</p>
+                <p className="text-xs font-mono text-white/70">{t('feedback.sentDesc')}</p>
               </div>
             ) : (
               <>
@@ -203,7 +203,7 @@ export const FeedbackModal: React.FC = () => {
                       <div className="text-xs font-display font-bold text-white">
                         {t('feedback.telegramBannerTitle')}
                       </div>
-                      <p className="text-[11px] font-mono text-white/60 leading-relaxed">
+                      <p className="text-xs font-mono text-white/60 leading-relaxed">
                         {t('feedback.telegramBannerDesc')}
                       </p>
                     </div>
@@ -213,7 +213,7 @@ export const FeedbackModal: React.FC = () => {
                         target="_blank"
                         rel="noopener noreferrer"
                         data-telegram-link="feedback-modal"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[11px] font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-mono font-bold shadow-[var(--glow-shadow)] hover:opacity-95 transition-opacity"
                       >
                         <TelegramIcon className="w-3.5 h-3.5 shrink-0" />
                         <span>{t('support.telegramChatBtn')}</span>
@@ -224,7 +224,7 @@ export const FeedbackModal: React.FC = () => {
                         target="_blank"
                         rel="noopener noreferrer"
                         data-discord-link="feedback-modal"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-mono text-white/85 hover:text-white transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-mono text-white/85 hover:text-white transition-colors"
                       >
                         <DiscordIcon className="w-3.5 h-3.5 shrink-0" />
                         <span>Discord</span>
@@ -265,10 +265,10 @@ export const FeedbackModal: React.FC = () => {
                 {/* Message */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[10px] font-mono uppercase tracking-wider text-white/55">
+                    <label className="text-xs font-mono uppercase tracking-wider text-white/70">
                       {t('feedback.messageLabel')}
                     </label>
-                    <span className="text-[10px] font-mono text-white/40">
+                    <span className="text-xs font-mono text-white/65">
                       {trimmedLen} / 1500
                     </span>
                   </div>
@@ -284,13 +284,13 @@ export const FeedbackModal: React.FC = () => {
                         ? t('feedback.bugPlaceholder')
                         : t('feedback.ideaPlaceholder')
                     }
-                    className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/30 focus:outline-none resize-none"
+                    className="w-full px-3.5 py-2.5 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs text-white placeholder-white/65 focus:outline-none resize-none"
                   />
                 </div>
 
                 {/* Optional Contact */}
                 <div>
-                  <label className="block text-[10px] font-mono uppercase tracking-wider text-white/55 mb-1">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-white/70 mb-1">
                     {t('feedback.contactLabel')}
                   </label>
                   <input
@@ -299,7 +299,7 @@ export const FeedbackModal: React.FC = () => {
                     value={contact}
                     onChange={(e) => setContact(e.target.value)}
                     placeholder={t('feedback.contactPlaceholder')}
-                    className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/30 focus:outline-none"
+                    className="w-full px-3.5 py-2 rounded-[var(--radius-md)] bg-black/50 border border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs font-mono text-white placeholder-white/65 focus:outline-none"
                   />
                 </div>
 

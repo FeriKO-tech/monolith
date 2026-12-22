@@ -333,7 +333,7 @@ export const DesktopTitlebar: React.FC = () => {
               <span className="w-4 h-4 rounded-[4px] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
                 <BrandLogo className="w-2.5 h-2.5" />
               </span>
-              <span className="font-display font-black text-[11px] tracking-[0.18em] text-white/90">
+              <span className="font-display font-black text-xs tracking-[0.18em] text-white/90">
                 ECHOLITH
               </span>
             </button>
@@ -388,7 +388,7 @@ export const DesktopTitlebar: React.FC = () => {
           className="flex-1 h-full min-w-0 flex items-center justify-center px-3 cursor-default"
         >
           {nowPlayingSummary && (
-            <div className="pointer-events-none flex items-center gap-1.5 max-w-[460px] min-w-0 text-[11px] font-mono text-white/45 truncate">
+            <div className="pointer-events-none flex items-center gap-1.5 max-w-[460px] min-w-0 text-xs font-mono text-white/65 truncate">
               <span
                 aria-hidden="true"
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${

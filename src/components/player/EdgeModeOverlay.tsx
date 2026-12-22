@@ -520,7 +520,7 @@ const EdgeProgressBar: React.FC<EdgeProgressBarProps> = React.memo(
             }}
           />
         </div>
-        <div className="flex items-center justify-between font-mono text-[10px] text-white/34 tabular-nums">
+        <div className="flex items-center justify-between font-mono text-xs text-white/34 tabular-nums">
           <span>{formatTime(safeTime)}</span>
           <span>{formatTime(safeDuration)}</span>
         </div>
@@ -1720,7 +1720,7 @@ export const EdgeModeOverlay: React.FC = () => {
               <Palette className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-[0.28em] text-white/20">
+            <div className="flex items-center gap-1.5 text-xs font-mono uppercase tracking-[0.28em] text-white/20">
               <span>{t('edgeMode.title')}</span>
               {wakeLockActive && (
                 <span className="inline-flex items-center text-white/28">
@@ -1757,7 +1757,7 @@ export const EdgeModeOverlay: React.FC = () => {
               >
                 {/* Style Selector: Aurora / Bars / Wave */}
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-white/48">
+                  <div className="text-xs font-mono uppercase tracking-widest text-white/48">
                     {t('edgeMode.styleLabel')}
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1778,7 +1778,7 @@ export const EdgeModeOverlay: React.FC = () => {
                             setEdgeStyle(item.id);
                             bumpSettingsAutoHide();
                           }}
-                          className="py-1.5 px-2 rounded-lg text-[11px] font-mono font-semibold border transition-all truncate"
+                          className="py-1.5 px-2 rounded-lg text-xs font-mono font-semibold border transition-all truncate"
                           style={{
                             backgroundColor: active ? palette.primarySoftBg : 'rgba(255,255,255,0.04)',
                             borderColor: active ? palette.primaryCss : 'rgba(255,255,255,0.12)',
@@ -1794,7 +1794,7 @@ export const EdgeModeOverlay: React.FC = () => {
 
                 {/* Color Source Selector: Theme / Cover / Custom */}
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-white/48">
+                  <div className="text-xs font-mono uppercase tracking-widest text-white/48">
                     {t('edgeMode.colorSourceLabel')}
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1814,7 +1814,7 @@ export const EdgeModeOverlay: React.FC = () => {
                             setEdgeColorMode(item.id);
                             bumpSettingsAutoHide();
                           }}
-                          className="py-1.5 px-2 rounded-lg text-[11px] font-mono font-medium border transition-all truncate"
+                          className="py-1.5 px-2 rounded-lg text-xs font-mono font-medium border transition-all truncate"
                           style={{
                             backgroundColor: active ? palette.primarySoftBg : 'rgba(255,255,255,0.04)',
                             borderColor: active ? palette.primaryCss : 'rgba(255,255,255,0.12)',
@@ -1831,7 +1831,7 @@ export const EdgeModeOverlay: React.FC = () => {
                 {/* Quick Neon Swatches + Native Color Picker */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono uppercase tracking-widest text-white/48">
+                    <span className="text-xs font-mono uppercase tracking-widest text-white/48">
                       {t('edgeMode.presetsLabel')}
                     </span>
                     <span
@@ -1891,7 +1891,7 @@ export const EdgeModeOverlay: React.FC = () => {
 
                 {/* Intensity Slider */}
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-widest text-white/48">
+                  <div className="flex items-center justify-between text-xs font-mono uppercase tracking-widest text-white/48">
                     <span>{t('edgeMode.thicknessLabel')}</span>
                     <span className="text-white/75 tabular-nums">{edgeThickness.toFixed(1)}x</span>
                   </div>
@@ -1935,7 +1935,7 @@ export const EdgeModeOverlay: React.FC = () => {
                         <div className="text-xs font-medium text-white/90 leading-snug">
                           {t('edgeMode.androidLockscreenTitle')}
                         </div>
-                        <div className="text-[10px] text-white/45 leading-snug mt-0.5">
+                        <div className="text-xs text-white/45 leading-snug mt-0.5">
                           {t('edgeMode.androidLockscreenDesc')}
                         </div>
                       </div>
@@ -2074,7 +2074,7 @@ export const EdgeModeOverlay: React.FC = () => {
           {/* Subtle Bottom Swipe-Up Exit Hint */}
           <div className="relative z-10 flex flex-col items-center gap-0.5 text-white/20 shrink-0 pointer-events-none">
             <ChevronUp className="w-3 h-3 opacity-75" />
-            <span className="font-mono text-[9px] tracking-[0.24em] uppercase">
+            <span className="font-mono text-xs tracking-[0.24em] uppercase">
               {t('edgeMode.swipeUpExit')}
             </span>
           </div>

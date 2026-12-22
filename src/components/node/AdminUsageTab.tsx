@@ -162,7 +162,7 @@ function rankBadgeStyle(rank: number): string {
   if (rank === 3) {
     return 'bg-orange-400/15 text-orange-300 border-orange-400/40';
   }
-  return 'bg-white/[0.04] text-white/55 border-white/10';
+  return 'bg-white/[0.04] text-white/70 border-white/10';
 }
 
 export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
@@ -250,7 +250,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
             <Trophy className="w-4 h-4 text-[var(--accent)]" />
             <span>{copy.topUsers}</span>
           </h3>
-          <p className="text-[11px] font-mono text-white/45 mt-0.5">{copy.subtitle}</p>
+          <p className="text-xs font-mono text-white/65 mt-0.5">{copy.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -266,10 +266,10 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                 key={opt.id}
                 type="button"
                 onClick={() => setPeriod(opt.id)}
-                className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-[10px] font-mono transition-colors ${
+                className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-xs font-mono transition-colors ${
                   period === opt.id
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
-                    : 'text-white/55 hover:text-white'
+                    : 'text-white/70 hover:text-white'
                 }`}
               >
                 {opt.label}
@@ -281,7 +281,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
             type="button"
             disabled={isLoading}
             onClick={() => void fetchUsageReport(token, period)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[10px] font-mono text-white/80 hover:text-white transition-colors disabled:opacity-50"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{copy.refresh}</span>
@@ -300,37 +300,37 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
       {report && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+            <div className="flex items-center gap-1.5 text-xs font-mono text-white/65 uppercase">
               <Users className="w-3 h-3 text-[var(--accent)]" />
               <span>{copy.totalUsers}</span>
             </div>
             <div className="mt-1 font-mono text-sm font-bold text-white">
               {report.summary.totalUsers}
-              <span className="ml-1.5 text-[10px] font-normal text-white/45">
+              <span className="ml-1.5 text-xs font-normal text-white/65">
                 ({report.summary.activeUsersInPeriod} {copy.activeSuffix})
               </span>
             </div>
           </div>
 
           <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+            <div className="flex items-center gap-1.5 text-xs font-mono text-white/65 uppercase">
               <Radio
                 className={`w-3 h-3 ${
-                  report.summary.onlineNow > 0 ? 'text-emerald-400 animate-pulse' : 'text-white/40'
+                  report.summary.onlineNow > 0 ? 'text-emerald-400 animate-pulse' : 'text-white/65'
                 }`}
               />
               <span>{copy.onlineNow}</span>
             </div>
             <div className="mt-1 font-mono text-sm font-bold text-white">
               {report.summary.onlineNow}
-              <span className="ml-1.5 text-[10px] font-normal text-white/45">
+              <span className="ml-1.5 text-xs font-normal text-white/65">
                 ({copy.onlineHint})
               </span>
             </div>
           </div>
 
           <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+            <div className="flex items-center gap-1.5 text-xs font-mono text-white/65 uppercase">
               <Clock className="w-3 h-3 text-[var(--accent)]" />
               <span>{copy.totalAppTime}</span>
             </div>
@@ -340,13 +340,13 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
           </div>
 
           <div className="p-3 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-white/45 uppercase">
+            <div className="flex items-center gap-1.5 text-xs font-mono text-white/65 uppercase">
               <Headphones className="w-3 h-3 text-[var(--accent)]" />
               <span>{copy.totalListening}</span>
             </div>
             <div className="mt-1 font-mono text-sm font-bold text-white">
               {formatHumanDuration(report.summary.totalListeningSec, safeLocale)}
-              <span className="ml-1.5 text-[10px] font-normal text-white/45">
+              <span className="ml-1.5 text-xs font-normal text-white/65">
                 ({report.summary.totalTracksPlayed} {copy.tracksUnit})
               </span>
             </div>
@@ -357,7 +357,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
       {/* Sort Bar */}
       <div className="flex items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-white/40 mr-1">
+          <span className="text-xs font-mono uppercase tracking-wider text-white/65 mr-1">
             {copy.sortBy}:
           </span>
           {(
@@ -371,10 +371,10 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
               key={opt.id}
               type="button"
               onClick={() => setSortKey(opt.id)}
-              className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+              className={`px-2 py-0.5 rounded text-xs font-mono border transition-colors ${
                 sortKey === opt.id
                   ? 'bg-white/15 border-white/30 text-white font-semibold'
-                  : 'bg-white/[0.02] border-white/10 text-white/50 hover:text-white'
+                  : 'bg-white/[0.02] border-white/10 text-white/70 hover:text-white'
               }`}
             >
               {opt.label}
@@ -389,12 +389,12 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
 
       {/* Leaderboard List */}
       {isLoading && !report ? (
-        <div className="flex items-center justify-center py-10 gap-2 text-xs font-mono text-white/55">
+        <div className="flex items-center justify-center py-10 gap-2 text-xs font-mono text-white/70">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
           <span>Loading user telemetry...</span>
         </div>
       ) : sortedUsers.length === 0 ? (
-        <div className="p-5 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)] text-xs font-mono text-white/45 text-center">
+        <div className="p-5 rounded-[var(--radius-md)] bg-black/35 border border-[var(--border-subtle)] text-xs font-mono text-white/65 text-center">
           {copy.empty}
         </div>
       ) : (
@@ -420,7 +420,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                   {/* Rank + User Identity */}
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-[var(--radius-sm)] border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${rankBadgeStyle(
+                      className={`w-7 h-7 rounded-[var(--radius-sm)] border flex items-center justify-center text-xs font-mono font-bold shrink-0 ${rankBadgeStyle(
                         rank
                       )}`}
                     >
@@ -448,7 +448,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
 
                         {user.isSuperAdmin && (
                           <span
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--accent)]/35 text-[9px] font-mono text-[var(--accent)] uppercase"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--accent)]/35 text-xs font-mono text-[var(--accent)] uppercase"
                             title="Super Admin"
                           >
                             <Shield className="w-2.5 h-2.5" />
@@ -457,7 +457,7 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                         )}
 
                         {user.lastPlatform && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-[9px] font-mono text-white/70 uppercase">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-xs font-mono text-white/70 uppercase">
                             {user.lastPlatform === 'mobile' ? (
                               <>
                                 <Smartphone className="w-2.5 h-2.5" />
@@ -478,34 +478,34 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                         )}
 
                         {user.isOnline ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[9px] font-mono text-emerald-300 font-semibold">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-xs font-mono text-emerald-300 font-semibold">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                             {copy.online}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-mono text-white/35">
+                          <span className="text-xs font-mono text-white/65">
                             {formatLastSeen(user.lastSeenAt, safeLocale)}
                           </span>
                         )}
                       </div>
 
-                      <div className="text-[10px] font-mono text-white/40 truncate">
+                      <div className="text-xs font-mono text-white/65 truncate">
                         {user.email}
                       </div>
                     </div>
                   </div>
 
                   {/* Quantitative Metrics */}
-                  <div className="flex items-center gap-3 sm:gap-4 text-[11px] font-mono shrink-0 pl-9 sm:pl-0">
+                  <div className="flex items-center gap-3 sm:gap-4 text-xs font-mono shrink-0 pl-9 sm:pl-0">
                     <div className="text-right">
-                      <div className="text-[9px] uppercase text-white/35">{copy.sortAppTime}</div>
+                      <div className="text-xs uppercase text-white/65">{copy.sortAppTime}</div>
                       <div className="text-white font-semibold tabular-nums">
                         {formatHumanDuration(user.activeSec, safeLocale)}
                       </div>
                     </div>
 
                     <div className="text-right">
-                      <div className="text-[9px] uppercase text-white/35">{copy.sortListening}</div>
+                      <div className="text-xs uppercase text-white/65">{copy.sortListening}</div>
                       <div className="text-white/85 tabular-nums flex items-center justify-end gap-1">
                         <Headphones className="w-3 h-3 text-[var(--accent)]" />
                         <span>{formatHumanDuration(user.listeningSec, safeLocale)}</span>
@@ -513,15 +513,15 @@ export const AdminUsageTab: React.FC<AdminUsageTabProps> = ({ token }) => {
                     </div>
 
                     <div className="text-right">
-                      <div className="text-[9px] uppercase text-white/35">{copy.tracksUnit}</div>
+                      <div className="text-xs uppercase text-white/65">{copy.tracksUnit}</div>
                       <div className="text-white/80 tabular-nums flex items-center justify-end gap-1">
-                        <Disc3 className="w-3 h-3 text-white/45" />
+                        <Disc3 className="w-3 h-3 text-white/65" />
                         <span>{user.tracksPlayed}</span>
                       </div>
                     </div>
 
                     <div className="text-right hidden md:block">
-                      <div className="text-[9px] uppercase text-white/35">{copy.sessionsUnit}</div>
+                      <div className="text-xs uppercase text-white/65">{copy.sessionsUnit}</div>
                       <div className="text-white/60 tabular-nums">{user.sessionsCount}</div>
                     </div>
                   </div>

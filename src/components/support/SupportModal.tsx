@@ -219,7 +219,7 @@ export const SupportModal: React.FC = () => {
           {/* Header */}
           <div className="p-4 sm:p-5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0">
             <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
+              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)] font-bold">
                 {isSupporter ? (
                   <Crown className="w-3.5 h-3.5 text-amber-400" />
                 ) : (
@@ -240,7 +240,7 @@ export const SupportModal: React.FC = () => {
                 type="button"
                 onClick={handleRefresh}
                 disabled={isRefreshing}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.08] transition-colors"
                 title={t('nodeAdmin.refreshBtn')}
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -248,7 +248,7 @@ export const SupportModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSupportModalOpen(false)}
-                className="p-1.5 rounded-[var(--radius-sm)] text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
+                className="p-1.5 rounded-[var(--radius-sm)] text-white/65 hover:text-white hover:bg-white/[0.08] transition-colors"
                 aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
@@ -266,7 +266,7 @@ export const SupportModal: React.FC = () => {
                     <span>{t('support.thankYouTitle')}</span>
                     <SupporterBadge tier={supporterTier} />
                   </div>
-                  <p className="text-[11px] font-mono text-amber-100/75">
+                  <p className="text-xs font-mono text-amber-100/75">
                     {t('support.thankYouDesc')}
                   </p>
                 </div>
@@ -294,7 +294,7 @@ export const SupportModal: React.FC = () => {
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] font-mono text-white/55">
+                <div className="flex items-center justify-between text-xs font-mono text-white/70">
                   <span>
                     {currentAmount.toLocaleString()} / {goalAmount.toLocaleString()} {currency}
                   </span>
@@ -309,7 +309,7 @@ export const SupportModal: React.FC = () => {
 
             {/* Payment Methods */}
             <div className="space-y-3">
-              <div className="text-[10px] font-mono uppercase tracking-widest text-white/45">
+              <div className="text-xs font-mono uppercase tracking-widest text-white/65">
                 {t('support.methodsHeading')}
               </div>
 
@@ -318,7 +318,7 @@ export const SupportModal: React.FC = () => {
                   <p className="text-xs font-semibold text-white/75">
                     {t('support.methodsComingSoonTitle')}
                   </p>
-                  <p className="text-[11px] font-mono text-white/45">
+                  <p className="text-xs font-mono text-white/65">
                     {t('support.methodsComingSoonDesc')}
                   </p>
                 </div>
@@ -338,7 +338,7 @@ export const SupportModal: React.FC = () => {
                             <div className="text-xs font-display font-bold text-white truncate">
                               {method.label}
                             </div>
-                            <div className="text-[10px] font-mono text-white/45 truncate mt-0.5">
+                            <div className="text-xs font-mono text-white/65 truncate mt-0.5">
                               {method.desc}
                             </div>
                           </div>
@@ -350,7 +350,7 @@ export const SupportModal: React.FC = () => {
 
                   {cryptoWallets.length > 0 && (
                     <div className="space-y-2 pt-1">
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-white/45">
+                      <div className="flex items-center gap-1.5 text-xs font-mono uppercase tracking-widest text-white/65">
                         <Wallet className="w-3 h-3 text-[var(--accent)]" />
                         <span>{t('support.cryptoHeading')}</span>
                       </div>
@@ -365,14 +365,14 @@ export const SupportModal: React.FC = () => {
                               className="flex items-center justify-between gap-2 p-3 rounded-[var(--radius-md)] bg-black/40 hover:bg-white/[0.06] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-left transition-all"
                             >
                               <div className="min-w-0">
-                                <div className="text-[10px] font-mono uppercase text-[var(--accent)] font-bold">
+                                <div className="text-xs font-mono uppercase text-[var(--accent)] font-bold">
                                   {w.label}
                                 </div>
                                 <div className="text-xs font-mono text-white/80 truncate mt-0.5">
                                   {shortenAddress(w.address)}
                                 </div>
                               </div>
-                              <span className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] text-[10px] font-mono text-white/75 shrink-0">
+                              <span className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] text-xs font-mono text-white/75 shrink-0">
                                 {isCopied ? (
                                   <>
                                     <Check className="w-3 h-3 text-emerald-400" />
@@ -416,7 +416,7 @@ export const SupportModal: React.FC = () => {
                 </li>
               </ul>
 
-              <div className="pt-2.5 border-t border-[var(--border-subtle)] text-[11px] font-mono text-white/50 leading-relaxed flex items-start gap-2">
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] text-xs font-mono text-white/70 leading-relaxed flex items-start gap-2">
                 <Send className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
                 <span>
                   {activationHintParts && contactTelegramLink ? (
@@ -475,13 +475,13 @@ export const SupportModal: React.FC = () => {
                     <div className="text-xs font-display font-bold text-white truncate">
                       {t('support.discordCardTitle')}
                     </div>
-                    <p className="text-[11px] text-white/60 leading-snug">
+                    <p className="text-xs text-white/60 leading-snug">
                       {t('support.discordCardDesc')}
                     </p>
                   </div>
                 </div>
                 <span
-                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 transition-colors ${
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-xs font-bold uppercase tracking-wider shrink-0 transition-colors ${
                     telegramChatUrl ? 'sm:w-full' : ''
                   }`}
                 >
@@ -506,12 +506,12 @@ export const SupportModal: React.FC = () => {
                       <div className="text-xs font-display font-bold text-white truncate">
                         {t('support.telegramCardTitle')}
                       </div>
-                      <p className="text-[11px] text-white/60 leading-snug">
+                      <p className="text-xs text-white/60 leading-snug">
                         {t('support.telegramCardDesc')}
                       </p>
                     </div>
                   </div>
-                  <span className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 sm:w-full transition-colors">
+                  <span className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] group-hover:bg-[var(--accent)] text-white/85 group-hover:text-[var(--accent-foreground)] font-mono text-xs font-bold uppercase tracking-wider shrink-0 sm:w-full transition-colors">
                     <span>{t('support.telegramJoinBtn')}</span>
                     <ExternalLink className="w-3 h-3" />
                   </span>

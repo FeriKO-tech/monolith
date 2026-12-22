@@ -84,7 +84,7 @@ const TheaterCurrentTime: React.FC = React.memo(() => {
     s.isTheaterMode ? Math.floor(s.currentTime || 0) : 0
   );
   return (
-    <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10 text-right tabular-nums">
+    <span className="font-mono text-xs text-white/70 w-9 sm:w-10 text-right tabular-nums">
       {formatTime(wholeSec)}
     </span>
   );
@@ -918,7 +918,7 @@ export const TheaterMode: React.FC = () => {
                 ECHOLITH
               </span>
               <span className="hidden lg:inline-block h-1.5 w-1.5 rounded-full bg-white/30 shrink-0" />
-              <span className="hidden lg:inline font-mono text-[10px] sm:text-xs text-white/45 uppercase tracking-widest truncate min-w-0">
+              <span className="hidden lg:inline font-mono text-xs text-white/65 uppercase tracking-widest truncate min-w-0">
                 {isOffline
                   ? t('theater.offlineStream')
                   : isCinemaActive
@@ -961,7 +961,7 @@ export const TheaterMode: React.FC = () => {
                         className={`w-7 h-7 flex items-center justify-center rounded-full whitespace-nowrap shrink-0 transition-all ${
                           isActive
                             ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                            : 'text-white/55 hover:text-white'
+                            : 'text-white/70 hover:text-white'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -990,10 +990,10 @@ export const TheaterMode: React.FC = () => {
                         key={modeItem.id}
                         type="button"
                         onClick={() => setVisualizerMode(modeItem.id)}
-                        className={`px-2 lg:px-2.5 py-1 rounded-md text-[11px] font-mono uppercase tracking-wider whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                        className={`px-2 lg:px-2.5 py-1 rounded-md text-xs font-mono uppercase tracking-wider whitespace-nowrap shrink-0 transition-colors duration-150 ${
                           isActive
                             ? 'bg-white text-black font-bold shadow-sm'
-                            : 'text-white/50 hover:text-white'
+                            : 'text-white/70 hover:text-white'
                         }`}
                       >
                         {modeItem.label}
@@ -1026,7 +1026,7 @@ export const TheaterMode: React.FC = () => {
                       setIsCinemaBackdrop(false);
                       setIsIdleHidden(false);
                     }}
-                    className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                    className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-xs font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
                       stageMode === 'cover'
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                         : 'text-white/60 hover:text-white'
@@ -1058,9 +1058,9 @@ export const TheaterMode: React.FC = () => {
                         }
                         setStageMode('video');
                       }}
-                      className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                      className={`flex items-center justify-center gap-1 max-[460px]:w-7 max-[460px]:h-7 max-[460px]:p-0 px-2 sm:px-2.5 py-1 rounded-full sm:rounded-md text-xs font-mono whitespace-nowrap shrink-0 transition-colors duration-150 ${
                         !isYouTubeTrack
-                          ? 'text-white/30 opacity-45 cursor-not-allowed'
+                          ? 'text-white/65 opacity-45 cursor-not-allowed'
                           : stageMode === 'video' && !isCurrentEmbedBlocked
                           ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                           : 'text-white/60 hover:text-white'
@@ -1085,7 +1085,7 @@ export const TheaterMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsCinemaBackdrop((v) => !v)}
-                    className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors duration-150 border ${
+                    className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono whitespace-nowrap shrink-0 transition-colors duration-150 border ${
                       isCinemaBackdrop
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-black/55 text-white/75 border-white/10 hover:text-white'
@@ -1300,16 +1300,16 @@ export const TheaterMode: React.FC = () => {
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-black/55 text-white/75 border border-white/10">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-mono tracking-wider uppercase bg-black/55 text-white/75 border border-white/10">
                     {currentTrack.genre}
                   </span>
                   {typeof currentTrack.bpm === 'number' && currentTrack.bpm > 0 && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-black/55 text-white/75 border border-white/10">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-mono tracking-wider uppercase bg-black/55 text-white/75 border border-white/10">
                       {Math.round(currentTrack.bpm)} BPM
                     </span>
                   )}
                   {isOffline && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono tracking-wider uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-mono tracking-wider uppercase bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]">
                       {t('common.offline')}
                     </span>
                   )}
@@ -1419,7 +1419,7 @@ export const TheaterMode: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setTheaterPanel(null)}
-                      className="absolute top-2 right-2.5 z-20 p-1.5 rounded-full text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
+                      className="absolute top-2 right-2.5 z-20 p-1.5 rounded-full text-white/65 hover:text-white hover:bg-white/[0.08] transition-colors"
                       title={t('common.close')}
                       aria-label={t('common.close')}
                     >
@@ -1441,7 +1441,7 @@ export const TheaterMode: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setTheaterPanel(null)}
-                        className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+                        className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
                         title={t('common.close')}
                         aria-label={t('common.close')}
                       >
@@ -1483,7 +1483,7 @@ export const TheaterMode: React.FC = () => {
               <div className="flex-1" data-waveform-scrubber="true">
                 <WaveformScrubber height={30} />
               </div>
-              <span className="font-mono text-[11px] sm:text-xs text-white/55 w-9 sm:w-10">
+              <span className="font-mono text-xs text-white/70 w-9 sm:w-10">
                 {formatDuration(duration)}
               </span>
             </div>
@@ -1512,7 +1512,7 @@ export const TheaterMode: React.FC = () => {
                       type="button"
                       onClick={toggleShuffle}
                       className={`p-2 transition-colors ${
-                        isShuffled ? 'text-white' : 'text-white/30 hover:text-white/70'
+                        isShuffled ? 'text-white' : 'text-white/65 hover:text-white/70'
                       }`}
                       title={t('player.shuffle')}
                     >
@@ -1561,7 +1561,7 @@ export const TheaterMode: React.FC = () => {
                       className={`p-2 transition-colors ${
                         repeatMode !== 'off'
                           ? 'text-[var(--accent)]'
-                          : 'text-white/30 hover:text-white/70'
+                          : 'text-white/65 hover:text-white/70'
                       }`}
                       title={t('player.repeatTooltip', { mode: repeatMode })}
                     >
@@ -1628,7 +1628,7 @@ export const TheaterMode: React.FC = () => {
                     </div>
 
                     <span
-                      className={`w-8 text-right font-mono text-[10px] tabular-nums transition-opacity duration-200 ${
+                      className={`w-8 text-right font-mono text-xs tabular-nums transition-opacity duration-200 ${
                         isAdjustingVolume
                           ? 'opacity-100 text-[var(--accent)] font-bold'
                           : 'opacity-45 group-hover:opacity-100 text-white/75'
@@ -1663,7 +1663,7 @@ export const TheaterMode: React.FC = () => {
                     type="button"
                     onClick={() => toggleTheaterPanel(id)}
                     aria-pressed={active}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors ${
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
                       active
                         ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-black/55 hover:bg-black/75 border-white/10 text-white/75 hover:text-white'
@@ -1728,7 +1728,7 @@ export const TheaterMode: React.FC = () => {
                             type="button"
                             onClick={() => setTheaterPanel(id)}
                             aria-pressed={active}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono transition-colors ${
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-mono transition-colors ${
                               active
                                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold shadow-[var(--glow-shadow)]'
                                 : 'text-white/65 hover:text-white hover:bg-white/[0.07]'

@@ -253,7 +253,7 @@ export const InstallPageClient: React.FC = () => {
                     key={loc}
                     type="button"
                     onClick={() => setLocale(loc)}
-                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-colors ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-colors ${
                       active
                         ? 'bg-white text-black'
                         : 'text-white/60 hover:text-white'
@@ -278,11 +278,11 @@ export const InstallPageClient: React.FC = () => {
         {/* Hero Heading */}
         <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/[0.12] text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.14em] text-white/80">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/[0.12] text-xs font-mono uppercase tracking-[0.14em] text-white/80">
               {t('install.pageBadge')}
             </span>
             {releaseLinks.tag && (
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/40 text-[11px] font-mono font-semibold text-[#c4b5fd]">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/40 text-xs font-mono font-semibold text-[#c4b5fd]">
                 {releaseLinks.tag}
               </span>
             )}
@@ -346,7 +346,7 @@ export const InstallPageClient: React.FC = () => {
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/45 text-[10px] font-mono uppercase tracking-[0.14em] font-semibold text-[#c4b5fd]">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/45 text-xs font-mono uppercase tracking-[0.14em] font-semibold text-[#c4b5fd]">
                       <Sparkles className="w-3 h-3" />
                       <span>{t('install.iosRecommendedBadge')}</span>
                     </span>
@@ -434,7 +434,7 @@ export const InstallPageClient: React.FC = () => {
                 </div>
 
                 {/* Benefits Strip */}
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-white/70">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-white/70">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08]">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#c4b5fd]" />
                     <span>{t('install.iosBenefitNoAppStore')}</span>
@@ -628,7 +628,7 @@ export const InstallPageClient: React.FC = () => {
         </main>
 
         {/* Footer */}
-        <footer className="pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-white/45">
+        <footer className="pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-white/65">
           <span>ECHOLITH Audio Lab</span>
           <div className="flex flex-wrap items-center gap-4">
             <Link href="/" className="hover:text-white transition-colors">

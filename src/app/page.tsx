@@ -1893,7 +1893,7 @@ function MonolithMainApp() {
 
         {/* Scrollable Center Body Area (adapts padding to DockPlayer & raised mobile Wave button) */}
         <main
-          className={`flex-1 overflow-y-auto overscroll-y-contain px-3.5 sm:px-8 md:px-10 py-4 sm:py-6 transition-[padding] duration-300 ${
+          className={`flex-1 overflow-y-auto overscroll-y-contain px-3.5 sm:px-8 md:px-10 py-3.5 sm:py-4 transition-[padding] duration-300 ${
             hasCurrentTrack
               ? 'pb-[calc(11.5rem+env(safe-area-inset-bottom))] md:pb-28'
               : 'pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-10'
@@ -1901,7 +1901,7 @@ function MonolithMainApp() {
         >
           <ErrorBoundary moduleName="Workspace" resetKey={activePage}>
           {/* Active Dynamic Route */}
-          <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8 animate-in fade-in duration-300">
+          <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5 animate-in fade-in duration-300">
             {activePage === 'discover' && (
               <>
                 <ErrorBoundary moduleName="Hero">
@@ -1910,11 +1910,11 @@ function MonolithMainApp() {
                 <ErrorBoundary moduleName="Discover">
                   <DiscoverSearch />
                 </ErrorBoundary>
-                <footer className="pt-4 pb-1 border-t border-white/[0.04] flex items-center justify-between gap-3 text-[10px] font-mono text-white/30">
+                <footer className="pt-4 pb-1 border-t border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono text-white/65">
                   <span>ECHOLITH Audio Lab</span>
                   <a
                     href="/about"
-                    className="hover:text-white/70 transition-colors"
+                    className="hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     About &amp; FAQ
                   </a>

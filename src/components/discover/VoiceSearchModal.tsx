@@ -1670,7 +1670,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleSwitchTab('speak')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-mono whitespace-nowrap transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-xs font-mono whitespace-nowrap transition-all ${
                   activeTab === 'speak'
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                     : 'text-white/65 hover:text-white'
@@ -1682,7 +1682,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleSwitchTab('recognize')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-mono whitespace-nowrap transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-xs font-mono whitespace-nowrap transition-all ${
                   activeTab === 'recognize'
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
                     : 'text-white/65 hover:text-white'
@@ -1793,7 +1793,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                               key={opt.id}
                               type="button"
                               onClick={() => handleSelectSpeechLang(opt.id)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider transition-all ${
+                              className={`px-2.5 py-1 rounded-full text-xs font-mono uppercase tracking-wider transition-all ${
                                 speechLang === opt.id
                                   ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold'
                                   : 'text-white/60 hover:text-white'
@@ -1817,10 +1817,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                                 key={opt.id}
                                 type="button"
                                 onClick={() => handleSelectSpeakEnginePref(opt.id)}
-                                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-all whitespace-nowrap ${
+                                className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all whitespace-nowrap ${
                                   speakEnginePref === opt.id
                                     ? 'bg-white/15 text-white font-bold border border-white/15'
-                                    : 'text-white/55 hover:text-white border border-transparent'
+                                    : 'text-white/70 hover:text-white border border-transparent'
                                 }`}
                               >
                                 {opt.label}
@@ -1842,10 +1842,10 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                                 key={opt.id}
                                 type="button"
                                 onClick={() => handleSelectWhisperModel(opt.id)}
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition-all whitespace-nowrap ${
+                                className={`px-2 py-0.5 rounded-md text-xs font-mono transition-all whitespace-nowrap ${
                                   whisperModel === opt.id
                                     ? 'bg-[var(--accent)]/25 text-white font-bold border border-[var(--border-active)]'
-                                    : 'text-white/55 hover:text-white border border-transparent'
+                                    : 'text-white/70 hover:text-white border border-transparent'
                                 }`}
                               >
                                 {opt.label}
@@ -1883,7 +1883,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                         &quot;{liveTranscript}&quot;
                       </span>
                       {speechDecision && (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[var(--accent)]/20 border border-[var(--border-active)] text-[10px] font-mono font-bold text-[var(--accent)]">
+                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[var(--accent)]/20 border border-[var(--border-active)] text-xs font-mono font-bold text-[var(--accent)]">
                           {speechDecision.mode === 'lyrics'
                             ? t('voiceSearch.routedToLyrics')
                             : t('voiceSearch.routedToSearch')}
@@ -1932,7 +1932,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSwitchTab('recognize')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.12] hover:bg-white/[0.18] text-white font-mono text-[11px] font-bold transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.12] hover:bg-white/[0.18] text-white font-mono text-xs font-bold transition-colors"
                       >
                         <AudioLines className="w-3.5 h-3.5 text-[var(--accent)]" />
                         <span>{t('voiceSearch.switchToRecognizeBtn')}</span>
@@ -1941,7 +1941,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                   </div>
                 )}
 
-                <p className="text-[11px] font-mono text-white/55 leading-relaxed">
+                <p className="text-xs font-mono text-white/70 leading-relaxed">
                   {t('voiceSearch.speakHint')}
                 </p>
               </div>
@@ -1951,7 +1951,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                 {recognized ? (
                   <div className="space-y-4">
                     <div className="p-4 rounded-2xl bg-[var(--accent)]/14 border border-[var(--border-active)] space-y-3">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent)]/20 text-[10px] font-mono font-bold text-[var(--accent)] uppercase tracking-wider">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent)]/20 text-xs font-mono font-bold text-[var(--accent)] uppercase tracking-wider">
                         <Sparkles className="w-3 h-3" />
                         <span>{t('voiceSearch.matchFoundBadge')}</span>
                       </div>
@@ -1971,7 +1971,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                             {recognized.artist}
                           </div>
                           {recognized.album && (
-                            <div className="text-[10px] font-mono text-white/50 truncate mt-1">
+                            <div className="text-xs font-mono text-white/70 truncate mt-1">
                               {recognized.album}
                             </div>
                           )}
@@ -2018,7 +2018,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                       <h3 className="text-sm font-bold text-white">
                         {t('voiceSearch.recognizeTitle')}
                       </h3>
-                      <p className="text-[11px] font-mono text-white/60 leading-relaxed">
+                      <p className="text-xs font-mono text-white/60 leading-relaxed">
                         {t('voiceSearch.recognizeHint')}
                       </p>
                     </div>
@@ -2070,7 +2070,7 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                           <Upload className="w-4 h-4 text-[var(--accent)]" />
                           <span>{t('voiceSearch.uploadVoiceNoteBtn')}</span>
                         </span>
-                        <span className="text-[10px] text-white/55">
+                        <span className="text-xs text-white/70">
                           {t('voiceSearch.uploadHint')}
                         </span>
                         <input
@@ -2092,12 +2092,12 @@ export const VoiceSearchModal: React.FC<VoiceSearchModalProps> = ({
                           </span>
                         </div>
                         {recognizeError.kind === 'engine_unavailable' && (
-                          <p className="text-[11px] font-mono text-white/65 leading-relaxed pl-6">
+                          <p className="text-xs font-mono text-white/65 leading-relaxed pl-6">
                             {t('voiceSearch.engineUnavailableDesc')}
                           </p>
                         )}
                         {recognizeError.kind === 'not_found' && (
-                          <p className="text-[11px] font-mono text-white/65 leading-relaxed pl-6">
+                          <p className="text-xs font-mono text-white/65 leading-relaxed pl-6">
                             {t('voiceSearch.notFoundDesc')}
                           </p>
                         )}
