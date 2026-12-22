@@ -161,3 +161,21 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    sudo docker compose -f ~/monolith/docker-compose.yml ps
    sudo docker compose -f ~/monolith/docker-compose.yml logs --tail=30 bgutil-provider
    ```
+
+## 6. Deploying Strict Firestore Security Rules
+
+Strict `firestore.rules` disable collection enumeration on `publicProfiles` (requiring `friendCodes/{code}` lookups) and restrict Jam guest writes during vote-skip so only the room host mutates playback state when `allowGuestControl` is `false`.
+
+### Rollout Order
+1. Ship and verify the updated clients first across all channels:
+   - Web / PWA (`npm run deploy:web`)
+   - Android APK and Windows Desktop EXE releases (so active clients sync `friendCodes/{code}` on profile publish and use host-side vote-skip)
+2. Validate rules locally against the Firestore Emulator before publishing:
+   ```bash
+   npm run test:rules
+   ```
+3. Deploy the strict Firestore ruleset only after the new clients are live:
+   ```bash
+   npx firebase-tools deploy --only firestore:rules
+   ```
+4. Note: Legacy users who have not opened an updated client yet will not have a `friendCodes/{code}` document until their next profile publish; friend code lookup returns `null` ("profile not found") without throwing.

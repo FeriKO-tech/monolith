@@ -5,7 +5,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   onSnapshot,
   query,
   setDoc,
@@ -194,11 +193,12 @@ export async function publishPublicProfile(params: {
     })
     .filter((pl) => pl.tracks.length > 0);
 
+  const friendCode = getFriendCodeForUid(params.uid);
   const payload: PublicUserProfile = {
     uid: params.uid,
     displayName: params.displayName || 'ECHOLITH Listener',
     ...(params.photoURL ? { photoURL: params.photoURL } : {}),
-    friendCode: getFriendCodeForUid(params.uid),
+    friendCode,
     ...(params.supporterTier && params.supporterTier !== 'none'
       ? { supporterTier: params.supporterTier }
       : { supporterTier: 'none' }),
@@ -217,6 +217,20 @@ export async function publishPublicProfile(params: {
   } catch (err) {
     // Gracefully ignore permission-denied until rules are deployed
     console.warn('[SOCIAL PROFILE] Publish skipped:', err);
+  }
+
+  try {
+    await setDoc(
+      doc(db, 'friendCodes', friendCode),
+      {
+        uid: params.uid,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    // Gracefully ignore permission-denied until friendCodes rules are deployed
+    console.warn('[SOCIAL PROFILE] Friend code sync skipped:', err);
   }
 }
 
@@ -240,11 +254,22 @@ export async function fetchPublicProfileByUid(uid: string): Promise<PublicUserPr
 
 export async function findPublicProfileByCode(code: string): Promise<PublicUserProfile | null> {
   if (!isFirebaseConfigured || !db || !code) return null;
-  const normalized = code.trim().toUpperCase();
-  const q = query(collection(db, 'publicProfiles'), where('friendCode', '==', normalized));
-  const snap = await getDocs(q);
-  if (snap.empty) return null;
-  return snap.docs[0].data() as PublicUserProfile;
+  const normalized = parseFriendCodeParam(code) || code.trim().toUpperCase();
+  if (!normalized || normalized.includes('/')) return null;
+
+  try {
+    const codeSnap = await getDoc(doc(db, 'friendCodes', normalized));
+    if (!codeSnap.exists()) return null;
+    const codeData = codeSnap.data() as { uid?: unknown } | undefined;
+    const uid = typeof codeData?.uid === 'string' ? codeData.uid.trim() : '';
+    if (!uid || uid.includes('/')) return null;
+    return await fetchPublicProfileByUid(uid);
+  } catch (err) {
+    if (!isFirestorePermissionDenied(err)) {
+      console.warn('[SOCIAL PROFILE] Friend code lookup failed:', err);
+    }
+    return null;
+  }
 }
 
 export function subscribeFriendProfiles(

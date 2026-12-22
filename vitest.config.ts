@@ -13,6 +13,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    exclude: ['**/node_modules/**', 'tests/security/firestoreRules.test.ts'],
     clearMocks: true,
     restoreMocks: true,
   },

@@ -7,6 +7,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  deleteField,
   onSnapshot,
   query,
   where,
@@ -102,6 +103,22 @@ export function subscribeUserCollabPlaylists(
   );
 }
 
+export function generateCollabPlaylistId(): string {
+  const c = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (c && typeof c.randomUUID === 'function') {
+    return `cpl_${c.randomUUID()}`;
+  }
+  if (c && typeof c.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `cpl_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  throw new Error('Secure cryptographic random generator is unavailable in this environment.');
+}
+
 export async function createCollaborativePlaylist(params: {
   owner: { uid: string; name: string };
   playlist: Playlist;
@@ -111,9 +128,7 @@ export async function createCollaborativePlaylist(params: {
   }
 
   const now = Date.now();
-  const collabId =
-    params.playlist.collabPlaylistId ||
-    `cpl_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const collabId = params.playlist.collabPlaylistId || generateCollabPlaylistId();
 
   const tracks: CollabPlaylistTrack[] = params.playlist.tracks
     .map((t) => {
@@ -126,7 +141,8 @@ export async function createCollaborativePlaylist(params: {
         addedAt: now,
       });
     })
-    .filter((t): t is CollabPlaylistTrack => Boolean(t));
+    .filter((t): t is CollabPlaylistTrack => Boolean(t))
+    .slice(0, MAX_COLLAB_TRACKS);
 
   const docPayload: CollabPlaylistDoc = sanitizeForFirestore({
     id: collabId,
@@ -378,6 +394,7 @@ export async function leaveCollaborativePlaylist(collabId: string, uid: string):
   if (!isFirebaseConfigured || !db || !collabId || !uid) return;
   await updateDoc(doc(db, 'collabPlaylists', collabId), {
     memberUids: arrayRemove(uid),
+    [`memberNames.${uid}`]: deleteField(),
     updatedAt: Date.now(),
   });
 }

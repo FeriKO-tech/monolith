@@ -13,6 +13,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:rules": "npx --yes firebase-tools emulators:exec --only firestore --project echolith-rules-test \"npx vitest run --config vitest.rules.config.ts\"",
     "test:e2e": "playwright test",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "typecheck": "tsc --noEmit",
@@ -44,6 +45,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

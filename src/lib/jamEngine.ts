@@ -160,9 +160,82 @@ let lastHeartbeatSentAt = 0;
 let seekDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastChatSentAt = 0;
 let lastReactionSentAt = 0;
+let hostVoteSkipInFlightKey: string | null = null;
+let lastHostVoteSkipKey: string | null = null;
+let lastHostVoteSkipAt = 0;
 
 export function getJamSkipThreshold(activeParticipantsCount: number): number {
   return Math.max(2, Math.ceil(activeParticipantsCount / 2));
+}
+
+export interface JamSkipVoteEvaluation {
+  activeParticipantUids: Set<string>;
+  activeParticipantsCount: number;
+  threshold: number;
+  validVoteUids: string[];
+  thresholdReached: boolean;
+}
+
+export function evaluateJamSkipVotes(
+  room: Pick<JamRoomDoc, 'active' | 'currentTrack' | 'participants' | 'skipVotes'>,
+  nowMs = Date.now(),
+  guaranteedOnlineUid?: string
+): JamSkipVoteEvaluation {
+  const activeParticipantUids = new Set<string>();
+  const participants = room.participants || {};
+  for (const [pUid, info] of Object.entries(participants)) {
+    const lastBeat = info?.lastSeenAt || info?.joinedAt || 0;
+    if (
+      pUid === guaranteedOnlineUid ||
+      (lastBeat > 0 && nowMs - lastBeat < JAM_ACTIVE_THRESHOLD_MS)
+    ) {
+      activeParticipantUids.add(pUid);
+    }
+  }
+  const activeParticipantsCount = activeParticipantUids.size;
+  const threshold = getJamSkipThreshold(activeParticipantsCount);
+  const trackId = room.currentTrack?.id || '';
+  const seenVotes = new Set<string>();
+  const validVoteUids: string[] = [];
+
+  if (
+    room.active &&
+    trackId &&
+    room.skipVotes &&
+    room.skipVotes.trackId === trackId &&
+    Array.isArray(room.skipVotes.uids)
+  ) {
+    for (const voterUid of room.skipVotes.uids) {
+      if (
+        typeof voterUid === 'string' &&
+        activeParticipantUids.has(voterUid) &&
+        !seenVotes.has(voterUid)
+      ) {
+        seenVotes.add(voterUid);
+        validVoteUids.push(voterUid);
+      }
+    }
+  }
+
+  return {
+    activeParticipantUids,
+    activeParticipantsCount,
+    threshold,
+    validVoteUids,
+    thresholdReached: activeParticipantsCount >= 2 && validVoteUids.length >= threshold,
+  };
+}
+
+function selectNextJamTrack(queue: JamTrackItem[], currentTrackId: string): JamTrackItem | null {
+  const safeQueue = Array.isArray(queue) ? queue : [];
+  const currentIdx = safeQueue.findIndex((t) => t.id === currentTrackId);
+  if (currentIdx >= 0 && currentIdx + 1 < safeQueue.length) {
+    return safeQueue[currentIdx + 1];
+  }
+  if (safeQueue.length > 1) {
+    return safeQueue.find((t) => t.id !== currentTrackId) || null;
+  }
+  return null;
 }
 
 interface BroadcastDiffSnapshot {
@@ -179,15 +252,25 @@ let lastRoomDiffSnapshot: BroadcastDiffSnapshot | null = null;
 export function normalizeJamRoomCode(raw: string): string {
   const upper = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (!upper) return '';
-  if (upper.startsWith('MNL-')) return upper;
-  const clean = upper.replace(/^MNL/, '');
-  return `MNL-${clean}`;
+  const suffix = upper.startsWith('MNL-')
+    ? upper.slice(4).replace(/-/g, '')
+    : upper.replace(/^MNL/, '').replace(/-/g, '');
+  // Accept both legacy 4-char codes and new 8-char cryptographic room codes
+  if (!/^[A-Z0-9]{4,10}$/.test(suffix)) return '';
+  return `MNL-${suffix}`;
 }
 
-function generateReadableRoomCode(): string {
+export function generateReadableRoomCode(): string {
+  const c = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (!c || typeof c.getRandomValues !== 'function') {
+    throw new Error('Secure cryptographic random generator is unavailable in this environment.');
+  }
+  const bytes = new Uint8Array(8);
+  c.getRandomValues(bytes);
   let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  // CODE_CHARS has length 32 (power of 2), so masking with 31 is completely uniform
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += CODE_CHARS[bytes[i] & 31];
   }
   return `MNL-${suffix}`;
 }
@@ -218,6 +301,9 @@ function clearJamRoomResources(): void {
     seekDebounceTimer = null;
   }
   lastRoomDiffSnapshot = null;
+  hostVoteSkipInFlightKey = null;
+  lastHostVoteSkipKey = null;
+  lastHostVoteSkipAt = 0;
 }
 
 export function stopJamRoomListeners(): void {
@@ -324,6 +410,18 @@ function subscribeToJamDoc(
         return;
       }
       lastRoomDiffSnapshot = captureRoomDiffSnapshot(data);
+      if (data.hostUid === uid && data.currentTrack?.id) {
+        const now = Date.now();
+        const evalState = evaluateJamSkipVotes(data, now, uid);
+        if (evalState.thresholdReached) {
+          const skipKey = `${roomId}:${data.currentTrack.id}:${data.positionUpdatedAt || 0}`;
+          const recentlyHandled =
+            lastHostVoteSkipKey === skipKey && now - lastHostVoteSkipAt < 5_000;
+          if (hostVoteSkipInFlightKey !== skipKey && !recentlyHandled) {
+            void executeHostVoteSkip(roomId, data.currentTrack.id, uid, skipKey, activeGen);
+          }
+        }
+      }
       onRoomUpdate(data);
     },
     (err) => {
@@ -372,7 +470,7 @@ export async function createJamRoomSession(params: {
     if (sessionGen !== jamSessionGen) {
       throw new Error('Jam session request was cancelled.');
     }
-    if (!snap.exists() || snap.data()?.active === false) {
+    if (!snap.exists()) {
       break;
     }
     roomId = generateReadableRoomCode();
@@ -445,7 +543,7 @@ export async function joinJamRoomSession(params: {
 
   const roomId = normalizeJamRoomCode(params.roomCode);
   if (!roomId) {
-    throw new Error('Enter a valid Jam room code (e.g. MNL-4K9A).');
+    throw new Error('Enter a valid Jam room code (e.g. MNL-4K9A7B2C).');
   }
 
   const sessionGen = ++jamSessionGen;
@@ -785,6 +883,83 @@ export async function sendJamReaction(
   return true;
 }
 
+async function executeHostVoteSkip(
+  roomId: string,
+  expectedTrackId: string,
+  hostUid: string,
+  skipKey: string,
+  expectedGen: number
+): Promise<boolean> {
+  if (!isFirebaseConfigured || !db || !roomId || !expectedTrackId || !hostUid) {
+    return false;
+  }
+  if (expectedGen !== jamSessionGen) return false;
+  if (hostVoteSkipInFlightKey === skipKey) return false;
+
+  hostVoteSkipInFlightKey = skipKey;
+  const roomRef = doc(db, 'jamRooms', roomId);
+
+  try {
+    const outcome = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        return { skipped: false, nextTrack: null as JamTrackItem | null };
+      }
+      const data = snap.data() as JamRoomDoc;
+      if (
+        !data.active ||
+        data.hostUid !== hostUid ||
+        !data.currentTrack ||
+        data.currentTrack.id !== expectedTrackId
+      ) {
+        return { skipped: false, nextTrack: null as JamTrackItem | null };
+      }
+
+      const now = Date.now();
+      const evalState = evaluateJamSkipVotes(data, now, hostUid);
+      if (!evalState.thresholdReached) {
+        return { skipped: false, nextTrack: null as JamTrackItem | null };
+      }
+
+      const nextTrack = selectNextJamTrack(data.queue, expectedTrackId);
+      tx.update(
+        roomRef,
+        sanitizeForFirestore({
+          currentTrack: nextTrack,
+          isPlaying: Boolean(nextTrack),
+          positionSec: 0,
+          positionUpdatedAt: now,
+          skipVotes: null,
+          updatedByClientId: 'jam-vote-skip',
+          updatedAt: now,
+        })
+      );
+      return { skipped: true, nextTrack };
+    });
+
+    if (outcome.skipped) {
+      lastHostVoteSkipKey = skipKey;
+      lastHostVoteSkipAt = Date.now();
+      if (lastRoomDiffSnapshot && lastRoomDiffSnapshot.roomId === roomId) {
+        lastRoomDiffSnapshot = {
+          ...lastRoomDiffSnapshot,
+          trackId: outcome.nextTrack?.id || null,
+          isPlaying: Boolean(outcome.nextTrack),
+          positionSecRounded: 0,
+        };
+      }
+    }
+    return outcome.skipped;
+  } catch (err) {
+    console.warn('[JAM VOTE SKIP] Host skip transition skipped:', err);
+    return false;
+  } finally {
+    if (hostVoteSkipInFlightKey === skipKey) {
+      hostVoteSkipInFlightKey = null;
+    }
+  }
+}
+
 export async function voteSkipInJamRoom(
   roomId: string,
   trackId: string,
@@ -819,41 +994,26 @@ export async function voteSkipInJamRoom(
     }
 
     const now = Date.now();
-    const activeParticipantUids = new Set<string>();
-    for (const [pUid, info] of Object.entries(data.participants || {})) {
-      const lastBeat = info?.lastSeenAt || info?.joinedAt || 0;
-      if (pUid === uid || (lastBeat > 0 && now - lastBeat < JAM_ACTIVE_THRESHOLD_MS)) {
-        activeParticipantUids.add(pUid);
-      }
-    }
-    const activeParticipantsCount = activeParticipantUids.size;
-    const threshold = getJamSkipThreshold(activeParticipantsCount);
-    if (activeParticipantsCount < 2) {
+    const evalState = evaluateJamSkipVotes(data, now, uid);
+    if (evalState.activeParticipantsCount < 2) {
       return {
         voted: false,
         skipped: false,
         votes: 0,
-        threshold,
+        threshold: evalState.threshold,
         nextTrack: null as JamTrackItem | null,
       };
     }
 
-    const prevUids =
-      data.skipVotes && data.skipVotes.trackId === trackId && Array.isArray(data.skipVotes.uids)
-        ? data.skipVotes.uids.filter((voterUid) => activeParticipantUids.has(voterUid))
-        : [];
-    const nextUids = prevUids.includes(uid) ? prevUids : [...prevUids, uid];
+    const nextUids = evalState.validVoteUids.includes(uid)
+      ? evalState.validVoteUids
+      : [...evalState.validVoteUids, uid];
+    const isHost = data.hostUid === uid;
 
-    if (nextUids.length >= threshold) {
-      const queue = Array.isArray(data.queue) ? data.queue : [];
-      const currentIdx = queue.findIndex((t) => t.id === trackId);
-      let nextTrack: JamTrackItem | null = null;
-      if (currentIdx >= 0 && currentIdx + 1 < queue.length) {
-        nextTrack = queue[currentIdx + 1];
-      } else if (queue.length > 1) {
-        nextTrack = queue.find((t) => t.id !== trackId) || null;
-      }
-
+    // Only the host mutates playback state directly; guests only write their skip vote
+    // and the host's onSnapshot listener executes the skip when threshold is reached.
+    if (isHost && nextUids.length >= evalState.threshold) {
+      const nextTrack = selectNextJamTrack(data.queue, trackId);
       tx.update(
         roomRef,
         sanitizeForFirestore({
@@ -867,7 +1027,13 @@ export async function voteSkipInJamRoom(
         })
       );
 
-      return { voted: true, skipped: true, votes: nextUids.length, threshold, nextTrack };
+      return {
+        voted: true,
+        skipped: true,
+        votes: nextUids.length,
+        threshold: evalState.threshold,
+        nextTrack,
+      };
     }
 
     tx.update(
@@ -877,6 +1043,7 @@ export async function voteSkipInJamRoom(
           trackId,
           uids: nextUids,
         },
+        updatedByClientId: JAM_CLIENT_ID,
         updatedAt: now,
       })
     );
@@ -885,7 +1052,7 @@ export async function voteSkipInJamRoom(
       voted: true,
       skipped: false,
       votes: nextUids.length,
-      threshold,
+      threshold: evalState.threshold,
       nextTrack: null as JamTrackItem | null,
     };
   });

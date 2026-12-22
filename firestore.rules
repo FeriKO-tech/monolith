@@ -29,10 +29,22 @@ service cloud.firestore {
       allow read, write: if isOwner(uid);
     }
 
-    // Public listener profiles (listening status, taste blend seeds, friendCode lookup)
+    // Listener profiles (get by exact uid only; collection enumeration disabled)
     match /publicProfiles/{uid} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if false;
       allow write: if isOwner(uid);
+    }
+
+    // Friend code directory mapping MNL-XXXXXX -> { uid, updatedAt }
+    match /friendCodes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
     // Two-way mutual friend requests keyed as "{fromUid}_{toUid}"
@@ -94,27 +106,191 @@ service cloud.firestore {
 
     // Immutable shared playlist snapshots (guests fall back to URL hash links)
     match /sharedPlaylists/{shareId} {
-      allow read: if true;
-      allow create: if isSignedIn();
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.tracks is list
+        && request.resource.data.tracks.size() > 0
+        && request.resource.data.tracks.size() <= 200
+        && (
+          (
+            'name' in request.resource.data
+            && request.resource.data.name is string
+            && request.resource.data.name.size() > 0
+            && request.resource.data.name.size() <= 200
+          )
+          || (
+            'title' in request.resource.data
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 200
+          )
+        )
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200))
+        && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200))
+        && (!('v' in request.resource.data) || request.resource.data.v is int)
+        && (!('sharedAt' in request.resource.data) || request.resource.data.sharedAt is int)
+        && request.resource.data.keys().hasOnly(['v', 'name', 'title', 'sharedAt', 'tracks', 'updatedAt']);
       allow update, delete: if false;
     }
 
     // Synced Jam listening rooms
     match /jamRooms/{roomId} {
+      function isHost() {
+        return resource.data.hostUid == request.auth.uid;
+      }
+
+      function isMember() {
+        return resource.data.participants is map
+          && request.auth.uid in resource.data.participants;
+      }
+
+      function ownSeat() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants'])
+          && resource.data.participants is map
+          && request.resource.data.participants is map
+          && request.resource.data.participants.diff(resource.data.participants).affectedKeys().hasOnly([request.auth.uid]);
+      }
+
+      function social() {
+        return isMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'queue',
+            'messages',
+            'lastReaction',
+            'skipVotes',
+            'updatedAt',
+            'updatedByClientId'
+          ]);
+      }
+
+      function control() {
+        return isMember()
+          && resource.data.allowGuestControl == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'currentTrack',
+            'isPlaying',
+            'positionSec',
+            'positionUpdatedAt',
+            'queue',
+            'skipVotes',
+            'updatedAt',
+            'updatedByClientId'
+          ]);
+      }
+
       allow get: if isSignedIn();
       allow list: if false;
       allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid;
-      allow update: if isSignedIn() && request.resource.data.hostUid == resource.data.hostUid;
-      allow delete: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && request.resource.data.hostUid == resource.data.hostUid
+        && (
+          isHost()
+          || (resource.data.active == true && (ownSeat() || social() || control()))
+        );
+      allow delete: if isSignedIn() && isHost();
     }
 
     // Collaborative playlists
     match /collabPlaylists/{collabId} {
+      function isOwnerDoc() {
+        return resource.data.ownerUid == request.auth.uid;
+      }
+
+      function isCollabMember() {
+        return resource.data.memberUids is list
+          && request.auth.uid in resource.data.memberUids;
+      }
+
+      function validTracksBound() {
+        return request.resource.data.tracks is list
+          && request.resource.data.tracks.size() <= 200;
+      }
+
+      function ownMemberNameSetOnly() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberNames'])
+          || (
+            request.resource.data.memberNames is map
+            && (
+              (
+                'memberNames' in resource.data
+                && resource.data.memberNames is map
+                && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+              )
+              || (
+                !('memberNames' in resource.data)
+                && request.resource.data.memberNames.keys().hasOnly([request.auth.uid])
+              )
+            )
+          );
+      }
+
+      function ownMemberNameRemovedOnly() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberNames'])
+          || (
+            'memberNames' in resource.data
+            && resource.data.memberNames is map
+            && request.resource.data.memberNames is map
+            && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+            && !(request.auth.uid in request.resource.data.memberNames)
+          );
+      }
+
+      function memberTrackEdit() {
+        return resource.data.active == true
+          && isCollabMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tracks', 'updatedAt'])
+          && validTracksBound();
+      }
+
+      function joins() {
+        return resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+          && resource.data.memberUids is list
+          && request.resource.data.memberUids is list
+          && request.auth.uid in request.resource.data.memberUids
+          && (
+            (
+              !(request.auth.uid in resource.data.memberUids)
+              && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+              && request.resource.data.memberUids.toSet().difference(resource.data.memberUids.toSet()) == [request.auth.uid].toSet()
+              && resource.data.memberUids.toSet().difference(request.resource.data.memberUids.toSet()).size() == 0
+            )
+            || (
+              request.auth.uid in resource.data.memberUids
+              && request.resource.data.memberUids == resource.data.memberUids
+            )
+          )
+          && ownMemberNameSetOnly();
+      }
+
+      function leaves() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+          && resource.data.memberUids is list
+          && request.resource.data.memberUids is list
+          && request.auth.uid in resource.data.memberUids
+          && !(request.auth.uid in request.resource.data.memberUids)
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1
+          && resource.data.memberUids.toSet().difference(request.resource.data.memberUids.toSet()) == [request.auth.uid].toSet()
+          && request.resource.data.memberUids.toSet().difference(resource.data.memberUids.toSet()).size() == 0
+          && ownMemberNameRemovedOnly();
+      }
+
       allow get: if isSignedIn();
       allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
-      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isSignedIn() && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids == [request.auth.uid]
+        && validTracksBound();
+      allow update: if isSignedIn()
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && (
+          (isOwnerDoc() && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['tracks']) || validTracksBound()))
+          || memberTrackEdit()
+          || joins()
+          || leaves()
+        );
+      allow delete: if isSignedIn() && isOwnerDoc();
     }
 
     // Deny all other documents by default
