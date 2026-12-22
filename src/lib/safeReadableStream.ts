@@ -81,9 +81,15 @@ export function createSafeStreamController<T = Uint8Array>(
 }
 
 export interface NodeReadableLike {
-  on: (event: string, listener: (...args: any[]) => void) => unknown;
-  off?: (event: string, listener: (...args: any[]) => void) => unknown;
-  removeListener?: (event: string, listener: (...args: any[]) => void) => unknown;
+  on(event: 'data', listener: (chunk: Buffer | Uint8Array | string) => void): unknown;
+  on(event: 'end' | 'close', listener: () => void): unknown;
+  on(event: 'error', listener: (err: unknown) => void): unknown;
+  off?(event: 'data', listener: (chunk: Buffer | Uint8Array | string) => void): unknown;
+  off?(event: 'end' | 'close', listener: () => void): unknown;
+  off?(event: 'error', listener: (err: unknown) => void): unknown;
+  removeListener?(event: 'data', listener: (chunk: Buffer | Uint8Array | string) => void): unknown;
+  removeListener?(event: 'end' | 'close', listener: () => void): unknown;
+  removeListener?(event: 'error', listener: (err: unknown) => void): unknown;
   pause: () => unknown;
   resume: () => unknown;
   destroy: (error?: Error) => unknown;
@@ -105,14 +111,25 @@ export function wrapNodeReadStreamSafely(
   let onClose: (() => void) | null = null;
   let onAbort: (() => void) | null = null;
 
-  const removeListener = (event: string, fn: ((...args: any[]) => void) | null) => {
+  const detachData = () => {
+    if (!onData) return;
+    try {
+      if (typeof nodeStream.off === 'function') nodeStream.off('data', onData);
+      else if (typeof nodeStream.removeListener === 'function') nodeStream.removeListener('data', onData);
+    } catch {}
+  };
+  const detachVoid = (event: 'end' | 'close', fn: (() => void) | null) => {
     if (!fn) return;
     try {
-      if (typeof nodeStream.off === 'function') {
-        nodeStream.off(event, fn);
-      } else if (typeof nodeStream.removeListener === 'function') {
-        nodeStream.removeListener(event, fn);
-      }
+      if (typeof nodeStream.off === 'function') nodeStream.off(event, fn);
+      else if (typeof nodeStream.removeListener === 'function') nodeStream.removeListener(event, fn);
+    } catch {}
+  };
+  const detachError = () => {
+    if (!onError) return;
+    try {
+      if (typeof nodeStream.off === 'function') nodeStream.off('error', onError);
+      else if (typeof nodeStream.removeListener === 'function') nodeStream.removeListener('error', onError);
     } catch {}
   };
 
@@ -125,10 +142,10 @@ export function wrapNodeReadStreamSafely(
     try {
       nodeStream.on('error', noopErrorAbsorber);
     } catch {}
-    removeListener('data', onData);
-    removeListener('end', onEnd);
-    removeListener('error', onError);
-    removeListener('close', onClose);
+    detachData();
+    detachVoid('end', onEnd);
+    detachError();
+    detachVoid('close', onClose);
     if (signal && onAbort) {
       try {
         signal.removeEventListener('abort', onAbort);

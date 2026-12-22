@@ -390,9 +390,10 @@ export async function executeSilentStatusRetryOnHost(
     host.onBufferingChange(false);
     host.emitDeckDurationIfKnown(deck.audio);
     host.onTelemetryChange();
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const errName = err instanceof Error ? err.name : '';
     if (
-      err?.name === 'AbortError' ||
+      errName === 'AbortError' ||
       capturedReqId !== host.getPlayRequestId() ||
       retryGen !== deck.loadGen ||
       deck.isResetting
@@ -402,7 +403,7 @@ export async function executeSilentStatusRetryOnHost(
     deck.isPlaying = false;
     host.setPlaying(false);
     host.syncPlaybackTicker();
-    if (err?.name === 'NotAllowedError') {
+    if (errName === 'NotAllowedError') {
       host.onBufferingChange(false);
       host.onAutoplayBlocked();
       return;
@@ -718,9 +719,10 @@ export async function attemptDeckRecoveryOnHost(
         host.rampAntiClickGain(1, 0.025, 0);
         host.onBufferingChange(false);
         return;
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const errName = err instanceof Error ? err.name : '';
         if (
-          err?.name === 'AbortError' ||
+          errName === 'AbortError' ||
           capturedReqId !== host.getPlayRequestId() ||
           recoveryGen !== deck.loadGen ||
           deck.isResetting

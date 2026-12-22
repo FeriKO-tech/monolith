@@ -26,6 +26,124 @@ import {
   MAX_MUSIC_DURATION_SEC,
   MusicTrackOrigin,
 } from './musicContentFilter';
+import { asRecord, readRecord } from './typeGuards';
+
+interface YtEndpointLike {
+  payload?: {
+    browseId?: unknown;
+    videoId?: unknown;
+    playlistId?: unknown;
+  };
+}
+
+interface YtArtistNodeLike {
+  name?: unknown;
+  channel_id?: unknown;
+  id?: unknown;
+  endpoint?: YtEndpointLike;
+}
+
+interface YtOverlayLike {
+  text?: unknown;
+  style?: unknown;
+  time_status?: unknown;
+  content?: {
+    text?: unknown;
+    time_status?: unknown;
+    endpoint?: YtEndpointLike;
+  };
+  thumbnailOverlayTimeStatusRenderer?: {
+    style?: unknown;
+    text?: unknown;
+  };
+}
+
+interface YtColumnLike {
+  title?: unknown;
+  text?: unknown;
+}
+
+interface YtMusicNodeLike {
+  id?: unknown;
+  video_id?: unknown;
+  title?: unknown;
+  name?: unknown;
+  subtitle?: unknown;
+  second_subtitle?: unknown;
+  item_type?: unknown;
+  subscribers?: string;
+  year?: string;
+  item_count?: string;
+  song_count?: string;
+  endpoint?: YtEndpointLike;
+  on_tap?: YtEndpointLike;
+  thumbnails?: unknown;
+  thumbnail?: unknown;
+  foreground_thumbnail?: unknown;
+  artists?: YtArtistNodeLike[];
+  authors?: YtArtistNodeLike[];
+  author?: { name?: unknown } | unknown;
+  channel?: { name?: unknown };
+  album?: { name?: unknown };
+  duration?: { seconds?: unknown; text?: unknown; timestamp?: unknown } | unknown;
+  durationSeconds?: unknown;
+  duration_sec?: unknown;
+  duration_seconds?: unknown;
+  lengthSeconds?: unknown;
+  length_seconds?: unknown;
+  length?: { seconds?: unknown; text?: unknown } | unknown;
+  lengthText?: unknown;
+  length_text?: unknown;
+  seconds?: unknown;
+  duration_ms?: unknown;
+  durationMs?: unknown;
+  trackTimeMillis?: unknown;
+  lengthMs?: unknown;
+  approxDurationMs?: unknown;
+  timestamp?: unknown;
+  overlay?: YtOverlayLike;
+  thumbnail_overlay?: YtOverlayLike;
+  thumbnail_overlays?: YtOverlayLike[];
+  thumbnailOverlays?: YtOverlayLike[];
+  fixed_columns?: YtColumnLike[];
+  flex_columns?: YtColumnLike[];
+  suggestion?: unknown;
+  contents?: YtMusicNodeLike[];
+  results?: YtMusicNodeLike[];
+  sections?: YtMusicNodeLike[];
+  songs?: { contents?: YtMusicNodeLike[] };
+  videos?: YtMusicNodeLike[] | { contents?: YtMusicNodeLike[] };
+  artists_bucket?: { contents?: YtMusicNodeLike[] };
+  albums?: { contents?: YtMusicNodeLike[] };
+  playlists?: { contents?: YtMusicNodeLike[] };
+  featured_playlists?: { contents?: YtMusicNodeLike[] };
+  community_playlists?: { contents?: YtMusicNodeLike[] };
+  header?: YtMusicNodeLike;
+  info?: YtMusicNodeLike;
+  background?: unknown;
+  play_button?: { endpoint?: YtEndpointLike };
+  buttons?: Array<{ endpoint?: YtEndpointLike }>;
+  audio_playlist_id?: unknown;
+  playlist_id?: unknown;
+  url?: unknown;
+  strapline_text_one?: unknown;
+  description?: unknown;
+  subscription_button?: {
+    subscriber_count?: unknown;
+    subscribe_accessibility_label?: unknown;
+  };
+  items?: YtMusicNodeLike[];
+  has_continuation?: boolean;
+  getContinuation?: () => Promise<YtMusicNodeLike | null>;
+}
+
+function asYtNode(value: unknown): YtMusicNodeLike | null {
+  return value && typeof value === 'object' ? (value as YtMusicNodeLike) : null;
+}
+
+function getRecordProp(obj: unknown, key: string): unknown {
+  return obj && typeof obj === 'object' ? (obj as Record<string, unknown>)[key] : undefined;
+}
 
 const LIGHT_INNERTUBE_INIT_TIMEOUT_MS = 5000;
 
@@ -233,17 +351,19 @@ function extractText(val: unknown): string {
   return '';
 }
 
-function extractThumbnails(node: any): string[] {
+function extractThumbnails(rawNode: unknown): string[] {
+  const node = asYtNode(rawNode);
   const candidates: { url: string; width: number }[] = [];
   const pushList = (arr: unknown) => {
     if (!Array.isArray(arr)) return;
     for (const entry of arr) {
-      if (entry && typeof entry === 'object' && typeof (entry as any).url === 'string') {
-        const url = (entry as any).url.trim();
+      const rec = asRecord(entry);
+      if (rec && typeof rec.url === 'string') {
+        const url = rec.url.trim();
         if (url.startsWith('http')) {
           candidates.push({
             url,
-            width: Number((entry as any).width) || 0,
+            width: Number(rec.width) || 0,
           });
         }
       }
@@ -251,7 +371,7 @@ function extractThumbnails(node: any): string[] {
   };
 
   pushList(node?.thumbnails);
-  pushList(node?.thumbnail?.contents);
+  pushList(getRecordProp(node?.thumbnail, 'contents'));
   pushList(node?.thumbnail);
   pushList(node?.foreground_thumbnail);
 
@@ -267,7 +387,8 @@ function extractThumbnails(node: any): string[] {
   return out;
 }
 
-function extractBrowseId(node: any): string | undefined {
+function extractBrowseId(rawNode: unknown): string | undefined {
+  const node = asYtNode(rawNode);
   const direct = typeof node?.id === 'string' ? node.id.trim() : '';
   const ep =
     typeof node?.endpoint?.payload?.browseId === 'string'
@@ -300,19 +421,20 @@ function parseDurationTextToSeconds(raw: unknown): number {
   return 0;
 }
 
-function parseDurationSeconds(item: any): number {
-  if (!item || typeof item !== 'object') return 0;
+function parseDurationSeconds(rawItem: unknown): number {
+  const item = asYtNode(rawItem);
+  if (!item) return 0;
 
   // 1. Explicit numeric seconds fields
   const secCandidates = [
-    item?.duration?.seconds,
-    item?.durationSeconds,
-    item?.duration_sec,
-    item?.duration_seconds,
-    item?.lengthSeconds,
-    item?.length_seconds,
-    item?.length?.seconds,
-    item?.seconds,
+    getRecordProp(item.duration, 'seconds'),
+    item.durationSeconds,
+    item.duration_sec,
+    item.duration_seconds,
+    item.lengthSeconds,
+    item.length_seconds,
+    getRecordProp(item.length, 'seconds'),
+    item.seconds,
   ];
   for (const rawSec of secCandidates) {
     const sec = Number(rawSec);
@@ -321,11 +443,11 @@ function parseDurationSeconds(item: any): number {
 
   // 2. Explicit numeric millisecond fields
   const msCandidates = [
-    item?.duration_ms,
-    item?.durationMs,
-    item?.trackTimeMillis,
-    item?.lengthMs,
-    item?.approxDurationMs,
+    item.duration_ms,
+    item.durationMs,
+    item.trackTimeMillis,
+    item.lengthMs,
+    item.approxDurationMs,
   ];
   for (const rawMs of msCandidates) {
     const ms = Number(rawMs);
@@ -334,23 +456,23 @@ function parseDurationSeconds(item: any): number {
 
   // 3. Direct duration/subtitle/overlay text fields
   const textCandidates = [
-    item?.duration?.text,
-    item?.duration,
-    item?.lengthText,
-    item?.length_text,
-    item?.length?.text,
-    item?.length,
-    item?.timestamp,
-    item?.overlay?.content?.time_status,
-    item?.overlay?.content?.text,
-    item?.overlay?.text,
-    item?.overlay,
-    item?.thumbnail_overlay?.time_status,
-    item?.thumbnail_overlay?.content?.text,
-    item?.thumbnail_overlay?.text,
-    item?.thumbnail_overlay,
-    item?.subtitle,
-    item?.second_subtitle,
+    getRecordProp(item.duration, 'text'),
+    item.duration,
+    item.lengthText,
+    item.length_text,
+    getRecordProp(item.length, 'text'),
+    item.length,
+    item.timestamp,
+    item.overlay?.content?.time_status,
+    item.overlay?.content?.text,
+    item.overlay?.text,
+    item.overlay,
+    item.thumbnail_overlay?.time_status,
+    item.thumbnail_overlay?.content?.text,
+    item.thumbnail_overlay?.text,
+    item.thumbnail_overlay,
+    item.subtitle,
+    item.second_subtitle,
   ];
   for (const cand of textCandidates) {
     const parsed = parseDurationTextToSeconds(cand);
@@ -418,31 +540,42 @@ export function normalizePlaylistId(raw?: string | null): string {
 }
 
 function buildTrackFromYtItem(
-  item: any,
+  rawItem: unknown,
   fallbackArtist?: string,
   fallbackAlbum?: string,
   fallbackCover?: string
 ): NormalizedTrackItem | null {
+  const item = asYtNode(rawItem);
+  if (!item) return null;
+
+  const firstFlexTitle = item.flex_columns?.[0]?.title;
+  const firstFlexRuns = getRecordProp(firstFlexTitle, 'runs');
+  const firstFlexRunVideoId =
+    Array.isArray(firstFlexRuns)
+      ? getRecordProp(getRecordProp(getRecordProp(firstFlexRuns[0], 'endpoint'), 'payload'), 'videoId')
+      : undefined;
+
   const rawId =
-    item?.id ||
-    item?.video_id ||
-    item?.endpoint?.payload?.videoId ||
-    item?.overlay?.content?.endpoint?.payload?.videoId ||
-    item?.flex_columns?.[0]?.title?.runs?.[0]?.endpoint?.payload?.videoId;
+    item.id ||
+    item.video_id ||
+    item.endpoint?.payload?.videoId ||
+    item.overlay?.content?.endpoint?.payload?.videoId ||
+    firstFlexRunVideoId;
   const videoId = extractCleanVideoId(typeof rawId === 'string' ? rawId : null);
   if (!videoId) return null;
 
   const title =
-    extractText(item?.title) ||
-    extractText(item?.name) ||
-    extractText(item?.flex_columns?.[0]?.title) ||
+    extractText(item.title) ||
+    extractText(item.name) ||
+    extractText(item.flex_columns?.[0]?.title) ||
     'Unknown Track';
 
-  const rawArtistNodes: any[] = Array.isArray(item?.artists) && item.artists.length > 0
-    ? item.artists
-    : Array.isArray(item?.authors) && item.authors.length > 0
-    ? item.authors
-    : [];
+  const rawArtistNodes: YtArtistNodeLike[] =
+    Array.isArray(item.artists) && item.artists.length > 0
+      ? item.artists
+      : Array.isArray(item.authors) && item.authors.length > 0
+      ? item.authors
+      : [];
 
   const artistRefs: Array<{ name: string; id?: string }> = [];
   for (const node of rawArtistNodes) {
@@ -463,7 +596,7 @@ function buildTrackFromYtItem(
   const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
   const artist =
     artistFromRefs ||
-    cleanArtistName(extractText(item?.author?.name)) ||
+    cleanArtistName(extractText(getRecordProp(item.author, 'name'))) ||
     cleanArtistName(fallbackArtist) ||
     'YouTube Music';
   const primaryArtistId = artistRefs.find((r) => r.id)?.id;
@@ -518,25 +651,26 @@ function buildTrackFromYtItem(
  * track routed through `/api/music/resolve-track` instead of silently dropping it.
  */
 export function buildCatalogFallbackTrackFromYtAlbumItem(
-  item: any,
+  rawItem: unknown,
   fallbackArtist?: string,
   fallbackAlbum?: string,
   fallbackCover?: string
 ): NormalizedTrackItem | null {
-  if (!item || typeof item !== 'object') return null;
+  const item = asYtNode(rawItem);
+  if (!item) return null;
 
   const rawTitle =
-    extractText(item?.title) ||
-    extractText(item?.name) ||
-    extractText(item?.flex_columns?.[0]?.title) ||
+    extractText(item.title) ||
+    extractText(item.name) ||
+    extractText(item.flex_columns?.[0]?.title) ||
     '';
   const title = rawTitle.trim();
   if (!title || /^unknown track$/i.test(title)) return null;
 
-  const rawArtistNodes: any[] =
-    Array.isArray(item?.artists) && item.artists.length > 0
+  const rawArtistNodes: YtArtistNodeLike[] =
+    Array.isArray(item.artists) && item.artists.length > 0
       ? item.artists
-      : Array.isArray(item?.authors) && item.authors.length > 0
+      : Array.isArray(item.authors) && item.authors.length > 0
       ? item.authors
       : [];
 
@@ -559,7 +693,7 @@ export function buildCatalogFallbackTrackFromYtAlbumItem(
   const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
   const artist =
     artistFromRefs ||
-    cleanArtistName(extractText(item?.author?.name)) ||
+    cleanArtistName(extractText(getRecordProp(item.author, 'name'))) ||
     cleanArtistName(fallbackArtist) ||
     '';
   if (!artist) return null;
@@ -642,12 +776,13 @@ export async function fetchSearchSuggestions(query: string): Promise<string[]> {
         'YTMusic suggestions'
       );
       for (const section of sections || []) {
-        const contents = (section as any)?.contents;
+        const contents = asYtNode(section)?.contents;
         if (!Array.isArray(contents)) continue;
         for (const item of contents) {
+          const itemNode = asYtNode(item);
           const text =
-            extractText((item as any)?.suggestion) ||
-            extractText((item as any)?.title) ||
+            extractText(itemNode?.suggestion) ||
+            extractText(itemNode?.title) ||
             extractText(item);
           if (text) pushSuggestion(text);
           if (suggestions.length >= 8) break;
@@ -690,18 +825,20 @@ export const MAX_YT_TRACK_DURATION_SEC = MAX_MUSIC_DURATION_SEC;
 export const LONG_MARKER_MAX_DURATION_SEC = MAX_MUSIC_DURATION_SEC;
 
 function extractBadgeLabel(badge: unknown): string {
-  if (!badge || typeof badge !== 'object') return '';
-  const b = badge as Record<string, any>;
+  const b = asRecord(badge);
+  if (!b) return '';
+  const mbr = readRecord(b, 'metadataBadgeRenderer');
+  const icon = readRecord(mbr, 'icon');
   const parts = [
     b.label,
     b.text,
     b.tooltip,
     b.style,
     b.icon_type,
-    b.metadataBadgeRenderer?.label,
-    b.metadataBadgeRenderer?.style,
-    b.metadataBadgeRenderer?.tooltip,
-    b.metadataBadgeRenderer?.icon?.iconType,
+    mbr?.label,
+    mbr?.style,
+    mbr?.tooltip,
+    icon?.iconType,
   ];
   return parts
     .map((p) => (typeof p === 'string' ? p : extractText(p)))
@@ -718,8 +855,13 @@ function isLiveBadgeText(text: string): boolean {
  * Returns true if a yt-search or Innertube item represents a live broadcast / upcoming stream.
  */
 export function isLiveYtItem(item: unknown): boolean {
-  if (!item || typeof item !== 'object') return false;
-  const obj = item as Record<string, any>;
+  const obj = asRecord(item);
+  if (!obj) return false;
+  const basicInfo = readRecord(obj, 'basic_info');
+  const playabilityStatus = readRecord(obj, 'playability_status');
+  const durationObj = readRecord(obj, 'duration');
+  const metadataObj = readRecord(obj, 'metadata');
+  const ownerObj = readRecord(obj, 'owner');
 
   if (
     obj.live === true ||
@@ -735,24 +877,24 @@ export function isLiveYtItem(item: unknown): boolean {
     obj.status === 'LIVE' ||
     obj.status === 'UPCOMING' ||
     (typeof obj.watching === 'number' && obj.watching > 0) ||
-    obj.basic_info?.is_live === true ||
-    obj.basic_info?.is_live_content === true ||
-    obj.basic_info?.is_upcoming === true ||
-    obj.playability_status?.live_streamability != null
+    basicInfo?.is_live === true ||
+    basicInfo?.is_live_content === true ||
+    basicInfo?.is_upcoming === true ||
+    playabilityStatus?.live_streamability != null
   ) {
     return true;
   }
 
   const timeLabels = [
     typeof obj.timestamp === 'string' ? obj.timestamp : '',
-    typeof obj.duration?.timestamp === 'string' ? obj.duration.timestamp : '',
+    typeof durationObj?.timestamp === 'string' ? durationObj.timestamp : '',
     extractText(obj.length_text),
   ];
   if (timeLabels.some((lbl) => /^\s*LIVE(?:\s+NOW)?\s*$/i.test(lbl))) {
     return true;
   }
 
-  const badgeLists = [obj.badges, obj.metadata?.badges, obj.owner?.badges];
+  const badgeLists = [obj.badges, metadataObj?.badges, ownerObj?.badges];
   for (const list of badgeLists) {
     if (!Array.isArray(list)) continue;
     for (const badge of list) {
@@ -762,13 +904,13 @@ export function isLiveYtItem(item: unknown): boolean {
 
   const overlays = obj.thumbnail_overlays || obj.thumbnailOverlays;
   if (Array.isArray(overlays)) {
-    for (const overlay of overlays) {
-      const style = String(
-        overlay?.style || overlay?.thumbnailOverlayTimeStatusRenderer?.style || ''
-      );
+    for (const rawOverlay of overlays) {
+      const overlay = asRecord(rawOverlay);
+      const timeRenderer = readRecord(overlay, 'thumbnailOverlayTimeStatusRenderer');
+      const style = String(overlay?.style || timeRenderer?.style || '');
       const text =
         extractText(overlay?.text) ||
-        extractText(overlay?.thumbnailOverlayTimeStatusRenderer?.text) ||
+        extractText(timeRenderer?.text) ||
         String(overlay?.time_status || '');
       if (/^LIVE$/i.test(style) || /^\s*LIVE(?:\s+NOW)?\s*$/i.test(text)) {
         return true;
@@ -831,24 +973,27 @@ export interface FastJsonSearchResult {
 }
 
 function collectArtistsAndPlaylistsFromItem(
-  item: any,
+  rawItem: unknown,
   kind: 'artist' | 'playlist',
   artists: ArtistSummary[],
   playlists: PlaylistSummary[],
   seenArtists: Set<string>,
   seenPlaylists: Set<string>
 ): void {
+  const item = asYtNode(rawItem);
+  if (!item) return;
+
   if (kind === 'artist') {
     if (artists.length >= 8) return;
     const browseId = extractBrowseId(item);
-    const name = cleanArtistName(extractText(item?.name || item?.title));
+    const name = cleanArtistName(extractText(item.name || item.title));
     if (!browseId || !name || seenArtists.has(browseId)) return;
     seenArtists.add(browseId);
     const thumbs = extractThumbnails(item);
     artists.push({
       id: browseId,
       name,
-      subscribers: item?.subscribers || extractText(item?.subtitle) || undefined,
+      subscribers: item.subscribers || extractText(item.subtitle) || undefined,
       avatarUrl: thumbs[0] ? upgradeSafeBaseCoverUrl(thumbs[0], 'lg') : undefined,
     });
     return;
@@ -857,60 +1002,71 @@ function collectArtistsAndPlaylistsFromItem(
   if (playlists.length >= 8) return;
   const rawId = extractBrowseId(item);
   const listId = normalizePlaylistId(rawId);
-  const title = extractText(item?.title || item?.name);
+  const title = extractText(item.title || item.name);
   if (!listId || !title || seenPlaylists.has(listId)) return;
   seenPlaylists.add(listId);
   const thumbs = extractThumbnails(item);
   const author =
-    extractText(item?.author?.name) ||
-    (Array.isArray(item?.authors) ? extractText(item.authors[0]?.name) : '');
+    extractText(getRecordProp(item.author, 'name')) ||
+    (Array.isArray(item.authors) ? extractText(item.authors[0]?.name) : '');
   playlists.push({
     id: listId,
     title,
     author: author || undefined,
-    itemCount: item?.item_count || item?.song_count || undefined,
+    itemCount: item.item_count || item.song_count || undefined,
     coverUrl: thumbs[0] ? upgradeSafeBaseCoverUrl(thumbs[0], 'lg') : undefined,
   });
 }
 
-function extractRawChannelName(item: any): string {
-  if (!item || typeof item !== 'object') return '';
+function extractRawChannelName(rawItem: unknown): string {
+  const item = asYtNode(rawItem);
+  if (!item) return '';
   if (Array.isArray(item.artists) && item.artists.length > 0) {
     const names = item.artists
-      .map((a: any) => extractText(a?.name ?? a))
+      .map((a) => extractText(a?.name ?? a))
       .filter(Boolean);
     if (names.length > 0) return names.join(', ');
   }
   if (Array.isArray(item.authors) && item.authors.length > 0) {
     const names = item.authors
-      .map((a: any) => extractText(a?.name ?? a))
+      .map((a) => extractText(a?.name ?? a))
       .filter(Boolean);
     if (names.length > 0) return names.join(', ');
   }
-  return extractText(item.author?.name) || extractText(item.author) || extractText(item.channel?.name) || '';
+  return (
+    extractText(getRecordProp(item.author, 'name')) ||
+    extractText(item.author) ||
+    extractText(item.channel?.name) ||
+    ''
+  );
 }
 
 function collectMusicItemsFromSearchPayload(
-  res: any,
+  rawRes: unknown,
   bucket: 'songs' | 'videos'
-): any[] {
-  if (!res || typeof res !== 'object') return [];
-  const collected: any[] = [];
-  const direct = res?.[bucket]?.contents;
+): YtMusicNodeLike[] {
+  const res = asYtNode(rawRes);
+  if (!res) return [];
+  const collected: YtMusicNodeLike[] = [];
+  const bucketNode = bucket === 'songs' ? res.songs : asRecord(res.videos);
+  const direct = getRecordProp(bucketNode, 'contents');
   if (Array.isArray(direct) && direct.length > 0) {
-    collected.push(...direct);
+    for (const d of direct) {
+      const node = asYtNode(d);
+      if (node) collected.push(node);
+    }
   }
 
   const sections = [
-    ...(Array.isArray(res?.contents) ? res.contents : []),
-    ...(Array.isArray(res?.results) ? res.results : []),
+    ...(Array.isArray(res.contents) ? res.contents : []),
+    ...(Array.isArray(res.results) ? res.results : []),
   ];
   for (const section of sections) {
     if (!section || typeof section !== 'object') continue;
-    const items = Array.isArray(section?.contents) ? section.contents : [];
+    const items = Array.isArray(section.contents) ? section.contents : [];
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
-      const itemType = String(item?.item_type || '').toLowerCase();
+      const itemType = String(item.item_type || '').toLowerCase();
       if (bucket === 'songs') {
         if (itemType === 'artist' || itemType === 'playlist' || itemType.includes('album') || itemType === 'video') {
           continue;
@@ -1008,10 +1164,12 @@ export async function fetchDirectYoutubeTrackById(
       Math.max(1000, timeoutMs),
       'Direct YouTube basic info'
     );
-    const basic = (info as { basic_info?: Record<string, any> } | null)?.basic_info;
+    const basic = (info as { basic_info?: Record<string, unknown> } | null)?.basic_info;
     if (basic) {
       title = extractText(basic.title);
-      artist = cleanArtistName(extractText(basic.author) || extractText(basic.channel?.name));
+      artist = cleanArtistName(
+        extractText(basic.author) || extractText(getRecordProp(basic.channel, 'name'))
+      );
       const dur = Number(basic.duration);
       if (Number.isFinite(dur) && dur > 0) duration = Math.round(dur);
       thumbs = extractThumbnails({ thumbnails: basic.thumbnail });
@@ -1152,7 +1310,7 @@ export async function searchYoutubeFastJSON(
   const fetchArtistsNow = needArtists && artists.length === 0;
   const fetchPlaylistsNow = needPlaylists && playlists.length === 0;
 
-  const pushFilteredTrack = (item: any, origin: MusicTrackOrigin) => {
+  const pushFilteredTrack = (item: unknown, origin: MusicTrackOrigin) => {
     if (tracks.length >= 24) return;
     if (isLiveYtItem(item)) return;
     const rawChannel = extractRawChannelName(item);
@@ -1265,7 +1423,7 @@ export async function searchYoutubeFastJSON(
     }
 
     if (fetchPlaylistsNow && playlistsSettled.status === 'fulfilled' && playlistsSettled.value) {
-      const plRes = playlistsSettled.value as any;
+      const plRes = asYtNode(playlistsSettled.value);
       const plLists = [
         ...(plRes?.playlists?.contents || []),
         ...(plRes?.featured_playlists?.contents || []),
@@ -1347,7 +1505,7 @@ export async function searchYouTubeSongsFast(
     'YTMusic fast song search'
   );
 
-  const items: any[] = songRes?.songs?.contents || [];
+  const items: unknown[] = songRes?.songs?.contents || [];
   const tracks: NormalizedTrackItem[] = [];
   const seen = new Set<string>();
   for (const item of items) {
@@ -1590,14 +1748,15 @@ export async function fetchArtistProfile(params: {
       const cleanQuery = queryText.trim();
       if (!cleanQuery || isGenericArtistName(cleanQuery)) return null;
       try {
-        const searchRes: any = await withTimeout(
-          yt.music.search(cleanQuery, { type: 'artist' }),
-          3500,
-          'Artist lookup'
+        const searchRes = asYtNode(
+          await withTimeout(yt.music.search(cleanQuery, { type: 'artist' }), 3500, 'Artist lookup')
         );
 
-        const rawCandidates: any[] = [
-          ...(Array.isArray(searchRes?.artists?.contents) ? searchRes.artists.contents : []),
+        const artistsBucket = asRecord(getRecordProp(searchRes, 'artists'));
+        const rawCandidates: YtMusicNodeLike[] = [
+          ...(Array.isArray(artistsBucket?.contents)
+            ? (artistsBucket.contents as YtMusicNodeLike[])
+            : []),
         ];
 
         // Also inspect top card / general shelves if artists bucket was empty
@@ -1696,7 +1855,7 @@ export async function fetchArtistProfile(params: {
           4500,
           'YTMusic getArtist'
         );
-        const header: any = artistPage?.header;
+        const header = asYtNode(artistPage?.header);
         if (header) {
           const headerName = cleanArtistName(extractText(header.title));
           if (headerName && !isGenericArtistName(headerName)) artistName = headerName;
@@ -1728,9 +1887,9 @@ export async function fetchArtistProfile(params: {
 
         const sections = artistPage?.sections || [];
         for (const section of sections) {
-          const secAny: any = section;
-          const shelfTitle = extractText(secAny?.title || secAny?.header?.title).toLowerCase();
-          const items: any[] = Array.isArray(secAny?.contents) ? secAny.contents : [];
+          const secNode = asYtNode(section);
+          const shelfTitle = extractText(secNode?.title || secNode?.header?.title).toLowerCase();
+          const items: YtMusicNodeLike[] = Array.isArray(secNode?.contents) ? secNode.contents : [];
           const isPlaylistShelf =
             shelfTitle.includes('playlist') ||
             shelfTitle.includes('featured on') ||
@@ -1817,7 +1976,7 @@ export async function fetchArtistProfile(params: {
         ) {
           try {
             const allSongs = await withTimeout(artistPage.getAllSongs(), 3000, 'Artist all songs');
-            const songItems = (allSongs as any)?.contents || [];
+            const songItems = asYtNode(allSongs)?.contents || [];
             for (const item of songItems) {
               const built = buildTrackFromYtItem(item, artistName);
               if (!built) continue;
@@ -1934,9 +2093,10 @@ export async function fetchArtistProfile(params: {
           );
           for (const item of songRes?.songs?.contents || []) {
             if (isLiveYtItem(item)) continue;
-            const rawAuthor = Array.isArray(item?.artists)
-              ? item.artists.map((a: any) => extractText(a?.name ?? a)).filter(Boolean).join(', ')
-              : extractText(item?.author?.name);
+            const itemNode = asYtNode(item);
+            const rawAuthor = Array.isArray(itemNode?.artists)
+              ? itemNode.artists.map((a) => extractText(a?.name ?? a)).filter(Boolean).join(', ')
+              : extractText(getRecordProp(itemNode?.author, 'name'));
             const built = buildTrackFromYtItem(item);
             if (!built) continue;
             considerFallbackCandidate(built, rawAuthor, true);
@@ -2046,7 +2206,9 @@ export async function fetchArtistProfile(params: {
   return profile;
 }
 
-function extractAlbumPlaylistFallbackId(album: any, header: any): string | null {
+function extractAlbumPlaylistFallbackId(rawAlbum: unknown, rawHeader: unknown): string | null {
+  const album = asYtNode(rawAlbum);
+  const header = asYtNode(rawHeader);
   const candidates = [
     album?.audio_playlist_id,
     album?.playlist_id,
@@ -2054,7 +2216,7 @@ function extractAlbumPlaylistFallbackId(album: any, header: any): string | null 
     header?.playlist_id,
     header?.play_button?.endpoint?.payload?.playlistId,
     album?.play_button?.endpoint?.payload?.playlistId,
-    header?.buttons?.find?.((b: any) => b?.endpoint?.payload?.playlistId)?.endpoint?.payload
+    header?.buttons?.find?.((b) => b?.endpoint?.payload?.playlistId)?.endpoint?.payload
       ?.playlistId,
   ];
   for (const cand of candidates) {
@@ -2100,10 +2262,10 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
     );
     const album = await withTimeout(yt.music.getAlbum(cleanId), 4500, 'YTMusic getAlbum');
 
-    const header: any = album?.header;
+    const header = asYtNode(album?.header);
     const title = extractText(header?.title) || 'Album';
     const artist =
-      cleanArtistName(extractText(header?.author?.name)) ||
+      cleanArtistName(extractText(getRecordProp(header?.author, 'name'))) ||
       cleanArtistName(extractText(header?.strapline_text_one)) ||
       cleanArtistName(extractText(header?.subtitle)?.split('•')?.[0]) ||
       'Various Artists';
@@ -2121,7 +2283,7 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
 
     const tracks: NormalizedTrackItem[] = [];
     const seen = new Set<string>();
-    const pushItem = (item: any) => {
+    const pushItem = (item: unknown) => {
       const normalized =
         buildTrackFromYtItem(item, artist, title, coverUrl) ||
         buildCatalogFallbackTrackFromYtAlbumItem(item, artist, title, coverUrl);
@@ -2131,10 +2293,11 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
       }
     };
 
-    const rawAlbumItems = [
+    const albumNode = asYtNode(album);
+    const rawAlbumItems: unknown[] = [
       ...(Array.isArray(album?.contents) ? album.contents : []),
-      ...(Array.isArray((album as any)?.sections)
-        ? (album as any).sections.flatMap((s: any) => (Array.isArray(s?.contents) ? s.contents : []))
+      ...(Array.isArray(albumNode?.sections)
+        ? albumNode.sections.flatMap((s) => (Array.isArray(s?.contents) ? s.contents : []))
         : []),
     ];
     for (const item of rawAlbumItems) {
@@ -2147,10 +2310,12 @@ export async function fetchAlbumDetail(albumId: string): Promise<AlbumDetailResp
       const fallbackPlaylistId = extractAlbumPlaylistFallbackId(album, header);
       if (fallbackPlaylistId) {
         try {
-          const pl: any = await withTimeout(
-            yt.music.getPlaylist(fallbackPlaylistId),
-            3500,
-            'YTMusic getAlbumPlaylist'
+          const pl = asYtNode(
+            await withTimeout(
+              yt.music.getPlaylist(fallbackPlaylistId),
+              3500,
+              'YTMusic getAlbumPlaylist'
+            )
           );
           const plItems = [
             ...(Array.isArray(pl?.contents) ? pl.contents : []),
@@ -2196,7 +2361,8 @@ export interface YoutubePlaylistPaginatedResult {
 const YT_UNAVAILABLE_TITLE_RE =
   /^\[(?:deleted|private|unavailable)\s+video\]$/i;
 
-function isUnavailableYtPlaylistItem(item: any): boolean {
+function isUnavailableYtPlaylistItem(rawItem: unknown): boolean {
+  const item = asYtNode(rawItem);
   const rawTitle = (
     extractText(item?.title) ||
     extractText(item?.name) ||
@@ -2231,20 +2397,18 @@ export async function fetchYoutubePlaylistPaginated(
     );
     if (options?.signal?.aborted) return null;
 
-    let page: any = null;
+    let page: YtMusicNodeLike | null = null;
     try {
-      page = await withTimeout(
-        yt.music.getPlaylist(cleanId),
-        4500,
-        'YTMusic getPlaylist'
+      page = asYtNode(
+        await withTimeout(yt.music.getPlaylist(cleanId), 4500, 'YTMusic getPlaylist')
       );
     } catch {
       page = null;
     }
 
-    const extractPageItems = (p: any): any[] => {
+    const extractPageItems = (p: YtMusicNodeLike | null): YtMusicNodeLike[] => {
       if (!p || typeof p !== 'object') return [];
-      const out: any[] = [];
+      const out: YtMusicNodeLike[] = [];
       if (Array.isArray(p.contents)) out.push(...p.contents);
       if (Array.isArray(p.items)) out.push(...p.items);
       if (Array.isArray(p.videos)) out.push(...p.videos);
@@ -2254,10 +2418,8 @@ export async function fetchYoutubePlaylistPaginated(
     if (!page || extractPageItems(page).length === 0) {
       if (options?.signal?.aborted) return null;
       try {
-        page = await withTimeout(
-          yt.getPlaylist(cleanId),
-          4500,
-          'YouTube getPlaylist'
+        page = asYtNode(
+          await withTimeout(yt.getPlaylist(cleanId), 4500, 'YouTube getPlaylist')
         );
       } catch {
         page = null;
@@ -2280,7 +2442,7 @@ export async function fetchYoutubePlaylistPaginated(
     const seenIds = new Set<string>();
     let skippedUnavailableCount = 0;
 
-    const ingestItems = (items: any[]) => {
+    const ingestItems = (items: YtMusicNodeLike[]) => {
       for (const item of items) {
         if (tracks.length >= maxTracks) break;
         if (!item || typeof item !== 'object') continue;
@@ -2386,13 +2548,15 @@ export async function searchYoutubeMusicAlbumTracksFallback(
       'Innertube init'
     );
     const query = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
-    const searchRes: any = await withTimeout(
-      yt.music.search(query, { type: 'album' }),
-      2200,
-      'YTMusic search album fallback'
+    const searchRes = asYtNode(
+      await withTimeout(
+        yt.music.search(query, { type: 'album' }),
+        2200,
+        'YTMusic search album fallback'
+      )
     );
 
-    const candidates: any[] = [];
+    const candidates: YtMusicNodeLike[] = [];
     if (Array.isArray(searchRes?.albums?.contents)) {
       candidates.push(...searchRes.albums.contents);
     }
@@ -2418,9 +2582,9 @@ export async function searchYoutubeMusicAlbumTracksFallback(
 
       if (targetArtistNorm) {
         const candArtist = cleanArtistName(
-          extractText(cand?.author?.name) ||
+          extractText(getRecordProp(cand?.author, 'name')) ||
             (Array.isArray(cand?.artists)
-              ? cand.artists.map((a: any) => extractText(a?.name ?? a)).filter(Boolean).join(', ')
+              ? cand.artists.map((a) => extractText(a?.name ?? a)).filter(Boolean).join(', ')
               : '') ||
             extractText(cand?.subtitle)
         );

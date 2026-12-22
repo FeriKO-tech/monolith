@@ -238,16 +238,29 @@ export const TasteMigrationModal: React.FC = () => {
           )
         );
         if (res.ok) {
-          const data = await res.json();
-          const artists: ArtistChoice[] = Array.isArray(data?.artists)
-            ? data.artists
-                .filter((a: any) => a?.name)
-                .map((a: any) => ({
-                  id: a.id,
-                  name: String(a.name),
-                  thumbnail: a.avatarUrl || a.thumbnail,
-                }))
-            : [];
+          const data: unknown = await res.json();
+          const rawArtists =
+            typeof data === 'object' &&
+            data !== null &&
+            Array.isArray((data as { artists?: unknown }).artists)
+              ? (data as { artists: unknown[] }).artists
+              : [];
+          const artists: ArtistChoice[] = [];
+          for (const item of rawArtists) {
+            if (!item || typeof item !== 'object') continue;
+            const rec = item as { id?: unknown; name?: unknown; avatarUrl?: unknown; thumbnail?: unknown };
+            if (!rec.name) continue;
+            artists.push({
+              id: typeof rec.id === 'string' ? rec.id : undefined,
+              name: String(rec.name),
+              thumbnail:
+                typeof rec.avatarUrl === 'string'
+                  ? rec.avatarUrl
+                  : typeof rec.thumbnail === 'string'
+                  ? rec.thumbnail
+                  : undefined,
+            });
+          }
           setArtistHits(artists.length > 0 ? artists : [{ name: trimmed }]);
         } else {
           setArtistHits([{ name: trimmed }]);

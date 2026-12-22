@@ -119,7 +119,7 @@ export async function importAudioFile(file: File): Promise<TrackItem> {
     bpm: storedTrack.bpm,
     duration: storedTrack.duration,
     mood: storedTrack.mood,
-    tags: storedTrack.tags as any,
+    tags: storedTrack.tags,
     coverSeed: storedTrack.coverSeed,
     coverUrl: storedTrack.coverUrl,
     waveform: storedTrack.waveform,

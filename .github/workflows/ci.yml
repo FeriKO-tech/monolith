@@ -41,6 +41,9 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
+      - name: Lint codebase
+        run: npm run lint
+
       - name: TypeScript typecheck
         run: npm run typecheck
 

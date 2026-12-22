@@ -148,7 +148,7 @@ export function buildCatalogFallbackTrackFromImport(
     bpm: 0,
     duration: durationSec,
     mood: { x: 0.1, y: 0 },
-    tags: ['online', 'spotify'] as any,
+    tags: ['online', 'spotify'],
     coverSeed: hashSeed(catalogId),
     ...(st.coverUrl ? { coverUrl: st.coverUrl } : {}),
     waveform: generateSyntheticWaveform(catalogId, 100),

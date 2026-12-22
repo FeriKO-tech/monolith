@@ -36,6 +36,14 @@ function parseLrc(lrcText: string): SyncedLine[] {
   return result.sort((a, b) => a.time - b.time);
 }
 
+interface LrclibApiItem {
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  instrumental?: boolean;
+  trackName?: string;
+  artistName?: string;
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
@@ -62,7 +70,7 @@ export async function GET(req: NextRequest) {
   };
 
   try {
-    let data: any = null;
+    let data: LrclibApiItem | null = null;
 
     // 1. Try exact match query
     let getUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
@@ -76,7 +84,7 @@ export async function GET(req: NextRequest) {
       next: { revalidate: 3600 },
     });
     if (res.ok) {
-      data = await res.json();
+      data = (await res.json()) as LrclibApiItem;
     } else {
       // 2. Fallback to search query
       const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`.trim())}`;
@@ -86,9 +94,9 @@ export async function GET(req: NextRequest) {
         next: { revalidate: 3600 },
       });
       if (searchRes.ok) {
-        const searchList = await searchRes.json();
+        const searchList: unknown = await searchRes.json();
         if (Array.isArray(searchList) && searchList.length > 0) {
-          data = searchList[0];
+          data = searchList[0] as LrclibApiItem;
         }
       }
     }
@@ -122,7 +130,7 @@ export async function GET(req: NextRequest) {
       undefined,
       req
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('LRCLIB fetch error:', err);
     return corsJson(
       {

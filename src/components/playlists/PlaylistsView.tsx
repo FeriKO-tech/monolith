@@ -686,9 +686,10 @@ export const PlaylistsView: React.FC = () => {
         skippedUnavailableCount: data.skippedUnavailableCount,
       });
       setPreviewEditableName(resolvedName);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[IMPORT ERROR]', err);
-      setImportError(err.message || t('playlists.ytFetchError'));
+      const message = err instanceof Error && err.message ? err.message : t('playlists.ytFetchError');
+      setImportError(message);
     } finally {
       setIsImporting(false);
     }

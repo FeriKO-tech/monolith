@@ -127,9 +127,9 @@ export interface DspNodesState {
   reverbDisconnectTimer: ReturnType<typeof setTimeout> | null;
   lfo8D: OscillatorNode | null;
   lfo8DGain: GainNode | null;
-  frequencyData: Uint8Array;
-  timeDomainData: Uint8Array;
-  waveformData: Float32Array;
+  frequencyData: Uint8Array<ArrayBuffer>;
+  timeDomainData: Uint8Array<ArrayBuffer>;
+  waveformData: Float32Array<ArrayBuffer>;
 }
 
 export interface DspParamState {

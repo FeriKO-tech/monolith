@@ -1554,7 +1554,7 @@ function MonolithMainApp() {
             bpm: st.bpm,
             duration: st.duration,
             mood: st.mood,
-            tags: st.tags as any,
+            tags: st.tags,
             coverSeed: st.coverSeed,
             coverUrl: st.coverUrl,
             waveform: st.waveform,

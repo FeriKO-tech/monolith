@@ -108,8 +108,8 @@ export function syncDeckPlaybackProps(audio: HTMLAudioElement, props: DeckPlayba
   audio.preload = 'auto';
   audio.playbackRate = props.playbackRate;
   audio.preservesPitch = props.preservesPitch;
-  (audio as any).webkitPreservesPitch = props.preservesPitch;
-  (audio as any).mozPreservesPitch = props.preservesPitch;
+  audio.webkitPreservesPitch = props.preservesPitch;
+  audio.mozPreservesPitch = props.preservesPitch;
   if (props.directElementMode || !props.hasGainNode) {
     audio.volume = props.isMuted ? 0 : props.volume;
     audio.muted = props.isMuted;
@@ -281,11 +281,11 @@ export function createDeckInstance(host: DeckCreationHost, id: DeckId): DeckInst
   }
   audio.preload = 'auto';
   audio.preservesPitch = props.preservesPitch;
-  (audio as any).playsInline = true;
+  audio.playsInline = true;
   audio.setAttribute('playsinline', 'true');
   audio.setAttribute('webkit-playsinline', 'true');
-  (audio as any).webkitPreservesPitch = props.preservesPitch;
-  (audio as any).mozPreservesPitch = props.preservesPitch;
+  audio.webkitPreservesPitch = props.preservesPitch;
+  audio.mozPreservesPitch = props.preservesPitch;
   audio.playbackRate = props.playbackRate;
   if (host.directElementMode) {
     audio.volume = props.isMuted ? 0 : props.volume;

@@ -1282,13 +1282,18 @@ function readSimpleYtText(node: unknown): string {
   if (!node) return '';
   if (typeof node === 'string') return node.trim();
   if (typeof node !== 'object') return '';
-  const rec = node as Record<string, any>;
+  const rec = node as Record<string, unknown>;
   if (typeof rec.content === 'string') return rec.content.trim();
   if (typeof rec.simpleText === 'string') return rec.simpleText.trim();
   if (typeof rec.text === 'string') return rec.text.trim();
   if (Array.isArray(rec.runs)) {
     return rec.runs
-      .map((r: any) => (typeof r?.text === 'string' ? r.text : ''))
+      .map((r) => {
+        if (r && typeof r === 'object' && typeof (r as { text?: unknown }).text === 'string') {
+          return (r as { text: string }).text;
+        }
+        return '';
+      })
       .join('')
       .trim();
   }
@@ -1317,7 +1322,7 @@ export function extractMusicAttributionFromYtNextRaw(
     results.push({ artist, title, source: 'yt-content-id' });
   };
 
-  const walk = (node: any, depth = 0) => {
+  const walk = (node: unknown, depth = 0) => {
     if (!node || typeof node !== 'object' || depth > 22 || visited.has(node)) return;
     visited.add(node);
     if (Array.isArray(node)) {
@@ -1325,9 +1330,11 @@ export function extractMusicAttributionFromYtNextRaw(
       return;
     }
 
+    const rec = node as Record<string, unknown>;
+
     // Modern YouTube Content ID Music Lockup (`videoAttributeViewModel` inside `videoDescriptionMusicSectionRenderer`)
-    if (node.videoAttributeViewModel && typeof node.videoAttributeViewModel === 'object') {
-      const vm = node.videoAttributeViewModel;
+    if (rec.videoAttributeViewModel && typeof rec.videoAttributeViewModel === 'object') {
+      const vm = rec.videoAttributeViewModel as Record<string, unknown>;
       const vmTitle = readSimpleYtText(vm.title);
       const vmArtist = readSimpleYtText(vm.subtitle);
       if (vmTitle && vmArtist) {
@@ -1336,15 +1343,18 @@ export function extractMusicAttributionFromYtNextRaw(
     }
 
     // Legacy YouTube Content ID Music card (`metadataRowContainerRenderer` with Song + Artist rows)
-    if (Array.isArray(node.rows)) {
+    if (Array.isArray(rec.rows)) {
       let rowSong = '';
       let rowArtist = '';
-      for (const row of node.rows) {
-        const mr = row?.metadataRowRenderer;
-        if (!mr) continue;
+      for (const row of rec.rows) {
+        const mr =
+          row && typeof row === 'object'
+            ? ((row as Record<string, unknown>).metadataRowRenderer as Record<string, unknown> | undefined)
+            : undefined;
+        if (!mr || typeof mr !== 'object') continue;
         const label = readSimpleYtText(mr.title).toLowerCase();
         const val = Array.isArray(mr.contents)
-          ? mr.contents.map((c: any) => readSimpleYtText(c)).filter(Boolean).join(', ')
+          ? mr.contents.map((c) => readSimpleYtText(c)).filter(Boolean).join(', ')
           : readSimpleYtText(mr.contents);
         if (!val) continue;
         if (/^(?:song|track|песня|трек|пісня|canción|cancion|chanson|lied|musica|música)$/i.test(label)) {
@@ -1358,7 +1368,7 @@ export function extractMusicAttributionFromYtNextRaw(
       }
     }
 
-    for (const val of Object.values(node)) {
+    for (const val of Object.values(rec)) {
       if (val && typeof val === 'object') {
         walk(val, depth + 1);
       }
@@ -1395,7 +1405,7 @@ export function extractVideoDetailsFromYtNextRaw(root: unknown): ExtractedYtNext
     }
   };
 
-  const walk = (node: any, depth = 0) => {
+  const walk = (node: unknown, depth = 0) => {
     if (!node || typeof node !== 'object' || depth > 22 || visited.has(node)) return;
     visited.add(node);
     if (Array.isArray(node)) {
@@ -1403,27 +1413,44 @@ export function extractVideoDetailsFromYtNextRaw(root: unknown): ExtractedYtNext
       return;
     }
 
-    if (!fullTitle && node.videoPrimaryInfoRenderer?.title) {
-      const t = readSimpleYtText(node.videoPrimaryInfoRenderer.title);
+    const rec = node as Record<string, unknown>;
+    const primaryInfo =
+      rec.videoPrimaryInfoRenderer && typeof rec.videoPrimaryInfoRenderer === 'object'
+        ? (rec.videoPrimaryInfoRenderer as Record<string, unknown>)
+        : null;
+    const secondaryInfo =
+      rec.videoSecondaryInfoRenderer && typeof rec.videoSecondaryInfoRenderer === 'object'
+        ? (rec.videoSecondaryInfoRenderer as Record<string, unknown>)
+        : null;
+
+    if (!fullTitle && primaryInfo?.title) {
+      const t = readSimpleYtText(primaryInfo.title);
       if (t) fullTitle = t;
     }
 
-    if (!channelName && node.videoSecondaryInfoRenderer?.owner?.videoOwnerRenderer?.title) {
-      const ch = readSimpleYtText(node.videoSecondaryInfoRenderer.owner.videoOwnerRenderer.title);
-      if (ch) channelName = ch;
+    if (!channelName && secondaryInfo?.owner && typeof secondaryInfo.owner === 'object') {
+      const owner = secondaryInfo.owner as Record<string, unknown>;
+      const videoOwner =
+        owner.videoOwnerRenderer && typeof owner.videoOwnerRenderer === 'object'
+          ? (owner.videoOwnerRenderer as Record<string, unknown>)
+          : null;
+      if (videoOwner?.title) {
+        const ch = readSimpleYtText(videoOwner.title);
+        if (ch) channelName = ch;
+      }
     }
 
-    if (node.attributedDescription) {
-      considerDescription(readSimpleYtText(node.attributedDescription));
+    if (rec.attributedDescription) {
+      considerDescription(readSimpleYtText(rec.attributedDescription));
     }
-    if (node.attributedDescriptionBodyText) {
-      considerDescription(readSimpleYtText(node.attributedDescriptionBodyText));
+    if (rec.attributedDescriptionBodyText) {
+      considerDescription(readSimpleYtText(rec.attributedDescriptionBodyText));
     }
-    if (node.videoSecondaryInfoRenderer?.description) {
-      considerDescription(readSimpleYtText(node.videoSecondaryInfoRenderer.description));
+    if (secondaryInfo?.description) {
+      considerDescription(readSimpleYtText(secondaryInfo.description));
     }
 
-    for (const val of Object.values(node)) {
+    for (const val of Object.values(rec)) {
       if (val && typeof val === 'object') {
         walk(val, depth + 1);
       }

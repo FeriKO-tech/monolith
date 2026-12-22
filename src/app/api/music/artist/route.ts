@@ -6,6 +6,7 @@ import {
   ArtistProfileResponse,
   ArtistSummary,
   fetchArtistProfile,
+  NormalizedTrackItem,
 } from '@/lib/yt-music-helpers';
 import { normalizeArtistForMatch } from '@/lib/artistUtils';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
@@ -19,11 +20,33 @@ import {
 import { buildVersionAwareDedupeKey, normalizeTextForMatch } from '@/lib/trackMatchScore';
 import { isSyntheticArtistRefId } from '@/lib/searchEntityRanking';
 
+type ArtistTrackItem = NormalizedTrackItem | SoundCloudArtistProfile['topTracks'][number];
+
+interface ArtistApiResponse {
+  id: string;
+  scUserId?: string;
+  name: string;
+  description: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  subscribers?: string;
+  followersCount?: number;
+  trackCount?: number;
+  verified?: boolean;
+  permalinkUrl?: string;
+  source: 'youtube' | 'soundcloud' | 'merged';
+  topTracks: ArtistTrackItem[];
+  allTracks?: ArtistTrackItem[];
+  albums: AlbumSummary[];
+  playlists?: AlbumSummary[];
+  relatedArtists: ArtistSummary[];
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
-function mapScProfileToArtistResponse(sc: SoundCloudArtistProfile): Record<string, unknown> {
+function mapScProfileToArtistResponse(sc: SoundCloudArtistProfile): ArtistApiResponse {
   const albums: AlbumSummary[] = sc.albums.map((a) => ({
     id: a.id,
     title: a.title,
@@ -84,12 +107,12 @@ function mapScProfileToArtistResponse(sc: SoundCloudArtistProfile): Record<strin
 function mergeYoutubeAndSoundCloudArtistProfiles(
   yt: ArtistProfileResponse,
   sc: SoundCloudArtistProfile
-): Record<string, unknown> {
+): ArtistApiResponse {
   const seenTrackIds = new Set<string>();
   const seenVersionKeys = new Set<string>();
 
-  const registerTracks = (list: any[]): any[] => {
-    const out: any[] = [];
+  const registerTracks = (list: ArtistTrackItem[]): ArtistTrackItem[] => {
+    const out: ArtistTrackItem[] = [];
     for (const tr of list) {
       if (!tr?.id || seenTrackIds.has(tr.id)) continue;
       const key = buildVersionAwareDedupeKey(tr.artist || yt.name, tr.title || '');
@@ -223,7 +246,7 @@ export async function GET(req: NextRequest) {
     ? `artist:v4:sc:url:${validScArtistUrl.toLowerCase()}`
     : `artist:v4:${source}:name:${cacheNameKey}`;
 
-  const { data: profile, cacheStatus } = await getCachedOrCoalesce<Record<string, unknown> | null>(
+  const { data: profile, cacheStatus } = await getCachedOrCoalesce<ArtistApiResponse | null>(
     'entity',
     cacheKey,
     async () => {
@@ -265,7 +288,7 @@ export async function GET(req: NextRequest) {
         if (normalizedName) {
           const ytFallback = await fetchArtistProfile({ name: normalizedName });
           if (ytFallback) {
-            return { ...ytFallback, source: 'youtube', playlists: [] };
+            return { ...ytFallback, source: 'youtube' as const, playlists: [] };
           }
         }
         return null;
@@ -277,7 +300,7 @@ export async function GET(req: NextRequest) {
           id: id || undefined,
           name: normalizedName || undefined,
         });
-        return ytOnly ? { ...ytOnly, source: 'youtube', playlists: [] } : null;
+        return ytOnly ? { ...ytOnly, source: 'youtube' as const, playlists: [] } : null;
       }
 
       // 3. Auto mode: fetch YouTube Music + SoundCloud (strict name match) in parallel and merge cleanly
@@ -318,7 +341,7 @@ export async function GET(req: NextRequest) {
       if (ytProfile) {
         return {
           ...ytProfile,
-          source: 'youtube',
+          source: 'youtube' as const,
           allTracks: ytProfile.topTracks,
           playlists: [],
         };
@@ -340,10 +363,10 @@ export async function GET(req: NextRequest) {
   }
 
   const topTracks = Array.isArray(profile.topTracks)
-    ? enrichTracksFromMetaCache(profile.topTracks as any[])
+    ? enrichTracksFromMetaCache(profile.topTracks)
     : [];
   const allTracks = Array.isArray(profile.allTracks)
-    ? enrichTracksFromMetaCache(profile.allTracks as any[])
+    ? enrichTracksFromMetaCache(profile.allTracks)
     : undefined;
 
   const enrichedProfile = {

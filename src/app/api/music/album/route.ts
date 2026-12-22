@@ -1,13 +1,18 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import { fetchAlbumDetail, searchYoutubeMusicAlbumTracksFallback } from '@/lib/yt-music-helpers';
+import {
+  fetchAlbumDetail,
+  NormalizedTrackItem,
+  searchYoutubeMusicAlbumTracksFallback,
+} from '@/lib/yt-music-helpers';
 import { getCachedOrCoalesce } from '@/lib/serverCache';
 import { enrichTracksFromMetaCache } from '@/lib/trackMetaCache';
 import {
   extractSoundCloudUrl,
   fetchSoundCloudPlaylistByIdOrUrl,
   parseSoundCloudNumericId,
+  SoundCloudNormalizedTrack,
 } from '@/lib/soundcloud';
 
 export async function OPTIONS(req: NextRequest) {
@@ -43,9 +48,7 @@ export async function GET(req: NextRequest) {
         });
         if (!detail) return null;
 
-        let tracks: Array<Record<string, unknown>> = detail.tracks as unknown as Array<
-          Record<string, unknown>
-        >;
+        let tracks: Array<SoundCloudNormalizedTrack | NormalizedTrackItem> = detail.tracks;
         let tracksUnavailable = Boolean(detail.tracksUnavailable || tracks.length === 0);
 
         // Soft exact-title YouTube Music album fallback when SoundCloud returned 0 tracks
@@ -55,7 +58,7 @@ export async function GET(req: NextRequest) {
             detail.title
           ).catch(() => []);
           if (ytFallbackTracks.length > 0) {
-            tracks = ytFallbackTracks as unknown as Array<Record<string, unknown>>;
+            tracks = ytFallbackTracks;
             tracksUnavailable = false;
           }
         }
@@ -88,7 +91,7 @@ export async function GET(req: NextRequest) {
     return corsJson(
       {
         ...scDetail,
-        tracks: enrichTracksFromMetaCache((scDetail.tracks || []) as any[]),
+        tracks: enrichTracksFromMetaCache(scDetail.tracks || []),
       },
       {
         headers: {

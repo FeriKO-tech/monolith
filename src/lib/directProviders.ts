@@ -62,7 +62,35 @@ export async function getHealthyAudiusHost(): Promise<string> {
   return DEFAULT_AUDIUS_HOSTS[0];
 }
 
-function normalizeAudiusTrack(t: any, recommendReason?: string): TrackItem {
+interface AudiusApiTrack {
+  id: string | number;
+  title?: string;
+  duration?: number;
+  genre?: string;
+  bpm?: number;
+  tags?: string;
+  artwork?: {
+    '150x150'?: string;
+    '480x480'?: string;
+    '1000x1000'?: string;
+  };
+  user?: {
+    name?: string;
+    handle?: string;
+  };
+}
+
+interface AudiusListResponse {
+  data?: AudiusApiTrack[];
+}
+
+interface LrclibDirectPayload {
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  instrumental?: boolean;
+}
+
+function normalizeAudiusTrack(t: AudiusApiTrack, recommendReason?: string): TrackItem {
   const coverUrl =
     t.artwork?.['480x480'] ||
     t.artwork?.['1000x1000'] ||
@@ -94,8 +122,8 @@ function normalizeAudiusTrack(t: any, recommendReason?: string): TrackItem {
     bpm: typeof t.bpm === 'number' && Number.isFinite(t.bpm) && t.bpm > 0 ? Math.round(t.bpm) : 0,
     duration,
     mood: { x: 0, y: 0.1 },
-    tags: rawTags as any,
-    coverSeed: Math.abs(parseInt(t.id, 10)) || 42,
+    tags: rawTags,
+    coverSeed: Math.abs(parseInt(String(t.id), 10)) || 42,
     coverUrl,
     coverFallbacks: fallbacks.length > 0 ? fallbacks : undefined,
     waveform: generateSyntheticWaveform(String(t.id), 100),
@@ -116,9 +144,9 @@ export async function searchAudiusDirect(query?: string, limit = 20): Promise<Tr
 
   const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
   if (!res.ok) return [];
-  const json = await res.json();
+  const json = (await res.json()) as AudiusListResponse;
   if (!Array.isArray(json?.data)) return [];
-  return json.data.slice(0, limit).map((t: any) => normalizeAudiusTrack(t));
+  return json.data.slice(0, limit).map((t) => normalizeAudiusTrack(t));
 }
 
 export async function fetchAudiusRelatedDirect(
@@ -133,14 +161,14 @@ export async function fetchAudiusRelatedDirect(
     { headers: { Accept: 'application/json' } }
   );
   if (!res.ok) return [];
-  const json = await res.json();
+  const json = (await res.json()) as AudiusListResponse;
   if (!Array.isArray(json?.data)) return [];
 
   const cleanExclude = (excludeId || '').replace(/^audius-/, '');
   return json.data
-    .filter((t: any) => String(t.id) !== cleanExclude)
+    .filter((t) => String(t.id) !== cleanExclude)
     .slice(0, limit)
-    .map((t: any) => normalizeAudiusTrack(t, `Audius Radio • Similar to ${q}`));
+    .map((t) => normalizeAudiusTrack(t, `Audius Radio • Similar to ${q}`));
 }
 
 export async function fetchAudiusForYouDirect(
@@ -159,12 +187,12 @@ export async function fetchAudiusForYouDirect(
           `${host}/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=MONOLITH`
         );
         if (res.ok) {
-          const json = await res.json();
+          const json = (await res.json()) as AudiusListResponse;
           if (Array.isArray(json?.data)) {
             buckets.push(
               json.data
                 .slice(0, 8)
-                .map((t: any) => normalizeAudiusTrack(t, `Direct Cloud • ${q}`))
+                .map((t) => normalizeAudiusTrack(t, `Direct Cloud • ${q}`))
             );
           }
         }
@@ -174,12 +202,12 @@ export async function fetchAudiusForYouDirect(
       try {
         const res = await fetch(`${host}/v1/tracks/trending?app_name=MONOLITH`);
         if (res.ok) {
-          const json = await res.json();
+          const json = (await res.json()) as AudiusListResponse;
           if (Array.isArray(json?.data)) {
             buckets.push(
               json.data
                 .slice(0, 8)
-                .map((t: any) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'))
+                .map((t) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'))
             );
           }
         }
@@ -265,7 +293,7 @@ export async function fetchLyricsDirect(
   const cleanArtist = cleanLyricsQuery(rawArtist);
 
   try {
-    let data: any = null;
+    let data: LrclibDirectPayload | null = null;
     let getUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(
       cleanTitle
     )}&artist_name=${encodeURIComponent(cleanArtist)}`;
@@ -275,15 +303,15 @@ export async function fetchLyricsDirect(
 
     const res = await fetch(getUrl);
     if (res.ok) {
-      data = await res.json();
+      data = (await res.json()) as LrclibDirectPayload;
     } else {
       const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(
         `${cleanArtist} ${cleanTitle}`.trim()
       )}`;
       const sRes = await fetch(searchUrl);
       if (sRes.ok) {
-        const list = await sRes.json();
-        if (Array.isArray(list) && list.length > 0) data = list[0];
+        const list: unknown = await sRes.json();
+        if (Array.isArray(list) && list.length > 0) data = list[0] as LrclibDirectPayload;
       }
     }
 

@@ -114,7 +114,54 @@ const AUDIUS_HOSTS = [
   'https://discoveryprovider3.audius.co',
 ];
 
-async function fetchAudius(endpoint: string) {
+interface AudiusRawTrack {
+  id: string;
+  title?: string;
+  duration?: number;
+  genre?: string;
+  bpm?: number;
+  tags?: string;
+  artwork?: {
+    '150x150'?: string;
+    '480x480'?: string;
+    '1000x1000'?: string;
+  };
+  user?: {
+    name?: string;
+    handle?: string;
+  };
+}
+
+interface AudiusApiResponse {
+  data?: AudiusRawTrack[];
+}
+
+interface RecommendTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  waveform: number[];
+  streamUrl: string;
+  source?: string;
+  catalogMeta?: boolean;
+  externalUrl?: string;
+  bitrate?: string;
+  sampleRate?: string;
+  recommendReason?: string;
+}
+
+async function fetchAudius(endpoint: string): Promise<AudiusApiResponse | null> {
   for (const host of AUDIUS_HOSTS) {
     try {
       const res = await fetch(`${host}${endpoint}`, {
@@ -122,14 +169,14 @@ async function fetchAudius(endpoint: string) {
         next: { revalidate: 60 },
       });
       if (res.ok) {
-        return await res.json();
+        return (await res.json()) as AudiusApiResponse;
       }
     } catch {}
   }
   return null;
 }
 
-function normalizeAudiusTrack(t: any, reason?: string) {
+function normalizeAudiusTrack(t: AudiusRawTrack, reason?: string): RecommendTrackItem {
   const coverUrl =
     t.artwork?.['480x480'] ||
     t.artwork?.['1000x1000'] ||
@@ -217,7 +264,14 @@ interface DualGraphRequestInput {
 }
 
 function buildSimilarArtistsList(
-  tracks: any[],
+  tracks: Array<{
+    id?: string;
+    artist?: string;
+    artistId?: string;
+    artistUrl?: string;
+    coverUrl?: string;
+    source?: string;
+  }>,
   seedArtist: string,
   profileRelatedArtists: ArtistSummary[] = [],
   maxCount = 8
@@ -316,8 +370,8 @@ async function handleDualGraphRecommend(req: NextRequest, input: DualGraphReques
     'recommend',
     cacheKey,
     async () => {
-      let youtubeTracks: any[] = [];
-      let soundcloudTracks: any[] = [];
+      let youtubeTracks: RecommendTrackItem[] = [];
+      let soundcloudTracks: RecommendTrackItem[] = [];
       let profileRelatedArtists: ArtistSummary[] = [];
 
       const seedTitles = title ? [title] : [];
@@ -395,7 +449,7 @@ async function handleDualGraphRecommend(req: NextRequest, input: DualGraphReques
             : Promise.resolve([]),
         ]);
         if (audiusData?.data && Array.isArray(audiusData.data)) {
-          youtubeTracks = audiusData.data.map((t: any) =>
+          youtubeTracks = audiusData.data.map((t) =>
             normalizeAudiusTrack(t, `Similar to ${artist || title || 'Audius stream'}`)
           );
         }
@@ -650,7 +704,9 @@ async function handlePersonalizedRadarRecommend(
         input.seeds.find((s) => s.artist && s.artist.trim().length >= 2)?.artist ||
         '';
 
-      const tasks: Array<Promise<{ origin: 'seed' | 'yt-vibe' | 'sc-vibe' | 'sc-rel'; tracks: any[] }>> = [];
+      const tasks: Array<
+        Promise<{ origin: 'seed' | 'yt-vibe' | 'sc-vibe' | 'sc-rel'; tracks: RecommendTrackItem[] }>
+      > = [];
 
       if (effectiveScope === 'track' && input.currentTrack) {
         const cur = input.currentTrack;
@@ -812,7 +868,7 @@ async function handlePersonalizedRadarRecommend(
       }
 
       const settled = await Promise.all(tasks);
-      const rawPool: Array<{ track: any; baseRank: number }> = [];
+      const rawPool: Array<{ track: RecommendTrackItem; baseRank: number }> = [];
 
       for (const bucket of settled) {
         const originBoost =
@@ -839,7 +895,7 @@ async function handlePersonalizedRadarRecommend(
         ? normalizePrimaryArtistKey(input.currentTrack.artist)
         : undefined;
 
-      const dedupedScored: Array<{ track: any; score: number; isSc: boolean }> = [];
+      const dedupedScored: Array<{ track: RecommendTrackItem; score: number; isSc: boolean }> = [];
       const seenIds = new Set<string>();
       const seenKeys = new Set<string>();
 
@@ -904,7 +960,7 @@ async function handlePersonalizedRadarRecommend(
       );
       const desiredYt = Math.min(ytRanked.length, input.limit - desiredSc);
 
-      const mergedOrdered: any[] = [];
+      const mergedOrdered: RecommendTrackItem[] = [];
       let yi = 0;
       let si = 0;
       while (mergedOrdered.length < input.limit + 6 && (yi < ytRanked.length || si < scRanked.length)) {
@@ -1203,11 +1259,11 @@ export async function GET(req: NextRequest) {
         'recommend',
         cacheKey,
         async () => {
-          const seedResults: any[][] = [];
+          const seedResults: RecommendTrackItem[][] = [];
 
           await Promise.all(
             selectedSeeds.map(async (seed) => {
-              let list: any[] = [];
+              let list: RecommendTrackItem[] = [];
               const cleanId = (seed.id || '').replace(/^(yt-|audius-)/, '');
 
               if (isValidYtVideoId(cleanId) && !seed.id?.startsWith('audius-')) {
@@ -1243,12 +1299,12 @@ export async function GET(req: NextRequest) {
             if (audiusData?.data && Array.isArray(audiusData.data)) {
               const audiusPicks = audiusData.data
                 .slice(0, 4)
-                .map((t: any) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'));
+                .map((t) => normalizeAudiusTrack(t, 'Decentralized Trending Wave'));
               seedResults.push(audiusPicks);
             }
           } catch {}
 
-          const interleaved: any[] = [];
+          const interleaved: RecommendTrackItem[] = [];
           const seenIds = new Set<string>(excludeIds);
           const seenKeys = new Set<string>();
           for (const seed of selectedSeeds) {
@@ -1399,7 +1455,7 @@ export async function GET(req: NextRequest) {
     }
 
     return corsJson({ error: `Unsupported mode: ${mode}` }, { status: 400 }, req);
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[RECOMMEND API ERROR]', err);
     return corsJson({ error: 'Internal Recommendation Engine Error' }, { status: 500 }, req);
   }

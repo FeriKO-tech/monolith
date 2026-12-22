@@ -99,19 +99,31 @@ function pickBestThumbUrl(list: unknown): string | undefined {
   return bestUrl;
 }
 
-function extractNodeThumbnail(node: Record<string, any>): string | undefined {
-  const directBest = node?.best_thumbnail?.url;
+function extractNodeThumbnail(node: Record<string, unknown>): string | undefined {
+  const bestThumb =
+    node.best_thumbnail && typeof node.best_thumbnail === 'object'
+      ? (node.best_thumbnail as Record<string, unknown>)
+      : null;
+  const directBest = bestThumb?.url;
   if (typeof directBest === 'string' && directBest.trim()) {
     const norm = directBest.startsWith('//') ? `https:${directBest}` : directBest.trim();
     if (norm.startsWith('http://') || norm.startsWith('https://')) {
       return norm;
     }
   }
+  const contentImg =
+    node.content_image && typeof node.content_image === 'object'
+      ? (node.content_image as Record<string, unknown>)
+      : null;
+  const primaryThumb =
+    contentImg?.primary_thumbnail && typeof contentImg.primary_thumbnail === 'object'
+      ? (contentImg.primary_thumbnail as Record<string, unknown>)
+      : null;
   return (
-    pickBestThumbUrl(node?.thumbnails) ||
-    pickBestThumbUrl(node?.thumbnail) ||
-    pickBestThumbUrl(node?.content_image?.image) ||
-    pickBestThumbUrl(node?.content_image?.primary_thumbnail?.image)
+    pickBestThumbUrl(node.thumbnails) ||
+    pickBestThumbUrl(node.thumbnail) ||
+    pickBestThumbUrl(contentImg?.image) ||
+    pickBestThumbUrl(primaryThumb?.image)
   );
 }
 
@@ -121,7 +133,7 @@ function extractNodeThumbnail(node: Record<string, any>): string | undefined {
  */
 export function normalizeYoutubeSearchVideo(node: unknown): YtWebVideoCandidate | null {
   if (!node || typeof node !== 'object') return null;
-  const raw = node as Record<string, any>;
+  const raw = node as Record<string, unknown>;
 
   const rawId =
     (typeof raw.video_id === 'string' && raw.video_id) ||
@@ -131,26 +143,44 @@ export function normalizeYoutubeSearchVideo(node: unknown): YtWebVideoCandidate 
   const videoId = rawId.trim();
   if (!isValidYtVideoId(videoId)) return null;
 
-  const title =
-    extractNodeText(raw.title) ||
-    extractNodeText(raw.metadata?.title) ||
-    '';
+  const metadata =
+    raw.metadata && typeof raw.metadata === 'object'
+      ? (raw.metadata as Record<string, unknown>)
+      : null;
+  const title = extractNodeText(raw.title) || extractNodeText(metadata?.title) || '';
   if (!title) return null;
 
+  const authorRec =
+    raw.author && typeof raw.author === 'object' ? (raw.author as Record<string, unknown>) : null;
+  const innerMeta =
+    metadata?.metadata && typeof metadata.metadata === 'object'
+      ? (metadata.metadata as Record<string, unknown>)
+      : null;
+  const metaRows = Array.isArray(innerMeta?.metadata_rows) ? innerMeta.metadata_rows : [];
+  const firstRow =
+    metaRows[0] && typeof metaRows[0] === 'object' ? (metaRows[0] as Record<string, unknown>) : null;
+  const firstParts = Array.isArray(firstRow?.metadata_parts) ? firstRow.metadata_parts : [];
+  const firstPart =
+    firstParts[0] && typeof firstParts[0] === 'object'
+      ? (firstParts[0] as Record<string, unknown>)
+      : null;
+
   const authorName =
-    extractNodeText(raw.author?.name) ||
+    extractNodeText(authorRec?.name) ||
     extractNodeText(raw.author) ||
-    extractNodeText(raw.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text) ||
+    extractNodeText(firstPart?.text) ||
     '';
 
+  const durationRec =
+    raw.duration && typeof raw.duration === 'object'
+      ? (raw.duration as Record<string, unknown>)
+      : null;
   const timestamp =
-    extractNodeText(raw.duration?.text) ||
-    extractNodeText(raw.length_text) ||
-    '';
+    extractNodeText(durationRec?.text) || extractNodeText(raw.length_text) || '';
 
   const rawSeconds =
-    typeof raw.duration?.seconds === 'number' && Number.isFinite(raw.duration.seconds)
-      ? Math.round(raw.duration.seconds)
+    typeof durationRec?.seconds === 'number' && Number.isFinite(durationRec.seconds)
+      ? Math.round(durationRec.seconds)
       : 0;
   const seconds = rawSeconds > 0 ? rawSeconds : parseDurationTextToSeconds(timestamp);
 
@@ -273,11 +303,14 @@ export async function fetchYoutubeVideoFallbackMeta(
         })(),
         Math.min(1400, remaining)
       );
-      const basic = (info as { basic_info?: Record<string, any> } | null)?.basic_info;
+      const basic = (info as { basic_info?: Record<string, unknown> } | null)?.basic_info;
       const title = extractNodeText(basic?.title);
       if (title) {
-        const authorName =
-          extractNodeText(basic?.author) || extractNodeText(basic?.channel?.name) || '';
+        const channelRec =
+          basic?.channel && typeof basic.channel === 'object'
+            ? (basic.channel as Record<string, unknown>)
+            : null;
+        const authorName = extractNodeText(basic?.author) || extractNodeText(channelRec?.name) || '';
         const dur = Number(basic?.duration);
         const seconds = Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 0;
         const thumb = pickBestThumbUrl(basic?.thumbnail);

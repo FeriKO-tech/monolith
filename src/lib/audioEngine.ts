@@ -4,6 +4,7 @@
 
 import { LiveBpmTracker } from './bpmDetector';
 import { isIOS } from './platform';
+import { getErrorName } from './typeGuards';
 import {
   DEFAULT_EQ_BANDS,
   MAX_WAV_CLIP_SECONDS,
@@ -1110,12 +1111,13 @@ class AudioEngine {
         this.emitDeckDurationIfKnown(activeDeck.audio);
         this._onTelemetryChange?.();
         emitDeckSwitchedEvent();
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (reqId === this._playRequestId) {
           this._isLoadingPlayRequest = false;
         }
+        const errName = getErrorName(err);
         if (
-          err?.name === 'AbortError' ||
+          errName === 'AbortError' ||
           reqId !== this._playRequestId ||
           activeDeckGen !== activeDeck.loadGen ||
           activeDeck.isResetting
@@ -1125,7 +1127,7 @@ class AudioEngine {
         activeDeck.isPlaying = false;
         this._isPlaying = false;
         this.syncPlaybackTicker();
-        if (err?.name === 'NotAllowedError') {
+        if (errName === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
         }
@@ -1232,9 +1234,10 @@ class AudioEngine {
         this.emitDeckDurationIfKnown(incomingDeck.audio);
         this._onTelemetryChange?.();
         emitDeckSwitchedEvent();
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const errName = getErrorName(err);
         if (
-          err?.name === 'AbortError' ||
+          errName === 'AbortError' ||
           reqId !== this._playRequestId ||
           incomingDeckGen !== incomingDeck.loadGen ||
           incomingDeck.isResetting
@@ -1244,7 +1247,7 @@ class AudioEngine {
         this.cancelActiveTransition(false);
         this._isPlaying = false;
         this.syncPlaybackTicker();
-        if (err?.name === 'NotAllowedError') {
+        if (errName === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
         }
@@ -1338,9 +1341,10 @@ class AudioEngine {
         this.emitDeckDurationIfKnown(incomingDeck.audio);
         this._onTelemetryChange?.();
         emitDeckSwitchedEvent();
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const errName = getErrorName(err);
         if (
-          err?.name === 'AbortError' ||
+          errName === 'AbortError' ||
           reqId !== this._playRequestId ||
           incomingDeckGen !== incomingDeck.loadGen ||
           incomingDeck.isResetting
@@ -1349,7 +1353,7 @@ class AudioEngine {
         }
         this._isPlaying = false;
         this.syncPlaybackTicker();
-        if (err?.name === 'NotAllowedError') {
+        if (errName === 'NotAllowedError') {
           this._onAutoplayBlocked?.();
           return;
         }
@@ -1410,12 +1414,13 @@ class AudioEngine {
       rampAntiClickGain(this._nodes, 1, 0.025, 0);
       this.emitDeckDurationIfKnown(activeDeck.audio);
       this._onTelemetryChange?.();
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (reqId === this._playRequestId) {
         this._isLoadingPlayRequest = false;
       }
+      const errName = getErrorName(err);
       if (
-        err?.name === 'AbortError' ||
+        errName === 'AbortError' ||
         reqId !== this._playRequestId ||
         activeDeckGen !== activeDeck.loadGen ||
         activeDeck.isResetting
@@ -1425,7 +1430,7 @@ class AudioEngine {
       activeDeck.isPlaying = false;
       this._isPlaying = false;
       this.syncPlaybackTicker();
-      if (err?.name === 'NotAllowedError') {
+      if (errName === 'NotAllowedError') {
         this._onAutoplayBlocked?.();
         return;
       }
@@ -1644,9 +1649,10 @@ class AudioEngine {
           this._isPlaying = true;
           this.syncPlaybackTicker();
           rampAntiClickGain(this._nodes, 1, 0.025, 0);
-        } catch (err: any) {
-          if (err?.name === 'AbortError') return;
-          if (err?.name === 'NotAllowedError') {
+        } catch (err: unknown) {
+          const errName = getErrorName(err);
+          if (errName === 'AbortError') return;
+          if (errName === 'NotAllowedError') {
             this._isPlaying = false;
             this.syncPlaybackTicker();
             this._onAutoplayBlocked?.();
@@ -1819,8 +1825,8 @@ class AudioEngine {
     for (const deck of [this.deckA, this.deckB]) {
       if (deck?.audio) {
         deck.audio.preservesPitch = enabled;
-        (deck.audio as any).webkitPreservesPitch = enabled;
-        (deck.audio as any).mozPreservesPitch = enabled;
+        deck.audio.webkitPreservesPitch = enabled;
+        deck.audio.mozPreservesPitch = enabled;
       }
     }
   }
@@ -1951,7 +1957,7 @@ class AudioEngine {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (this._nodes.analyser && (!this._directElementMode || !this._isUsingElement)) {
       if (this._lastFreqDataAt < 0 || now - this._lastFreqDataAt >= 5) {
-        this._nodes.analyser.getByteFrequencyData(this._nodes.frequencyData as any);
+        this._nodes.analyser.getByteFrequencyData(this._nodes.frequencyData);
         this._lastFreqDataAt = now;
       }
       return this._nodes.frequencyData;
@@ -1977,7 +1983,7 @@ class AudioEngine {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (this._nodes.analyser && (!this._directElementMode || !this._isUsingElement)) {
       if (this._lastTimeDomainAt < 0 || now - this._lastTimeDomainAt >= 5) {
-        this._nodes.analyser.getByteTimeDomainData(this._nodes.timeDomainData as any);
+        this._nodes.analyser.getByteTimeDomainData(this._nodes.timeDomainData);
         this._lastTimeDomainAt = now;
       }
       return this._nodes.timeDomainData;
@@ -2004,7 +2010,7 @@ class AudioEngine {
       if (this._nodes.waveformData.length !== this._nodes.analyser.fftSize) {
         this._nodes.waveformData = new Float32Array(this._nodes.analyser.fftSize);
       }
-      this._nodes.analyser.getFloatTimeDomainData(this._nodes.waveformData as any);
+      this._nodes.analyser.getFloatTimeDomainData(this._nodes.waveformData);
     }
     return this._nodes.waveformData;
   }

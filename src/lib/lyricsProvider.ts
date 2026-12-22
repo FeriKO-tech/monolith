@@ -177,8 +177,20 @@ function setCachedLyrics(trackId: string, result: LyricsResult): void {
   writeCacheMap(map);
 }
 
+interface LrclibRawItem {
+  id?: string | number;
+  trackName?: string;
+  name?: string;
+  artistName?: string;
+  duration?: number;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  instrumental?: boolean;
+  statusCode?: number;
+}
+
 function rankLrclibMatches(
-  list: any[],
+  list: LrclibRawItem[],
   opts: {
     artist?: string;
     artists?: string[];
@@ -187,7 +199,7 @@ function rankLrclibMatches(
     targetDuration?: number;
     strictArtist?: boolean;
   }
-): { item: any; score: number }[] {
+): { item: LrclibRawItem; score: number }[] {
   if (!Array.isArray(list) || list.length === 0) return [];
   return list
     .map((item) => ({ item, score: scoreLyricsCandidate(item, opts) }))
@@ -195,7 +207,7 @@ function rankLrclibMatches(
     .sort((a, b) => b.score - a.score);
 }
 
-function toLrclibCandidate(item: any, idx: number): LyricsCandidate {
+function toLrclibCandidate(item: LrclibRawItem, idx: number): LyricsCandidate {
   const syncedStr =
     typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim().length > 0
       ? item.syncedLyrics
@@ -217,7 +229,7 @@ function toLrclibCandidate(item: any, idx: number): LyricsCandidate {
 }
 
 function toLyricsResult(
-  matched: any,
+  matched: LrclibRawItem,
   fallbackArtist: string,
   fallbackTitle: string,
   candidates?: LyricsCandidate[]
@@ -296,9 +308,9 @@ async function queryClientLrclibCascade(
   externalSignal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), 9500);
 
-  const candidatePool = new Map<string, { item: any; score: number }>();
+  const candidatePool = new Map<string, { item: LrclibRawItem; score: number }>();
 
-  const ingest = (items: any[], attempt: LyricsSearchAttempt, strictArtist: boolean) => {
+  const ingest = (items: LrclibRawItem[], attempt: LyricsSearchAttempt, strictArtist: boolean) => {
     const ranked = rankLrclibMatches(items, {
       artist: attempt.artist,
       artists: attempt.artists,

@@ -171,7 +171,28 @@ export async function GET(req: NextRequest) {
 
         const lines = stdout.trim().split('\n');
         let detectedTitle = 'Imported YouTube Playlist';
-        const tracks: any[] = [];
+        interface ImportedPlaylistTrack {
+          id: string;
+          title: string;
+          artist: string;
+          album: string;
+          genre: string;
+          bpm: number;
+          duration: number;
+          mood: { x: number; y: number };
+          tags: string[];
+          coverSeed: number;
+          coverUrl?: string;
+          coverFallbacks?: string[];
+          waveform: number[];
+          streamUrl: string;
+          source: 'youtube';
+          catalogMeta?: boolean;
+          bitrate: string;
+          sampleRate: string;
+          recommendReason: string;
+        }
+        const tracks: ImportedPlaylistTrack[] = [];
         const seenIds = new Set<string>();
         let skippedUnavailableCount = 0;
 
@@ -299,7 +320,7 @@ export async function GET(req: NextRequest) {
       },
       req
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (isYtDlpBusyError(err)) {
       return corsJson(
         { error: 'Server busy: too many yt-dlp requests. Retry shortly.' },
@@ -308,8 +329,9 @@ export async function GET(req: NextRequest) {
       );
     }
     console.error('[PLAYLIST IMPORT ERROR]', err);
+    const message = err instanceof Error && err.message ? err.message : 'Failed to fetch playlist via yt-dlp';
     return corsJson(
-      { error: err?.message || 'Failed to fetch playlist via yt-dlp' },
+      { error: message },
       { status: 500 },
       req
     );

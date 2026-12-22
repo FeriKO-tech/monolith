@@ -484,9 +484,15 @@ export function isAnonNetworkOrTimeoutError(err: unknown, message: string): bool
 
 export function isLiveInnertubeInfo(info: unknown): boolean {
   if (!info || typeof info !== 'object') return false;
-  const obj = info as Record<string, any>;
-  const basic = obj.basic_info as Record<string, any> | undefined;
-  const playability = obj.playability_status as Record<string, any> | undefined;
+  const obj = info as Record<string, unknown>;
+  const basic =
+    obj.basic_info && typeof obj.basic_info === 'object'
+      ? (obj.basic_info as Record<string, unknown>)
+      : undefined;
+  const playability =
+    obj.playability_status && typeof obj.playability_status === 'object'
+      ? (obj.playability_status as Record<string, unknown>)
+      : undefined;
   return Boolean(
     basic?.is_live === true ||
       basic?.is_live_content === true ||

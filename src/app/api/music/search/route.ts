@@ -5,6 +5,7 @@ import { searchYoutubeWebVideos, type YtWebVideoCandidate } from '@/lib/youtube/
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   ArtistSummary,
+  NormalizedTrackItem,
   PlaylistSummary,
   fetchDirectYoutubeTrackById,
   isLiveYtItem,
@@ -22,10 +23,12 @@ import {
   searchSoundCloudPlaylists,
   searchSoundCloudTracks,
   searchSoundCloudUsers,
+  SoundCloudNormalizedTrack,
   SoundCloudPlaylistSummary,
   SoundCloudUserSummary,
 } from '@/lib/soundcloud';
 import {
+  CatalogTrackResult,
   extractSpotifyTrackId,
   fetchSpotifyTrackMetadata,
   resolveCatalogTrackAudio,
@@ -59,8 +62,40 @@ interface AudiusTrack {
   };
 }
 
+interface AudiusListResponse {
+  data?: AudiusTrack[];
+}
+
+interface SearchTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  artistUrl?: string;
+  artistRefs?: Array<{ name: string; id?: string }>;
+  album: string;
+  genre: string;
+  bpm: number;
+  duration: number;
+  mood: { x: number; y: number };
+  tags: string[];
+  coverSeed: number;
+  coverUrl?: string;
+  coverFallbacks?: string[];
+  waveform: number[];
+  streamUrl: string;
+  source: 'youtube' | 'soundcloud' | 'spotify' | 'audius';
+  catalogMeta?: boolean;
+  externalUrl?: string;
+  bitrate: string;
+  sampleRate: string;
+  recommendReason?: string;
+  scTrackId?: string;
+  playbackCount?: number;
+}
+
 interface SearchResponsePayload {
-  tracks: any[];
+  tracks: SearchTrackItem[];
   artists: ArtistSummary[];
   playlists: PlaylistSummary[];
   count: number;
@@ -135,7 +170,7 @@ function toRankPlaylistInputs(
   return out;
 }
 
-function stripInternalTrackFields(tracks: any[]): any[] {
+function stripInternalTrackFields(tracks: SearchTrackItem[]): SearchTrackItem[] {
   return tracks.map((tr) => {
     if (!tr || !('artistRefs' in tr)) return tr;
     const clean = { ...tr };
@@ -227,7 +262,7 @@ async function enrichSongEntitiesForSearch(params: {
                   timeoutMs: ENTITY_ENRICH_TIMEOUT_MS - 150,
                   signal: params.signal,
                 })
-              : Promise.resolve([] as any[]),
+              : Promise.resolve([] as SoundCloudNormalizedTrack[]),
             includeSc && params.needPlaylists
               ? searchSoundCloudPlaylists(target.name, {
                   limit: 4,
@@ -363,7 +398,7 @@ function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): 
   });
 }
 
-async function fetchAudiusFast(endpoint: string): Promise<any | null> {
+async function fetchAudiusFast(endpoint: string): Promise<AudiusListResponse | null> {
   const startedAt = Date.now();
   for (const host of AUDIUS_HOSTS) {
     const elapsed = Date.now() - startedAt;
@@ -375,7 +410,7 @@ async function fetchAudiusFast(endpoint: string): Promise<any | null> {
         signal: AbortSignal.timeout(budget),
       });
       if (res.ok) {
-        return await res.json();
+        return (await res.json()) as AudiusListResponse;
       }
     } catch {
       // Try next healthy host quickly within budget
@@ -384,9 +419,9 @@ async function fetchAudiusFast(endpoint: string): Promise<any | null> {
   return null;
 }
 
-function normalizeAudiusTracks(audiusData: any): any[] {
+function normalizeAudiusTracks(audiusData: AudiusListResponse | null): SearchTrackItem[] {
   if (!audiusData?.data || !Array.isArray(audiusData.data)) return [];
-  return audiusData.data.slice(0, 20).map((t: AudiusTrack) => {
+  return audiusData.data.slice(0, 20).map((t: AudiusTrack): SearchTrackItem => {
     const coverUrl =
       t.artwork?.['480x480'] ||
       t.artwork?.['1000x1000'] ||
@@ -433,7 +468,7 @@ function normalizeAudiusTracks(audiusData: any): any[] {
 async function fetchYoutubeSearchEmergencyFallback(
   targetQuery: string,
   timeoutMs: number
-): Promise<any[]> {
+): Promise<NormalizedTrackItem[]> {
   if (!targetQuery || timeoutMs < 350) return [];
 
   const fallbackQuery = buildYoutubeWebFallbackQuery(targetQuery);
@@ -490,7 +525,7 @@ async function fetchYoutubeSearchEmergencyFallback(
         coverFallbacks: fallbacks,
         waveform: generateSyntheticWaveform(v.videoId, 100),
         streamUrl: `/api/music/stream?provider=youtube&id=${v.videoId}`,
-        source: 'youtube',
+        source: 'youtube' as const,
         bitrate: '256 kbps',
         sampleRate: '48.0 kHz',
       };
@@ -513,7 +548,7 @@ async function fetchYoutubeTracksFast(
     needPlaylists: boolean;
   }
 ): Promise<{
-  tracks: any[];
+  tracks: NormalizedTrackItem[];
   artists: ArtistSummary[];
   playlists: PlaylistSummary[];
   debug: { initMs: number; musicMs: number; videoMs: number; fallbackMs: number };
@@ -536,7 +571,7 @@ async function fetchYoutubeTracksFast(
 
   const ytStartedAt = performance.now();
   const ytFastFallback = {
-    tracks: [] as any[],
+    tracks: [] as NormalizedTrackItem[],
     artists: [] as ArtistSummary[],
     playlists: [] as PlaylistSummary[],
     debug: { initMs: 0, musicMs: 0, videoMs: 0 },
@@ -694,7 +729,7 @@ export async function GET(req: NextRequest) {
           timeoutMs: 3500,
           signal: req.signal,
         });
-        let resolvedTracks: any[] = scResolved?.tracks || [];
+        let resolvedTracks: SearchTrackItem[] = scResolved?.tracks || [];
         // If a pasted single SoundCloud URL is a Go+ SNIP preview, auto-resolve full audio via cascade
         if (resolvedTracks.length === 0 && scResolved?.snipTracks?.[0]) {
           const snip = scResolved.snipTracks[0];
@@ -726,7 +761,7 @@ export async function GET(req: NextRequest) {
           timeoutMs: 2500,
           signal: req.signal,
         });
-        let resolvedTracks: any[] = [];
+        let resolvedTracks: SearchTrackItem[] = [];
         if (meta) {
           const audioTrack = await resolveCatalogTrackAudio(
             {
@@ -864,7 +899,7 @@ export async function GET(req: NextRequest) {
       const targetYtQuery = query || (needYtTracks ? DEFAULT_YT_QUERY : '');
       const needAnyYt = (needYtTracks || needArtists || needPlaylists) && Boolean(targetYtQuery);
 
-      const audiusTask: Promise<any[]> = needAudius
+      const audiusTask: Promise<SearchTrackItem[]> = needAudius
         ? raceWithTimeout(
             fetchAudiusFast(
               query && source !== 'trending'
@@ -876,7 +911,7 @@ export async function GET(req: NextRequest) {
           )
         : Promise.resolve([]);
 
-      const soundCloudTask: Promise<any[]> = needSoundCloud
+      const soundCloudTask: Promise<SoundCloudNormalizedTrack[]> = needSoundCloud
         ? raceWithTimeout(
             searchSoundCloudTracks(query || DEFAULT_YT_QUERY, {
               limit: 14,
@@ -888,7 +923,7 @@ export async function GET(req: NextRequest) {
           )
         : Promise.resolve([]);
 
-      const catalogTask: Promise<any[]> = needOfficialCatalog
+      const catalogTask: Promise<CatalogTrackResult[]> = needOfficialCatalog
         ? raceWithTimeout(
             searchSpotifyCatalog(query, {
               limit: 10,
@@ -925,7 +960,7 @@ export async function GET(req: NextRequest) {
         : Promise.resolve([]);
 
       const emptyYtResult = {
-        tracks: [] as any[],
+        tracks: [] as NormalizedTrackItem[],
         artists: [] as ArtistSummary[],
         playlists: [] as PlaylistSummary[],
         debug: { initMs: 0, musicMs: 0, videoMs: 0, fallbackMs: 0 },
@@ -972,7 +1007,7 @@ export async function GET(req: NextRequest) {
           ? ytTracks.filter((t) => t?.source === 'youtube')
           : source === 'audius' || source === 'trending'
           ? audiusTracks
-          : mergeMultiProviderSearchTracks({
+          : mergeMultiProviderSearchTracks<SearchTrackItem>({
               query,
               youtubeTracks: ytTracks,
               soundcloudTracks: scTracks,

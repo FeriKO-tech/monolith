@@ -305,8 +305,8 @@ export function startAutoDjTempoRampOnHost(
     const clampedRate = Math.max(0.5, Math.min(2.0, host.getPlaybackRate() * ratio));
     deck.audio.playbackRate = clampedRate;
     deck.audio.preservesPitch = true;
-    (deck.audio as any).webkitPreservesPitch = true;
-    (deck.audio as any).mozPreservesPitch = true;
+    deck.audio.webkitPreservesPitch = true;
+    deck.audio.mozPreservesPitch = true;
   };
 
   applyDeckRate(startRatio);

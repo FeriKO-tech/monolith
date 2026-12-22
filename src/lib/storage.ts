@@ -67,6 +67,16 @@ export interface StoredOnlineTrack {
   savedAt: number;
 }
 
+export type CachedPlaylistTrack = Omit<StoredOnlineTrack, 'waveform' | 'savedAt'> & {
+  savedAt?: number;
+};
+
+export interface PlaylistTrackInput extends Omit<StoredOnlineTrack, 'savedAt'> {
+  savedAt?: number;
+  buffer?: unknown;
+  localFile?: unknown;
+}
+
 export interface SerializedPlaylist {
   id: string;
   name: string;
@@ -75,7 +85,7 @@ export interface SerializedPlaylist {
   collabPlaylistId?: string;
   importSource?: PlaylistImportSource;
   trackIds: string[];
-  cachedTracks?: Omit<StoredOnlineTrack, 'waveform'>[];
+  cachedTracks?: CachedPlaylistTrack[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -795,10 +805,14 @@ export function loadOnlineTracksFromStorage(): StoredOnlineTrack[] {
   try {
     const data = localStorage.getItem(ONLINE_SAVED_KEY);
     if (!data) return [];
-    const parsed = JSON.parse(data);
-    return parsed.map((t: any) => ({
+    const parsed: unknown = JSON.parse(data);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as StoredOnlineTrack[]).map((t) => ({
       ...t,
-      waveform: t.waveform && t.waveform.length > 0 ? t.waveform : generateSyntheticWaveform(t.id, 100),
+      waveform:
+        t.waveform && t.waveform.length > 0
+          ? t.waveform
+          : generateSyntheticWaveform(t.id, 100),
     }));
   } catch {
     return [];
@@ -914,7 +928,7 @@ export function savePlaylistsToStorage(
     importSource?: PlaylistImportSource;
     createdAt?: number;
     updatedAt?: number;
-    tracks: any[];
+    tracks: PlaylistTrackInput[];
   }[],
   options?: { immediate?: boolean }
 ): void {

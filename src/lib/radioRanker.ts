@@ -54,7 +54,7 @@ export interface RadioCandidateTrack {
   source?: string;
   coverUrl?: string;
   tags?: string[];
-  [key: string]: unknown;
+  recommendReason?: string;
 }
 
 export interface RadioRankOptions {

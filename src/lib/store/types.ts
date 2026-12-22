@@ -49,6 +49,8 @@ export type MoodTag =
   | 'intense'
   | 'atmospheric';
 
+export type TrackTag = MoodTag | (string & {});
+
 export type Page =
   | 'discover'
   | 'sonic-radar'
@@ -92,7 +94,7 @@ export interface TrackItem {
   bpm: number;
   duration: number;
   mood: { x: number; y: number };
-  tags: MoodTag[];
+  tags: TrackTag[];
   coverSeed: number;
   coverUrl?: string;
   coverFallbacks?: string[];

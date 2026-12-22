@@ -3,6 +3,7 @@ import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { extractCleanVideoId, getAnonymousInnertube } from '@/lib/yt-recommend';
 import { withTimeout } from '@/lib/yt-music-helpers';
+import { asRecord, readArray, readRecord, readString } from '@/lib/typeGuards';
 import {
   cleanArtistForLyrics,
   cleanTrackTitleForLyrics,
@@ -98,17 +99,75 @@ function setCachedServerLyrics(key: string, value: LyricsResult): void {
   });
 }
 
-async function fetchJsonWithTimeout(
+interface LrclibRawItem {
+  id?: string | number;
+  trackName?: string;
+  name?: string;
+  artistName?: string;
+  duration?: number;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  instrumental?: boolean;
+  statusCode?: number;
+}
+
+interface NeteaseSongItem {
+  id?: number | string;
+  name?: string;
+  duration?: number;
+  artists?: Array<{ name?: string }>;
+}
+
+interface NeteaseSearchResponse {
+  result?: {
+    songs?: NeteaseSongItem[];
+  };
+}
+
+interface NeteaseLyricResponse {
+  lrc?: {
+    lyric?: string;
+  };
+}
+
+interface GeniusHitResult {
+  url?: string;
+  title?: string;
+  artist_names?: string;
+  primary_artist?: {
+    name?: string;
+  };
+}
+
+interface GeniusSearchSection {
+  type?: string;
+  hits?: Array<{
+    type?: string;
+    result?: GeniusHitResult;
+  }>;
+}
+
+interface GeniusSearchResponse {
+  response?: {
+    sections?: GeniusSearchSection[];
+  };
+}
+
+interface LyricsOvhResponse {
+  lyrics?: string;
+}
+
+async function fetchJsonWithTimeout<T = unknown>(
   url: string,
   init: RequestInit,
   timeoutMs = SOURCE_TIMEOUT_MS
-): Promise<any | null> {
+): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
     if (!res.ok) return null;
-    return await res.json().catch(() => null);
+    return (await res.json().catch(() => null)) as T | null;
   } catch {
     return null;
   } finally {
@@ -134,7 +193,7 @@ async function fetchTextWithTimeout(
   }
 }
 
-function toCandidate(item: any, idx: number, source: LyricsSource): LyricsCandidate {
+function toCandidate(item: LrclibRawItem, idx: number, source: LyricsSource): LyricsCandidate {
   const syncedStr =
     typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim().length > 0
       ? item.syncedLyrics
@@ -156,7 +215,7 @@ function toCandidate(item: any, idx: number, source: LyricsSource): LyricsCandid
 }
 
 function buildResultFromLrclibItem(
-  item: any,
+  item: LrclibRawItem,
   fallbackArtist: string,
   fallbackTitle: string,
   candidates: LyricsCandidate[]
@@ -198,9 +257,13 @@ async function resolveFromLrclib(params: {
   album?: string;
 }): Promise<{ best: LyricsResult | null; candidates: LyricsCandidate[] }> {
   const { attempts, fallbackArtist, fallbackTitle, duration, album } = params;
-  const allCandidatesMap = new Map<string, { item: any; score: number }>();
+  const allCandidatesMap = new Map<string, { item: LrclibRawItem; score: number }>();
 
-  const registerItems = (items: any[], attempt: LyricsSearchAttempt, strictArtist: boolean) => {
+  const registerItems = (
+    items: LrclibRawItem[],
+    attempt: LyricsSearchAttempt,
+    strictArtist: boolean
+  ) => {
     if (!Array.isArray(items)) return;
     for (const item of items) {
       const score = scoreLyricsCandidate(item, {
@@ -253,12 +316,12 @@ async function resolveFromLrclib(params: {
       if (duration && duration > 0) qs.set('duration', String(Math.round(duration)));
 
       const [exactRes, searchRes] = await Promise.allSettled([
-        fetchJsonWithTimeout(
+        fetchJsonWithTimeout<LrclibRawItem>(
           `https://lrclib.net/api/get?${qs.toString()}`,
           { headers: LRCLIB_HEADERS },
           SOURCE_TIMEOUT_MS
         ),
-        fetchJsonWithTimeout(
+        fetchJsonWithTimeout<LrclibRawItem[]>(
           `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${primaryArtist}`)}`,
           { headers: LRCLIB_HEADERS },
           SOURCE_TIMEOUT_MS
@@ -283,7 +346,7 @@ async function resolveFromLrclib(params: {
       }
       const settled = await Promise.allSettled(
         parallelQueries.map((q) =>
-          fetchJsonWithTimeout(
+          fetchJsonWithTimeout<LrclibRawItem[]>(
             `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
             { headers: LRCLIB_HEADERS },
             SOURCE_TIMEOUT_MS
@@ -321,18 +384,22 @@ function extractYtMusicLyricsFromRaw(root: unknown): {
   let plainText = '';
   const visited = new Set<unknown>();
 
-  const readRunsText = (node: any): string => {
+  const readRunsText = (node: unknown): string => {
     if (!node) return '';
     if (typeof node === 'string') return node;
-    if (typeof node.simpleText === 'string') return node.simpleText;
-    if (typeof node.text === 'string') return node.text;
-    if (Array.isArray(node.runs)) {
-      return node.runs.map((r: any) => (typeof r?.text === 'string' ? r.text : '')).join('');
+    const rec = asRecord(node);
+    if (!rec) return '';
+    const simple = readString(rec, 'simpleText');
+    if (simple !== undefined) return simple;
+    const text = readString(rec, 'text');
+    if (text !== undefined) return text;
+    if (Array.isArray(rec.runs)) {
+      return rec.runs.map((r) => readString(asRecord(r), 'text') ?? '').join('');
     }
     return '';
   };
 
-  const walk = (node: any, depth = 0) => {
+  const walk = (node: unknown, depth = 0) => {
     if (!node || typeof node !== 'object' || depth > 18 || visited.has(node)) return;
     visited.add(node);
 
@@ -341,12 +408,16 @@ function extractYtMusicLyricsFromRaw(root: unknown): {
       return;
     }
 
+    const rec = node as Record<string, unknown>;
+
     // Check timed lyrics array (timedLyricsData / cueGroup) with both startTime & endTime!
-    if (Array.isArray(node.timedLyricsData)) {
-      for (const entry of node.timedLyricsData) {
+    if (Array.isArray(rec.timedLyricsData)) {
+      for (const rawEntry of rec.timedLyricsData) {
+        const entry = asRecord(rawEntry);
+        const cueRange = readRecord(entry, 'cueRange');
         const lineText = String(entry?.lyricLine || '').trim();
-        const startMs = Number(entry?.cueRange?.startTimeMilliseconds);
-        const endMs = Number(entry?.cueRange?.endTimeMilliseconds);
+        const startMs = Number(cueRange?.startTimeMilliseconds);
+        const endMs = Number(cueRange?.endTimeMilliseconds);
         if (lineText && Number.isFinite(startMs) && startMs >= 0) {
           const startSec = Math.round((startMs / 1000) * 1000) / 1000;
           const endSec =
@@ -363,14 +434,15 @@ function extractYtMusicLyricsFromRaw(root: unknown): {
     }
 
     // Check MusicDescriptionShelf plain lyrics
-    if (node.musicDescriptionShelfRenderer?.description && !plainText) {
-      const desc = readRunsText(node.musicDescriptionShelfRenderer.description).trim();
+    const descShelf = readRecord(rec, 'musicDescriptionShelfRenderer');
+    if (descShelf?.description && !plainText) {
+      const desc = readRunsText(descShelf.description).trim();
       if (desc.length >= 20) {
         plainText = desc;
       }
     }
 
-    for (const val of Object.values(node)) {
+    for (const val of Object.values(rec)) {
       if (val && typeof val === 'object') {
         walk(val, depth + 1);
       }
@@ -409,35 +481,41 @@ async function resolveFromYouTubeMusic(
 
     // Step A: Raw /next -> find MUSIC_PAGE_TYPE_TRACK_LYRICS browseId -> /browse
     try {
-      const nextRaw: any = await withTimeout(
+      const nextRaw: unknown = await withTimeout(
         yt.actions.execute('/next', { videoId: cleanId, client: 'YTMUSIC' }),
         SOURCE_TIMEOUT_MS,
         'YTMusic lyrics next'
       );
 
       let lyricsBrowseId = '';
-      const tabs =
-        nextRaw?.data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-          ?.watchNextTabbedResultsRenderer?.tabs;
-      if (Array.isArray(tabs)) {
-        for (const tab of tabs) {
-          const ep = tab?.tabRenderer?.endpoint?.browseEndpoint;
-          const pageType =
-            ep?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
-          if (pageType === 'MUSIC_PAGE_TYPE_TRACK_LYRICS' && typeof ep?.browseId === 'string') {
-            lyricsBrowseId = ep.browseId;
-            break;
-          }
+      const nextData = readRecord(asRecord(nextRaw), 'data');
+      const contents = readRecord(nextData, 'contents');
+      const watchNext = readRecord(contents, 'singleColumnMusicWatchNextResultsRenderer');
+      const tabbed = readRecord(watchNext, 'tabbedRenderer');
+      const tabbedResults = readRecord(tabbed, 'watchNextTabbedResultsRenderer');
+      const tabs = readArray(tabbedResults, 'tabs');
+      for (const tab of tabs) {
+        const ep = readRecord(
+          readRecord(readRecord(asRecord(tab), 'tabRenderer'), 'endpoint'),
+          'browseEndpoint'
+        );
+        const configs = readRecord(ep, 'browseEndpointContextSupportedConfigs');
+        const musicConfig = readRecord(configs, 'browseEndpointContextMusicConfig');
+        const pageType = readString(musicConfig, 'pageType');
+        const browseId = readString(ep, 'browseId');
+        if (pageType === 'MUSIC_PAGE_TYPE_TRACK_LYRICS' && browseId) {
+          lyricsBrowseId = browseId;
+          break;
         }
       }
 
       if (lyricsBrowseId) {
-        const browseRaw: any = await withTimeout(
+        const browseRaw: unknown = await withTimeout(
           yt.actions.execute('/browse', { browseId: lyricsBrowseId, client: 'YTMUSIC' }),
           SOURCE_TIMEOUT_MS,
           'YTMusic lyrics browse'
         );
-        const extracted = extractYtMusicLyricsFromRaw(browseRaw?.data);
+        const extracted = extractYtMusicLyricsFromRaw(readRecord(asRecord(browseRaw), 'data'));
         if (extracted.syncedLyrics && extracted.syncedLyrics.length > 0) {
           return {
             success: true,
@@ -469,16 +547,18 @@ async function resolveFromYouTubeMusic(
     }
 
     // Step B: High-level yt.music.getLyrics fallback
-    const shelf: any = await withTimeout(
+    const shelf: unknown = await withTimeout(
       yt.music.getLyrics(cleanId),
       SOURCE_TIMEOUT_MS,
       'YTMusic getLyrics'
     );
+    const shelfDesc = readRecord(asRecord(shelf), 'description');
+    const descText = readString(shelfDesc, 'text');
     const desc =
-      typeof shelf?.description?.text === 'string'
-        ? shelf.description.text.trim()
-        : typeof shelf?.description?.toString === 'function'
-        ? String(shelf.description.toString()).trim()
+      descText !== undefined
+        ? descText.trim()
+        : shelfDesc && typeof shelfDesc.toString === 'function'
+        ? String(shelfDesc.toString()).trim()
         : '';
 
     if (desc && desc.length >= 20 && desc !== '[object Object]') {
@@ -530,12 +610,12 @@ async function resolveFromNetease(params: {
     query
   )}&type=1&offset=0&total=true&limit=8`;
 
-  const searchJson = await fetchJsonWithTimeout(
+  const searchJson = await fetchJsonWithTimeout<NeteaseSearchResponse>(
     searchUrl,
     { headers: NETEASE_HEADERS },
     SOURCE_TIMEOUT_MS
   );
-  const songs: any[] = searchJson?.result?.songs;
+  const songs = searchJson?.result?.songs;
   if (!Array.isArray(songs) || songs.length === 0) return null;
 
   let bestSong: { id: number; name: string; artist: string; score: number } | null = null;
@@ -544,7 +624,7 @@ async function resolveFromNetease(params: {
     const songId = Number(song?.id);
     const songName = String(song?.name || '').trim();
     const songArtists = Array.isArray(song?.artists)
-      ? song.artists.map((a: any) => String(a?.name || '').trim()).filter(Boolean)
+      ? song.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
       : [];
     const songArtistStr = songArtists.join(', ');
     if (!Number.isFinite(songId) || songId <= 0 || !songName || !songArtistStr) continue;
@@ -575,7 +655,7 @@ async function resolveFromNetease(params: {
 
   if (!bestSong) return null;
 
-  const lyricJson = await fetchJsonWithTimeout(
+  const lyricJson = await fetchJsonWithTimeout<NeteaseLyricResponse>(
     `https://music.163.com/api/song/lyric?id=${bestSong.id}&lv=1&tv=-1`,
     { headers: NETEASE_HEADERS },
     SOURCE_TIMEOUT_MS
@@ -654,13 +734,14 @@ async function resolveVideoNextAttribution(videoId: string): Promise<VideoNextAt
 
   try {
     const yt = await withTimeout(getAnonymousInnertube(), 2200, 'Innertube attribution init');
-    const nextRes: any = await withTimeout(
+    const nextRes: unknown = await withTimeout(
       yt.actions.execute('/next', { videoId: cleanId, client: 'WEB' }),
       2600,
       'YouTube WEB /next attribution'
     );
 
-    const details = extractVideoDetailsFromYtNextRaw(nextRes?.data ?? nextRes);
+    const nextPayload = readRecord(asRecord(nextRes), 'data') ?? nextRes;
+    const details = extractVideoDetailsFromYtNextRaw(nextPayload);
     // Explicit description credits ("Song: / Artist:") come first so mashup Content ID claims
     // never push them out of the slice, and Stage B queries all extracted identities in parallel.
     if (details.description) {
@@ -718,17 +799,17 @@ async function resolveFromPlainFallbacks(params: {
   if (!title || !primaryArtist) return null;
 
   const geniusTask = (async (): Promise<LyricsResult | null> => {
-    const geniusSearch = await fetchJsonWithTimeout(
+    const geniusSearch = await fetchJsonWithTimeout<GeniusSearchResponse>(
       `https://genius.com/api/search/multi?per_page=8&q=${encodeURIComponent(
         `${primaryArtist} ${title}`
       )}`,
       { headers: BROWSER_HEADERS },
       PLAIN_FALLBACK_TIMEOUT_MS
     );
-    const sections: any[] = geniusSearch?.response?.sections;
+    const sections = geniusSearch?.response?.sections;
     if (!Array.isArray(sections)) return null;
 
-    const songHits: any[] = [];
+    const songHits: GeniusHitResult[] = [];
     for (const sec of sections) {
       if (sec?.type === 'song' || sec?.type === 'top_hit') {
         for (const hit of Array.isArray(sec?.hits) ? sec.hits : []) {
@@ -776,7 +857,7 @@ async function resolveFromPlainFallbacks(params: {
   })();
 
   const ovhTask = (async (): Promise<LyricsResult | null> => {
-    const ovh = await fetchJsonWithTimeout(
+    const ovh = await fetchJsonWithTimeout<LyricsOvhResponse>(
       `https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`,
       { headers: BROWSER_HEADERS },
       PLAIN_FALLBACK_TIMEOUT_MS
