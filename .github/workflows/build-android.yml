@@ -22,6 +22,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Require release signing secrets on tag builds
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          MISSING=()
+          [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] && MISSING+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "${ANDROID_KEY_ALIAS:-}" ] && MISSING+=("ANDROID_KEY_ALIAS")
+          [ -z "${ANDROID_KEY_PASSWORD:-}" ] && MISSING+=("ANDROID_KEY_PASSWORD")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Release build for tag ${GITHUB_REF_NAME} requires Android release signing secrets. Missing: ${MISSING[*]}. Refusing to build or upload a debug APK to GitHub Releases."
+            exit 1
+          fi
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -84,9 +103,18 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
+          set -euo pipefail
           cd android
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+          trap 'rm -f app/monolith-release.jks' EXIT
+
+          IS_TAG_RELEASE=false
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            IS_TAG_RELEASE=true
+          fi
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/monolith-release.jks
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/monolith-release.jks" \
@@ -94,6 +122,10 @@ jobs:
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
             RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            if [ -z "$RELEASE_APK" ]; then
+              echo "::error::Gradle assembleRelease succeeded but no release APK was found."
+              exit 1
+            fi
             if [[ "$RELEASE_APK" == *"unsigned"* ]]; then
               BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
               if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/zipalign" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
@@ -106,13 +138,18 @@ jobs:
                   --out ../ECHOLITH-android.apk \
                   app/build/outputs/apk/release/app-release-aligned.apk
               else
-                cp "$RELEASE_APK" ../ECHOLITH-android.apk
+                echo "::error::Gradle produced an unsigned release APK and Android build-tools (zipalign/apksigner) are unavailable. Refusing to publish an unsigned APK."
+                exit 1
               fi
             else
               cp "$RELEASE_APK" ../ECHOLITH-android.apk
             fi
-            rm -f app/monolith-release.jks
           else
+            if [ "$IS_TAG_RELEASE" = "true" ]; then
+              echo "::error::Missing Android release signing secrets on tag build (${GITHUB_REF}). Refusing to fall back to a debug APK."
+              exit 1
+            fi
+            echo "::warning::Android release signing secrets are not set; building debug APK for manual workflow_dispatch test run only."
             ./gradlew assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../ECHOLITH-android.apk
           fi

@@ -46,11 +46,8 @@ COPY --from=builder /app/scripts/recognize_audio.py ./scripts/recognize_audio.py
 COPY --from=builder /app/scripts/transcribe_audio.py ./scripts/transcribe_audio.py
 COPY --from=builder /app/scripts/server-entry.mjs ./scripts/server-entry.mjs
 
-RUN mkdir -p /tmp/yts /app/data \
-    && chmod 777 /app/data \
-    && npm install --prefix /tmp/yts --no-audit --no-fund yt-search \
-    && cp -rn /tmp/yts/node_modules/. /app/node_modules/ \
-    && rm -rf /tmp/yts
+RUN mkdir -p /app/data \
+    && chmod 777 /app/data
 
 EXPOSE 3000
 

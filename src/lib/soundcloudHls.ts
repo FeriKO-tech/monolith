@@ -490,6 +490,45 @@ export function isAllowedSoundCloudHlsUrl(rawUrl: string): URL | null {
   }
 }
 
+const globalScHlsSecretState = globalThis as typeof globalThis & {
+  __monolithScHlsTokenSecret?: string;
+  __monolithScHlsMissingSecretLogged?: boolean;
+};
+
+/**
+ * Resolve the dedicated HMAC signing secret for SoundCloud HLS proxy tokens.
+ * Reads ONLY `SC_HLS_TOKEN_SECRET` (never falls back to `MONOLITH_ADMIN_TOKEN`).
+ * When unset, logs an explicit error in production and falls back to an ephemeral
+ * per-process random 256-bit secret so local runs and tests keep working safely.
+ */
+export function resolveSoundCloudHlsSigningSecret(
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const configured = (env.SC_HLS_TOKEN_SECRET || '').trim();
+  if (configured) {
+    return configured;
+  }
+
+  if (env.NODE_ENV === 'production' && !globalScHlsSecretState.__monolithScHlsMissingSecretLogged) {
+    globalScHlsSecretState.__monolithScHlsMissingSecretLogged = true;
+    console.error(
+      '[SC-HLS SECURITY] SC_HLS_TOKEN_SECRET is not set in production. ' +
+        'Falling back to an ephemeral per-process secret (tokens will invalidate on restart). ' +
+        'Configure a dedicated SC_HLS_TOKEN_SECRET; MONOLITH_ADMIN_TOKEN is never used.'
+    );
+  }
+
+  if (!globalScHlsSecretState.__monolithScHlsTokenSecret) {
+    globalScHlsSecretState.__monolithScHlsTokenSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalScHlsSecretState.__monolithScHlsTokenSecret;
+}
+
+export function resetSoundCloudHlsSigningSecretForTests(): void {
+  delete globalScHlsSecretState.__monolithScHlsTokenSecret;
+  delete globalScHlsSecretState.__monolithScHlsMissingSecretLogged;
+}
+
 export function signSoundCloudHlsProxyToken(
   targetUrl: string,
   expUnixSec: number,

@@ -60,8 +60,6 @@ const nextConfig: NextConfig = {
         cacheComponents: true,
         partialPrefetching: true,
         serverExternalPackages: [
-          'yt-search',
-          'cheerio',
           'youtubei.js',
           'undici',
           '@huggingface/transformers',

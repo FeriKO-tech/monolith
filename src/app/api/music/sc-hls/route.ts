@@ -3,7 +3,6 @@
 // directly over ReadableStream with zero disk caching and zero ffmpeg CPU usage.
 // Protected against SSRF via strict SoundCloud CDN host allowlist + short-TTL HMAC signature.
 
-import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse, enforceCors, getCorsHeaders } from '@/lib/cors';
 import { guardApiRequest, peekRateLimit, RATE_LIMITS } from '@/lib/rateLimit';
@@ -23,6 +22,7 @@ import {
 } from '@/lib/soundcloud';
 import {
   isAllowedSoundCloudHlsUrl,
+  resolveSoundCloudHlsSigningSecret,
   rewriteSoundCloudHlsPlaylist,
   signSoundCloudHlsProxyToken,
   verifySoundCloudHlsProxyToken,
@@ -36,23 +36,6 @@ import {
 const SC_HLS_TOKEN_TTL_SEC = 20 * 60; // 20 minutes
 const SC_HLS_SEGMENT_TIMEOUT_MS = 6_000;
 const VALID_RANGE_RE = /^bytes=\d*-\d*$/i;
-
-const globalScHlsSecret = globalThis as typeof globalThis & {
-  __monolithScHlsTokenSecret?: string;
-};
-
-function getScHlsSigningSecret(): string {
-  const configured = (
-    process.env.SC_HLS_TOKEN_SECRET ||
-    process.env.MONOLITH_ADMIN_TOKEN ||
-    ''
-  ).trim();
-  if (configured) return configured;
-  if (!globalScHlsSecret.__monolithScHlsTokenSecret) {
-    globalScHlsSecret.__monolithScHlsTokenSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return globalScHlsSecret.__monolithScHlsTokenSecret;
-}
 
 function buildProgressiveFallbackRedirect(
   scId: string,
@@ -223,7 +206,7 @@ export async function GET(req: NextRequest) {
       return corsJson({ error: 'Forbidden HLS segment origin' }, { status: 403 }, req);
     }
 
-    const secret = getScHlsSigningSecret();
+    const secret = resolveSoundCloudHlsSigningSecret();
     if (!verifySoundCloudHlsProxyToken(publicSafeUrl.toString(), exp, sig, secret, ctTag)) {
       return corsJson({ error: 'Expired or invalid HLS segment token' }, { status: 403 }, req);
     }
@@ -395,7 +378,7 @@ export async function GET(req: NextRequest) {
       const isMp4 =
         (resolved.mimeType || '').toLowerCase().includes('mp4') || Boolean(media.initSegment);
       const ctTag: 'mp4' | 'mp3' = isMp4 ? 'mp4' : 'mp3';
-      const secret = getScHlsSigningSecret();
+      const secret = resolveSoundCloudHlsSigningSecret();
       const exp = Math.floor(Date.now() / 1000) + SC_HLS_TOKEN_TTL_SEC;
 
       const rewritten = rewriteSoundCloudHlsPlaylist(media, {

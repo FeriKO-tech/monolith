@@ -1,6 +1,6 @@
 // ECHOLITH - YouTube Stream Resolver Facade & Unified Cascade Pipeline
 import dns from 'node:dns';
-import ytSearch from 'yt-search';
+import { searchYoutubeWebVideos, type YtWebSearchResult } from './youtube/webSearch';
 import { checkMemoryThresholdAndAlert } from './telegramAlerts';
 import { isYtProxyEnabled } from './ytProxy';
 import {
@@ -556,18 +556,14 @@ async function resolveDirectYtStream(
   return attachToInflightDirectJob(jobEntry, signal);
 }
 
-async function runMirrorSearchWithTimeout(query: string): Promise<ytSearch.SearchResult | null> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const timeoutPromise = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), MIRROR_SEARCH_TIMEOUT_MS);
-  });
-
+async function runMirrorSearchWithTimeout(query: string): Promise<YtWebSearchResult | null> {
   try {
-    return await Promise.race([ytSearch(query), timeoutPromise]);
+    return await searchYoutubeWebVideos(query, {
+      timeoutMs: MIRROR_SEARCH_TIMEOUT_MS,
+      limit: 10,
+    });
   } catch {
     return null;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 

@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detectAudioStreamContainer,
   formatHlsByteRangeHeader,
   isAllowedSoundCloudHlsHost,
   isAllowedSoundCloudHlsUrl,
   parseHlsPlaylist,
+  resetSoundCloudHlsSigningSecretForTests,
+  resolveSoundCloudHlsSigningSecret,
   rewriteSoundCloudHlsPlaylist,
   shouldRunFfmpegRemuxForSoundCloudHls,
   signSoundCloudHlsProxyToken,
@@ -14,6 +16,11 @@ import {
 
 describe('soundcloudHls', () => {
   const playlistUrl = 'https://cf-hls-media.sndcdn.com/playlist/track-123/index.m3u8';
+
+  afterEach(() => {
+    resetSoundCloudHlsSigningSecretForTests();
+    vi.restoreAllMocks();
+  });
 
   it('parses and rewrites fMP4 playlist preserving #EXT-X-MAP, #EXT-X-BYTERANGE, and #EXTINF', () => {
     const rawM3u8 = [
@@ -189,5 +196,61 @@ describe('soundcloudHls', () => {
     expect(partial.contentRange).toBe('bytes 2-5/10');
     expect(Array.from(partial.body || [])).toEqual([2, 3, 4, 5]);
     expect(sliceBufferForHttpRange(payload, 'bytes=20-30').status).toBe(416);
+  });
+
+  it('never falls back to MONOLITH_ADMIN_TOKEN for sc-hls signing and logs an error in production when SC_HLS_TOKEN_SECRET is unset', () => {
+    const adminToken = 'admin-bearer-token-must-never-sign-hls';
+    const targetUrl = 'https://cf-hls-media.sndcdn.com/media/seg0.m4s';
+    const exp = 2_000_000_000;
+
+    // 1. In test/dev with only MONOLITH_ADMIN_TOKEN set, an ephemeral secret is generated instead
+    const testEnv = {
+      NODE_ENV: 'test',
+      MONOLITH_ADMIN_TOKEN: adminToken,
+    } as unknown as NodeJS.ProcessEnv;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const ephemeralSecret = resolveSoundCloudHlsSigningSecret(testEnv);
+    expect(ephemeralSecret).not.toBe(adminToken);
+    expect(ephemeralSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(resolveSoundCloudHlsSigningSecret(testEnv)).toBe(ephemeralSecret);
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    // Token signed with MONOLITH_ADMIN_TOKEN must be rejected by the sc-hls verifier
+    const adminSignedToken = signSoundCloudHlsProxyToken(targetUrl, exp, adminToken, 'mp4');
+    expect(
+      verifySoundCloudHlsProxyToken(targetUrl, exp, adminSignedToken, ephemeralSecret, 'mp4', exp - 10)
+    ).toBe(false);
+
+    const validToken = signSoundCloudHlsProxyToken(targetUrl, exp, ephemeralSecret, 'mp4');
+    expect(
+      verifySoundCloudHlsProxyToken(targetUrl, exp, validToken, ephemeralSecret, 'mp4', exp - 10)
+    ).toBe(true);
+
+    // 2. In production without SC_HLS_TOKEN_SECRET, logs an explicit error once and still ignores MONOLITH_ADMIN_TOKEN
+    resetSoundCloudHlsSigningSecretForTests();
+    const prodEnvMissing = {
+      NODE_ENV: 'production',
+      MONOLITH_ADMIN_TOKEN: adminToken,
+    } as unknown as NodeJS.ProcessEnv;
+    const prodEphemeral = resolveSoundCloudHlsSigningSecret(prodEnvMissing);
+    expect(prodEphemeral).not.toBe(adminToken);
+    expect(prodEphemeral).toMatch(/^[0-9a-f]{64}$/);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(String(errorSpy.mock.calls[0]?.[0] || '')).toContain('SC_HLS_TOKEN_SECRET');
+
+    // Second call reuses the same ephemeral secret without spamming logs
+    expect(resolveSoundCloudHlsSigningSecret(prodEnvMissing)).toBe(prodEphemeral);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Explicit SC_HLS_TOKEN_SECRET is always preferred over ephemeral/admin values
+    const prodEnvConfigured = {
+      NODE_ENV: 'production',
+      MONOLITH_ADMIN_TOKEN: adminToken,
+      SC_HLS_TOKEN_SECRET: '  dedicated-sc-hls-secret-value  ',
+    } as unknown as NodeJS.ProcessEnv;
+    expect(resolveSoundCloudHlsSigningSecret(prodEnvConfigured)).toBe(
+      'dedicated-sc-hls-secret-value'
+    );
   });
 });

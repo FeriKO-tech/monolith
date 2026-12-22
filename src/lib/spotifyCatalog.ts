@@ -1,7 +1,7 @@
 // ECHOLITH - Spotify Catalog Bridge & Cross-Provider Audio Cascade (YT Music -> YouTube UGC -> SoundCloud -> Audius)
 // Strictly lightweight HTTP fetch (zero yt-dlp, zero Playwright, zero ffmpeg) with bounded LRU caches.
 
-import ytSearch from 'yt-search';
+import { searchYoutubeWebVideos } from './youtube/webSearch';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { isLiveYtItem, searchYoutubeFastJSON } from './yt-music-helpers';
 import { filterMusicOnlyTracks } from './musicContentFilter';
@@ -522,19 +522,7 @@ async function searchYoutubeUgcFallback(
 ): Promise<CatalogTrackResult[]> {
   if (!query || timeoutMs < 350) return [];
   try {
-    const res = await Promise.race([
-      ytSearch(query) as Promise<{
-        videos?: Array<{
-          videoId?: string;
-          title?: string;
-          author?: { name?: string };
-          seconds?: number;
-          thumbnail?: string;
-          image?: string;
-        }>;
-      }>,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-    ]);
+    const res = await searchYoutubeWebVideos(query, { timeoutMs, limit: 15 });
     const vids = Array.isArray(res?.videos) ? res.videos.slice(0, 15) : [];
     const normalized = vids
       .filter((v) => Boolean(v?.videoId) && !isLiveYtItem(v))

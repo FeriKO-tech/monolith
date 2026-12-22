@@ -31,7 +31,7 @@ service cloud.firestore {
 
     // Public listener profiles (listening status, taste blend seeds, friendCode lookup)
     match /publicProfiles/{uid} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow write: if isOwner(uid);
     }
 
@@ -101,13 +101,19 @@ service cloud.firestore {
 
     // Synced Jam listening rooms
     match /jamRooms/{roomId} {
-      allow read, create, update: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid;
+      allow update: if isSignedIn() && request.resource.data.hostUid == resource.data.hostUid;
       allow delete: if isSignedIn() && resource.data.hostUid == request.auth.uid;
     }
 
     // Collaborative playlists
     match /collabPlaylists/{collabId} {
-      allow read, create, update: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn() && request.resource.data.ownerUid == resource.data.ownerUid;
       allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
     }
 

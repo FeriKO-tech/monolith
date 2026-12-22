@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
-import ytSearch from 'yt-search';
+import { searchYoutubeWebVideos, type YtWebVideoCandidate } from '@/lib/youtube/webSearch';
 import { generateSyntheticWaveform } from '@/lib/waveformUtils';
 import {
   ArtistSummary,
@@ -439,27 +439,18 @@ async function fetchYoutubeSearchEmergencyFallback(
   const fallbackQuery = buildYoutubeWebFallbackQuery(targetQuery);
   if (!fallbackQuery) return [];
 
-  let videos: {
-    videoId: string;
-    title: string;
-    author?: { name?: string };
-    seconds?: number;
-    thumbnail?: string;
-    image?: string;
-  }[] = [];
+  let videos: YtWebVideoCandidate[] = [];
 
-  // Last-resort HTML fallback via yt-search ONLY if YouTube Music failed or returned < 3 tracks
-  try {
-    const ytResults = await raceWithTimeout<{ videos?: typeof videos } | null>(
-      ytSearch(fallbackQuery) as Promise<{ videos?: typeof videos }>,
-      timeoutMs,
-      null
-    );
-    if (ytResults?.videos && Array.isArray(ytResults.videos) && ytResults.videos.length > 0) {
-      videos = ytResults.videos.slice(0, 24);
-    }
-  } catch (err) {
-    console.warn('[SEARCH yt-search fallback]', err instanceof Error ? err.message : err);
+  // Last-resort YouTube web fallback via youtubei.js ONLY if YouTube Music failed or returned < 3 tracks
+  const ytResults = await searchYoutubeWebVideos(fallbackQuery, {
+    timeoutMs,
+    limit: 24,
+    onError: (err) => {
+      console.warn('[SEARCH youtubei web fallback]', err instanceof Error ? err.message : err);
+    },
+  });
+  if (ytResults.videos.length > 0) {
+    videos = ytResults.videos.slice(0, 24);
   }
 
   if (videos.length === 0) return [];

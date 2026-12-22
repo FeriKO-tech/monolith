@@ -1,6 +1,6 @@
 // MONOLITH — Shared Anonymous YouTube Music Helpers & Bounded Caches
 import dns from 'node:dns';
-import ytSearch from 'yt-search';
+import { fetchYoutubeVideoFallbackMeta, searchYoutubeWebVideos } from './youtube/webSearch';
 import {
   cleanArtistName,
   extractCleanVideoId,
@@ -1017,21 +1017,14 @@ export async function fetchDirectYoutubeTrackById(
       thumbs = extractThumbnails({ thumbnails: basic.thumbnail });
     }
   } catch {
-    // Fall through to lightweight yt-search single-video lookup
+    // Fall through to lightweight youtubei.js / oEmbed single-video lookup
   }
 
   if (!title) {
     try {
-      const meta = await withTimeout(
-        ytSearch({ videoId }) as Promise<{
-          title?: string;
-          author?: { name?: string };
-          seconds?: number;
-          thumbnail?: string;
-          image?: string;
-        }>,
-        Math.min(2000, Math.max(900, timeoutMs)),
-        'Direct YouTube yt-search lookup'
+      const meta = await fetchYoutubeVideoFallbackMeta(
+        videoId,
+        Math.min(2000, Math.max(900, timeoutMs))
       );
       if (meta) {
         title = String(meta.title || '').trim();
@@ -1953,11 +1946,11 @@ export async function fetchArtistProfile(params: {
         }
       }
 
-      // 4B. yt-search fallback ONLY if still fewer than 6 verified tracks (strictly filtered)
+      // 4B. YouTube web fallback via youtubei.js ONLY if still fewer than 6 verified tracks (strictly filtered)
       if (topTracks.length + scoredCandidates.length < 6) {
         for (const q of fallbackQueries) {
           try {
-            const ytRes = await withTimeout(ytSearch(q), 3500, 'Artist yt-search fallback');
+            const ytRes = await searchYoutubeWebVideos(q, { timeoutMs: 3500, limit: 20 });
             for (const v of ytRes?.videos?.slice(0, 20) || []) {
               if (!v?.videoId) continue;
               const rawSec =
