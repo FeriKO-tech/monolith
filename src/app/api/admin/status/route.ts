@@ -12,6 +12,7 @@ import {
   getLastBackupTimestamp,
 } from '@/lib/telegramBackup';
 import { getMetricsSnapshot } from '@/lib/observability/metrics';
+import { listMusicSourceHealth } from '@/lib/music/musicSource';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -42,6 +43,7 @@ export async function GET(req: NextRequest) {
       ytdlpPool,
       cookiePool,
       lastBackupAt,
+      providerBreakers: listMusicSourceHealth(),
       metrics: getMetricsSnapshot(),
     },
     {

@@ -7,6 +7,7 @@ import { warmYtDlpDaemonOnce } from '@/lib/ytdlp';
 import { isYtProxyEnabled } from '@/lib/ytProxy';
 import { warmSoundCloudClientIdOnce } from '@/lib/soundcloud';
 import { isServerShuttingDown } from '@/lib/observability/shutdown';
+import { listMusicSourceHealth } from '@/lib/music/musicSource';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -43,11 +44,24 @@ export async function GET(req: NextRequest) {
   }
   void warmSoundCloudClientIdOnce();
 
+  const breakerHealth = listMusicSourceHealth();
+  const providerBreakers = Object.fromEntries(
+    Object.entries(breakerHealth).map(([id, snap]) => [
+      id,
+      {
+        state: snap.state,
+        consecutiveFailures: snap.consecutiveFailures,
+        nextAttemptAt: snap.nextAttemptAt,
+      },
+    ])
+  );
+
   return corsJson(
     {
       ok: true,
       service: 'monolith-node',
       ts: Date.now(),
+      providerBreakers,
     },
     {
       status: 200,

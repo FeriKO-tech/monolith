@@ -43,6 +43,11 @@ import {
   SearchRankPlaylistInput,
   SearchRankTrackInput,
 } from '@/lib/searchEntityRanking';
+import {
+  CircuitBreakerOpenError,
+  getProviderCircuitBreaker,
+} from '@/lib/music/circuitBreaker';
+import type { MusicSourceId } from '@/lib/music/musicSource';
 
 interface AudiusTrack {
   id: string;
@@ -396,6 +401,40 @@ function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): 
   return Promise.race([promise, timeoutPromise]).finally(() => {
     if (timer) clearTimeout(timer);
   });
+}
+
+async function executeWithProviderBreaker<T>(
+  providerId: MusicSourceId,
+  ms: number,
+  fn: () => Promise<T>,
+  fallbackValue: T
+): Promise<T> {
+  const breaker = getProviderCircuitBreaker(providerId);
+  try {
+    return await breaker.execute(
+      () =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new DOMException(`${providerId} search timed out after ${ms}ms`, 'TimeoutError'));
+          }, ms);
+          fn().then(
+            (val) => {
+              clearTimeout(timer);
+              resolve(val);
+            },
+            (err) => {
+              clearTimeout(timer);
+              reject(err);
+            }
+          );
+        })
+    );
+  } catch (err) {
+    if (err instanceof CircuitBreakerOpenError) {
+      return fallbackValue;
+    }
+    return fallbackValue;
+  }
 }
 
 async function fetchAudiusFast(endpoint: string): Promise<AudiusListResponse | null> {
@@ -789,11 +828,17 @@ export async function GET(req: NextRequest) {
       // Dedicated Spotify / Deezer Official Catalog Search mode
       if (source === 'spotify') {
         const catalogQuery = query || 'top hits';
-        const catalogTracks = await searchSpotifyCatalog(catalogQuery, {
-          limit: 15,
-          timeoutMs: SPOTIFY_CATALOG_TIMEOUT_MS,
-          signal: req.signal,
-        });
+        const catalogTracks = await executeWithProviderBreaker(
+          'spotify',
+          SPOTIFY_CATALOG_TIMEOUT_MS + 150,
+          () =>
+            searchSpotifyCatalog(catalogQuery, {
+              limit: 15,
+              timeoutMs: SPOTIFY_CATALOG_TIMEOUT_MS,
+              signal: req.signal,
+            }),
+          []
+        );
         jobDebug = `catalog=spotify,count=${catalogTracks.length}`;
         return {
           tracks: catalogTracks,
@@ -813,25 +858,43 @@ export async function GET(req: NextRequest) {
         const wantPlaylists = Boolean(query) && (filter === 'all' || filter === 'playlists');
         const [tracksRes, usersRes, playlistsRes] = await Promise.allSettled([
           wantTracks
-            ? searchSoundCloudTracks(scQuery, {
-                limit: 20,
-                timeoutMs: SOUNDCLOUD_ONLY_TIMEOUT_MS,
-                signal: req.signal,
-              })
+            ? executeWithProviderBreaker(
+                'soundcloud',
+                SOUNDCLOUD_ONLY_TIMEOUT_MS + 150,
+                () =>
+                  searchSoundCloudTracks(scQuery, {
+                    limit: 20,
+                    timeoutMs: SOUNDCLOUD_ONLY_TIMEOUT_MS,
+                    signal: req.signal,
+                  }),
+                []
+              )
             : Promise.resolve([]),
           wantArtists
-            ? searchSoundCloudUsers(scQuery, {
-                limit: 6,
-                timeoutMs: ENTITY_TIMEOUT_MS,
-                signal: req.signal,
-              })
+            ? executeWithProviderBreaker(
+                'soundcloud',
+                ENTITY_TIMEOUT_MS + 150,
+                () =>
+                  searchSoundCloudUsers(scQuery, {
+                    limit: 6,
+                    timeoutMs: ENTITY_TIMEOUT_MS,
+                    signal: req.signal,
+                  }),
+                []
+              )
             : Promise.resolve([]),
           wantPlaylists
-            ? searchSoundCloudPlaylists(scQuery, {
-                limit: 6,
-                timeoutMs: ENTITY_TIMEOUT_MS,
-                signal: req.signal,
-              })
+            ? executeWithProviderBreaker(
+                'soundcloud',
+                ENTITY_TIMEOUT_MS + 150,
+                () =>
+                  searchSoundCloudPlaylists(scQuery, {
+                    limit: 6,
+                    timeoutMs: ENTITY_TIMEOUT_MS,
+                    signal: req.signal,
+                  }),
+                []
+              )
             : Promise.resolve([]),
         ]);
         const scTracks = tracksRes.status === 'fulfilled' ? tracksRes.value : [];
@@ -900,61 +963,76 @@ export async function GET(req: NextRequest) {
       const needAnyYt = (needYtTracks || needArtists || needPlaylists) && Boolean(targetYtQuery);
 
       const audiusTask: Promise<SearchTrackItem[]> = needAudius
-        ? raceWithTimeout(
-            fetchAudiusFast(
-              query && source !== 'trending'
-                ? `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`
-                : '/v1/tracks/trending?app_name=MONOLITH'
-            ).then(normalizeAudiusTracks),
+        ? executeWithProviderBreaker(
+            'audius',
             AUDIUS_TIMEOUT_MS,
+            async () => {
+              const res = await fetchAudiusFast(
+                query && source !== 'trending'
+                  ? `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`
+                  : '/v1/tracks/trending?app_name=MONOLITH'
+              );
+              if (!res) {
+                throw new Error('Audius upstream hosts unavailable');
+              }
+              return normalizeAudiusTracks(res);
+            },
             []
           )
         : Promise.resolve([]);
 
       const soundCloudTask: Promise<SoundCloudNormalizedTrack[]> = needSoundCloud
-        ? raceWithTimeout(
-            searchSoundCloudTracks(query || DEFAULT_YT_QUERY, {
-              limit: 14,
-              timeoutMs: SOUNDCLOUD_ALL_TIMEOUT_MS,
-              signal: req.signal,
-            }),
+        ? executeWithProviderBreaker(
+            'soundcloud',
             SOUNDCLOUD_ALL_TIMEOUT_MS + 100,
+            () =>
+              searchSoundCloudTracks(query || DEFAULT_YT_QUERY, {
+                limit: 14,
+                timeoutMs: SOUNDCLOUD_ALL_TIMEOUT_MS,
+                signal: req.signal,
+              }),
             []
           )
         : Promise.resolve([]);
 
       const catalogTask: Promise<CatalogTrackResult[]> = needOfficialCatalog
-        ? raceWithTimeout(
-            searchSpotifyCatalog(query, {
-              limit: 10,
-              timeoutMs: SPOTIFY_CATALOG_TIMEOUT_MS,
-              signal: req.signal,
-            }),
+        ? executeWithProviderBreaker(
+            'spotify',
             SPOTIFY_CATALOG_TIMEOUT_MS + 100,
+            () =>
+              searchSpotifyCatalog(query, {
+                limit: 10,
+                timeoutMs: SPOTIFY_CATALOG_TIMEOUT_MS,
+                signal: req.signal,
+              }),
             []
           )
         : Promise.resolve([]);
 
       const scUsersTask: Promise<SoundCloudUserSummary[]> = needScUsers
-        ? raceWithTimeout(
-            searchSoundCloudUsers(query, {
-              limit: 6,
-              timeoutMs: ENTITY_TIMEOUT_MS,
-              signal: req.signal,
-            }),
+        ? executeWithProviderBreaker(
+            'soundcloud',
             ENTITY_TIMEOUT_MS + 100,
+            () =>
+              searchSoundCloudUsers(query, {
+                limit: 6,
+                timeoutMs: ENTITY_TIMEOUT_MS,
+                signal: req.signal,
+              }),
             []
           )
         : Promise.resolve([]);
 
       const scPlaylistsTask: Promise<SoundCloudPlaylistSummary[]> = needScPlaylists
-        ? raceWithTimeout(
-            searchSoundCloudPlaylists(query, {
-              limit: 6,
-              timeoutMs: ENTITY_TIMEOUT_MS,
-              signal: req.signal,
-            }),
+        ? executeWithProviderBreaker(
+            'soundcloud',
             ENTITY_TIMEOUT_MS + 100,
+            () =>
+              searchSoundCloudPlaylists(query, {
+                limit: 6,
+                timeoutMs: ENTITY_TIMEOUT_MS,
+                signal: req.signal,
+              }),
             []
           )
         : Promise.resolve([]);
@@ -967,12 +1045,18 @@ export async function GET(req: NextRequest) {
       };
 
       const ytFastTask = needAnyYt
-        ? fetchYoutubeTracksFast(targetYtQuery, {
-            filter,
-            needYtTracks,
-            needArtists,
-            needPlaylists,
-          })
+        ? executeWithProviderBreaker(
+            'youtube',
+            TRACKS_TIMEOUT_MS + 350,
+            () =>
+              fetchYoutubeTracksFast(targetYtQuery, {
+                filter,
+                needYtTracks,
+                needArtists,
+                needPlaylists,
+              }),
+            emptyYtResult
+          )
         : Promise.resolve(emptyYtResult);
 
       // Parallel execution across YouTube Music, SoundCloud Native, Official Catalog, Audius, SC Users & SC Playlists
