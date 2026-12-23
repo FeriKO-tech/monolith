@@ -130,6 +130,7 @@ class AudioEngine {
   private _isPlaying = false;
   private _isLoadingPlayRequest = false;
   private _iosAudioUnlocked = false;
+  private _webAudioDecksUnlocked = false;
   private _playRequestId = 0;
   private _bufferOffset = 0;
   private _anchorCtxTime = 0;
@@ -408,6 +409,84 @@ class AudioEngine {
     } catch {}
   }
 
+  /**
+   * Synchronously initializes Web Audio / HTMLAudio decks and captures user-gesture
+   * playback unlock before async steps (IndexedDB offline lookup, catalog resolve,
+   * rapid-skip debounce) can expire user activation in Safari / WebKit.
+   */
+  primeForUserGesture() {
+    if (typeof window === 'undefined') return;
+    if (isIOS()) {
+      this.unlockIosAudioElement();
+      return;
+    }
+    if (!this._initialized && !this._nodes.ctx) {
+      this.initWebAudioSync();
+    }
+    if (!this._directElementMode && this._nodes.ctx && this._nodes.ctx.state === 'suspended') {
+      void this._nodes.ctx.resume().catch(() => {});
+    }
+    if (this._webAudioDecksUnlocked) return;
+    const SILENT_WAV =
+      'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQIAAAAAAA==';
+    for (const deck of [this.deckA, this.deckB]) {
+      if (!deck || deck.streamUrl || deck.expectedSrc || !deck.audio.paused) continue;
+      try {
+        deck.isResetting = true;
+        deck.expectedSrc = null;
+        deck.audio.src = SILENT_WAV;
+        const playPromise = deck.audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              this._webAudioDecksUnlocked = true;
+              if (!deck.expectedSrc && !deck.streamUrl) {
+                try {
+                  deck.audio.pause();
+                } catch {}
+              }
+            })
+            .catch(() => {});
+        }
+      } catch {}
+    }
+  }
+
+  private initWebAudioSync(): void {
+    if (this._initialized || this._nodes.ctx) return;
+    this._directElementMode = isIOS() || !hasWebAudioContextSupport();
+
+    if (this._directElementMode) {
+      this.initDirectElementSync();
+      return;
+    }
+
+    initFullDspGraph(this._nodes, this.getDspParams());
+    this.initDecks();
+
+    if (!this._visibilityListenerAttached && typeof document !== 'undefined') {
+      this._visibilityListenerAttached = true;
+      document.addEventListener('visibilitychange', () => {
+        if (
+          !this._directElementMode &&
+          !document.hidden &&
+          this._nodes.ctx &&
+          this._nodes.ctx.state === 'suspended'
+        ) {
+          this._nodes.ctx.resume().catch(() => {});
+        }
+        if (this._isPlaying) {
+          this.syncPlaybackTicker();
+        }
+      });
+    }
+    this.attachOnlineRecoveryListener();
+
+    this._initialized = true;
+    this.syncPlaybackTicker();
+    this._onTelemetryChange?.();
+  }
+
   async init() {
     if (this._initialized || this._nodes.ctx) return;
     if (isIOS() || !hasWebAudioContextSupport()) {
@@ -418,38 +497,7 @@ class AudioEngine {
 
     this._initPromise = Promise.resolve()
       .then(() => {
-        if (this._initialized || this._nodes.ctx) return;
-        this._directElementMode = isIOS() || !hasWebAudioContextSupport();
-
-        if (this._directElementMode) {
-          this.initDirectElementSync();
-          return;
-        }
-
-        initFullDspGraph(this._nodes, this.getDspParams());
-        this.initDecks();
-
-        if (!this._visibilityListenerAttached && typeof document !== 'undefined') {
-          this._visibilityListenerAttached = true;
-          document.addEventListener('visibilitychange', () => {
-            if (
-              !this._directElementMode &&
-              !document.hidden &&
-              this._nodes.ctx &&
-              this._nodes.ctx.state === 'suspended'
-            ) {
-              this._nodes.ctx.resume().catch(() => {});
-            }
-            if (this._isPlaying) {
-              this.syncPlaybackTicker();
-            }
-          });
-        }
-        this.attachOnlineRecoveryListener();
-
-        this._initialized = true;
-        this.syncPlaybackTicker();
-        this._onTelemetryChange?.();
+        this.initWebAudioSync();
       })
       .finally(() => {
         if (!this._initialized && !this._nodes.ctx) {
@@ -1023,7 +1071,10 @@ class AudioEngine {
     }
     if (reqId !== this._playRequestId) return;
     if (!this._directElementMode && this._nodes.ctx && this._nodes.ctx.state === 'suspended') {
-      await this._nodes.ctx.resume();
+      await Promise.race([
+        this._nodes.ctx.resume().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+      ]);
     }
     if (reqId !== this._playRequestId) return;
 
@@ -1608,7 +1659,10 @@ class AudioEngine {
     if (!this.isInitialized) await this.init();
     this.clearFadeTimers();
     if (!this._directElementMode && this._nodes.ctx && this._nodes.ctx.state === 'suspended') {
-      await this._nodes.ctx.resume();
+      await Promise.race([
+        this._nodes.ctx.resume().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+      ]);
     }
 
     if (!this._directElementMode && this._nodes.ctx) {

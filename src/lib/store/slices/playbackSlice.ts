@@ -168,17 +168,22 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
     const startAtSec = Math.max(0, options?.startAtSec || 0);
     const autoAdvancing = storeRuntime.isAutoAdvancingOnError;
     storeRuntime.isAutoAdvancingOnError = false;
-    // On iOS Safari/PWA, synchronously unlock the single deckA <audio> element inside the tap gesture
-    // whenever an async step (catalog resolve, IndexedDB lookup, or burst debounce) precedes playURL().
-    if (isIOS()) {
+    // Synchronously capture user-gesture audio unlock (AudioContext + idle decks / iOS deckA)
+    // whenever an async step (catalog resolve, IndexedDB offline lookup, or burst debounce) precedes playURL().
+    {
       const sNow = get();
       const willAwaitBeforePlay =
         isRapidBurst ||
         isCatalogTrackRequiringResolve(activeTrack) ||
         sNow.offlineTrackIds.includes(activeTrack.id) ||
-        sNow.autoOfflineIds.includes(activeTrack.id);
+        sNow.autoOfflineIds.includes(activeTrack.id) ||
+        (typeof navigator !== 'undefined' && !navigator.onLine);
       if (willAwaitBeforePlay) {
-        audioEngine.unlockIosAudioElement();
+        if (typeof audioEngine.primeForUserGesture === 'function') {
+          audioEngine.primeForUserGesture();
+        } else if (isIOS()) {
+          audioEngine.unlockIosAudioElement();
+        }
       }
     }
     if (!autoAdvancing) {
