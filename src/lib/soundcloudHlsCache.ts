@@ -7,6 +7,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { Agent } from 'undici';
+import { fetchWithUndiciDispatcher } from '@/lib/undiciFetch';
 import { isSafePublicHttpsUrl } from '@/lib/requestGuard';
 import { detectLeadingMp4MoovEnd, normalizeLeadingYoutubeMp4Chunk } from '@/lib/mp4IosFix';
 import {
@@ -114,10 +115,7 @@ export function getScKeepAliveAgent(): Agent {
 
 export function scCdnFetch(url: string, init?: RequestInit): Promise<Response> {
   if (isSoundCloudCdnHost(url)) {
-    return fetch(url, {
-      ...init,
-      dispatcher: getScKeepAliveAgent(),
-    } as RequestInit);
+    return fetchWithUndiciDispatcher(url, init, getScKeepAliveAgent());
   }
   return fetch(url, init);
 }

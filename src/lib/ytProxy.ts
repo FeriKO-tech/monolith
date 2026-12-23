@@ -1,5 +1,6 @@
 // MONOLITH — Dedicated YouTube HTTP Proxy & Direct IPv4 / Googlevideo Edge-Failover Fetch Helper
 import { Agent, ProxyAgent } from 'undici';
+import { fetchWithUndiciDispatcher } from './undiciFetch';
 
 const DISABLED_VALUES = new Set(['off', 'none', 'false', '0', 'disabled']);
 const NON_PROXIED_HOSTS = new Set([
@@ -269,10 +270,7 @@ export async function ytFetch(
   if (options?.useProxy !== false && !(hostname && NON_PROXIED_HOSTS.has(hostname))) {
     const proxyAgent = getCachedProxyAgent();
     if (proxyAgent) {
-      return fetch(input, {
-        ...init,
-        dispatcher: proxyAgent,
-      } as RequestInit);
+      return fetchWithUndiciDispatcher(input, init, proxyAgent);
     }
   }
 
@@ -289,18 +287,12 @@ export async function ytFetch(
   if (isGooglevideo && hostname && rawUrl && isDeadGvsHost(hostname)) {
     const proactiveFallback = buildGooglevideoFallbackUrl(rawUrl);
     if (proactiveFallback) {
-      return fetch(proactiveFallback, {
-        ...init,
-        dispatcher: directAgent,
-      } as RequestInit);
+      return fetchWithUndiciDispatcher(proactiveFallback, init, directAgent);
     }
   }
 
   try {
-    return await fetch(input, {
-      ...init,
-      dispatcher: directAgent,
-    } as RequestInit);
+    return await fetchWithUndiciDispatcher(input, init, directAgent);
   } catch (err) {
     if (
       isGooglevideo &&
@@ -316,10 +308,7 @@ export async function ytFetch(
         console.warn(
           `[YT FETCH] Edge host ${hostname} timed out/unreachable; failing over to ${fbHost}`
         );
-        return fetch(fallbackUrl, {
-          ...init,
-          dispatcher: directAgent,
-        } as RequestInit);
+        return fetchWithUndiciDispatcher(fallbackUrl, init, directAgent);
       }
     }
     throw err;
