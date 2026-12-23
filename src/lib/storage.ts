@@ -42,6 +42,15 @@ export interface StoredOfflineAudio {
   savedAt: number;
 }
 
+interface RawStoredOfflineAudio {
+  id: string;
+  blob?: Blob;
+  data?: ArrayBuffer | Uint8Array;
+  mimeType: string;
+  sizeBytes: number;
+  savedAt: number;
+}
+
 export interface StoredOnlineTrack {
   id: string;
   title: string;
@@ -311,23 +320,44 @@ export async function patchLocalTrackMetadata(
 /*                          Offline Audio Cache (IndexedDB)                  */
 /* ========================================================================= */
 
-export async function saveOfflineAudio(id: string, blob: Blob): Promise<void> {
-  if (!isBrowser()) return;
-  const db = await openDB();
-  const record: StoredOfflineAudio = {
-    id,
-    blob,
-    mimeType: blob.type || 'audio/mp4',
-    sizeBytes: blob.size,
-    savedAt: Date.now(),
-  };
+function putOfflineRecord(db: IDBDatabase, record: RawStoredOfflineAudio): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_OFFLINE, 'readwrite');
     const store = tx.objectStore(STORE_OFFLINE);
     const req = store.put(record);
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
+    tx.onerror = () => reject(tx.error || req.error);
   });
+}
+
+function isWebkitBlobStorageError(err: unknown): boolean {
+  const name = (err as { name?: string })?.name || '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    name === 'DataCloneError' ||
+    (name === 'UnknownError' && /blob|file|object store/i.test(msg)) ||
+    /preparing blob\/file data/i.test(msg)
+  );
+}
+
+export async function saveOfflineAudio(id: string, blob: Blob): Promise<void> {
+  if (!isBrowser()) return;
+  const db = await openDB();
+  const mimeType = blob.type || 'audio/mp4';
+  const sizeBytes = blob.size;
+  const savedAt = Date.now();
+  try {
+    await putOfflineRecord(db, { id, blob, mimeType, sizeBytes, savedAt });
+  } catch (err) {
+    if (!isWebkitBlobStorageError(err)) {
+      throw err;
+    }
+    // WebKit / Safari ephemeral or private IndexedDB contexts reject storing Blob objects directly;
+    // serialize to ArrayBuffer and reconstruct a Blob on read.
+    const data = await blob.arrayBuffer();
+    await putOfflineRecord(db, { id, data, mimeType, sizeBytes: data.byteLength, savedAt });
+  }
 }
 
 export async function getOfflineAudio(id: string): Promise<StoredOfflineAudio | null> {
@@ -337,7 +367,36 @@ export async function getOfflineAudio(id: string): Promise<StoredOfflineAudio | 
     const tx = db.transaction(STORE_OFFLINE, 'readonly');
     const store = tx.objectStore(STORE_OFFLINE);
     const req = store.get(id);
-    req.onsuccess = () => resolve(req.result || null);
+    req.onsuccess = () => {
+      const raw = req.result as RawStoredOfflineAudio | undefined;
+      if (!raw) {
+        resolve(null);
+        return;
+      }
+      if (raw.blob instanceof Blob) {
+        resolve({
+          id: raw.id,
+          blob: raw.blob,
+          mimeType: raw.mimeType || raw.blob.type || 'audio/mp4',
+          sizeBytes: raw.sizeBytes || raw.blob.size,
+          savedAt: raw.savedAt,
+        });
+        return;
+      }
+      if (raw.data instanceof ArrayBuffer || ArrayBuffer.isView(raw.data)) {
+        const mimeType = raw.mimeType || 'audio/mp4';
+        const reconstructed = new Blob([raw.data as BlobPart], { type: mimeType });
+        resolve({
+          id: raw.id,
+          blob: reconstructed,
+          mimeType,
+          sizeBytes: raw.sizeBytes || reconstructed.size,
+          savedAt: raw.savedAt,
+        });
+        return;
+      }
+      resolve(null);
+    };
     req.onerror = () => reject(req.error);
   });
 }

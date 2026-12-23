@@ -5,11 +5,12 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
+  outputDir: 'test-results',
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  timeout: 30_000,
+  timeout: 45_000,
   expect: {
     timeout: 10_000,
   },
@@ -25,11 +26,24 @@ export default defineConfig({
       name: 'chromium',
       use: {
         browserName: 'chromium',
+        launchOptions: {
+          args: ['--autoplay-policy=no-user-gesture-required'],
+        },
+      },
+    },
+    {
+      name: 'webkit',
+      use: {
+        browserName: 'webkit',
       },
     },
   ],
   webServer: {
     command: 'node scripts/serve-static-out.mjs',
+    env: {
+      ...process.env,
+      E2E_MOCK_API: '1',
+    },
     url: `${baseURL}/`,
     reuseExistingServer: !process.env.CI,
     timeout: 15_000,

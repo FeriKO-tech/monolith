@@ -179,3 +179,26 @@ Strict `firestore.rules` disable collection enumeration on `publicProfiles` (req
    npx firebase-tools deploy --only firestore:rules
    ```
 4. Note: Legacy users who have not opened an updated client yet will not have a `friendCodes/{code}` document until their next profile publish; friend code lookup returns `null` ("profile not found") without throwing.
+
+## 7. Pre-Release Manual Mobile Verification Checklist
+
+Run this checklist on physical iOS and Android devices before cutting a mobile PWA, Android APK, or iOS IPA release.
+
+### 1. iOS Lock Screen and Background Audio (Safari / Installed PWA)
+1. Start a YouTube track (`itag 140` / HLS) and a SoundCloud track on iOS Safari and inside the Home Screen PWA.
+2. Lock the screen and confirm audio continues without stuttering or pausing for at least 60 seconds.
+3. Verify Lock Screen and Control Center Media Session card shows track title, artist, artwork, and live playback progress.
+4. Test Pause, Resume, Next Track, and Previous Track directly from the Lock Screen; verify audio resumes cleanly without `NotAllowedError` or silent stalls.
+5. Switch to another app (camera/browser/messenger) and return to ECHOLITH; verify playback stays active and UI time stays synchronized.
+
+### 2. Android Notification Shade and Foreground Service (APK)
+1. Start playback in the Android APK and open the notification shade.
+2. Confirm the persistent media notification displays track title, artist, cover art, and working Play/Pause, Next, and Previous controls.
+3. Minimize the app and turn the screen off for at least 5 minutes; verify the Foreground Service keeps audio playing without Android killing the WebView process.
+4. Pause playback, swipe/close the app from Recents, and confirm the media notification disappears cleanly without reappearing later or keeping background wake locks active.
+
+### 3. Track Duration and End-of-Track Transition Integrity (Safari / iOS)
+1. Play at least 3 YouTube tracks with known durations (for example 2:30 to 4:00) on iPhone Safari / PWA.
+2. Confirm displayed duration matches the true track duration (no 2x duration inflation such as 5:18 instead of 2:39) and that saved library/playlist metadata is not overwritten with inflated values.
+3. Scrub to 10 seconds before the real end of a track and let it play naturally through the end.
+4. Verify playback does not continue into a silent tail past the real end and automatically advances to the next track in the queue (including while the screen is locked).

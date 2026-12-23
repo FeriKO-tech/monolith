@@ -1177,15 +1177,16 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
 
   const displayedTracks = useMemo(() => {
     return tracks.filter((tr) => {
-      if (selectedGenre !== 'all' && tr.genre.toLowerCase() !== selectedGenre.toLowerCase()) {
+      const genreText = (tr.genre || '').toLowerCase();
+      if (selectedGenre !== 'all' && genreText !== selectedGenre.toLowerCase()) {
         return false;
       }
       if (searchFilter.trim()) {
         const q = searchFilter.toLowerCase();
         return (
-          tr.title.toLowerCase().includes(q) ||
-          tr.artist.toLowerCase().includes(q) ||
-          tr.genre.toLowerCase().includes(q)
+          (tr.title || '').toLowerCase().includes(q) ||
+          (tr.artist || '').toLowerCase().includes(q) ||
+          genreText.includes(q)
         );
       }
       return true;
@@ -1407,7 +1408,16 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   }, []);
 
   const allGenres = useMemo(
-    () => ['all', ...Array.from(new Set(tracks.map((tr) => tr.genre)))],
+    () => [
+      'all',
+      ...Array.from(
+        new Set(
+          tracks
+            .map((tr) => (typeof tr.genre === 'string' ? tr.genre.trim() : ''))
+            .filter(Boolean)
+        )
+      ),
+    ],
     [tracks]
   );
   const canReorderHere = Boolean(

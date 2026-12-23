@@ -31,6 +31,7 @@ import {
   createEmptyDspNodes,
   ensureAudioContextForBuffer,
   fillDirectPlaybackVisualData,
+  hasWebAudioContextSupport,
   initFullDspGraph,
   rampAntiClickGain,
   rampMasterGainNode,
@@ -409,7 +410,7 @@ class AudioEngine {
 
   async init() {
     if (this._initialized || this._nodes.ctx) return;
-    if (isIOS()) {
+    if (isIOS() || !hasWebAudioContextSupport()) {
       this.initDirectElementSync();
       return;
     }
@@ -418,7 +419,7 @@ class AudioEngine {
     this._initPromise = Promise.resolve()
       .then(() => {
         if (this._initialized || this._nodes.ctx) return;
-        this._directElementMode = isIOS();
+        this._directElementMode = isIOS() || !hasWebAudioContextSupport();
 
         if (this._directElementMode) {
           this.initDirectElementSync();
@@ -1011,10 +1012,10 @@ class AudioEngine {
     this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
 
-    // On iOS Direct Mode, initialize synchronously BEFORE any await so activeDeck.audio.play()
-    // stays inside the user's synchronous tap gesture without losing Safari's autoplay unlock.
+    // On iOS Direct Mode (or WebKit without Web Audio), initialize synchronously BEFORE any await
+    // so activeDeck.audio.play() stays inside the user's synchronous tap gesture.
     if (!this.isInitialized) {
-      if (isIOS()) {
+      if (isIOS() || !hasWebAudioContextSupport()) {
         this.initDirectElementSync();
       } else {
         await this.init();

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
@@ -16,6 +16,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -23,6 +24,7 @@ import {
   where,
   type Firestore,
 } from 'firebase/firestore';
+import { evaluateJamSkipVotes, type JamRoomDoc } from '../../src/lib/jamEngine';
 
 const PROJECT_ID = 'echolith-rules-test';
 const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
@@ -664,6 +666,197 @@ describe('firestore.rules strict security model', () => {
         updateDoc(doc(aliceDb, 'sharedPlaylists', 'pl_existing_1'), { name: 'Tampered' })
       );
       await assertFails(deleteDoc(doc(aliceDb, 'sharedPlaylists', 'pl_existing_1')));
+    });
+  });
+
+  describe('jamRooms two-client real-time session flow (host + guest)', () => {
+    function waitForSnapshot(
+      db: Firestore,
+      roomId: string,
+      predicate: (room: JamRoomDoc) => boolean,
+      timeoutMs = 5000
+    ): Promise<JamRoomDoc> {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          unsub();
+          reject(new Error(`Timed out waiting for Jam room ${roomId} snapshot`));
+        }, timeoutMs);
+
+        const unsub = onSnapshot(
+          doc(db, 'jamRooms', roomId),
+          (snap) => {
+            if (!snap.exists()) return;
+            const data = snap.data() as JamRoomDoc;
+            if (predicate(data)) {
+              clearTimeout(timer);
+              unsub();
+              resolve(data);
+            }
+          },
+          (err) => {
+            clearTimeout(timer);
+            unsub();
+            reject(err);
+          }
+        );
+      });
+    }
+
+    it('synchronizes room creation, guest join by code, queue append, and vote-skip between host and guest under strict rules', async () => {
+      const roomId = 'MNL-LIVE2U01';
+      const now = Date.now();
+      const hostDb = asDb(testEnv.authenticatedContext('host').firestore());
+      const guestDb = asDb(testEnv.authenticatedContext('guest').firestore());
+
+      // 1) Host creates the Jam room
+      const initialTrack = makeTrack(1);
+      const nextTrack = makeTrack(2);
+      await assertSucceeds(
+        setDoc(doc(hostDb, 'jamRooms', roomId), {
+          roomId,
+          hostUid: 'host',
+          hostName: 'Host DJ',
+          createdAt: now,
+          active: true,
+          allowGuestControl: false,
+          currentTrack: initialTrack,
+          isPlaying: true,
+          positionSec: 5,
+          positionUpdatedAt: now,
+          queue: [initialTrack, nextTrack],
+          participants: {
+            host: { name: 'Host DJ', joinedAt: now, lastSeenAt: now },
+          },
+          messages: [],
+          lastReaction: null,
+          skipVotes: null,
+          updatedByClientId: 'jam-host-e2e',
+          updatedAt: now,
+        })
+      );
+
+      // 2) Host listens while Guest fetches room by code and joins
+      const hostSeesGuestJoin = waitForSnapshot(
+        hostDb,
+        roomId,
+        (r) => Object.keys(r.participants || {}).length === 2 && Boolean(r.participants?.guest)
+      );
+      const guestSnapBeforeJoin = await assertSucceeds(getDoc(doc(guestDb, 'jamRooms', roomId)));
+      expect(guestSnapBeforeJoin.exists()).toBe(true);
+
+      await assertSucceeds(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          'participants.guest': { name: 'Guest Listener', joinedAt: now + 10, lastSeenAt: now + 10 },
+        })
+      );
+
+      const hostRoomAfterJoin = await hostSeesGuestJoin;
+      const guestRoomAfterJoin = await waitForSnapshot(
+        guestDb,
+        roomId,
+        (r) => Object.keys(r.participants || {}).length === 2
+      );
+      expect(Object.keys(hostRoomAfterJoin.participants).sort()).toEqual(['guest', 'host']);
+      expect(Object.keys(guestRoomAfterJoin.participants).sort()).toEqual(['guest', 'host']);
+
+      // 3) Guest appends Track 3 to shared queue -> Host observes it in real time
+      const addedTrack = { ...makeTrack(3), addedByUid: 'guest', addedByName: 'Guest Listener' };
+      const hostSeesQueuedTrack = waitForSnapshot(
+        hostDb,
+        roomId,
+        (r) => Array.isArray(r.queue) && r.queue.some((tr) => tr.id === addedTrack.id)
+      );
+      await assertSucceeds(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          queue: [...hostRoomAfterJoin.queue, addedTrack],
+          updatedByClientId: 'jam-guest-e2e',
+          updatedAt: now + 20,
+        })
+      );
+      const hostQueueState = await hostSeesQueuedTrack;
+      expect(hostQueueState.queue.map((t) => t.id)).toEqual([
+        initialTrack.id,
+        nextTrack.id,
+        addedTrack.id,
+      ]);
+
+      // 4) Guest casts first skip vote (1/2 -> threshold not reached); Guest cannot advance track directly
+      await assertSucceeds(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          skipVotes: { trackId: initialTrack.id, uids: ['guest'] },
+          updatedByClientId: 'jam-guest-e2e',
+          updatedAt: now + 30,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          currentTrack: nextTrack,
+          skipVotes: null,
+          updatedByClientId: 'jam-guest-e2e',
+          updatedAt: now + 31,
+        })
+      );
+
+      const afterFirstVote = await waitForSnapshot(
+        hostDb,
+        roomId,
+        (r) => (r.skipVotes?.uids || []).includes('guest')
+      );
+      const eval1 = evaluateJamSkipVotes(afterFirstVote, now + 35, 'host');
+      expect(eval1.validVoteUids).toEqual(['guest']);
+      expect(eval1.threshold).toBe(2);
+      expect(eval1.thresholdReached).toBe(false);
+
+      // 5) Host casts second skip vote (2/2 -> threshold reached) and executes track advance
+      const guestSeesTrackAdvance = waitForSnapshot(
+        guestDb,
+        roomId,
+        (r) => r.currentTrack?.id === nextTrack.id && r.skipVotes === null
+      );
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId), {
+          skipVotes: { trackId: initialTrack.id, uids: ['guest', 'host'] },
+          updatedByClientId: 'jam-host-e2e',
+          updatedAt: now + 40,
+        })
+      );
+      const afterSecondVote = await waitForSnapshot(
+        hostDb,
+        roomId,
+        (r) => (r.skipVotes?.uids || []).length === 2
+      );
+      const eval2 = evaluateJamSkipVotes(afterSecondVote, now + 45, 'host');
+      expect(eval2.thresholdReached).toBe(true);
+
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId), {
+          currentTrack: nextTrack,
+          isPlaying: true,
+          positionSec: 0,
+          positionUpdatedAt: now + 50,
+          skipVotes: null,
+          updatedByClientId: 'jam-vote-skip',
+          updatedAt: now + 50,
+        })
+      );
+
+      const guestSyncedAfterSkip = await guestSeesTrackAdvance;
+      expect(guestSyncedAfterSkip.currentTrack?.id).toBe(nextTrack.id);
+      expect(guestSyncedAfterSkip.skipVotes).toBeNull();
+
+      // 6) Guest leaves room cleanly and Host closes session
+      await assertSucceeds(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          'participants.guest': deleteField(),
+        })
+      );
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId), {
+          active: false,
+          isPlaying: false,
+          updatedAt: now + 60,
+        })
+      );
     });
   });
 });

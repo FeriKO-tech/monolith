@@ -108,7 +108,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     needs: quality
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -129,16 +129,19 @@ jobs:
           name: static-out
           path: out/
 
-      - name: Install Playwright Chromium browser
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright Chromium and WebKit browsers
+        run: npx playwright install --with-deps chromium webkit
 
-      - name: Run deterministic E2E smoke suite
+      - name: Run deterministic E2E suite (Chromium and WebKit)
         run: npm run test:e2e
 
-      - name: Upload Playwright report on failure
-        if: failure()
+      - name: Upload Playwright report and control screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
-          path: playwright-report/
+          name: playwright-e2e-artifacts
+          path: |
+            playwright-report/
+            test-results/screenshots/
+          if-no-files-found: ignore
           retention-days: 3

@@ -44,12 +44,29 @@ export function createEmptyDspNodes(): DspNodesState {
   };
 }
 
+export function getAudioContextConstructor(): typeof AudioContext | null {
+  if (typeof globalThis === 'undefined') return null;
+  const g = globalThis as typeof globalThis & {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return g.AudioContext || g.webkitAudioContext || null;
+}
+
+export function hasWebAudioContextSupport(): boolean {
+  return getAudioContextConstructor() !== null;
+}
+
 export function ensureAudioContextForBuffer(
   nodes: DspNodesState,
   params: Pick<DspParamState, 'volume' | 'isMuted'>
 ): AudioContext {
   if (!nodes.ctx) {
-    nodes.ctx = new AudioContext({ latencyHint: 'playback' });
+    const AudioCtxCtor = getAudioContextConstructor();
+    if (!AudioCtxCtor) {
+      throw new Error('Web Audio API is unavailable in this browser');
+    }
+    nodes.ctx = new AudioCtxCtor({ latencyHint: 'playback' });
     nodes.analyser = nodes.ctx.createAnalyser();
     nodes.analyser.fftSize = 2048;
     nodes.analyser.smoothingTimeConstant = 0.8;
@@ -261,7 +278,11 @@ export function connectDspChain(
 }
 
 export function initFullDspGraph(nodes: DspNodesState, params: DspParamState): void {
-  nodes.ctx = new AudioContext({ latencyHint: 'playback' });
+  const AudioCtxCtor = getAudioContextConstructor();
+  if (!AudioCtxCtor) {
+    throw new Error('Web Audio API is unavailable in this browser');
+  }
+  nodes.ctx = new AudioCtxCtor({ latencyHint: 'playback' });
 
   nodes.analyser = nodes.ctx.createAnalyser();
   nodes.analyser.fftSize = 2048;
