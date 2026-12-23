@@ -146,6 +146,7 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    - `echolith_head_chunk_cache_hits_total` vs `echolith_head_chunk_cache_misses_total`: verifies 512 KB RAM head-chunk reuse across iOS Range probes.
    - `echolith_yt_resolver_source_total{source="failed"}` and `echolith_http_errors_5xx_total`: rising counts indicate upstream YouTube throttling, cookie expiry, or `bgutil-provider` downtime.
    - `echolith_sc_hls_segment_errors_total`: rising counts indicate SoundCloud CDN timeouts or expired HMAC segment tokens.
+   - `providerBreakers` in `GET /api/health` and `GET /api/admin/status`: shows circuit breaker state (`closed`, `open`, `half-open`) and consecutive failure counts for `youtube`, `soundcloud`, `spotify`, and `audius` search/catalog adapters.
 
 ### Caddy and Container Logs
 1. Inspect host Caddy logs for TLS errors, upstream 502/503 retries (`lb_try_duration`), or slow iOS Range requests:

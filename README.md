@@ -7,6 +7,9 @@ Cross-platform music client and audio streaming proxy for Web/PWA, Windows deskt
 - Production web app: https://echolith.web.app
 - Desktop and mobile releases: https://github.com/FeriKO-tech/echolith-releases
 - Production incident procedures: [docs/RUNBOOK.md](docs/RUNBOOK.md)
+- Release history: [CHANGELOG.md](CHANGELOG.md)
+- Security policy: [SECURITY.md](SECURITY.md)
+- License: [LICENSE](LICENSE) (MIT)
 
 <!--
 Screenshots: add desktop and mobile PNG captures and embed them here once captured.
@@ -42,8 +45,12 @@ flowchart LR
 | --- | --- |
 | `src/lib/store/` | Modular Zustand 5 store split into 7 slices (`playback`, `queue`, `library`, `playlists`, `dsp`, `social`, `ui`), re-exported via `src/lib/store.ts`. |
 | `src/lib/audio/` | Dual-deck audio engine modules (`dspChain.ts`, `crossfade.ts`, `stallRecovery.ts`, `deckManager.ts`, `types.ts`) orchestrated by `src/lib/audioEngine.ts`. |
-| `src/lib/youtube/` | YouTube stream resolver modules (`formatSelector.ts`, `state.ts`, `daemonStrategy.ts`, `innertubeStrategy.ts`, `types.ts`) behind `src/lib/yt-stream-resolver.ts`. |
+| `src/lib/youtube/` | YouTube stream resolver modules (`formatSelector.ts`, `state.ts`, `daemonStrategy.ts`, `innertubeStrategy.ts`, `webSearch.ts`, `types.ts`) behind `src/lib/yt-stream-resolver.ts`, plus Innertube music helpers in `src/lib/youtube/music/` behind `src/lib/yt-music-helpers.ts`. |
+| `src/lib/soundcloud/` | Modular SoundCloud API v2 client (`types.ts`, `state.ts`, `clientId.ts`, `apiClient.ts`, `streamResolver.ts`, `normalizers.ts`, `catalog.ts`, `profiles.ts`) behind `src/lib/soundcloud.ts`. |
+| `src/lib/music/` | Unified `MusicSource` provider interface (`musicSource.ts`) and 3-state `CircuitBreaker` (`circuitBreaker.ts`) protecting search/catalog upstream calls and exposing `providerBreakers` telemetry in `/api/health` and `/api/admin/status`. |
+| `src/lib/security/` | Single-source `Content-Security-Policy-Report-Only` policy builder (`csp.ts`) shared across `firebase.json` and `next.config.ts`. |
 | `src/lib/streaming/` | Provider-specific audio streaming modules (`youtubeStream.ts`, `soundcloudStream.ts`, `catalogStream.ts`, `youtubeDiskCache.ts`, `proxyResponse.ts`, `rangeUtils.ts`) wired into `src/app/api/music/stream/route.ts`. |
+| `src/components/playlists/`, `src/components/discover/` | Modular UI views, custom hooks, and pure helpers behind `PlaylistsView.tsx` and `DiscoverSearch.tsx`. |
 | `src/lib/db/` | Built-in `node:sqlite` WAL persistence (`sqlite.ts`, `migrations.ts`, `legacyImport.ts`) backing access invites, usage telemetry, support config, and `VACUUM INTO` Telegram snapshots. |
 | `src/lib/observability/` | Structured NDJSON server logger with secret/email redaction (`serverLogger.ts`), bounded 200-sample ring-buffer metrics (`metrics.ts`, `GET /api/metrics`), and `SIGTERM`/`SIGINT` graceful shutdown (`shutdown.ts`, `src/instrumentation.ts`). |
 | `src/lib/validation/` | Zero-dependency schema validators (`apiSchemas.ts`) guarding POST bodies and streaming query parameters with HTTP 400 + `X-Request-Id`. |
@@ -52,7 +59,7 @@ flowchart LR
 | `scripts/mobile/` | Idempotent Android and iOS Capacitor patch modules (`androidJava.mjs`, `androidManifest.mjs`, `iosProject.mjs`, `fsUtils.mjs`) invoked by `scripts/configure-mobile.mjs`. |
 | `electron/` | Windows desktop wrapper (`main.js`, `preload.js`, `discordRpc.js`): frameless window, tray, mini-player, global shortcuts, Discord RPC, and GitHub Releases updater. |
 | `discord-bot/` | Standalone Discord community bot with resumable Gateway v10 reconnect backoff (`discord-bot/src/gatewayPolicy.js`) and AutoMod sync. |
-| `tests/` | Offline Vitest 4 unit/integration suite (`audio/`, `youtube/`, `db/`, `observability/`, `validation/`, `streaming/`, `store/`, `mobile/`, `voice/`) and mocked Playwright E2E smoke suite (`tests/e2e/smoke.spec.ts`). |
+| `tests/` | Offline Vitest 4 unit/integration suite (`audio/`, `youtube/`, `soundcloud/`, `music/`, `security/`, `db/`, `observability/`, `validation/`, `streaming/`, `store/`, `playlists/`, `discover/`, `mobile/`, `voice/`, `rules/`) and deterministic Chromium + WebKit Playwright E2E suites (`tests/e2e/`). |
 
 ## Engineering Constraints & Decisions
 
@@ -71,24 +78,39 @@ Architecture decision records and operations docs:
 - [ADR 004: Android Foreground Service and MediaSession Lifecycle](docs/adr/004-android-foreground-service-lifecycle.md)
 - [Operations Runbook: Incident Response, Rollback, and SQLite Recovery](docs/RUNBOOK.md)
 
+## Zero-Config Local Run
+
+ECHOLITH starts locally with zero environment variables, zero Firebase keys, and zero VPS secrets:
+
+```bash
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000`. Without `NEXT_PUBLIC_FIREBASE_*` keys, the app runs cleanly in Local-First mode (local playback, likes, playlists, DSP chain, and Offline Vault work without errors), while Auth, Cloud Sync, Jam, and Collaborative Playlists stay disabled until Firebase credentials are provided in `.env.local` (see `.env.example`).
+
 ## Local Development & Verification
 
 Prerequisites: Node.js 22.13+ (required for built-in `node:sqlite`) and npm. Local YouTube stream resolution also requires `yt-dlp` (optional when running UI, unit tests, or mocked E2E tests).
 
 ```bash
 npm ci
-cp .env.example .env.local
+cp .env.example .env.local   # Optional: only needed for Firebase cloud sync or VPS/STT integrations
 npm run dev
 ```
 
 Verification and benchmark commands (matching `.github/workflows/ci.yml`):
 
 ```bash
-npm run check         # TypeScript typecheck, Vitest unit/integration suite, Node syntax checks
+npm run lint          # ESLint (zero errors/warnings + enforced src/lib and src/components layer boundaries)
+npm run typecheck     # TypeScript strict typecheck (tsc --noEmit)
+npm test              # Vitest unit and integration suite
+npm run test:coverage # Vitest coverage run with enforced thresholds
+npm run test:rules    # Firestore security rules suite against the local Firebase Emulator (requires Java)
 npm run build         # Full Next.js server build (with API routes and /api/metrics)
 npm run build:static  # Static export to out/ for Firebase Hosting and Capacitor
 npm run check:bundle  # Enforce initial JS bundle budget and verify zero lazy/server dep leaks
-npm run test:e2e      # Run deterministic Playwright E2E smoke suite against mocked out/
+npm run test:e2e      # Run deterministic Chromium + WebKit Playwright E2E suite against mocked out/
 node scripts/bench-stream.mjs --base-url https://monolith-node.duckdns.org --video-id fJ9rUzIMcZQ
 ```
 

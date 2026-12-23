@@ -54,6 +54,10 @@
             {
               "key": "Strict-Transport-Security",
               "value": "max-age=31536000; includeSubDomains; preload"
+            },
+            {
+              "key": "Content-Security-Policy-Report-Only",
+              "value": "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://www.gstatic.com https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://monolith-node.duckdns.org https://i.ytimg.com https://img.youtube.com https://lh3.googleusercontent.com https://yt3.ggpht.com https://yt3.googleusercontent.com https://*.sndcdn.com https://*.audius.co https://*.audius.org https://*.mzstatic.com https://*.dzcdn.net https://i.scdn.co; media-src 'self' blob: data: https://monolith-node.duckdns.org https://*.googlevideo.com https://*.sndcdn.com https://*.audius.co; connect-src 'self' blob: data: http://localhost:* http://127.0.0.1:* https://monolith-node.duckdns.org https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://api.audius.co https://*.audius.co https://lrclib.net https://api.github.com https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.hf.co https://cdn-lfs-us-1.hf.co https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://echolith.firebaseapp.com https://monolith-audio.firebaseapp.com"
             }
           ]
         },
@@ -239,6 +243,10 @@
             {
               "key": "Strict-Transport-Security",
               "value": "max-age=31536000; includeSubDomains; preload"
+            },
+            {
+              "key": "Content-Security-Policy-Report-Only",
+              "value": "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://www.gstatic.com https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://monolith-node.duckdns.org https://i.ytimg.com https://img.youtube.com https://lh3.googleusercontent.com https://yt3.ggpht.com https://yt3.googleusercontent.com https://*.sndcdn.com https://*.audius.co https://*.audius.org https://*.mzstatic.com https://*.dzcdn.net https://i.scdn.co; media-src 'self' blob: data: https://monolith-node.duckdns.org https://*.googlevideo.com https://*.sndcdn.com https://*.audius.co; connect-src 'self' blob: data: http://localhost:* http://127.0.0.1:* https://monolith-node.duckdns.org https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://api.audius.co https://*.audius.co https://lrclib.net https://api.github.com https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.hf.co https://cdn-lfs-us-1.hf.co https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://echolith.firebaseapp.com https://monolith-audio.firebaseapp.com"
             }
           ]
         },

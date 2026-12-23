@@ -1,4 +1,4 @@
-// MONOLITH — Firebase App, Auth & Firestore Initialization
+// ECHOLITH - Firebase App, Auth & Firestore Initialization
 'use client';
 
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
@@ -49,14 +49,45 @@ const firebaseConfig = {
   appId: (process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '').trim(),
 };
 
+const PLACEHOLDER_VALUE_RE =
+  /^(?:<[^>]+>|your[_-]|replace[_-]|placeholder|changeme|example[_-]|todo|null|undefined)$/i;
+
+export interface FirebaseClientConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+}
+
+function isUsableConfigField(value: string): boolean {
+  const clean = value.trim();
+  if (clean.length < 3) return false;
+  return !PLACEHOLDER_VALUE_RE.test(clean);
+}
+
+export function isFirebaseConfigComplete(config: Partial<FirebaseClientConfig>): boolean {
+  const apiKey = (config.apiKey || '').trim();
+  const authDomain = (config.authDomain || '').trim();
+  const projectId = (config.projectId || '').trim();
+  const appId = (config.appId || '').trim();
+
+  if (
+    !isUsableConfigField(apiKey) ||
+    !isUsableConfigField(authDomain) ||
+    !isUsableConfigField(projectId) ||
+    !isUsableConfigField(appId)
+  ) {
+    return false;
+  }
+
+  return authDomain === 'localhost' || authDomain.includes('.');
+}
+
 const rawAllowedEmails = (process.env.NEXT_PUBLIC_ALLOWED_EMAILS || '').trim();
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey &&
-    firebaseConfig.authDomain &&
-    firebaseConfig.projectId &&
-    firebaseConfig.appId
-);
+export const isFirebaseConfigured = isFirebaseConfigComplete(firebaseConfig);
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
