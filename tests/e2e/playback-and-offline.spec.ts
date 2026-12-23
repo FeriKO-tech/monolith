@@ -3,16 +3,17 @@ import path from 'node:path';
 import { expect, test } from 'playwright/test';
 import {
   attachErrorCollectors,
-  FOUR_SECOND_WAV,
   installDeterministicMediaRoutes,
   installRealAudioElementProbe,
   probeBlobAudioPlaybackSupport,
   readActiveAudioSnapshots,
+  TWELVE_SECOND_WAV,
   waitForServiceWorkerShellReady,
+  type AudioElementSnapshot,
 } from './helpers';
 
 test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', () => {
-  test('1. Real track playback advances HTMLAudioElement currentTime with 4s WAV and 206 Range support', async ({
+  test('1. Real track playback advances HTMLAudioElement currentTime with 12s WAV and 206 Range support', async ({
     page,
     request,
   }) => {
@@ -57,7 +58,7 @@ test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', ()
     expect(playingBefore).toBeDefined();
     const t1 = playingBefore!.currentTime;
     expect(t1).toBeGreaterThan(0);
-    expect(playingBefore!.duration).toBeGreaterThanOrEqual(3.5);
+    expect(playingBefore!.duration).toBeGreaterThanOrEqual(11);
     expect(playingBefore!.errorCode).toBeNull();
 
     // Wait 750ms of real playback and verify genuine clock advancement
@@ -145,11 +146,17 @@ test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', ()
     await offlineTabBtn.click();
 
     await expect(page.getByText('Pinned Offline Vault').first()).toBeVisible();
-    await expect(page.getByText('Midnight Signal').first()).toBeVisible();
+    const offlineVaultRowBeforeReload = page
+      .locator('main [data-track-row="true"]', { hasText: 'Midnight Signal' })
+      .first();
+    await expect(offlineVaultRowBeforeReload).toBeVisible();
 
-    // Pause current playback before switching network offline
-    await page.keyboard.press('Space');
-    await page.waitForTimeout(250);
+    // Pause current playback explicitly via DockPlayer Pause button (not Space while tab button has focus)
+    const pauseBtn = dockPlayer.getByRole('button', { name: /^Pause$/i }).first();
+    if (await pauseBtn.isVisible()) {
+      await pauseBtn.click();
+      await page.waitForTimeout(200);
+    }
 
     // Go completely offline: block all API/stream network routes AND toggle browser offline mode
     routes.resetStreamRequests();
@@ -172,30 +179,54 @@ test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', ()
         await offlineTabAfterReload.click();
       }
 
-      const cachedTrackRow = page.getByText('Midnight Signal').first();
+      // Target the exact row inside the Offline Saved TrackTable (never DockPlayer)
+      const cachedTrackRow = page
+        .locator('main [data-track-row="true"]', { hasText: 'Midnight Signal' })
+        .first();
       await expect(cachedTrackRow).toBeVisible();
       await cachedTrackRow.click();
 
       if (blobAudioSupported) {
         // Verify audio plays straight from local blob: URL (IndexedDB Offline Vault)
-        await expect
-          .poll(
-            async () => {
-              const snaps = await readActiveAudioSnapshots(page);
-              const active = snaps.find(
-                (s) => s.src.startsWith('blob:') && !s.paused && s.currentTime > 0.05
-              );
-              return active ? active.currentTime : 0;
-            },
-            { timeout: 10_000, intervals: [100, 150, 200] }
-          )
-          .toBeGreaterThan(0.05);
+        let lastSnaps: AudioElementSnapshot[] = [];
+        try {
+          await expect
+            .poll(
+              async () => {
+                lastSnaps = await readActiveAudioSnapshots(page);
+                const active = lastSnaps.find(
+                  (s) => s.src.startsWith('blob:') && !s.paused && s.currentTime > 0.05
+                );
+                return active ? active.currentTime : 0;
+              },
+              { timeout: 10_000, intervals: [100, 150, 200] }
+            )
+            .toBeGreaterThan(0.05);
+        } catch (err) {
+          const diag = JSON.stringify(
+            lastSnaps.map((s) => ({
+              src: s.src.slice(0, 80),
+              paused: s.paused,
+              currentTime: s.currentTime,
+              duration: s.duration,
+              readyState: s.readyState,
+              ended: s.ended,
+              errorCode: s.errorCode,
+            }))
+          );
+          throw new Error(
+            `Offline blob: playback did not advance past 0.05s. Audio snapshots: ${diag}. Cause: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
 
         const snaps1 = await readActiveAudioSnapshots(page);
         const active1 = snaps1.find((s) => s.src.startsWith('blob:') && !s.paused);
         expect(active1).toBeDefined();
         const t1 = active1!.currentTime;
         expect(t1).toBeGreaterThan(0);
+        expect(active1!.duration).toBeGreaterThanOrEqual(11);
         expect(active1!.errorCode).toBeNull();
 
         await page.waitForTimeout(750);
@@ -203,7 +234,10 @@ test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', ()
         const snaps2 = await readActiveAudioSnapshots(page);
         const active2 = snaps2.find((s) => s.src.startsWith('blob:'));
         expect(active2).toBeDefined();
-        expect(active2!.currentTime).toBeGreaterThan(t1 + 0.35);
+        expect(
+          active2!.currentTime,
+          `Expected blob: playback to progress past t1 + 0.35 (t1=${t1}, after=${JSON.stringify(active2)})`
+        ).toBeGreaterThan(t1 + 0.35);
         expect(active2!.errorCode).toBeNull();
       } else {
         // Environment limitation (Playwright Windows WebKit / WinCairo MediaFoundation):
@@ -250,7 +284,7 @@ test.describe('ECHOLITH Real Playback, Offline Vault & Viewport Screenshots', ()
           }
         });
         expect(storedCheck.found).toBe(true);
-        expect(storedCheck.byteLength).toBe(FOUR_SECOND_WAV.byteLength);
+        expect(storedCheck.byteLength).toBe(TWELVE_SECOND_WAV.byteLength);
         expect(storedCheck.header.startsWith('RIFF')).toBe(true);
         expect(storedCheck.header.slice(8, 12)).toBe('WAVE');
       }

@@ -516,7 +516,7 @@ export const DockPlayer: React.FC = () => {
                 </div>
               </div>
 
-              {/* CENTER: Core Transport Controls (Prev / Play-Pause / Next) & Scrubber */}
+              {/* CENTER: Core Transport Controls (Shuffle / Prev / Play-Pause / Next / Repeat) & Scrubber */}
               <div className="flex flex-col items-center justify-center flex-1 min-w-[200px] lg:min-w-[260px] max-w-md px-1 lg:px-2">
                 <div className="flex items-center gap-3 lg:gap-4 mb-1">
                   <button

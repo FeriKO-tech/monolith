@@ -8,6 +8,7 @@ const { mockAudioEngine } = vi.hoisted(() => ({
     duration: 200,
     init: vi.fn().mockResolvedValue(undefined),
     unlockIosAudioElement: vi.fn(),
+    primeForUserGesture: vi.fn(),
     playURL: vi.fn().mockResolvedValue(undefined),
     playBuffer: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn(),
@@ -550,10 +551,39 @@ describe('store core slices - playbackSlice', () => {
       mockAudioEngine.isPlaying = true;
     });
     await store.getState().togglePlay();
+    expect(mockAudioEngine.primeForUserGesture).toHaveBeenCalled();
     expect(mockAudioEngine.resume).toHaveBeenCalledTimes(1);
     expect(store.getState().isPlaying).toBe(true);
 
+    // togglePlay after reload (no active source, restored near end of 12s track):
+    // synchronously primes user gesture before async init/playTrack and restarts from 0
+    mockAudioEngine.primeForUserGesture.mockClear();
+    mockAudioEngine.init.mockClear();
+    mockAudioEngine.playURL.mockClear();
+    mockAudioEngine.hasActiveSource.mockReturnValue(false);
+    mockAudioEngine.isPlaying = false;
+    const callOrder: string[] = [];
+    mockAudioEngine.primeForUserGesture.mockImplementation(() => {
+      callOrder.push('prime');
+    });
+    mockAudioEngine.playURL.mockImplementation(async () => {
+      callOrder.push('playURL');
+      mockAudioEngine.isPlaying = true;
+    });
+    const shortTrack = makeTrack('yt-short11111', { duration: 12 });
+    useMonolithStore.setState({
+      queue: [shortTrack],
+      queueIndex: 0,
+      currentTrack: shortTrack,
+      isPlaying: false,
+      currentTime: 11.4,
+    });
+    await store.getState().togglePlay();
+    expect(callOrder[0]).toBe('prime');
+    expect(store.getState().currentTime).toBe(0);
+
     // setCurrentTime ignores NaN and negative values, accepts valid progress ticks
+    useMonolithStore.setState({ currentTime: 10 });
     store.getState().setCurrentTime(-5);
     store.getState().setCurrentTime(Number.NaN);
     expect(store.getState().currentTime).toBe(10);

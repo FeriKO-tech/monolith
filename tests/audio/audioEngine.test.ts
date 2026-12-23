@@ -709,4 +709,55 @@ describe('audioEngine - DSP graph, dual-deck transitions, controls, recovery, an
 
     engine.stop();
   });
+
+  it('primes Web Audio decks safely without pausing or resetting an active blob: deck if SILENT_WAV resolves late', async () => {
+    const engine = await createEngine();
+
+    const silentResolvers: Array<() => void> = [];
+    let callNum = 0;
+
+    // Defer SILENT_WAV play() promise on deckA to simulate slow data: URI decode in WebKit
+    FakeAudioElement.nextPlayImpl = async () => {
+      callNum += 1;
+      await new Promise<void>((res) => {
+        silentResolvers.push(res);
+      });
+    };
+
+    // Synchronously prime inside click gesture
+    engine.primeForUserGesture();
+    expect(engine.isInitialized).toBe(true);
+    expect(FakeAudioElement.instances).toHaveLength(2);
+    const deckA = FakeAudioElement.instances[0];
+    const deckB = FakeAudioElement.instances[1];
+
+    // Second prime call while priming must be a no-op (never re-trigger play on same deck)
+    const deckAPlayCallsAfterFirstPrime = deckA.playCalls;
+    engine.primeForUserGesture();
+    expect(deckA.playCalls).toBe(deckAPlayCallsAfterFirstPrime);
+
+    // Real offline blob: URL loads and starts playing BEFORE SILENT_WAV settles
+    const blobUrl = 'blob:https://echolith.web.app/offline-track-1';
+    await engine.playURL(blobUrl, 'cut');
+    expect(engine.isPlaying).toBe(true);
+    expect(deckA.src).toBe(blobUrl);
+    expect(deckA.paused).toBe(false);
+
+    // Now stale SILENT_WAV promise from deckA resolves late: MUST NOT pause or touch deckA
+    const pauseCallsBefore = deckA.pauseCalls;
+    for (const resolveSilent of silentResolvers) {
+      resolveSilent();
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(callNum).toBe(1);
+    expect(deckA.src).toBe(blobUrl);
+    expect(deckA.paused).toBe(false);
+    expect(deckA.pauseCalls).toBe(pauseCallsBefore);
+    expect(deckB.paused).toBe(true);
+    expect(engine.isPlaying).toBe(true);
+
+    engine.stop();
+  });
 });

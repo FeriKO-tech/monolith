@@ -9,7 +9,7 @@ export const TINY_PNG = Buffer.from(TINY_PNG_BASE64, 'base64');
  * Generates a valid PCM 16-bit mono WAV buffer in memory with an audible low-amplitude sine wave
  * so real browser HTMLAudioElement / WebAudio decoders advance currentTime deterministically.
  */
-export function buildValidWavBuffer(durationSec = 4, sampleRate = 22050, freqHz = 440): Buffer {
+export function buildValidWavBuffer(durationSec = 12, sampleRate = 22050, freqHz = 440): Buffer {
   const numSamples = Math.max(1, Math.round(durationSec * sampleRate));
   const dataSize = numSamples * 2;
   const buf = Buffer.alloc(44 + dataSize);
@@ -36,7 +36,7 @@ export function buildValidWavBuffer(durationSec = 4, sampleRate = 22050, freqHz 
   return buf;
 }
 
-export const FOUR_SECOND_WAV = buildValidWavBuffer(4, 22050, 440);
+export const TWELVE_SECOND_WAV = buildValidWavBuffer(12, 22050, 440);
 
 export const E2E_MOCK_TRACKS = [
   {
@@ -45,7 +45,7 @@ export const E2E_MOCK_TRACKS = [
     artist: 'Chrome Echo',
     album: 'Neon Archive',
     genre: 'Electronic',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=dQw4w9WgXcQ',
@@ -58,7 +58,7 @@ export const E2E_MOCK_TRACKS = [
     artist: 'Glass Circuit',
     album: 'Obsidian Tape',
     genre: 'Electronic',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=kXYiU_JCYtU',
@@ -71,7 +71,7 @@ export const E2E_MOCK_TRACKS = [
     artist: 'Velvet Wire',
     album: 'Night Grid',
     genre: 'Synthwave',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=fJ9rUzIMcZQ',
@@ -252,7 +252,7 @@ export async function installDeterministicMediaRoutes(
   options?: { locale?: 'en' | 'ru' | 'uk'; wavBuffer?: Buffer }
 ): Promise<DeterministicRouteController> {
   const locale = options?.locale ?? 'en';
-  const wavBuffer = options?.wavBuffer ?? FOUR_SECOND_WAV;
+  const wavBuffer = options?.wavBuffer ?? TWELVE_SECOND_WAV;
   let blockNetworkApi = false;
   const streamRequests: Array<{ url: string; method: string; range: string | null; status: number }> =
     [];

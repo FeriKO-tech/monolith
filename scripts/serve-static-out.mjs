@@ -30,7 +30,7 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function buildMockWavBuffer(durationSec = 4, sampleRate = 22050, freqHz = 440) {
+function buildMockWavBuffer(durationSec = 12, sampleRate = 22050, freqHz = 440) {
   const numSamples = Math.max(1, Math.round(durationSec * sampleRate));
   const dataSize = numSamples * 2;
   const buf = Buffer.alloc(44 + dataSize);
@@ -54,7 +54,7 @@ function buildMockWavBuffer(durationSec = 4, sampleRate = 22050, freqHz = 440) {
   return buf;
 }
 
-const MOCK_WAV = enableMockApi ? buildMockWavBuffer(4, 22050, 440) : null;
+const MOCK_WAV = enableMockApi ? buildMockWavBuffer(12, 22050, 440) : null;
 const MOCK_TRACKS = [
   {
     id: 'yt-dQw4w9WgXcQ',
@@ -62,7 +62,7 @@ const MOCK_TRACKS = [
     artist: 'Chrome Echo',
     album: 'Neon Archive',
     genre: 'Electronic',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=dQw4w9WgXcQ',
@@ -75,7 +75,7 @@ const MOCK_TRACKS = [
     artist: 'Glass Circuit',
     album: 'Obsidian Tape',
     genre: 'Electronic',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=kXYiU_JCYtU',
@@ -88,7 +88,7 @@ const MOCK_TRACKS = [
     artist: 'Velvet Wire',
     album: 'Night Grid',
     genre: 'Synthwave',
-    duration: 4,
+    duration: 12,
     coverUrl: '/icons/icon-192.png',
     source: 'youtube',
     streamUrl: '/api/music/stream?provider=youtube&id=fJ9rUzIMcZQ',

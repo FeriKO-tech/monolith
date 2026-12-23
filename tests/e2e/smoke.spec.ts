@@ -672,6 +672,8 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     await expect(moreMenu).toBeVisible();
     await expect(moreMenu).toContainText('Live Lyrics');
     await expect(moreMenu).toContainText('Connect Devices');
+    await expect(moreMenu).not.toContainText('Shuffle');
+    await expect(moreMenu).not.toContainText('Repeat');
 
     // Close with Escape
     await page.keyboard.press('Escape');

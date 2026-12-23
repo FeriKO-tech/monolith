@@ -131,6 +131,7 @@ class AudioEngine {
   private _isLoadingPlayRequest = false;
   private _iosAudioUnlocked = false;
   private _webAudioDecksUnlocked = false;
+  private _primingDecks = new WeakSet<DeckInstance>();
   private _playRequestId = 0;
   private _bufferOffset = 0;
   private _anchorCtxTime = 0;
@@ -377,6 +378,64 @@ class AudioEngine {
   }
 
   /**
+   * Race-free user-gesture unlock on a single idle deck element.
+   * Uses a per-deck loadGen fence and _primingDecks guard so concurrent assignDeckSource()
+   * (for example fast IndexedDB blob: loads) can never be paused or left with isResetting=true
+   * when the silent unlock promise settles later.
+   */
+  private primeDeckElement(deck: DeckInstance | null, onUnlocked: () => void): void {
+    if (
+      !deck ||
+      this._primingDecks.has(deck) ||
+      deck.streamUrl ||
+      deck.expectedSrc ||
+      !deck.audio.paused
+    ) {
+      return;
+    }
+    const SILENT_WAV =
+      'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQIAAAAAAA==';
+    const primeGen = ++deck.loadGen;
+    this._primingDecks.add(deck);
+    deck.isResetting = true;
+    deck.expectedSrc = null;
+
+    const finalizePrime = (succeeded: boolean) => {
+      this._primingDecks.delete(deck);
+      if (succeeded) {
+        onUnlocked();
+      }
+      if (
+        deck.loadGen !== primeGen ||
+        deck.expectedSrc !== null ||
+        deck.streamUrl !== null ||
+        deck.audio.src !== SILENT_WAV
+      ) {
+        return;
+      }
+      try {
+        deck.audio.pause();
+      } catch {}
+      deck.isResetting = false;
+    };
+
+    try {
+      deck.audio.src = SILENT_WAV;
+      const playPromise = deck.audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(
+          () => finalizePrime(true),
+          () => finalizePrime(false)
+        );
+      } else {
+        finalizePrime(true);
+      }
+    } catch {
+      finalizePrime(false);
+    }
+  }
+
+  /**
    * Synchronously captures iOS Safari's user-tap gesture unlock on the single deckA `<audio>`
    * element before any async work can expire the gesture window and trigger `NotAllowedError`.
    */
@@ -385,28 +444,9 @@ class AudioEngine {
     if (!this.isInitialized) {
       this.initDirectElementSync();
     }
-    const deck = this.deckA;
-    if (!deck || deck.streamUrl || deck.expectedSrc || !deck.audio.paused) return;
-    try {
-      const SILENT_WAV =
-        'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQIAAAAAAA==';
-      deck.isResetting = true;
-      deck.expectedSrc = null;
-      deck.audio.src = SILENT_WAV;
-      const playPromise = deck.audio.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
-          .then(() => {
-            this._iosAudioUnlocked = true;
-            if (!deck.expectedSrc && !deck.streamUrl) {
-              try {
-                deck.audio.pause();
-              } catch {}
-            }
-          })
-          .catch(() => {});
-      }
-    } catch {}
+    this.primeDeckElement(this.deckA, () => {
+      this._iosAudioUnlocked = true;
+    });
   }
 
   /**
@@ -427,28 +467,10 @@ class AudioEngine {
       void this._nodes.ctx.resume().catch(() => {});
     }
     if (this._webAudioDecksUnlocked) return;
-    const SILENT_WAV =
-      'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQIAAAAAAA==';
     for (const deck of [this.deckA, this.deckB]) {
-      if (!deck || deck.streamUrl || deck.expectedSrc || !deck.audio.paused) continue;
-      try {
-        deck.isResetting = true;
-        deck.expectedSrc = null;
-        deck.audio.src = SILENT_WAV;
-        const playPromise = deck.audio.play();
-        if (playPromise && typeof playPromise.then === 'function') {
-          playPromise
-            .then(() => {
-              this._webAudioDecksUnlocked = true;
-              if (!deck.expectedSrc && !deck.streamUrl) {
-                try {
-                  deck.audio.pause();
-                } catch {}
-              }
-            })
-            .catch(() => {});
-        }
-      } catch {}
+      this.primeDeckElement(deck, () => {
+        this._webAudioDecksUnlocked = true;
+      });
     }
   }
 
@@ -1060,13 +1082,13 @@ class AudioEngine {
     this._isLoadingPlayRequest = false;
     this.syncPlaybackTicker();
 
-    // On iOS Direct Mode (or WebKit without Web Audio), initialize synchronously BEFORE any await
-    // so activeDeck.audio.play() stays inside the user's synchronous tap gesture.
+    // Initialize synchronously BEFORE any await so activeDeck.audio.play() stays inside
+    // the user's tap/click gesture across iOS Safari, macOS Safari, and Linux WebKitGTK.
     if (!this.isInitialized) {
       if (isIOS() || !hasWebAudioContextSupport()) {
         this.initDirectElementSync();
       } else {
-        await this.init();
+        this.initWebAudioSync();
       }
     }
     if (reqId !== this._playRequestId) return;
@@ -1280,6 +1302,7 @@ class AudioEngine {
           incomingDeck.isPlaying = false;
           return;
         }
+        this._webAudioDecksUnlocked = true;
         incomingDeck.isPlaying = true;
         this._isPlaying = true;
         this.syncPlaybackTicker();
@@ -1387,6 +1410,7 @@ class AudioEngine {
           incomingDeck.isPlaying = false;
           return;
         }
+        this._webAudioDecksUnlocked = true;
         incomingDeck.isPlaying = true;
         this._isPlaying = true;
         this.syncPlaybackTicker();
@@ -1460,6 +1484,7 @@ class AudioEngine {
         return;
       }
       this._isLoadingPlayRequest = false;
+      this._webAudioDecksUnlocked = true;
       activeDeck.isPlaying = true;
       this._isPlaying = true;
       this.syncPlaybackTicker();
@@ -1656,7 +1681,13 @@ class AudioEngine {
   }
 
   async resume(buffer?: AudioBuffer, currentTime = 0) {
-    if (!this.isInitialized) await this.init();
+    if (!this.isInitialized) {
+      if (isIOS() || !hasWebAudioContextSupport()) {
+        this.initDirectElementSync();
+      } else {
+        this.initWebAudioSync();
+      }
+    }
     this.clearFadeTimers();
     if (!this._directElementMode && this._nodes.ctx && this._nodes.ctx.state === 'suspended') {
       await Promise.race([

@@ -1111,13 +1111,23 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
       set({ isBuffering: false });
       setIsPlaying(false);
     } else {
+      // Synchronously prime AudioContext / idle decks before any async lookup (IndexedDB,
+      // catalog resolve, or init) so WebKit / Safari preserves user activation.
+      if (typeof audioEngine.primeForUserGesture === 'function') {
+        audioEngine.primeForUserGesture();
+      } else if (isIOS()) {
+        audioEngine.unlockIosAudioElement();
+      }
       if (!audioEngine.isInitialized) await audioEngine.init();
       if (!audioEngine.hasActiveSource()) {
+        const trackDur = currentTrack.duration || 0;
+        const nearEnd = trackDur > 0 && currentTime >= Math.max(0, trackDur - 1.5);
+        const resumeStartSec = nearEnd ? 0 : currentTime;
         await playTrack(
           currentTrack,
           queueIndex >= 0 ? queueIndex : undefined,
           queue.length > 0 ? queue : undefined,
-          { startAtSec: currentTime }
+          { startAtSec: resumeStartSec }
         );
         return;
       }
