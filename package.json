@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:rules": "npx --yes firebase-tools emulators:exec --only firestore --project echolith-rules-test \"npx vitest run --config vitest.rules.config.ts\"",
     "test:e2e": "playwright test",
