@@ -382,9 +382,7 @@ export const DockPlayer: React.FC = () => {
       : t('player.repeatOff');
 
   const hasSecondaryActiveState = Boolean(
-    isShuffled ||
-      repeatMode !== 'off' ||
-      rightPanel === 'lyrics' ||
+    rightPanel === 'lyrics' ||
       sleepTimerMode !== 'off' ||
       remoteTargetDeviceId ||
       isDownloading
@@ -523,6 +521,27 @@ export const DockPlayer: React.FC = () => {
                 <div className="flex items-center gap-3 lg:gap-4 mb-1">
                   <button
                     type="button"
+                    onClick={toggleShuffle}
+                    aria-pressed={isShuffled}
+                    className={`relative p-1.5 rounded-full transition-all active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isShuffled
+                        ? 'text-[var(--accent)] bg-white/[0.08]'
+                        : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
+                    }`}
+                    title={t('player.shuffle')}
+                    aria-label={t('player.shuffle')}
+                  >
+                    <Shuffle className="w-4 h-4" />
+                    {isShuffled && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[var(--accent)]"
+                      />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={playPrevious}
                     className="p-1.5 rounded-full text-white/80 hover:text-white hover:bg-white/[0.06] transition-all active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     title={t('player.previous')}
@@ -569,6 +588,31 @@ export const DockPlayer: React.FC = () => {
                     aria-label={t('player.next')}
                   >
                     <SkipForward className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={cycleRepeat}
+                    aria-pressed={repeatMode !== 'off'}
+                    className={`relative p-1.5 rounded-full transition-all active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      repeatMode !== 'off'
+                        ? 'text-[var(--accent)] bg-white/[0.08]'
+                        : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
+                    }`}
+                    title={t('player.repeatTooltip', { mode: repeatLabel })}
+                    aria-label={t('player.repeatTooltip', { mode: repeatLabel })}
+                  >
+                    {repeatMode === 'one' ? (
+                      <Repeat1 className="w-4 h-4" />
+                    ) : (
+                      <Repeat className="w-4 h-4" />
+                    )}
+                    {repeatMode !== 'off' && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[var(--accent)]"
+                      />
+                    )}
                   </button>
                 </div>
 
@@ -718,68 +762,6 @@ export const DockPlayer: React.FC = () => {
                         }}
                         className="absolute right-0 bottom-full mb-3 w-64 rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 z-50"
                       >
-                        {/* Shuffle */}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            toggleShuffle();
-                          }}
-                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-xs text-white/90 hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <Shuffle
-                              className={`w-4 h-4 shrink-0 ${
-                                isShuffled ? 'text-[var(--accent)]' : 'text-white/75'
-                              }`}
-                            />
-                            <span className="truncate font-medium">{t('player.shuffle')}</span>
-                          </span>
-                          <span
-                            className={`font-mono text-xs shrink-0 ${
-                              isShuffled ? 'text-[var(--accent)] font-bold' : 'text-white/65'
-                            }`}
-                          >
-                            {isShuffled ? t('player.onLabel') : t('player.offLabel')}
-                          </span>
-                        </button>
-
-                        {/* Repeat */}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            cycleRepeat();
-                          }}
-                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-xs text-white/90 hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            {repeatMode === 'one' ? (
-                              <Repeat1 className="w-4 h-4 shrink-0 text-[var(--accent)]" />
-                            ) : (
-                              <Repeat
-                                className={`w-4 h-4 shrink-0 ${
-                                  repeatMode !== 'off' ? 'text-[var(--accent)]' : 'text-white/75'
-                                }`}
-                              />
-                            )}
-                            <span className="truncate font-medium">
-                              {t('player.repeatTooltip', { mode: repeatLabel })}
-                            </span>
-                          </span>
-                          <span
-                            className={`font-mono text-xs shrink-0 ${
-                              repeatMode !== 'off'
-                                ? 'text-[var(--accent)] font-bold'
-                                : 'text-white/65'
-                            }`}
-                          >
-                            {repeatLabel}
-                          </span>
-                        </button>
-
-                        <div className="my-1 border-t border-white/[0.08]" />
-
                         {/* Live Lyrics */}
                         <button
                           type="button"

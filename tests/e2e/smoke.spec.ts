@@ -659,6 +659,10 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     await expect(page.locator('[data-header-dsp-btn="true"]')).toBeVisible();
     await expect(dockPlayer.locator('button[title*="DSP" i]')).toHaveCount(0);
 
+    // Shuffle and Repeat stay directly accessible in the Dock transport controls
+    await expect(dockPlayer.getByRole('button', { name: /Shuffle/i })).toBeVisible();
+    await expect(dockPlayer.getByRole('button', { name: /Repeat/i })).toBeVisible();
+
     // Dock "..." overflow menu opens with labeled actions, closes on Escape, and closes on outside click
     const moreTrigger = dockPlayer.locator('[data-dock-more-menu-trigger="true"]');
     await expect(moreTrigger).toBeVisible();
@@ -666,7 +670,6 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
 
     const moreMenu = page.locator('[data-dock-more-menu="true"]');
     await expect(moreMenu).toBeVisible();
-    await expect(moreMenu).toContainText('Shuffle');
     await expect(moreMenu).toContainText('Live Lyrics');
     await expect(moreMenu).toContainText('Connect Devices');
 
