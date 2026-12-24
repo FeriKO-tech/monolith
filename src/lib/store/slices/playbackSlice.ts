@@ -35,7 +35,10 @@ import {
   recordPulsePlayStart,
   recordQuickSkip,
 } from '../../tasteEngine';
-import { scheduleCloudSync } from '../../cloudSync';
+import {
+  loadJamEngineModule,
+  scheduleCloudSyncLazy as scheduleCloudSync,
+} from '../cloudBridge';
 import {
   hasReachableStreamNodeCandidate,
   isDataSaverActive,
@@ -46,7 +49,6 @@ import {
   shouldSkipBackgroundPrefetch,
 } from '../../streamNode';
 import { formatFirestoreSocialError } from '../../firestoreSocialUtils';
-import { pushJamPlaybackState } from '../../jamEngine';
 import { logger } from '../../logger';
 import { t } from '../../i18n/core';
 import type {
@@ -1162,12 +1164,18 @@ export const createPlaybackSlice: MonolithSliceCreator<PlaybackSlice> = (set, ge
       if (s.jamRoom && s.authUser) {
         const isHost = s.jamRoom.hostUid === s.authUser.uid;
         if (isHost || s.jamRoom.allowGuestControl) {
-          pushJamPlaybackState(s.jamRoom.roomId, {
-            isPlaying: playing,
-            positionSec: Math.max(0, audioEngine.getCurrentTime() || s.currentTime || 0),
-          }).catch((err) => {
-            set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
-          });
+          const roomId = s.jamRoom.roomId;
+          const posSec = Math.max(0, audioEngine.getCurrentTime() || s.currentTime || 0);
+          void loadJamEngineModule()
+            .then((jam) =>
+              jam.pushJamPlaybackState(roomId, {
+                isPlaying: playing,
+                positionSec: posSec,
+              })
+            )
+            .catch((err) => {
+              set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
+            });
         }
       }
     }

@@ -1,7 +1,7 @@
 // ECHOLITH - Library Vault, Likes, Followed Artists, Offline Cache & Boot Hydration Slice
 import audioEngine, { type DSPPreset, type VisualizerMode } from '../../audioEngine';
 import { logger } from '../../logger';
-import { scheduleCloudSync } from '../../cloudSync';
+import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import {
   applyLocaleToDocument,
   detectBrowserLocale,

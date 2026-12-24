@@ -1,7 +1,9 @@
 // MONOLITH — Native Shell Platform Detection & Release Version Comparison
 'use client';
 
-export const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || '3.4.3').replace(/^v/i, '');
+export const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || '3.7.0').replace(/^v/i, '');
+export const DESKTOP_NAV_BACK_EVENT = 'echolith-desktop-nav-back';
+export const DESKTOP_NAV_FORWARD_EVENT = 'echolith-desktop-nav-forward';
 
 export interface EcholithDesktopBridge {
   platform: 'electron';

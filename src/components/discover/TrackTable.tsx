@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
@@ -36,11 +37,15 @@ import {
   startTracksMetadataSync,
   buildArtistNavTargetForTrack,
 } from '@/lib/store';
-import { buildTrackShareUrl } from '@/lib/shareUtils';
+import { buildTrackShareUrl } from '@/lib/shareUrl';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
-import { TrackActionSheet } from './TrackActionSheet';
+
+const TrackActionSheet = dynamic(
+  () => import('./TrackActionSheet').then((m) => m.TrackActionSheet),
+  { ssr: false }
+);
 import { triggerHaptic } from '@/lib/haptics';
 import { DISMISS_MOBILE_OVERLAY_EVENT } from '@/lib/platform';
 import { splitCollabArtists } from '@/lib/artistUtils';
@@ -1629,28 +1634,29 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       </AnimatePresence>
 
       {/* Mobile Bottom Sheet Track Menu (< md) */}
-      <TrackActionSheet
-        track={actionSheetState?.track || null}
-        trackIndex={actionSheetState?.index}
-        canMove={canReorderHere}
-        totalCount={displayedTracks.length}
-        onMove={playlistReorder?.onMove}
-        onRemoveAt={playlistReorder?.onRemoveAt}
-        onRemoveTrack={playlistReorder?.onRemoveTrack}
-        canRemoveTrack={
-          Boolean(
-            actionSheetState &&
+      {actionSheetState && (
+        <TrackActionSheet
+          track={actionSheetState.track}
+          trackIndex={actionSheetState.index}
+          canMove={canReorderHere}
+          totalCount={displayedTracks.length}
+          onMove={playlistReorder?.onMove}
+          onRemoveAt={playlistReorder?.onRemoveAt}
+          onRemoveTrack={playlistReorder?.onRemoveTrack}
+          canRemoveTrack={
+            Boolean(
               playlistReorder &&
-              (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt) &&
-              (playlistReorder.canRemoveTrack
-                ? playlistReorder.canRemoveTrack(actionSheetState.track, actionSheetState.index)
-                : true)
-          )
-        }
-        onRemoveRow={onRemoveRow}
-        onRequestAddToPlaylist={handleRequestAddToPlaylist}
-        onClose={() => setActionSheetState(null)}
-      />
+                (playlistReorder.onRemoveTrack || playlistReorder.onRemoveAt) &&
+                (playlistReorder.canRemoveTrack
+                  ? playlistReorder.canRemoveTrack(actionSheetState.track, actionSheetState.index)
+                  : true)
+            )
+          }
+          onRemoveRow={onRemoveRow}
+          onRequestAddToPlaylist={handleRequestAddToPlaylist}
+          onClose={() => setActionSheetState(null)}
+        />
+      )}
 
       {/* Desktop Native Right-Click Track Context Menu (>= md) */}
       {contextMenu &&

@@ -1,7 +1,6 @@
 // ECHOLITH - Store Side-Effect Lifecycle Bindings (StreamNode, AudioEngine, CloudSync, Firebase Auth)
 import type { StoreApi } from 'zustand';
 import { clearScrobbleConfig } from '../scrobbler';
-import { resetConnectPermissionState } from '../remoteConnect';
 import {
   clearAccountSessionStorage,
   flushPendingStorageNow,
@@ -28,25 +27,13 @@ import {
   loadThemeFromStorage,
   normalizeThemeConfig,
 } from '../themeEngine';
-import {
-  consumeGoogleRedirectResult,
-  isFirebaseConfigured,
-  subscribeToAuthChanges,
-} from '../firebase';
+import { isFirebaseConfigured } from '../firebaseConfig';
 import {
   getPendingInviteCode,
   redeemInviteWithNode,
   setPendingInviteCode,
 } from '../accessClient';
-import {
-  registerCloudSyncHooks,
-  scheduleCloudSync,
-  setCloudSyncStatusListener,
-  setHandoffCandidateListener,
-  startCloudSync,
-  stopCloudSync,
-  type CloudProfileData,
-} from '../cloudSync';
+import type { CloudProfileData } from '../cloudSync';
 import { isPlaylistTombstoned, normalizeDeletedPlaylistIds } from '../playlistTombstones';
 import {
   initStreamNodeRouter,
@@ -58,17 +45,20 @@ import { normalizePlaylistImportSource } from '../playlistSync';
 import { getHealthyAudiusHost } from '../directProviders';
 import { formatFirestoreSocialError } from '../firestoreSocialUtils';
 import {
-  checkJamRoomStillActive,
-  getLastActiveJamRoomId,
-  leaveJamRoomSession,
-  scheduleJamSeekBroadcast,
-  stopJamRoomListeners,
-} from '../jamEngine';
-import {
-  fetchCollabPlaylistPreview,
-  stopCollabPlaylistsSubscription,
-  subscribeUserCollabPlaylists,
-} from '../collabPlaylists';
+  getLastActiveJamRoomIdSync,
+  loadCollabPlaylistsModule,
+  loadFirebaseModule,
+  loadJamEngineModule,
+  registerCloudSyncHooksLazy,
+  resetConnectPermissionStateLazy,
+  scheduleCloudSyncLazy,
+  setCloudSyncStatusListenerLazy,
+  setHandoffCandidateListenerLazy,
+  startCloudSyncLazy,
+  stopCloudSyncLazy,
+  stopCollabPlaylistsSubscriptionLazy,
+  stopJamRoomListenersLazy,
+} from './cloudBridge';
 import {
   applyLocaleToDocument,
   detectBrowserLocale,
@@ -202,14 +192,19 @@ export function wireAudioEngineCallbacks(set: SetStateFn, get: GetStateFn): void
     if (!s.jamRoom || !s.authUser) return;
     const isHost = s.jamRoom.hostUid === s.authUser.uid;
     if (!isHost && !s.jamRoom.allowGuestControl) return;
-    scheduleJamSeekBroadcast(
-      s.jamRoom.roomId,
-      Math.max(0, timeSec),
-      s.isPlaying,
-      (err) => {
-        set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
-      }
-    );
+    const roomId = s.jamRoom.roomId;
+    const targetSec = Math.max(0, timeSec);
+    const playing = s.isPlaying;
+    void loadJamEngineModule().then((jam) => {
+      jam.scheduleJamSeekBroadcast(
+        roomId,
+        targetSec,
+        playing,
+        (err) => {
+          set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
+        }
+      );
+    });
   });
 
   audioEngine.setOnPreloadTrigger(() => {
@@ -271,7 +266,7 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
   }
 
   window.addEventListener('monolith-taste-updated', () => {
-    scheduleCloudSync();
+    scheduleCloudSyncLazy();
   });
 
   window.addEventListener('online', () => {
@@ -280,17 +275,20 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     getHealthyAudiusHost().catch(() => {});
     const signedUid = get().authUser?.uid;
     if (signedUid) {
-      startCloudSync(signedUid, {
+      startCloudSyncLazy(signedUid, {
         expectGuestMigration: hasGuestMigrationPending(),
         onGuestMigrationSynced: () => {
           get().showPlaylistToast(t(get().locale, 'auth.guestMergedToast'));
         },
       });
-      subscribeUserCollabPlaylists(
-        signedUid,
-        (docs) => set({ collabPlaylists: docs, collabError: null }),
-        (errMsg) => set({ collabError: errMsg })
-      );
+      void loadCollabPlaylistsModule().then((collab) => {
+        if (get().authUser?.uid !== signedUid) return;
+        collab.subscribeUserCollabPlaylists(
+          signedUid,
+          (docs) => set({ collabPlaylists: docs, collabError: null }),
+          (errMsg) => set({ collabError: errMsg })
+        );
+      });
     }
   });
 
@@ -316,7 +314,7 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     }
   });
 
-  setHandoffCandidateListener((remotePlayback) => {
+  setHandoffCandidateListenerLazy((remotePlayback) => {
     if (!remotePlayback?.track?.id) return;
     if (isLegacyDemoTrack(remotePlayback.track)) return;
     if (remotePlayback.deviceId === getOrCreateDeviceId()) return;
@@ -328,11 +326,11 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     set({ handoffCandidate: remotePlayback });
   });
 
-  setCloudSyncStatusListener((status) => {
+  setCloudSyncStatusListenerLazy((status) => {
     set({ cloudSyncStatus: status });
   });
 
-  registerCloudSyncHooks({
+  registerCloudSyncHooksLazy({
     collectLocalState: (): CloudProfileData => {
       const s = get();
       const mergedDeleted = normalizeDeletedPlaylistIds({
@@ -573,15 +571,17 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     const activeJam = get().jamRoom;
     const activeUid = get().authUser?.uid;
     if (activeJam && activeUid) {
-      leaveJamRoomSession(activeJam.roomId, activeUid).catch(() => {});
+      void loadJamEngineModule()
+        .then((jam) => jam.leaveJamRoomSession(activeJam.roomId, activeUid))
+        .catch(() => {});
     } else {
-      stopJamRoomListeners();
+      stopJamRoomListenersLazy();
     }
-    stopCollabPlaylistsSubscription();
+    stopCollabPlaylistsSubscriptionLazy();
     get().cancelSleepTimer();
     clearAccountSessionStorage();
     clearScrobbleConfig();
-    resetConnectPermissionState();
+    resetConnectPermissionStateLazy();
     clearThemeFromStorage();
     resetTasteProfile(true);
     const defaultTheme = { ...DEFAULT_THEME_CONFIG };
@@ -692,10 +692,10 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
 
       // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
       if (previousUid && previousUid !== user.uid) {
-        stopCloudSync();
+        stopCloudSyncLazy();
         resetAccountSessionInStore();
       } else {
-        resetConnectPermissionState();
+        resetConnectPermissionStateLazy();
       }
 
       const preSignIn = get();
@@ -723,18 +723,21 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       });
       const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
       if (onlineNow) {
-        startCloudSync(user.uid, {
+        startCloudSyncLazy(user.uid, {
           expectGuestMigration,
           onGuestMigrationSynced: () => {
             get().showPlaylistToast(t(get().locale, 'auth.guestMergedToast'));
           },
         });
         void get().loadSupportConfig();
-        subscribeUserCollabPlaylists(
-          user.uid,
-          (docs) => set({ collabPlaylists: docs, collabError: null }),
-          (errMsg) => set({ collabError: errMsg })
-        );
+        void loadCollabPlaylistsModule().then((collab) => {
+          if (get().authUser?.uid !== user.uid) return;
+          collab.subscribeUserCollabPlaylists(
+            user.uid,
+            (docs) => set({ collabPlaylists: docs, collabError: null }),
+            (errMsg) => set({ collabError: errMsg })
+          );
+        });
       }
 
       if (
@@ -768,9 +771,10 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
           set({ pendingJamRoomId: null, isJamModalOpen: true, jamError: null });
           void get().joinJamRoom(queuedJamCode);
         } else if (!get().jamRoom) {
-          const lastSessionJamId = getLastActiveJamRoomId();
+          const lastSessionJamId = getLastActiveJamRoomIdSync();
           if (lastSessionJamId) {
-            checkJamRoomStillActive(lastSessionJamId)
+            void loadJamEngineModule()
+              .then((jam) => jam.checkJamRoomStillActive(lastSessionJamId))
               .then((info) => {
                 if (info && !get().jamRoom && get().authUser?.uid === user.uid) {
                   set({ rejoinableJamRoom: info });
@@ -785,7 +789,8 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
         if (queuedCollabId) {
           set({ activePage: 'playlists', pendingCollabId: queuedCollabId, collabError: null });
           if (!get().incomingCollabPlaylist) {
-            fetchCollabPlaylistPreview(queuedCollabId)
+            void loadCollabPlaylistsModule()
+              .then((collab) => collab.fetchCollabPlaylistPreview(queuedCollabId))
               .then((preview) => {
                 if (preview) {
                   set({ incomingCollabPlaylist: preview });
@@ -817,50 +822,52 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       }
     };
 
-    // Never stall offline startup waiting for OAuth redirect results
-    if (typeof navigator === 'undefined' || navigator.onLine) {
-      consumeGoogleRedirectResult().then((outcome) => {
-        if (outcome.error) {
+    void loadFirebaseModule().then((fb) => {
+      // Never stall offline startup waiting for OAuth redirect results
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        fb.consumeGoogleRedirectResult().then((outcome) => {
+          if (outcome.error) {
+            set({
+              authRestrictedError: outcome.error,
+              isAuthModalOpen: true,
+            });
+            return;
+          }
+          if (outcome.user) {
+            applyAuthenticatedUserToStore(outcome.user);
+          }
+        });
+      }
+
+      fb.subscribeToAuthChanges((user, restrictedError) => {
+        const previousUid = get().authUser?.uid || getLastSignedInUid();
+
+        if (restrictedError) {
+          stopCloudSyncLazy();
+          if (previousUid) {
+            resetAccountSessionInStore();
+          }
           set({
-            authRestrictedError: outcome.error,
+            authUser: null,
+            authRestrictedError: restrictedError,
             isAuthModalOpen: true,
           });
           return;
         }
-        if (outcome.user) {
-          applyAuthenticatedUserToStore(outcome.user);
+
+        if (user) {
+          applyAuthenticatedUserToStore(user);
+        } else {
+          stopCloudSyncLazy();
+          stopJamRoomListenersLazy();
+          stopCollabPlaylistsSubscriptionLazy();
+          resetConnectPermissionStateLazy();
+          if (previousUid) {
+            resetAccountSessionInStore();
+          }
+          set({ authUser: null, jamRoom: null, collabPlaylists: [] });
         }
       });
-    }
-
-    subscribeToAuthChanges((user, restrictedError) => {
-      const previousUid = get().authUser?.uid || getLastSignedInUid();
-
-      if (restrictedError) {
-        stopCloudSync();
-        if (previousUid) {
-          resetAccountSessionInStore();
-        }
-        set({
-          authUser: null,
-          authRestrictedError: restrictedError,
-          isAuthModalOpen: true,
-        });
-        return;
-      }
-
-      if (user) {
-        applyAuthenticatedUserToStore(user);
-      } else {
-        stopCloudSync();
-        stopJamRoomListeners();
-        stopCollabPlaylistsSubscription();
-        resetConnectPermissionState();
-        if (previousUid) {
-          resetAccountSessionInStore();
-        }
-        set({ authUser: null, jamRoom: null, collabPlaylists: [] });
-      }
     });
   }
 }

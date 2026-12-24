@@ -1,15 +1,14 @@
 name: Build & Deploy ECHOLITH Node
 
 on:
-  push:
-    branches: ["main"]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "promo/**"
-      - "discord-bot/**"
-      - ".github/workflows/deploy-discord-bot.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      gate_already_passed:
+        description: "Set true only when invoked after reusable-ci-gate.yml succeeded in ci.yml"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,27 +19,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run lint, typecheck, and tests
-        run: npm run lint && npm run typecheck && npm test
+  ci-gate:
+    if: ${{ !inputs.gate_already_passed }}
+    uses: ./.github/workflows/reusable-ci-gate.yml
 
   build-and-deploy:
-    needs: check
+    needs: ci-gate
+    if: ${{ !failure() && !cancelled() && (needs.ci-gate.result == 'success' || (inputs.gate_already_passed && needs.ci-gate.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

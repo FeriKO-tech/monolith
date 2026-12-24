@@ -5,7 +5,6 @@ import type { PersistedPlaybackSession } from '../storage';
 import type { HandoffTrackSnapshot } from '../cloudSync';
 import type { ShelfTrackItem } from '../tasteEngine';
 import type { JamTrackItem } from '../jamEngine';
-import { toJamTrackItem } from '../jamEngine';
 import {
   getCachedDuration,
   getTrackMetaFromMap,
@@ -452,13 +451,14 @@ export function formatAutoplayBlockedToast(locale: Locale, trackTitle?: string):
 export function buildPreservedJamQueue(
   tracks: TrackItem[],
   existingJamQueue: JamTrackItem[],
-  actor: { uid: string; name: string }
+  actor: { uid: string; name: string },
+  toJamTrack: (track: TrackItem, addedBy: { uid: string; name: string }) => JamTrackItem | null
 ): JamTrackItem[] {
   const existingMap = new Map<string, JamTrackItem>();
   existingJamQueue.forEach((jt) => existingMap.set(jt.id, jt));
 
   return tracks
-    .map((tr) => existingMap.get(tr.id) || toJamTrackItem(tr, actor))
+    .map((tr) => existingMap.get(tr.id) || toJamTrack(tr, actor))
     .filter((tr): tr is JamTrackItem => Boolean(tr))
     .slice(0, 60);
 }

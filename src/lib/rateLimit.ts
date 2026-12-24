@@ -32,6 +32,7 @@ export const RATE_LIMITS = {
   videoClip: 30,
   recognize: 10,
   transcribe: 12,
+  cspReport: 30,
 } as const;
 
 interface RateLimitEntry {

@@ -11,9 +11,9 @@ const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'out');
 const indexHtmlPath = path.join(outDir, 'index.html');
 
-// Measured baseline (2,687,790 B total / 1,024,134 B largest) + ~5% headroom
-const MAX_TOTAL_INITIAL_JS_BYTES = 2_825_000;
-const MAX_LARGEST_CHUNK_BYTES = 1_080_000;
+// Measured baseline after lazy Firebase/UI split (1,865,523 B total / 327,578 B largest) + headroom
+const MAX_TOTAL_INITIAL_JS_BYTES = 1_990_000;
+const MAX_LARGEST_CHUNK_BYTES = 380_000;
 
 const FORBIDDEN_INITIAL_TOKENS = [
   '@huggingface/transformers',

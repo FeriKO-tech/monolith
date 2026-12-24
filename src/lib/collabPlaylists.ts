@@ -1,4 +1,4 @@
-// MONOLITH — Real-Time Collaborative Playlists via Firestore
+// ECHOLITH - Real-Time Collaborative Playlists via Firestore
 'use client';
 
 import {
@@ -224,6 +224,10 @@ export async function addTrackToCollabPlaylist(
     // Fall back to local snapshot if read is momentarily unavailable
   }
 
+  if (baseTracks.length >= MAX_COLLAB_TRACKS) {
+    return false;
+  }
+
   if (baseTracks.some((t) => t.id === track.id)) {
     return false;
   }
@@ -235,7 +239,8 @@ export async function addTrackToCollabPlaylist(
     addedAt: Date.now(),
   });
 
-  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, entry].slice(-MAX_COLLAB_TRACKS);
+  // Preserve existing prefix order and cap strictly at MAX_COLLAB_TRACKS
+  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, entry].slice(0, MAX_COLLAB_TRACKS);
 
   await updateDoc(ref, {
     tracks: nextTracks,
@@ -267,11 +272,15 @@ export async function addTracksToCollabPlaylist(
     // Fall back to local snapshot if read is momentarily unavailable
   }
 
+  const remainingSlots = Math.max(0, MAX_COLLAB_TRACKS - baseTracks.length);
+  if (remainingSlots === 0) return 0;
+
   const existingIds = new Set(baseTracks.map((t) => t.id));
   const now = Date.now();
   const additions: CollabPlaylistTrack[] = [];
 
   for (const track of tracks) {
+    if (additions.length >= remainingSlots) break;
     if (!track?.id || existingIds.has(track.id)) continue;
     const snap = toSocialTrackSnapshot(track);
     if (!snap) continue;
@@ -288,7 +297,8 @@ export async function addTracksToCollabPlaylist(
 
   if (additions.length === 0) return 0;
 
-  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, ...additions].slice(-MAX_COLLAB_TRACKS);
+  // Preserve existing prefix order and cap strictly at MAX_COLLAB_TRACKS
+  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, ...additions].slice(0, MAX_COLLAB_TRACKS);
   await updateDoc(ref, {
     tracks: nextTracks,
     updatedAt: now,

@@ -9,7 +9,7 @@ import {
   saveSettingsToStorage,
   type CustomDSPPreset,
 } from '../../storage';
-import { scheduleCloudSync } from '../../cloudSync';
+import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import type { DspSlice, MonolithSliceCreator } from '../types';
 
 export const createDspSlice: MonolithSliceCreator<DspSlice> = (set, get) => ({

@@ -1,7 +1,7 @@
 // ECHOLITH - UI Navigation, Modals, Edge Visualizer, Theme Studio & Locale Slice
 import { applyLocaleToDocument, normalizeLocale } from '../../i18n/core';
 import { saveSettingsToStorage } from '../../storage';
-import { scheduleCloudSync } from '../../cloudSync';
+import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import {
   applyThemeToDocument,
   decodeThemeCode,

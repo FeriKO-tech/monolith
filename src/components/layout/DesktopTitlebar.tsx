@@ -4,7 +4,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
-import { isDesktopApp, isElectron } from '@/lib/platform';
+import {
+  DESKTOP_NAV_BACK_EVENT,
+  DESKTOP_NAV_FORWARD_EVENT,
+  isDesktopApp,
+  isElectron,
+} from '@/lib/platform';
 import {
   closeDesktopWindow,
   isDesktopWindowFullscreen,
@@ -32,8 +37,7 @@ interface NavHistoryEntry {
   albumTargetId?: string | null;
 }
 
-export const DESKTOP_NAV_BACK_EVENT = 'echolith-desktop-nav-back';
-export const DESKTOP_NAV_FORWARD_EVENT = 'echolith-desktop-nav-forward';
+export { DESKTOP_NAV_BACK_EVENT, DESKTOP_NAV_FORWARD_EVENT };
 
 const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as React.CSSProperties;
 const NO_DRAG_REGION_STYLE = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;

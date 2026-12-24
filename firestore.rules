@@ -152,6 +152,80 @@ service cloud.firestore {
           && request.resource.data.participants.diff(resource.data.participants).affectedKeys().hasOnly([request.auth.uid]);
       }
 
+      function validGuestQueueAppend() {
+        return request.resource.data.queue is list
+          && request.resource.data.queue.size() <= 60
+          && (
+            (
+              (!('queue' in resource.data) || !(resource.data.queue is list) || resource.data.queue.size() == 0)
+              && request.resource.data.queue.size() == 1
+              && request.resource.data.queue[0] is map
+              && request.resource.data.queue[0].addedByUid == request.auth.uid
+            )
+            || (
+              resource.data.queue is list
+              && resource.data.queue.size() > 0
+              && resource.data.queue.size() < 60
+              && request.resource.data.queue.size() == resource.data.queue.size() + 1
+              && request.resource.data.queue[0:resource.data.queue.size()] == resource.data.queue
+              && request.resource.data.queue[resource.data.queue.size()] is map
+              && request.resource.data.queue[resource.data.queue.size()].addedByUid == request.auth.uid
+            )
+            || (
+              resource.data.queue is list
+              && resource.data.queue.size() == 60
+              && request.resource.data.queue.size() == 60
+              && request.resource.data.queue[0:59] == resource.data.queue[1:60]
+              && request.resource.data.queue[59] is map
+              && request.resource.data.queue[59].addedByUid == request.auth.uid
+            )
+          );
+      }
+
+      function validGuestChatAppend() {
+        return request.resource.data.messages is list
+          && request.resource.data.messages.size() <= 40
+          && (
+            (
+              (!('messages' in resource.data) || !(resource.data.messages is list) || resource.data.messages.size() == 0)
+              && request.resource.data.messages.size() == 1
+              && request.resource.data.messages[0] is map
+              && request.resource.data.messages[0].uid == request.auth.uid
+              && request.resource.data.messages[0].text is string
+              && request.resource.data.messages[0].text.size() > 0
+              && request.resource.data.messages[0].text.size() <= 240
+            )
+            || (
+              resource.data.messages is list
+              && resource.data.messages.size() > 0
+              && resource.data.messages.size() < 40
+              && request.resource.data.messages.size() == resource.data.messages.size() + 1
+              && request.resource.data.messages[0:resource.data.messages.size()] == resource.data.messages
+              && request.resource.data.messages[resource.data.messages.size()] is map
+              && request.resource.data.messages[resource.data.messages.size()].uid == request.auth.uid
+              && request.resource.data.messages[resource.data.messages.size()].text is string
+              && request.resource.data.messages[resource.data.messages.size()].text.size() > 0
+              && request.resource.data.messages[resource.data.messages.size()].text.size() <= 240
+            )
+            || (
+              resource.data.messages is list
+              && resource.data.messages.size() == 40
+              && request.resource.data.messages.size() == 40
+              && request.resource.data.messages[0:39] == resource.data.messages[1:40]
+              && request.resource.data.messages[39] is map
+              && request.resource.data.messages[39].uid == request.auth.uid
+              && request.resource.data.messages[39].text is string
+              && request.resource.data.messages[39].text.size() > 0
+              && request.resource.data.messages[39].text.size() <= 240
+            )
+          );
+      }
+
+      function validGuestReaction() {
+        return request.resource.data.lastReaction is map
+          && request.resource.data.lastReaction.uid == request.auth.uid;
+      }
+
       function social() {
         return isMember()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -161,7 +235,10 @@ service cloud.firestore {
             'skipVotes',
             'updatedAt',
             'updatedByClientId'
-          ]);
+          ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['queue']) || validGuestQueueAppend())
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['messages']) || validGuestChatAppend())
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastReaction']) || validGuestReaction());
       }
 
       function control() {
@@ -176,7 +253,9 @@ service cloud.firestore {
             'skipVotes',
             'updatedAt',
             'updatedByClientId'
-          ]);
+          ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['queue'])
+            || (request.resource.data.queue is list && request.resource.data.queue.size() <= 60));
       }
 
       allow get: if isSignedIn();
@@ -236,11 +315,25 @@ service cloud.firestore {
           );
       }
 
+      function validMemberTracksAppend() {
+        return validTracksBound()
+          && resource.data.tracks is list
+          && request.resource.data.tracks.size() > resource.data.tracks.size()
+          && (
+            resource.data.tracks.size() == 0
+            || request.resource.data.tracks[0:resource.data.tracks.size()] == resource.data.tracks
+          )
+          && request.resource.data.tracks[resource.data.tracks.size()] is map
+          && request.resource.data.tracks[resource.data.tracks.size()].addedByUid == request.auth.uid
+          && request.resource.data.tracks[request.resource.data.tracks.size() - 1] is map
+          && request.resource.data.tracks[request.resource.data.tracks.size() - 1].addedByUid == request.auth.uid;
+      }
+
       function memberTrackEdit() {
         return resource.data.active == true
           && isCollabMember()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tracks', 'updatedAt'])
-          && validTracksBound();
+          && validMemberTracksAppend();
       }
 
       function joins() {

@@ -343,7 +343,11 @@ describe('firestore.rules strict security model', () => {
 
       await assertSucceeds(
         updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
-          queue: [makeTrack(1), makeTrack(2), makeTrack(3)],
+          queue: [
+            makeTrack(1),
+            makeTrack(2),
+            { ...makeTrack(3), addedByUid: 'member', addedByName: 'Member' },
+          ],
           updatedByClientId: 'jam-member-1',
           updatedAt: 1_700_000_000_700,
         })
@@ -378,6 +382,91 @@ describe('firestore.rules strict security model', () => {
           skipVotes: null,
           updatedByClientId: 'jam-vote-skip',
           updatedAt: 1_700_000_000_900,
+        })
+      );
+    });
+
+    it('blocks non-host from clearing or rewriting Jam chat/queue, spoofing uid, or exceeding limits when allowGuestControl is false', async () => {
+      const hostMsg = { id: 'm0', uid: 'host', name: 'Host', text: 'welcome', ts: 50 };
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = asDb(ctx.firestore());
+        await updateDoc(doc(adminDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [hostMsg],
+        });
+      });
+
+      const memberDb = asDb(testEnv.authenticatedContext('member').firestore());
+
+      // Positive: append own message preserving hostMsg prefix
+      const memberMsg = { id: 'm1', uid: 'member', name: 'Member', text: 'hello', ts: 60 };
+      await assertSucceeds(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [hostMsg, memberMsg],
+          updatedAt: 1_700_000_000_910,
+        })
+      );
+
+      // Negative: cannot clear chat, edit hostMsg, spoof uid, or exceed 240 chars
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [],
+          updatedAt: 1_700_000_000_920,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [
+            { ...hostMsg, text: 'tampered' },
+            memberMsg,
+            { id: 'm2', uid: 'member', name: 'Member', text: 'extra', ts: 70 },
+          ],
+          updatedAt: 1_700_000_000_920,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [hostMsg, memberMsg, { id: 'm3', uid: 'host', name: 'Host', text: 'spoof', ts: 71 }],
+          updatedAt: 1_700_000_000_920,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          messages: [
+            hostMsg,
+            memberMsg,
+            { id: 'm4', uid: 'member', name: 'Member', text: 'x'.repeat(241), ts: 72 },
+          ],
+          updatedAt: 1_700_000_000_920,
+        })
+      );
+
+      // Negative: cannot clear/shrink queue, mutate queue[0], spoof addedByUid, or forge reaction uid
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [makeTrack(1)],
+          updatedAt: 1_700_000_000_930,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [
+            { ...makeTrack(1), title: 'Hijacked Track' },
+            makeTrack(2),
+            { ...makeTrack(3), addedByUid: 'member', addedByName: 'Member' },
+          ],
+          updatedAt: 1_700_000_000_930,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [makeTrack(1), makeTrack(2), makeTrack(3)],
+          updatedAt: 1_700_000_000_930,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          lastReaction: { id: 'r2', emoji: '🔥', uid: 'host', name: 'Host', ts: 102 },
+          updatedAt: 1_700_000_000_930,
         })
       );
     });
@@ -490,10 +579,18 @@ describe('firestore.rules strict security model', () => {
         })
       );
 
-      // Member can edit tracks up to 200
+      // Member can append own tracks up to 200 preserving existing prefix
+      const memberAppended200 = [
+        makeTrack(1),
+        ...Array.from({ length: 199 }, (_, i) => ({
+          ...makeTrack(i + 2),
+          addedByUid: 'member',
+          addedByName: 'Member',
+        })),
+      ];
       await assertSucceeds(
         updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
-          tracks: makeTracks(200),
+          tracks: memberAppended200,
           updatedAt: 1_700_000_001_000,
         })
       );
@@ -501,7 +598,10 @@ describe('firestore.rules strict security model', () => {
       // Member cannot exceed 200 tracks or mutate metadata
       await assertFails(
         updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
-          tracks: makeTracks(201),
+          tracks: [
+            ...memberAppended200,
+            { ...makeTrack(201), addedByUid: 'member', addedByName: 'Member' },
+          ],
           updatedAt: 1_700_000_001_100,
         })
       );
@@ -517,6 +617,60 @@ describe('firestore.rules strict security model', () => {
         updateDoc(doc(ownerDb, 'collabPlaylists', 'cpl_test_1'), {
           tracks: makeTracks(201),
           updatedAt: 1_700_000_001_200,
+        })
+      );
+    });
+
+    it('prevents non-owner member from deleting or mutating existing tracks while allowing member append and owner removal', async () => {
+      const ownerDb = asDb(testEnv.authenticatedContext('owner').firestore());
+      const memberDb = asDb(testEnv.authenticatedContext('member').firestore());
+      const memberTrack = { ...makeTrack(2), addedByUid: 'member', addedByName: 'Member' };
+
+      // Member can append their own track preserving owner's track[0]
+      await assertSucceeds(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [makeTrack(1), memberTrack],
+          updatedAt: 1_700_000_001_300,
+        })
+      );
+
+      // Member CANNOT delete owner's track or shrink tracks
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [memberTrack],
+          updatedAt: 1_700_000_001_310,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [],
+          updatedAt: 1_700_000_001_310,
+        })
+      );
+
+      // Member CANNOT modify existing elements or spoof addedByUid
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [
+            { ...makeTrack(1), title: 'Overwritten' },
+            memberTrack,
+            { ...makeTrack(3), addedByUid: 'member', addedByName: 'Member' },
+          ],
+          updatedAt: 1_700_000_001_320,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [makeTrack(1), memberTrack, makeTrack(3)],
+          updatedAt: 1_700_000_001_320,
+        })
+      );
+
+      // Owner CAN remove tracks or reorder freely
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [makeTrack(1)],
+          updatedAt: 1_700_000_001_330,
         })
       );
     });

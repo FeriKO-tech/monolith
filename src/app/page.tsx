@@ -20,21 +20,39 @@ import { useClientValue } from '@/hooks/useClientEnv';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { FilmGrain } from '@/components/ui/FilmGrain';
 import { Sidebar } from '@/components/layout/Sidebar';
-import { DesktopTitlebar, DESKTOP_NAV_BACK_EVENT, DESKTOP_NAV_FORWARD_EVENT } from '@/components/layout/DesktopTitlebar';
 import { Header } from '@/components/layout/Header';
-import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { OfflineBanner } from '@/components/layout/OfflineBanner';
 import { RightPanel } from '@/components/layout/RightPanel';
 import { DockPlayer } from '@/components/player/DockPlayer';
-import { HandoffBanner } from '@/components/player/HandoffBanner';
-import { CommandPalette } from '@/components/commandPalette/CommandPalette';
 import { HeroSection } from '@/components/discover/HeroSection';
 import { DiscoverSearch } from '@/components/discover/DiscoverSearch';
-import { LibraryView } from '@/components/library/LibraryView';
 import { MobileNav } from '@/components/layout/MobileNav';
-import { RemoteControlBar } from '@/components/player/ConnectDevicesPopover';
 
-// Lazy-loaded secondary views (code-split out of initial bundle)
+// Lazy-loaded chrome & secondary views (code-split out of initial bundle)
+const DesktopTitlebar = dynamic(
+  () => import('@/components/layout/DesktopTitlebar').then((m) => m.DesktopTitlebar),
+  { ssr: false }
+);
+const UpdateBanner = dynamic(
+  () => import('@/components/layout/UpdateBanner').then((m) => m.UpdateBanner),
+  { ssr: false }
+);
+const HandoffBanner = dynamic(
+  () => import('@/components/player/HandoffBanner').then((m) => m.HandoffBanner),
+  { ssr: false }
+);
+const CommandPalette = dynamic(
+  () => import('@/components/commandPalette/CommandPalette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
+const RemoteControlBar = dynamic(
+  () => import('@/components/player/ConnectDevicesPopover').then((m) => m.RemoteControlBar),
+  { ssr: false }
+);
+const LibraryView = dynamic(
+  () => import('@/components/library/LibraryView').then((m) => m.LibraryView),
+  { ssr: false }
+);
 const MoodMatrix = dynamic(
   () => import('@/components/sonicRadar/MoodMatrix').then((m) => m.MoodMatrix),
   { ssr: false }
@@ -150,24 +168,14 @@ const IosInstallPrompt = dynamic(
   { ssr: false }
 );
 
-import {
-  publishDevicePresence,
-  subscribeUserDevices,
-  subscribeIncomingCommands,
-  RemoteDeviceCommand,
-} from '@/lib/remoteConnect';
-import {
-  publishPublicProfile,
-  clearNowPlayingPublicProfile,
-  subscribeIncomingFriendRequests,
-  subscribeAcceptedOutgoingFriendRequests,
-  markFriendRequestSynced,
-} from '@/lib/socialProfiles';
+import type { RemoteDeviceCommand } from '@/lib/remoteConnect';
 import { getAllLocalTracks, isLegacyDemoTrack } from '@/lib/storage';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { extractDominantCoverColors } from '@/lib/themeEngine';
 import {
+  DESKTOP_NAV_BACK_EVENT,
+  DESKTOP_NAV_FORWARD_EVENT,
   DISMISS_MOBILE_MODAL_EVENT,
   DISMISS_MOBILE_OVERLAY_EVENT,
   hideNativeSplashScreen,
@@ -457,30 +465,38 @@ const CloudSocialBridges: React.FC = React.memo(() => {
 
     if (!isOnline) return;
 
-    const unsubIncoming = subscribeIncomingFriendRequests(uid, (requests) => {
-      useMonolithStore.getState().setIncomingFriendRequests(requests);
-    });
-    const unsubOutgoing = subscribeAcceptedOutgoingFriendRequests(uid, (requests) => {
-      const st = useMonolithStore.getState();
-      for (const req of requests) {
-        if (syncedOutgoingFriendReqsRef.current.has(req.id)) continue;
-        syncedOutgoingFriendReqsRef.current.add(req.id);
-        const alreadyAdded = st.friendUids.includes(req.toUid);
-        st.addFriendUid(req.toUid);
-        if (!alreadyAdded) {
-          st.showPlaylistToast(
-            translateKey(st.locale, 'friends.outgoingAcceptedToast', {
-              code: req.toCode || req.toUid.slice(0, 8),
-            })
-          );
+    let cancelled = false;
+    let unsubIncoming: (() => void) | null = null;
+    let unsubOutgoing: (() => void) | null = null;
+
+    void import('@/lib/socialProfiles').then((sp) => {
+      if (cancelled) return;
+      unsubIncoming = sp.subscribeIncomingFriendRequests(uid, (requests) => {
+        useMonolithStore.getState().setIncomingFriendRequests(requests);
+      });
+      unsubOutgoing = sp.subscribeAcceptedOutgoingFriendRequests(uid, (requests) => {
+        const st = useMonolithStore.getState();
+        for (const req of requests) {
+          if (syncedOutgoingFriendReqsRef.current.has(req.id)) continue;
+          syncedOutgoingFriendReqsRef.current.add(req.id);
+          const alreadyAdded = st.friendUids.includes(req.toUid);
+          st.addFriendUid(req.toUid);
+          if (!alreadyAdded) {
+            st.showPlaylistToast(
+              translateKey(st.locale, 'friends.outgoingAcceptedToast', {
+                code: req.toCode || req.toUid.slice(0, 8),
+              })
+            );
+          }
+          void sp.markFriendRequestSynced(req.id);
         }
-        void markFriendRequestSynced(req.id);
-      }
+      });
     });
 
     return () => {
-      unsubIncoming();
-      unsubOutgoing();
+      cancelled = true;
+      unsubIncoming?.();
+      unsubOutgoing?.();
     };
   }, [authUser?.uid, isOnline]);
 
@@ -495,10 +511,134 @@ const CloudSocialBridges: React.FC = React.memo(() => {
       return;
     }
 
-    const pushPresence = () => {
+    let cancelled = false;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let commandPresenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let unsubDevices: (() => void) | null = null;
+    let unsubCommands: (() => void) | null = null;
+
+    void import('@/lib/remoteConnect').then((rc) => {
+      if (cancelled) return;
+      const pushPresence = () => {
+        const s = useMonolithStore.getState();
+        const ct = s.currentTrack;
+        void rc.publishDevicePresence(uid, {
+          track: ct
+            ? {
+                id: ct.id,
+                title: ct.title,
+                artist: ct.artist,
+                album: ct.album,
+                duration: ct.duration,
+                coverUrl: ct.coverUrl,
+                coverSeed: String(ct.coverSeed ?? ''),
+                source: ct.source,
+                streamUrl: ct.streamUrl,
+              }
+            : null,
+          isPlaying: s.isPlaying,
+          currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
+          volume: s.isMuted ? 0 : s.volume,
+        });
+      };
+
+      pushPresence();
+      heartbeat = setInterval(pushPresence, 20_000);
+
+      unsubDevices = rc.subscribeUserDevices(uid, (devices) => {
+        useMonolithStore.getState().setConnectDevices(devices);
+      });
+
+      unsubCommands = rc.subscribeIncomingCommands(uid, (cmd: RemoteDeviceCommand) => {
+        const s = useMonolithStore.getState();
+        switch (cmd.type) {
+          case 'play':
+            if (!s.isPlaying) {
+              if (s.currentTrack) {
+                audioEngine.resume();
+                s.setIsPlaying(true);
+              }
+            }
+            break;
+          case 'pause':
+            if (s.isPlaying) {
+              audioEngine.pause();
+              s.setIsPlaying(false);
+            }
+            break;
+          case 'toggle':
+            void s.togglePlay();
+            break;
+          case 'next':
+            s.playNext(false);
+            break;
+          case 'prev':
+            s.playPrevious();
+            break;
+          case 'seek':
+            if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
+              audioEngine.seek(Math.max(0, cmd.value), s.currentTrack?.buffer);
+              s.setCurrentTime(Math.max(0, cmd.value));
+            }
+            break;
+          case 'volume':
+            if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
+              const clamped = Math.max(0, Math.min(1, cmd.value));
+              s.setVolume(clamped);
+              audioEngine.setVolume(clamped);
+            }
+            break;
+          case 'playTrack':
+            if (cmd.track?.id) {
+              void s.playTrack({
+                id: cmd.track.id,
+                title: cmd.track.title,
+                artist: cmd.track.artist,
+                album: cmd.track.album || '',
+                genre: 'Electronic',
+                bpm: (cmd.track as { bpm?: number }).bpm || 0,
+                duration: cmd.track.duration || 0,
+                mood: { x: 0.5, y: 0.5 },
+                tags: [],
+                coverSeed: Number(cmd.track.coverSeed) || 42,
+                coverUrl: cmd.track.coverUrl,
+                waveform: [],
+                source: (cmd.track.source as TrackItem['source']) || 'youtube',
+                streamUrl: cmd.track.streamUrl,
+              });
+            }
+            break;
+        }
+        if (commandPresenceTimer) clearTimeout(commandPresenceTimer);
+        commandPresenceTimer = setTimeout(() => {
+          commandPresenceTimer = null;
+          pushPresence();
+        }, 300);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (heartbeat) clearInterval(heartbeat);
+      if (commandPresenceTimer) {
+        clearTimeout(commandPresenceTimer);
+        commandPresenceTimer = null;
+      }
+      unsubDevices?.();
+      unsubCommands?.();
+    };
+  }, [authUser?.uid, isOnline]);
+
+  // Publish presence immediately on track or play/pause changes
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid || !isOnline) return;
+    let cancelled = false;
+    void import('@/lib/remoteConnect').then((rc) => {
+      if (cancelled) return;
       const s = useMonolithStore.getState();
       const ct = s.currentTrack;
-      void publishDevicePresence(uid, {
+      void rc.publishDevicePresence(uid, {
         track: ct
           ? {
               id: ct.id,
@@ -516,118 +656,10 @@ const CloudSocialBridges: React.FC = React.memo(() => {
         currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
         volume: s.isMuted ? 0 : s.volume,
       });
-    };
-
-    pushPresence();
-    const heartbeat = setInterval(pushPresence, 20_000);
-    let commandPresenceTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const unsubDevices = subscribeUserDevices(uid, (devices) => {
-      useMonolithStore.getState().setConnectDevices(devices);
     });
-
-    const unsubCommands = subscribeIncomingCommands(uid, (cmd: RemoteDeviceCommand) => {
-      const s = useMonolithStore.getState();
-      switch (cmd.type) {
-        case 'play':
-          if (!s.isPlaying) {
-            if (s.currentTrack) {
-              audioEngine.resume();
-              s.setIsPlaying(true);
-            }
-          }
-          break;
-        case 'pause':
-          if (s.isPlaying) {
-            audioEngine.pause();
-            s.setIsPlaying(false);
-          }
-          break;
-        case 'toggle':
-          void s.togglePlay();
-          break;
-        case 'next':
-          s.playNext(false);
-          break;
-        case 'prev':
-          s.playPrevious();
-          break;
-        case 'seek':
-          if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
-            audioEngine.seek(Math.max(0, cmd.value), s.currentTrack?.buffer);
-            s.setCurrentTime(Math.max(0, cmd.value));
-          }
-          break;
-        case 'volume':
-          if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
-            const clamped = Math.max(0, Math.min(1, cmd.value));
-            s.setVolume(clamped);
-            audioEngine.setVolume(clamped);
-          }
-          break;
-        case 'playTrack':
-          if (cmd.track?.id) {
-            void s.playTrack({
-              id: cmd.track.id,
-              title: cmd.track.title,
-              artist: cmd.track.artist,
-              album: cmd.track.album || '',
-              genre: 'Electronic',
-              bpm: (cmd.track as { bpm?: number }).bpm || 0,
-              duration: cmd.track.duration || 0,
-              mood: { x: 0.5, y: 0.5 },
-              tags: [],
-              coverSeed: Number(cmd.track.coverSeed) || 42,
-              coverUrl: cmd.track.coverUrl,
-              waveform: [],
-              source: (cmd.track.source as TrackItem['source']) || 'youtube',
-              streamUrl: cmd.track.streamUrl,
-            });
-          }
-          break;
-      }
-      if (commandPresenceTimer) clearTimeout(commandPresenceTimer);
-      commandPresenceTimer = setTimeout(() => {
-        commandPresenceTimer = null;
-        pushPresence();
-      }, 300);
-    });
-
     return () => {
-      clearInterval(heartbeat);
-      if (commandPresenceTimer) {
-        clearTimeout(commandPresenceTimer);
-        commandPresenceTimer = null;
-      }
-      unsubDevices();
-      unsubCommands();
+      cancelled = true;
     };
-  }, [authUser?.uid, isOnline]);
-
-  // Publish presence immediately on track or play/pause changes
-  useEffect(() => {
-    const uid = authUser?.uid;
-    if (!uid || !isOnline) return;
-    const s = useMonolithStore.getState();
-    const ct = s.currentTrack;
-    void publishDevicePresence(uid, {
-      track: ct
-        ? {
-            id: ct.id,
-            title: ct.title,
-            artist: ct.artist,
-            album: ct.album,
-            duration: ct.duration,
-            coverUrl: ct.coverUrl,
-            coverSeed: String(ct.coverSeed ?? ''),
-            source: ct.source,
-            streamUrl: ct.streamUrl,
-          }
-        : null,
-      isPlaying: s.isPlaying,
-      currentTime: audioEngine.isPlaying ? audioEngine.getCurrentTime() : s.currentTime,
-      volume: s.isMuted ? 0 : s.volume,
-    });
   }, [authUser?.uid, currentTrackId, isPlaying, isOnline]);
 
   // Debounced public social profile publisher (~4s) + pause > 60s nowPlaying cleanup
@@ -635,9 +667,12 @@ const CloudSocialBridges: React.FC = React.memo(() => {
   useEffect(() => {
     if (!isOnline) return;
     if (!authUser) {
-      if (lastPublishedUidRef.current) {
-        void clearNowPlayingPublicProfile(lastPublishedUidRef.current);
+      const prevUid = lastPublishedUidRef.current;
+      if (prevUid) {
         lastPublishedUidRef.current = null;
+        void import('@/lib/socialProfiles').then((sp) =>
+          sp.clearNowPlayingPublicProfile(prevUid)
+        );
       }
       return;
     }
@@ -649,26 +684,30 @@ const CloudSocialBridges: React.FC = React.memo(() => {
       const liveUser = liveState.authUser;
       if (!liveUser || liveUser.uid !== uid) return;
       const payload = buildForYouPayloadFromStore();
-      void publishPublicProfile({
-        uid: liveUser.uid,
-        displayName:
-          liveUser.displayName || liveUser.email?.split('@')[0] || 'ECHOLITH Listener',
-        photoURL: liveUser.photoURL,
-        supporterTier: liveState.supporterTier,
-        shareActivity: liveState.shareActivityPublicly,
-        currentTrack: liveState.currentTrack,
-        isPlaying: liveState.isPlaying,
-        topArtists: payload.favoriteArtists,
-        topSeedIds: payload.seeds.map((s) => s.id),
-        playlists: liveState.playlists,
-      });
+      void import('@/lib/socialProfiles').then((sp) =>
+        sp.publishPublicProfile({
+          uid: liveUser.uid,
+          displayName:
+            liveUser.displayName || liveUser.email?.split('@')[0] || 'ECHOLITH Listener',
+          photoURL: liveUser.photoURL,
+          supporterTier: liveState.supporterTier,
+          shareActivity: liveState.shareActivityPublicly,
+          currentTrack: liveState.currentTrack,
+          isPlaying: liveState.isPlaying,
+          topArtists: payload.favoriteArtists,
+          topSeedIds: payload.seeds.map((s) => s.id),
+          playlists: liveState.playlists,
+        })
+      );
     }, 4000);
 
     let pauseClearTimer: ReturnType<typeof setTimeout> | null = null;
     if (!isPlaying) {
       pauseClearTimer = setTimeout(() => {
         if (!useMonolithStore.getState().isPlaying) {
-          void clearNowPlayingPublicProfile(uid);
+          void import('@/lib/socialProfiles').then((sp) =>
+            sp.clearNowPlayingPublicProfile(uid)
+          );
         }
       }, 60_000);
     }
@@ -1380,6 +1419,9 @@ function MonolithMainApp() {
     isCarModeOpen,
     edgeModeOpen,
     isTasteMigrationOpen,
+    commandPaletteOpen,
+    hasHandoffCandidate,
+    hasRemoteTarget,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -1407,11 +1449,15 @@ function MonolithMainApp() {
       isCarModeOpen: s.isCarModeOpen,
       edgeModeOpen: s.edgeModeOpen,
       isTasteMigrationOpen: s.isTasteMigrationOpen,
+      commandPaletteOpen: s.commandPaletteOpen,
+      hasHandoffCandidate: Boolean(s.handoffCandidate?.track?.id),
+      hasRemoteTarget: Boolean(s.remoteTargetDeviceId),
     }))
   );
 
   // Keep lazy TheaterMode chunk mounted after first open so AnimatePresence exit transition completes cleanly
   const [hasLatchedTheater, setHasLatchedTheater] = useState(false);
+  const isDesktop = useClientValue(isDesktopApp, false);
   const mountIosInstallPrompt = useClientValue(
     () => !isNativeApp() && isIosDevice() && !isStandalonePwa(),
     false
@@ -1870,7 +1916,7 @@ function MonolithMainApp() {
       <DesktopPresenceBridges />
 
       {/* Custom Frameless Windows 11 Titlebar (Desktop .exe only; auto-hides in Theater/Fullscreen) */}
-      <DesktopTitlebar />
+      {isDesktop && <DesktopTitlebar />}
 
       {/* 0. Theme Ambient Gradient Backdrop */}
       <div
@@ -1969,7 +2015,7 @@ function MonolithMainApp() {
         </main>
 
         {/* Cross-Device Handoff Resume Suggestion */}
-        <HandoffBanner />
+        {hasHandoffCandidate && <HandoffBanner />}
 
         {/* 5. Floating Bottom Dock Player (Desktop) / Mini-Player (Mobile) */}
         <ErrorBoundary moduleName="Player">
@@ -1998,7 +2044,7 @@ function MonolithMainApp() {
       )}
 
       {/* 7. Raycast-style Command Palette (Cmd+K / Ctrl+K) */}
-      <CommandPalette />
+      {commandPaletteOpen && <CommandPalette />}
 
       {/* 8-15. Conditional Lazy Modals & Overlays (chunks downloaded only when opened) */}
       {isAuthModalOpen && <AuthModal />}
@@ -2016,7 +2062,7 @@ function MonolithMainApp() {
       {isSupportModalOpen && <SupportModal />}
       {isFeedbackModalOpen && <FeedbackModal />}
       {isScrobbleModalOpen && <ScrobbleModal />}
-      <RemoteControlBar />
+      {hasRemoteTarget && <RemoteControlBar />}
       {dspDeepLinkToast && (
         <div
           role="status"

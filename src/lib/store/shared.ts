@@ -38,10 +38,7 @@ import {
   normalizeTrackDedupeKey,
   spaceTracksByArtist,
 } from '../trackFilterUtils';
-import {
-  writePlaybackStateNow,
-  type CloudPlaybackState,
-} from '../cloudSync';
+import type { CloudPlaybackState } from '../cloudSync';
 import {
   cancelPendingYoutubePrefetch,
   hasReachableStreamNodeCandidate,
@@ -60,13 +57,13 @@ import {
   getDisplayNameForUser,
   hydrateSocialTrack,
 } from '../firestoreSocialUtils';
+import type { JamRoomDoc } from '../jamEngine';
 import {
-  clearLastActiveJamRoomId,
-  JAM_CLIENT_ID,
-  pushJamPlaybackState,
-  toJamTrackItem,
-  type JamRoomDoc,
-} from '../jamEngine';
+  clearLastActiveJamRoomIdSync,
+  getLoadedJamClientId,
+  loadJamEngineModule,
+  writePlaybackStateNowLazy,
+} from './cloudBridge';
 import { logger } from '../logger';
 import { t, type Locale } from '../i18n/core';
 import type {
@@ -543,7 +540,7 @@ export function flushHandoffPlaybackNow(): void {
   const payload = buildHandoffPayload();
   if (!payload) return;
   storeRuntime.lastHandoffSyncAt = Date.now();
-  writePlaybackStateNow(payload);
+  writePlaybackStateNowLazy(payload);
 }
 
 export function flushPulseListenBuffer(track: TrackItem | null, persistToDisk = true): void {
@@ -1159,25 +1156,36 @@ export function broadcastJamTrackChange(track: TrackItem, updatedQueue: TrackIte
   const isHost = s.jamRoom.hostUid === s.authUser.uid;
   if (!isHost && !s.jamRoom.allowGuestControl) return;
 
+  const roomId = s.jamRoom.roomId;
+  const currentJamQueue = s.jamRoom.queue;
   const actor = {
     uid: s.authUser.uid,
     name: getDisplayNameForUser(s.authUser),
   };
-  const existingMatch = s.jamRoom.queue.find((jt) => jt.id === track.id);
-  const jamTrack = existingMatch || toJamTrackItem(track, actor);
-  if (!jamTrack) return;
+  void loadJamEngineModule()
+    .then((jam) => {
+      const existingMatch = currentJamQueue.find((jt) => jt.id === track.id);
+      const jamTrack = existingMatch || jam.toJamTrackItem(track, actor);
+      if (!jamTrack) return;
 
-  const nextQueue = buildPreservedJamQueue(updatedQueue, s.jamRoom.queue, actor);
-  pushJamPlaybackState(s.jamRoom.roomId, {
-    currentTrack: jamTrack,
-    isPlaying: true,
-    positionSec: 0,
-    queue: nextQueue,
-  }).catch((err) => {
-    setStoreState({
-      jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam'),
+      const nextQueue = buildPreservedJamQueue(
+        updatedQueue,
+        currentJamQueue,
+        actor,
+        jam.toJamTrackItem
+      );
+      return jam.pushJamPlaybackState(roomId, {
+        currentTrack: jamTrack,
+        isPlaying: true,
+        positionSec: 0,
+        queue: nextQueue,
+      });
+    })
+    .catch((err) => {
+      setStoreState({
+        jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam'),
+      });
     });
-  });
 }
 
 const JAM_DRIFT_SEEK_THRESHOLD_SEC = 2.5;
@@ -1253,7 +1261,7 @@ export async function applyRemoteJamRoomUpdate(
   if (!room) {
     storeRuntime.pendingJamBroadcastTrackId = null;
     storeRuntime.lastJamAutoSeekAt = 0;
-    clearLastActiveJamRoomId();
+    clearLastActiveJamRoomIdSync();
     setStoreState({
       jamRoom: null,
       jamAutoplayBlocked: false,
@@ -1285,8 +1293,9 @@ export async function applyRemoteJamRoomUpdate(
     return;
   }
 
+  const localJamClientId = getLoadedJamClientId();
   // Avoid re-applying our own write echo unless track drifted
-  if (room.updatedByClientId === JAM_CLIENT_ID && localTrackId === remoteTrackId) {
+  if (localJamClientId && room.updatedByClientId === localJamClientId && localTrackId === remoteTrackId) {
     if (storeRuntime.pendingJamBroadcastTrackId === remoteTrackId) {
       storeRuntime.pendingJamBroadcastTrackId = null;
     }
@@ -1298,7 +1307,7 @@ export async function applyRemoteJamRoomUpdate(
     storeRuntime.pendingJamBroadcastTrackId !== null &&
     Date.now() - storeRuntime.pendingJamBroadcastAt < 8000 &&
     remoteTrackId !== storeRuntime.pendingJamBroadcastTrackId &&
-    (room.updatedByClientId === JAM_CLIENT_ID ||
+    ((localJamClientId && room.updatedByClientId === localJamClientId) ||
       (room.positionUpdatedAt || 0) < storeRuntime.pendingJamBroadcastAt)
   ) {
     return;

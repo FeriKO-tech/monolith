@@ -5,8 +5,16 @@ import {
   buildCspReportOnlyHeader,
   CSP_REPORT_ONLY_DIRECTIVES,
   CSP_REPORT_ONLY_HEADER_NAME,
+  CSP_REPORT_URI,
   getCspReportOnlyHeaderEntry,
 } from '@/lib/security/csp';
+import {
+  getCspReportSummary,
+  parseCspReportPayload,
+  recordCspViolations,
+  resetCspReportStore,
+  sanitizeCspUri,
+} from '@/lib/security/cspReports';
 
 interface FirebaseHostingHeader {
   key: string;
@@ -49,7 +57,53 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
     expect(header).toContain("default-src 'self'");
     expect(header).toContain("object-src 'none'");
     expect(header).toContain("base-uri 'self'");
+    expect(header).toContain(`report-uri ${CSP_REPORT_URI}`);
     expect(header).not.toContain("'unsafe-eval'");
+  });
+
+  it('sanitizes CSP violation reports by stripping query strings/tokens and bounding aggregated map entries', () => {
+    resetCspReportStore();
+    expect(sanitizeCspUri('https://cdn.example.com/script.js?token=secret#frag')).toBe(
+      'https://cdn.example.com/script.js'
+    );
+    expect(sanitizeCspUri('inline')).toBe('inline');
+    expect(sanitizeCspUri('blob:https://echolith.web.app/uuid')).toBe('blob');
+
+    const legacy = parseCspReportPayload({
+      'csp-report': {
+        'violated-directive': 'script-src-elem',
+        'blocked-uri': 'https://evil.example/x.js?api_key=123',
+        'document-uri': 'https://echolith.web.app/?invite=SECRET',
+        'source-file': 'https://echolith.web.app/app.js?v=1',
+      },
+    });
+    expect(legacy).toEqual([
+      {
+        violatedDirective: 'script-src-elem',
+        blockedUri: 'https://evil.example/x.js',
+        documentUri: 'https://echolith.web.app/',
+        sourceFile: 'https://echolith.web.app/app.js',
+      },
+    ]);
+
+    const reportingApi = parseCspReportPayload([
+      {
+        type: 'csp-violation',
+        body: {
+          effectiveDirective: 'img-src',
+          blockedURL: 'https://unknown.cdn/cover.jpg?sig=abc',
+          documentURL: 'https://echolith.web.app/playlists?collab=1',
+        },
+      },
+    ]);
+    recordCspViolations([...legacy, ...legacy, ...reportingApi], 1_700_000_000_000);
+
+    const summary = getCspReportSummary();
+    expect(summary.totalReceived).toBe(3);
+    expect(summary.uniqueRules).toBe(2);
+    expect(summary.topViolations[0].count).toBe(2);
+    expect(summary.topViolations[0].blockedUri).toBe('https://evil.example/x.js');
+    resetCspReportStore();
   });
 
   it('keeps firebase.json hosting headers strictly in sync with buildCspReportOnlyHeader()', () => {

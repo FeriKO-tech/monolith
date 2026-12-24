@@ -85,6 +85,242 @@ function buildTakeOverTrackItem(track: RemoteDeviceTrack): TrackItem {
   };
 }
 
+export const ConnectDevicesDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { t } = useTranslation();
+  const {
+    authUser,
+    connectDevices,
+    remoteTargetDeviceId,
+    setRemoteTargetDeviceId,
+    playTrack,
+    setIsPlaying,
+    handoffCandidate,
+    isPlaying,
+    resumeFromHandoff,
+    dismissHandoff,
+  } = useMonolithStore(
+    useShallow((s) => ({
+      authUser: s.authUser,
+      connectDevices: s.connectDevices,
+      remoteTargetDeviceId: s.remoteTargetDeviceId,
+      setRemoteTargetDeviceId: s.setRemoteTargetDeviceId,
+      playTrack: s.playTrack,
+      setIsPlaying: s.setIsPlaying,
+      handoffCandidate: s.handoffCandidate,
+      isPlaying: s.isPlaying,
+      resumeFromHandoff: s.resumeFromHandoff,
+      dismissHandoff: s.dismissHandoff,
+    }))
+  );
+
+  const nowMs = useClockTick(Boolean(authUser), 15_000);
+  const myDeviceId = getLocalDeviceId();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const onlineDevices = useMemo(() => {
+    if (!nowMs || connectDevices.length === 0) return [];
+    return connectDevices.filter((d) => isDeviceOnline(d, nowMs));
+  }, [connectDevices, nowMs]);
+
+  const handleStartRemote = (device: RemoteDeviceDoc) => {
+    if (audioEngine.isPlaying) {
+      audioEngine.pause();
+      setIsPlaying(false);
+    }
+    setRemoteTargetDeviceId(device.id);
+    onClose();
+  };
+
+  const handleTakeOver = async (device: RemoteDeviceDoc) => {
+    if (!authUser || !canTakeOverTrack(device.track) || !device.track) return;
+    await sendRemoteCommand(authUser.uid, device.id, { type: 'pause' });
+    setRemoteTargetDeviceId(null);
+    onClose();
+
+    const targetTrack = buildTakeOverTrackItem(device.track);
+    const resumeSec = computeTakeOverPositionSec(device);
+    await playTrack(
+      targetTrack,
+      undefined,
+      undefined,
+      resumeSec > 2 ? { startAtSec: resumeSec } : undefined
+    );
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <AnimatePresence>
+      <div
+        className="fixed inset-0 z-[72] flex items-end sm:items-center justify-center p-4 bg-black/70"
+        onClick={onClose}
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 12, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 12, scale: 0.96 }}
+          transition={{ duration: 0.16 }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-sm rounded-[var(--radius-lg)] glass-panel border border-[var(--border-active)] shadow-[var(--glow-shadow)] overflow-hidden"
+        >
+          <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Laptop className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <div className="min-w-0">
+                <div className="font-display font-bold text-sm text-white truncate">
+                  {t('connect.title')}
+                </div>
+                <div className="text-xs font-mono text-white/70 truncate">
+                  {t('connect.onlineCount', { count: onlineDevices.length })}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <MonolitikHelpButton topicId="connect-handoff" />
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded text-white/70 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                aria-label={t('common.close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3 space-y-2 max-h-[65vh] overflow-y-auto">
+            {handoffCandidate?.track?.id && !isPlaying && (
+              <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-active)] bg-[var(--accent)]/12 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-bold text-[var(--accent)]">
+                    {t('player.handoffTitle')}
+                  </span>
+                  <span className="text-xs font-mono text-white/70 tabular-nums">
+                    {formatTime(handoffCandidate.positionSec)}
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-white truncate">
+                  {handoffCandidate.track.artist} - {handoffCandidate.track.title}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      resumeFromHandoff();
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-bold text-xs shadow-[var(--glow-shadow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>{t('player.handoffResume')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissHandoff}
+                    className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] text-xs font-mono text-white/80 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    {t('player.handoffDismiss')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {onlineDevices.length === 0 ? (
+              <div className="py-6 text-center text-xs font-mono text-white/70">
+                {t('connect.noOtherDevices')}
+              </div>
+            ) : (
+              onlineDevices.map((dev) => {
+                const Icon = getDeviceIcon(dev.platform);
+                const isSelf = dev.id === myDeviceId;
+                const isControlled = remoteTargetDeviceId === dev.id;
+                return (
+                  <div
+                    key={dev.id}
+                    className={`p-3 rounded-[var(--radius-md)] border transition-colors space-y-2.5 ${
+                      isControlled
+                        ? 'bg-[var(--accent)]/12 border-[var(--border-active)]'
+                        : 'bg-black/40 border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-[var(--radius-sm)] bg-white/[0.06] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 relative">
+                          <Icon className="w-4 h-4 text-[var(--accent)]" />
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-black" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-bold text-white truncate">
+                              {dev.name}
+                            </span>
+                            {isSelf && (
+                              <span className="px-1.5 py-0.5 rounded text-xs font-mono uppercase bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--border-active)] shrink-0">
+                                {t('connect.thisDevice')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-mono text-white/70 truncate mt-0.5">
+                            {dev.track
+                              ? `${dev.isPlaying ? '▶ ' : '⏸ '}${dev.track.artist} - ${dev.track.title}`
+                              : t('connect.idleStatus')}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {!isSelf && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isControlled
+                              ? setRemoteTargetDeviceId(null)
+                              : handleStartRemote(dev)
+                          }
+                          className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-mono font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                            isControlled
+                              ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
+                              : 'bg-[var(--surface-2)] text-white/90 border-[var(--border-subtle)] hover:border-[var(--border-active)]'
+                          }`}
+                        >
+                          <Radio className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {isControlled
+                              ? t('connect.stopRemoteBtn')
+                              : t('connect.controlRemoteBtn')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTakeOver(dev)}
+                          disabled={!canTakeOverTrack(dev.track)}
+                          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white/90 disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        >
+                          <ArrowDownToLine className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+                          <span className="truncate">{t('connect.takeOverBtn')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>,
+    document.body
+  );
+};
+
 export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
   variant = 'dock',
 }) => {

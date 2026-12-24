@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -32,7 +33,6 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
-import { signOutUser } from '@/lib/firebase';
 import {
   DISMISS_MOBILE_MODAL_EVENT,
   DISMISS_MOBILE_OVERLAY_EVENT,
@@ -40,13 +40,17 @@ import {
   isNativeApp,
 } from '@/lib/platform';
 import { useTranslation, LOCALE_BUTTON_LABELS, SUPPORTED_LOCALES } from '@/lib/i18n';
-import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
 import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ECHOLITH_DISCORD_URL } from '@/lib/siteMeta';
 import { resolveActiveTelegramChatUrl } from '@/lib/supportTypes';
-import { ConnectDevicesButton } from '@/components/player/ConnectDevicesPopover';
+import { ConnectDevicesButton } from '@/components/player/ConnectDevicesTrigger';
+
+const InstallAppModal = dynamic(
+  () => import('./InstallAppModal').then((m) => m.InstallAppModal),
+  { ssr: false }
+);
 import {
   formatVersionBadge,
   resolveInstalledAppVersion,
@@ -724,7 +728,7 @@ export const Header: React.FC = () => {
                             type="button"
                             onClick={() => {
                               closeMobileMenu();
-                              signOutUser();
+                              void import('@/lib/firebase').then((m) => m.signOutUser());
                             }}
                             title={t('sidebar.signOut')}
                             aria-label={t('sidebar.signOut')}
@@ -1239,7 +1243,7 @@ export const Header: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {!isNative && (
+      {!isNative && isInstallModalOpen && (
         <InstallAppModal
           isOpen={isInstallModalOpen}
           onClose={() => setIsInstallModalOpen(false)}

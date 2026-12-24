@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -31,7 +32,6 @@ import {
 } from 'lucide-react';
 import { useMonolithStore, Page } from '@/lib/store';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
-import { InstallAppModal } from './InstallAppModal';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DiscordIcon } from '@/components/ui/DiscordIcon';
 import { TelegramIcon } from '@/components/ui/TelegramIcon';
@@ -46,8 +46,12 @@ import {
   triggerManualUpdateCheck,
 } from '@/lib/appUpdater';
 import audioEngine from '@/lib/audioEngine';
-import { signOutUser } from '@/lib/firebase';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
+
+const InstallAppModal = dynamic(
+  () => import('./InstallAppModal').then((m) => m.InstallAppModal),
+  { ssr: false }
+);
 
 export const Sidebar: React.FC = () => {
   const {
@@ -756,7 +760,7 @@ export const Sidebar: React.FC = () => {
                       role="menuitem"
                       onClick={() => {
                         setProfileMenuOpen(false);
-                        signOutUser();
+                        void import('@/lib/firebase').then((m) => m.signOutUser());
                       }}
                       className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-rose-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors duration-150 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
@@ -1019,7 +1023,7 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
     </motion.aside>
-    {!isNative && (
+    {!isNative && isInstallModalOpen && (
       <InstallAppModal
         isOpen={isInstallModalOpen}
         onClose={() => setIsInstallModalOpen(false)}

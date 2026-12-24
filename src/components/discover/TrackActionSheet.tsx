@@ -23,7 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
-import { buildTrackShareUrl } from '@/lib/shareUtils';
+import { buildTrackShareUrl } from '@/lib/shareUrl';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { formatTime } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';

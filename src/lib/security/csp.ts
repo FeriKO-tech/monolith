@@ -3,6 +3,8 @@
 
 export const CSP_REPORT_ONLY_HEADER_NAME = 'Content-Security-Policy-Report-Only' as const;
 
+export const CSP_REPORT_URI = 'https://monolith-node.duckdns.org/api/csp-report' as const;
+
 export interface CspDirectiveMap {
   readonly 'default-src': readonly string[];
   readonly 'object-src': readonly string[];
@@ -17,6 +19,7 @@ export interface CspDirectiveMap {
   readonly 'connect-src': readonly string[];
   readonly 'worker-src': readonly string[];
   readonly 'frame-src': readonly string[];
+  readonly 'report-uri': readonly string[];
 }
 
 export const CSP_REPORT_ONLY_DIRECTIVES: CspDirectiveMap = {
@@ -93,6 +96,7 @@ export const CSP_REPORT_ONLY_DIRECTIVES: CspDirectiveMap = {
     'https://echolith.firebaseapp.com',
     'https://monolith-audio.firebaseapp.com',
   ],
+  'report-uri': [CSP_REPORT_URI],
 };
 
 export function buildCspReportOnlyHeader(

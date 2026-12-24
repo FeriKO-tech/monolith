@@ -1,8 +1,7 @@
 // ECHOLITH - Auth, Cloud Handoff, Friends, Support, Stream Node, Share Params & Jam Slice
 import { redeemInviteWithNode, setPendingInviteCode } from '../../accessClient';
 import audioEngine from '../../audioEngine';
-import { scheduleCloudSync, type HandoffTrackSnapshot } from '../../cloudSync';
-import { fetchCollabPlaylistPreview } from '../../collabPlaylists';
+import type { HandoffTrackSnapshot } from '../../cloudSync';
 import { getHealthyAudiusHost } from '../../directProviders';
 import {
   formatFirestoreSocialError,
@@ -11,23 +10,14 @@ import {
 } from '../../firestoreSocialUtils';
 import { t } from '../../i18n/core';
 import {
-  appendTrackToJamRoom,
-  clearLastActiveJamRoomId,
-  createJamRoomSession,
-  endJamRoomSession,
-  getLastActiveJamRoomId,
-  joinJamRoomSession,
-  leaveJamRoomSession,
-  normalizeJamRoomCode,
-  pushJamPlaybackState,
-  removeTrackFromJamRoom,
-  saveLastActiveJamRoomId,
-  sendJamChatMessage,
-  sendJamReaction,
-  stopJamRoomListeners,
-  voteSkipInJamRoom,
-} from '../../jamEngine';
-import { loadSharedPlaylistFromParams } from '../../shareUtils';
+  clearLastActiveJamRoomIdSync,
+  getLastActiveJamRoomIdSync,
+  loadCollabPlaylistsModule,
+  loadJamEngineModule,
+  loadShareUtilsModule,
+  scheduleCloudSyncLazy as scheduleCloudSync,
+  stopJamRoomListenersLazy,
+} from '../cloudBridge';
 import { saveFriendUidsToStorage, saveSettingsToStorage } from '../../storage';
 import {
   awaitStreamNodeResolution,
@@ -339,7 +329,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
     const effectiveJamRaw = jamParam || sessionJamFallback;
     if (effectiveJamRaw) {
-      const normalizedJam = normalizeJamRoomCode(effectiveJamRaw) || effectiveJamRaw;
+      const jam = await loadJamEngineModule();
+      const normalizedJam = jam.normalizeJamRoomCode(effectiveJamRaw) || effectiveJamRaw;
       writePendingSessionKey(PENDING_JAM_SESSION_KEY, normalizedJam);
       set({
         pendingJamRoomId: normalizedJam,
@@ -363,7 +354,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
         stripUrlQueryParams(['collab']);
       }
       try {
-        const preview = await fetchCollabPlaylistPreview(effectiveCollabId);
+        const collab = await loadCollabPlaylistsModule();
+        const preview = await collab.fetchCollabPlaylistPreview(effectiveCollabId);
         if (preview) {
           set({ incomingCollabPlaylist: preview });
           const signedUid = get().authUser?.uid;
@@ -391,7 +383,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     }
 
     if (sharedPlaylistParam || hasHashShare) {
-      const snapshot = await loadSharedPlaylistFromParams(search, hash);
+      const shareUtils = await loadShareUtilsModule();
+      const snapshot = await shareUtils.loadSharedPlaylistFromParams(search, hash);
       if (snapshot && snapshot.tracks.length > 0) {
         set({ incomingSharedPlaylist: snapshot, activePage: 'playlists' });
       }
@@ -564,13 +557,13 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   dismissRejoinJam: () => {
-    clearLastActiveJamRoomId();
+    clearLastActiveJamRoomIdSync();
     set({ rejoinableJamRoom: null });
   },
 
   rejoinLastJamRoom: async () => {
     const info = get().rejoinableJamRoom;
-    const roomId = info?.roomId || getLastActiveJamRoomId();
+    const roomId = info?.roomId || getLastActiveJamRoomIdSync();
     if (!roomId) {
       set({ rejoinableJamRoom: null });
       return;
@@ -593,7 +586,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
     set({ jamError: null });
     try {
-      const room = await createJamRoomSession({
+      const jam = await loadJamEngineModule();
+      const room = await jam.createJamRoomSession({
         host: {
           uid: authUser.uid,
           name: getDisplayNameForUser(authUser),
@@ -613,7 +607,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
           resyncActiveJamOnForeground();
         },
       });
-      saveLastActiveJamRoomId(room.roomId);
+      jam.saveLastActiveJamRoomId(room.roomId);
       set({ jamRoom: room, jamError: null, pendingJamRoomId: null, rejoinableJamRoom: null });
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
@@ -621,7 +615,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   joinJamRoom: async (roomCode) => {
-    const normalizedCode = normalizeJamRoomCode(roomCode) || roomCode.trim();
+    const jam = await loadJamEngineModule();
+    const normalizedCode = jam.normalizeJamRoomCode(roomCode) || roomCode.trim();
     const { authUser } = get();
     if (!authUser) {
       const msg = t(get().locale, 'auth.guestPromptJam');
@@ -638,7 +633,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
     set({ jamError: null, isJamModalOpen: true });
     try {
-      const room = await joinJamRoomSession({
+      const room = await jam.joinJamRoomSession({
         roomCode: normalizedCode,
         participant: {
           uid: authUser.uid,
@@ -655,7 +650,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
         },
       });
       writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
-      saveLastActiveJamRoomId(room.roomId);
+      jam.saveLastActiveJamRoomId(room.roomId);
       set({ jamRoom: room, pendingJamRoomId: null, rejoinableJamRoom: null });
       await applyRemoteJamRoomUpdate(room);
     } catch (err) {
@@ -670,12 +665,13 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
   leaveJamRoom: async () => {
     const { jamRoom, authUser } = get();
-    clearLastActiveJamRoomId();
+    clearLastActiveJamRoomIdSync();
     writePendingSessionKey(PENDING_JAM_SESSION_KEY, null);
     if (jamRoom && authUser) {
-      await leaveJamRoomSession(jamRoom.roomId, authUser.uid);
+      const jam = await loadJamEngineModule();
+      await jam.leaveJamRoomSession(jamRoom.roomId, authUser.uid);
     } else {
-      stopJamRoomListeners();
+      stopJamRoomListenersLazy();
     }
     set({
       jamRoom: null,
@@ -690,8 +686,9 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser || jamRoom.hostUid !== authUser.uid) return;
     try {
-      clearLastActiveJamRoomId();
-      await endJamRoomSession(jamRoom.roomId);
+      clearLastActiveJamRoomIdSync();
+      const jam = await loadJamEngineModule();
+      await jam.endJamRoomSession(jamRoom.roomId);
       set({
         jamRoom: null,
         jamError: null,
@@ -708,7 +705,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     if (!jamRoom || !authUser || jamRoom.hostUid !== authUser.uid) return;
     try {
       const nextVal = !jamRoom.allowGuestControl;
-      await pushJamPlaybackState(jamRoom.roomId, { allowGuestControl: nextVal });
+      const jam = await loadJamEngineModule();
+      await jam.pushJamPlaybackState(jamRoom.roomId, { allowGuestControl: nextVal });
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
@@ -718,7 +716,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser) return false;
     try {
-      await appendTrackToJamRoom(jamRoom.roomId, jamRoom.queue, track, {
+      const jam = await loadJamEngineModule();
+      await jam.appendTrackToJamRoom(jamRoom.roomId, jamRoom.queue, track, {
         uid: authUser.uid,
         name: getDisplayNameForUser(authUser),
       });
@@ -737,7 +736,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     const isHost = jamRoom.hostUid === authUser.uid;
     if (!isHost && targetItem?.addedByUid !== authUser.uid && !jamRoom.allowGuestControl) return;
     try {
-      await removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);
+      const jam = await loadJamEngineModule();
+      await jam.removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);
     } catch (err) {
       set({ jamError: formatFirestoreSocialError(err, 'ECHOLITH Jam') });
     }
@@ -747,7 +747,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser) return false;
     try {
-      return await sendJamChatMessage(
+      const jam = await loadJamEngineModule();
+      return await jam.sendJamChatMessage(
         jamRoom.roomId,
         jamRoom.messages,
         {
@@ -766,7 +767,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser) return false;
     try {
-      return await sendJamReaction(
+      const jam = await loadJamEngineModule();
+      return await jam.sendJamReaction(
         jamRoom.roomId,
         {
           uid: authUser.uid,
@@ -786,7 +788,8 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
       return { voted: false, skipped: false };
     }
     try {
-      const res = await voteSkipInJamRoom(
+      const jam = await loadJamEngineModule();
+      const res = await jam.voteSkipInJamRoom(
         jamRoom.roomId,
         jamRoom.currentTrack.id,
         authUser.uid

@@ -1,7 +1,7 @@
 // ECHOLITH - Queue, Auto-Radio, My Wave, Related Tracks & For You Feed Slice
 import audioEngine from '../../audioEngine';
 import { getTrackMetaFromMap, resolveVerifiedTrackBpm } from '../../bpmDetector';
-import { scheduleCloudSync } from '../../cloudSync';
+import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import { fetchAudiusForYouDirect } from '../../directProviders';
 import { logger } from '../../logger';
 import { t } from '../../i18n/core';

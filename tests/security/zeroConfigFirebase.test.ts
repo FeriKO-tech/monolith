@@ -7,6 +7,7 @@ const FIREBASE_ENV_KEYS = [
   'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET',
   'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID',
   'NEXT_PUBLIC_FIREBASE_APP_ID',
+  'NEXT_PUBLIC_FIREBASE_APP_CHECK_SITE_KEY',
   'NEXT_PUBLIC_ALLOWED_EMAILS',
 ] as const;
 
@@ -43,6 +44,7 @@ describe('Zero-Config Local Mode - Firebase module without NEXT_PUBLIC_FIREBASE_
     const fb = await import('@/lib/firebase');
 
     expect(fb.isFirebaseConfigured).toBe(false);
+    expect(fb.isAppCheckConfigured).toBe(false);
     expect(fb.app).toBeNull();
     expect(fb.auth).toBeNull();
     expect(fb.db).toBeNull();
@@ -76,6 +78,7 @@ describe('Zero-Config Local Mode - Firebase module without NEXT_PUBLIC_FIREBASE_
     const fb = await import('@/lib/firebase');
 
     expect(fb.isFirebaseConfigured).toBe(false);
+    expect(fb.isAppCheckConfigured).toBe(false);
     expect(fb.app).toBeNull();
     expect(fb.auth).toBeNull();
     expect(fb.db).toBeNull();

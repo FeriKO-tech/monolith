@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import { X, ListMusic, AlignLeft, Sliders } from 'lucide-react';
 import { useMonolithStore, RightPanel as RightPanelType } from '@/lib/store';
-import { QueuePanel } from '@/components/queue/QueuePanel';
 import { useTranslation } from '@/lib/i18n';
 import { useMediaQuery } from '@/hooks/useClientEnv';
 
@@ -17,6 +16,11 @@ const PanelTabSkeleton: React.FC = () => (
     <div className="h-14 w-full rounded-[var(--radius-sm)] bg-white/[0.04]" />
     <div className="h-14 w-5/6 rounded-[var(--radius-sm)] bg-white/[0.03]" />
   </div>
+);
+
+const QueuePanel = dynamic(
+  () => import('@/components/queue/QueuePanel').then((m) => m.QueuePanel),
+  { ssr: false, loading: () => <PanelTabSkeleton /> }
 );
 
 const LiveLyrics = dynamic(

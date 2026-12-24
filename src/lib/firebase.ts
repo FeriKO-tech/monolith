@@ -24,75 +24,33 @@ import {
   setPendingInviteCode,
 } from './accessClient';
 import { isCapacitor, isTauri } from './platform';
+import {
+  appCheckSiteKey,
+  firebaseConfig,
+  getSuperAdminEmails,
+  isAppCheckConfigured,
+  isEmailAllowed,
+  isFirebaseConfigComplete,
+  isFirebaseConfigured,
+  isSuperAdminEmail,
+  type FirebaseClientConfig,
+} from './firebaseConfig';
 
-// Static env reads required for Next.js / Turbopack client bundle replacement
-const configuredAuthDomain = (process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || '').trim();
-const SAME_ORIGIN_AUTH_HOSTS = new Set([
-  'echolith.web.app',
-  'echolith.firebaseapp.com',
-  'monolith-audio.web.app',
-  'monolith-audio.firebaseapp.com',
-]);
-const resolvedAuthDomain =
-  configuredAuthDomain &&
-  typeof window !== 'undefined' &&
-  SAME_ORIGIN_AUTH_HOSTS.has(window.location.hostname)
-    ? window.location.hostname
-    : configuredAuthDomain;
-
-const firebaseConfig = {
-  apiKey: (process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '').trim(),
-  authDomain: resolvedAuthDomain,
-  projectId: (process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || '').trim(),
-  storageBucket: (process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || '').trim(),
-  messagingSenderId: (process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-  appId: (process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '').trim(),
+export {
+  getSuperAdminEmails,
+  isAppCheckConfigured,
+  isEmailAllowed,
+  isFirebaseConfigComplete,
+  isFirebaseConfigured,
+  isSuperAdminEmail,
 };
-
-const PLACEHOLDER_VALUE_RE =
-  /^(?:<[^>]+>|your[_-]|replace[_-]|placeholder|changeme|example[_-]|todo|null|undefined)$/i;
-
-export interface FirebaseClientConfig {
-  apiKey: string;
-  authDomain: string;
-  projectId: string;
-  storageBucket: string;
-  messagingSenderId: string;
-  appId: string;
-}
-
-function isUsableConfigField(value: string): boolean {
-  const clean = value.trim();
-  if (clean.length < 3) return false;
-  return !PLACEHOLDER_VALUE_RE.test(clean);
-}
-
-export function isFirebaseConfigComplete(config: Partial<FirebaseClientConfig>): boolean {
-  const apiKey = (config.apiKey || '').trim();
-  const authDomain = (config.authDomain || '').trim();
-  const projectId = (config.projectId || '').trim();
-  const appId = (config.appId || '').trim();
-
-  if (
-    !isUsableConfigField(apiKey) ||
-    !isUsableConfigField(authDomain) ||
-    !isUsableConfigField(projectId) ||
-    !isUsableConfigField(appId)
-  ) {
-    return false;
-  }
-
-  return authDomain === 'localhost' || authDomain.includes('.');
-}
-
-const rawAllowedEmails = (process.env.NEXT_PUBLIC_ALLOWED_EMAILS || '').trim();
-
-export const isFirebaseConfigured = isFirebaseConfigComplete(firebaseConfig);
+export type { FirebaseClientConfig };
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let googleProvider: GoogleAuthProvider | null = null;
+let appCheckInitialized = false;
 
 if (typeof window !== 'undefined' && isFirebaseConfigured) {
   try {
@@ -101,6 +59,22 @@ if (typeof window !== 'undefined' && isFirebaseConfigured) {
     db = getFirestore(app);
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+    // Optional Firebase App Check (lazy-loaded only when NEXT_PUBLIC_FIREBASE_APP_CHECK_SITE_KEY is set)
+    if (isAppCheckConfigured && app && !appCheckInitialized) {
+      appCheckInitialized = true;
+      const activeApp = app;
+      void import('firebase/app-check')
+        .then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
+          initializeAppCheck(activeApp, {
+            provider: new ReCaptchaV3Provider(appCheckSiteKey),
+            isTokenAutoRefreshEnabled: true,
+          });
+        })
+        .catch(() => {
+          appCheckInitialized = false;
+        });
+    }
   } catch (err) {
     console.warn('[FIREBASE INIT] Failed to initialize Firebase SDK:', err);
   }
@@ -108,33 +82,6 @@ if (typeof window !== 'undefined' && isFirebaseConfigured) {
 
 export { app, auth, db, googleProvider };
 export type { User };
-
-export function getSuperAdminEmails(): string[] {
-  if (!rawAllowedEmails) return [];
-  return Array.from(
-    new Set(
-      rawAllowedEmails
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean)
-    )
-  );
-}
-
-export function isSuperAdminEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  const admins = getSuperAdminEmails();
-  if (admins.length === 0) return false;
-  return admins.includes(email.trim().toLowerCase());
-}
-
-/**
- * Fallback synchronous check for client build-time super-admins.
- */
-export function isEmailAllowed(email: string | null | undefined): boolean {
-  if (!rawAllowedEmails) return true;
-  return isSuperAdminEmail(email);
-}
 
 export function formatFirebaseAuthError(err: unknown): string {
   const code = String((err as { code?: unknown })?.code || '').toLowerCase();

@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import audioEngine from '@/lib/audioEngine';
 import { useMonolithStore, buildArtistNavTargetForTrack } from '@/lib/store';
-import { buildTrackShareUrl } from '@/lib/shareUtils';
+import { buildTrackShareUrl } from '@/lib/shareUrl';
 import { isDesktopApp } from '@/lib/platform';
 import { triggerHaptic } from '@/lib/haptics';
 import { toggleMiniPlayer } from '@/lib/tauriBridge';

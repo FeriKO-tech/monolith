@@ -1,17 +1,9 @@
 // ECHOLITH - Playlists, Delta Import Sync, Tombstones & Collaborative Playlists Slice
-import { flushCloudSyncNow, scheduleCloudSync } from '../../cloudSync';
 import {
-  addTracksToCollabPlaylist,
-  addTrackToCollabPlaylist,
-  buildCollabInviteUrl,
-  closeCollaborativePlaylist,
-  createCollaborativePlaylist,
-  joinCollaborativePlaylist,
-  leaveCollaborativePlaylist,
-  removeTrackAtCollabPlaylist,
-  reorderCollabPlaylistTracks,
-  replaceCollabPlaylistTracks,
-} from '../../collabPlaylists';
+  flushCloudSyncNowLazy as flushCloudSyncNow,
+  loadCollabPlaylistsModule,
+  scheduleCloudSyncLazy as scheduleCloudSync,
+} from '../cloudBridge';
 import {
   formatFirestoreSocialError,
   getDisplayNameForUser,
@@ -541,10 +533,13 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
           (c) => c.id === freshPl.collabPlaylistId
         );
         if (collabDoc && collabDoc.memberUids.includes(freshState.authUser.uid)) {
-          await addTracksToCollabPlaylist(collabDoc, uniqueNewTracks, {
-            uid: freshState.authUser.uid,
-            name: getDisplayNameForUser(freshState.authUser),
-          }).catch(() => {});
+          const collab = await loadCollabPlaylistsModule();
+          await collab
+            .addTracksToCollabPlaylist(collabDoc, uniqueNewTracks, {
+              uid: freshState.authUser.uid,
+              name: getDisplayNameForUser(freshState.authUser),
+            })
+            .catch(() => {});
         }
       }
 
@@ -629,11 +624,16 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const { playlists, deletedPlaylistIds, collabPlaylists, authUser } = get();
     const target = playlists.find((p) => p.id === id);
     if (target?.collabPlaylistId && authUser) {
-      const collabDoc = collabPlaylists.find((c) => c.id === target.collabPlaylistId);
+      const collabIdToUpdate = target.collabPlaylistId;
+      const collabDoc = collabPlaylists.find((c) => c.id === collabIdToUpdate);
       if (collabDoc && collabDoc.ownerUid === authUser.uid) {
-        void closeCollaborativePlaylist(target.collabPlaylistId).catch(() => {});
+        void loadCollabPlaylistsModule()
+          .then((collab) => collab.closeCollaborativePlaylist(collabIdToUpdate))
+          .catch(() => {});
       } else {
-        void leaveCollaborativePlaylist(target.collabPlaylistId, authUser.uid).catch(() => {});
+        void loadCollabPlaylistsModule()
+          .then((collab) => collab.leaveCollaborativePlaylist(collabIdToUpdate, authUser.uid))
+          .catch(() => {});
       }
     }
     const deletedAt = Date.now();
@@ -771,9 +771,11 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       ) {
         return;
       }
-      void reorderCollabPlaylistTracks(collabDoc, fromIndex, toIndex).catch((err) => {
-        set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
-      });
+      void loadCollabPlaylistsModule()
+        .then((collab) => collab.reorderCollabPlaylistTracks(collabDoc, fromIndex, toIndex))
+        .catch((err) => {
+          set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+        });
       return;
     }
 
@@ -820,9 +822,11 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       });
       const removed = collabDoc.tracks.length - deduped.length;
       if (removed > 0) {
-        void replaceCollabPlaylistTracks(collabDoc.id, deduped).catch((err) => {
-          set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
-        });
+        void loadCollabPlaylistsModule()
+          .then((collab) => collab.replaceCollabPlaylistTracks(collabDoc.id, deduped))
+          .catch((err) => {
+            set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
+          });
       }
       return removed;
     }
@@ -945,17 +949,19 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const targetPl = playlists.find((p) => p.id === playlistId);
     if (!targetPl) return null;
 
+    const collab = await loadCollabPlaylistsModule();
+
     // If already linked and active in Firestore, return existing invite URL immediately
     if (
       targetPl.collabPlaylistId &&
       collabPlaylists.some((c) => c.id === targetPl.collabPlaylistId)
     ) {
-      return buildCollabInviteUrl(targetPl.collabPlaylistId);
+      return collab.buildCollabInviteUrl(targetPl.collabPlaylistId);
     }
 
     set({ collabError: null });
     try {
-      const created = await createCollaborativePlaylist({
+      const created = await collab.createCollaborativePlaylist({
         owner: {
           uid: authUser.uid,
           name: getDisplayNameForUser(authUser),
@@ -970,7 +976,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       savePlaylistsToStorage(updatedPlaylists);
       scheduleCloudSync();
 
-      return buildCollabInviteUrl(created.id);
+      return collab.buildCollabInviteUrl(created.id);
     } catch (err) {
       set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
       return null;
@@ -991,7 +997,8 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     }
 
     try {
-      await joinCollaborativePlaylist(incomingCollabPlaylist.id, {
+      const collab = await loadCollabPlaylistsModule();
+      await collab.joinCollaborativePlaylist(incomingCollabPlaylist.id, {
         uid: authUser.uid,
         name: getDisplayNameForUser(authUser),
       });
@@ -1016,7 +1023,8 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const targetDoc = collabPlaylists.find((c) => c.id === collabId);
     if (!targetDoc) return false;
     try {
-      const added = await addTrackToCollabPlaylist(targetDoc, track, {
+      const collab = await loadCollabPlaylistsModule();
+      const added = await collab.addTrackToCollabPlaylist(targetDoc, track, {
         uid: authUser.uid,
         name: getDisplayNameForUser(authUser),
       });
@@ -1038,7 +1046,8 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       return;
     }
     try {
-      await removeTrackAtCollabPlaylist(targetDoc, index);
+      const collab = await loadCollabPlaylistsModule();
+      await collab.removeTrackAtCollabPlaylist(targetDoc, index);
       // Preserve deleted track key in knownSourceKeys if this collab playlist has a linked importSource
       if (item) {
         const linkedLocal = get().playlists.find((p) => p.collabPlaylistId === collabId);
@@ -1080,7 +1089,8 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const targetDoc = collabPlaylists.find((c) => c.id === collabId);
     if (!targetDoc || targetDoc.ownerUid !== authUser.uid) return;
     try {
-      await closeCollaborativePlaylist(collabId);
+      const collab = await loadCollabPlaylistsModule();
+      await collab.closeCollaborativePlaylist(collabId);
       const updated = playlists.map((pl) => {
         if (pl.collabPlaylistId !== collabId) return pl;
         const rest = { ...pl };
@@ -1103,7 +1113,8 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const { authUser } = get();
     if (!authUser) return;
     try {
-      await leaveCollaborativePlaylist(collabId, authUser.uid);
+      const collab = await loadCollabPlaylistsModule();
+      await collab.leaveCollaborativePlaylist(collabId, authUser.uid);
       set({ collabError: null });
     } catch (err) {
       set({ collabError: formatFirestoreSocialError(err, 'Collaborative Playlists') });
