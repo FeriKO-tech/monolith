@@ -168,7 +168,8 @@ describe('playlistViewHelpers - filtering, sorting, duplicates, covers, and coll
     };
 
     expect(canRemoveCollabTrack(collabDoc, 0, 'owner-uid')).toBe(true);
-    expect(canRemoveCollabTrack(collabDoc, 0, 'guest-uid')).toBe(true);
+    expect(canRemoveCollabTrack(collabDoc, 1, 'owner-uid')).toBe(true);
+    expect(canRemoveCollabTrack(collabDoc, 0, 'guest-uid')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, 1, 'guest-uid')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, 1, 'outsider')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, -1, 'owner-uid')).toBe(false);

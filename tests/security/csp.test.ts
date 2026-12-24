@@ -1,6 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { NextRequest } from 'next/server';
 import { describe, expect, it, vi } from 'vitest';
+
+type NextRouteHandler = (req: NextRequest) => Promise<Response>;
+
+async function importApiRoute(
+  segments: string[],
+  exportName: 'GET' | 'POST'
+): Promise<NextRouteHandler> {
+  const fullPath = path.resolve(process.cwd(), 'src', 'app', 'api', ...segments);
+  const mod = (await import(pathToFileURL(fullPath).href)) as Record<string, unknown>;
+  const handler = mod[exportName];
+  if (typeof handler !== 'function') {
+    throw new Error(`Expected ${exportName} export in ${fullPath}`);
+  }
+  return handler as NextRouteHandler;
+}
 import {
   buildCspReportOnlyHeader,
   CSP_REPORT_ONLY_DIRECTIVES,
@@ -156,6 +173,85 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
         delete process.env.STATIC_EXPORT;
       } else {
         process.env.STATIC_EXPORT = prevStatic;
+      }
+    }
+  });
+
+  it('records POST /api/csp-report violations in getCspReportSummary() and exposes them in GET /api/admin/status without leaking secrets', async () => {
+    const prevAdminToken = process.env.MONOLITH_ADMIN_TOKEN;
+    const testToken = 'csp-status-route-test-token-2026';
+    process.env.MONOLITH_ADMIN_TOKEN = testToken;
+    resetCspReportStore();
+
+    try {
+      const postCspReport = await importApiRoute(['csp-report', 'route.ts'], 'POST');
+      const getAdminStatus = await importApiRoute(['admin', 'status', 'route.ts'], 'GET');
+
+      const reportReq = new NextRequest('http://localhost:3000/api/csp-report', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/csp-report',
+          'x-forwarded-for': '198.51.100.42',
+        },
+        body: JSON.stringify({
+          'csp-report': {
+            'effective-directive': 'connect-src',
+            'blocked-uri': 'https://blocked.example.test/api/v1?secret=super-secret-value#frag',
+            'document-uri': 'https://echolith.web.app/?invite=TOPSECRET',
+            'source-file': 'https://echolith.web.app/_next/static/chunks/app.js?v=9',
+          },
+        }),
+      });
+      const reportRes = await postCspReport(reportReq);
+      expect(reportRes.status).toBe(204);
+
+      const summary = getCspReportSummary();
+      expect(summary.totalReceived).toBe(1);
+      expect(summary.uniqueRules).toBe(1);
+      expect(summary.topViolations[0]).toMatchObject({
+        violatedDirective: 'connect-src',
+        blockedUri: 'https://blocked.example.test/api/v1',
+        sampleDocumentUri: 'https://echolith.web.app/',
+        count: 1,
+      });
+
+      // Unauthorized request is rejected
+      const unauthStatusRes = await getAdminStatus(
+        new NextRequest('http://localhost:3000/api/admin/status', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '198.51.100.43' },
+        })
+      );
+      expect(unauthStatusRes.status).toBe(401);
+
+      // Authorized admin status exposes cspReports summary without secret leakage
+      const statusRes = await getAdminStatus(
+        new NextRequest('http://localhost:3000/api/admin/status', {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${testToken}`,
+            'x-forwarded-for': '198.51.100.44',
+          },
+        })
+      );
+      expect(statusRes.status).toBe(200);
+      const rawJson = await statusRes.text();
+      expect(rawJson).not.toContain('super-secret-value');
+      expect(rawJson).not.toContain('TOPSECRET');
+      expect(rawJson).not.toContain(testToken);
+
+      const body = JSON.parse(rawJson) as {
+        ok: boolean;
+        cspReports: ReturnType<typeof getCspReportSummary>;
+      };
+      expect(body.ok).toBe(true);
+      expect(body.cspReports).toEqual(summary);
+    } finally {
+      resetCspReportStore();
+      if (prevAdminToken === undefined) {
+        delete process.env.MONOLITH_ADMIN_TOKEN;
+      } else {
+        process.env.MONOLITH_ADMIN_TOKEN = prevAdminToken;
       }
     }
   });

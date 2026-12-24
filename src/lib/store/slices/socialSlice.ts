@@ -11,6 +11,7 @@ import {
 import { t } from '../../i18n/core';
 import {
   clearLastActiveJamRoomIdSync,
+  ensureFirebaseAuthWired,
   getLastActiveJamRoomIdSync,
   loadCollabPlaylistsModule,
   loadJamEngineModule,
@@ -117,6 +118,9 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   setPendingFriendCode: (code) => set({ pendingFriendCode: code }),
 
   setFriendsModalOpen: (open) => {
+    if (open) {
+      ensureFirebaseAuthWired();
+    }
     if (open && !get().authUser) {
       get().promptAuthForAction(t(get().locale, 'auth.guestPromptSocial'));
       return;
@@ -128,6 +132,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   openFriendProfile: (uid) => {
+    ensureFirebaseAuthWired();
     if (!get().authUser) {
       get().promptAuthForAction(t(get().locale, 'auth.guestPromptSocial'));
       return;
@@ -231,17 +236,23 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     });
   },
 
-  setAuthModalOpen: (open) =>
+  setAuthModalOpen: (open) => {
+    if (open) {
+      ensureFirebaseAuthWired();
+    }
     set({
       isAuthModalOpen: open,
       ...(!open ? { authPromptReason: null } : {}),
-    }),
+    });
+  },
 
-  promptAuthForAction: (reason) =>
+  promptAuthForAction: (reason) => {
+    ensureFirebaseAuthWired();
     set({
       authPromptReason: reason || t(get().locale, 'auth.guestPromptDefault'),
       isAuthModalOpen: true,
-    }),
+    });
+  },
 
   setFeedbackModalOpen: (open) => set({ isFeedbackModalOpen: open }),
   setScrobbleModalOpen: (open) => set({ isScrobbleModalOpen: open }),
@@ -300,6 +311,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     }
 
     if (inviteParam) {
+      ensureFirebaseAuthWired();
       const normalizedCode = inviteParam.toUpperCase();
       set({ pendingInviteCode: normalizedCode, authRestrictedError: null });
       const signedEmail = get().authUser?.email;
@@ -329,6 +341,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
     const effectiveJamRaw = jamParam || sessionJamFallback;
     if (effectiveJamRaw) {
+      ensureFirebaseAuthWired();
       const jam = await loadJamEngineModule();
       const normalizedJam = jam.normalizeJamRoomCode(effectiveJamRaw) || effectiveJamRaw;
       writePendingSessionKey(PENDING_JAM_SESSION_KEY, normalizedJam);
@@ -348,6 +361,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
 
     const effectiveCollabId = collabParam || sessionCollabFallback;
     if (effectiveCollabId) {
+      ensureFirebaseAuthWired();
       writePendingSessionKey(PENDING_COLLAB_SESSION_KEY, effectiveCollabId);
       set({ activePage: 'playlists', pendingCollabId: effectiveCollabId, collabError: null });
       if (collabParam) {
@@ -383,6 +397,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
     }
 
     if (sharedPlaylistParam || hasHashShare) {
+      ensureFirebaseAuthWired();
       const shareUtils = await loadShareUtilsModule();
       const snapshot = await shareUtils.loadSharedPlaylistFromParams(search, hash);
       if (snapshot && snapshot.tracks.length > 0) {
@@ -542,6 +557,9 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   setJamModalOpen: (open) => {
+    if (open) {
+      ensureFirebaseAuthWired();
+    }
     if (open && !get().authUser) {
       get().promptAuthForAction(t(get().locale, 'auth.guestPromptJam'));
       return;
@@ -573,6 +591,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   startJamSession: async () => {
+    ensureFirebaseAuthWired();
     const { authUser, currentTrack, isPlaying, currentTime, queue } = get();
     if (!authUser) {
       const msg = t(get().locale, 'auth.guestPromptJam');
@@ -615,6 +634,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   },
 
   joinJamRoom: async (roomCode) => {
+    ensureFirebaseAuthWired();
     const jam = await loadJamEngineModule();
     const normalizedCode = jam.normalizeJamRoomCode(roomCode) || roomCode.trim();
     const { authUser } = get();
@@ -732,9 +752,9 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   removeTrackFromJam: async (index) => {
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser) return;
-    const targetItem = jamRoom.queue[index];
+    if (index < 0 || index >= jamRoom.queue.length) return;
     const isHost = jamRoom.hostUid === authUser.uid;
-    if (!isHost && targetItem?.addedByUid !== authUser.uid && !jamRoom.allowGuestControl) return;
+    if (!isHost && !jamRoom.allowGuestControl) return;
     try {
       const jam = await loadJamEngineModule();
       await jam.removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);

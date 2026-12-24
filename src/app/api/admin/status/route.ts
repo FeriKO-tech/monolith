@@ -13,6 +13,7 @@ import {
 } from '@/lib/telegramBackup';
 import { getMetricsSnapshot } from '@/lib/observability/metrics';
 import { listMusicSourceHealth } from '@/lib/music/musicSource';
+import { getCspReportSummary } from '@/lib/security/cspReports';
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
       cookiePool,
       lastBackupAt,
       providerBreakers: listMusicSourceHealth(),
+      cspReports: getCspReportSummary(),
       metrics: getMetricsSnapshot(),
     },
     {

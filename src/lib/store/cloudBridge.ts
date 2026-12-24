@@ -1,9 +1,18 @@
 // ECHOLITH - Lazy Cloud & Social Module Bridge (Keeps Firebase SDK Out of Initial Bundle)
+import { getPendingInviteCode } from '../accessClient';
 import type {
   CloudPlaybackState,
   CloudProfileData,
   CloudSyncStatus,
 } from '../cloudSync';
+import { hasAuthRedirectPending, hasAuthSessionHint } from '../firebaseConfig';
+import { PENDING_FRIEND_CODE_STORAGE_KEY } from '../friendDeepLink';
+import { getLastSignedInUid } from '../storage';
+import {
+  PENDING_COLLAB_SESSION_KEY,
+  PENDING_JAM_SESSION_KEY,
+  readPendingSessionKey,
+} from './helpers';
 
 type FirebaseModule = typeof import('../firebase');
 type CloudSyncModule = typeof import('../cloudSync');
@@ -39,6 +48,63 @@ let loadedShareUtils: ShareUtilsModule | null = null;
 let shareUtilsPromise: Promise<ShareUtilsModule> | null = null;
 
 const LAST_ACTIVE_JAM_KEY = 'monolith_active_jam_room_id';
+
+let firebaseAuthTrigger: (() => void) | null = null;
+let pendingFirebaseAuthWireRequest = false;
+
+export function registerFirebaseAuthTrigger(fn: () => void): void {
+  firebaseAuthTrigger = fn;
+  if (pendingFirebaseAuthWireRequest) {
+    pendingFirebaseAuthWireRequest = false;
+    fn();
+  }
+}
+
+export function ensureFirebaseAuthWired(): void {
+  if (firebaseAuthTrigger) {
+    firebaseAuthTrigger();
+  } else {
+    pendingFirebaseAuthWireRequest = true;
+  }
+}
+
+/**
+ * Returns true only when there is concrete evidence of an existing/prior session,
+ * an in-flight OAuth redirect, or a cloud/social deep link (?jam=, ?collab=, ?share=, ?friend=, ?invite=).
+ * Clean guests with no auth or deep-link signals skip downloading firebase/auth and firebase/firestore
+ * until they explicitly interact with a cloud feature.
+ */
+export function hasFirebaseAuthBootSignal(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (hasAuthSessionHint() || hasAuthRedirectPending()) return true;
+  if (getLastSignedInUid()) return true;
+  if (getPendingInviteCode()) return true;
+  if (getLastActiveJamRoomIdSync()) return true;
+  if (
+    readPendingSessionKey(PENDING_JAM_SESSION_KEY) ||
+    readPendingSessionKey(PENDING_COLLAB_SESSION_KEY) ||
+    readPendingSessionKey(PENDING_FRIEND_CODE_STORAGE_KEY)
+  ) {
+    return true;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.has('jam') ||
+      params.has('collab') ||
+      params.has('share') ||
+      params.has('playlist') ||
+      params.has('friend') ||
+      params.has('invite')
+    ) {
+      return true;
+    }
+    if (window.location.hash.includes('share=')) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
 
 export function loadFirebaseModule(): Promise<FirebaseModule> {
   if (loadedFirebase) return Promise.resolve(loadedFirebase);

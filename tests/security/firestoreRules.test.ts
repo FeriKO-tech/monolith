@@ -440,7 +440,28 @@ describe('firestore.rules strict security model', () => {
         })
       );
 
-      // Negative: cannot clear/shrink queue, mutate queue[0], spoof addedByUid, or forge reaction uid
+      // Negative: cannot clear/shrink queue, remove own appended track when allowGuestControl is false,
+      // mutate queue[0], spoof addedByUid, or forge reaction uid
+      const hostDb = asDb(testEnv.authenticatedContext('host').firestore());
+      const memberOwnTrack = { ...makeTrack(3), addedByUid: 'member', addedByName: 'Member' };
+      await assertSucceeds(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [makeTrack(1), makeTrack(2), memberOwnTrack],
+          updatedAt: 1_700_000_000_925,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [makeTrack(1), makeTrack(2)],
+          updatedAt: 1_700_000_000_926,
+        })
+      );
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', 'MNL-4K9A7B2C'), {
+          queue: [makeTrack(1), makeTrack(2)],
+          updatedAt: 1_700_000_000_927,
+        })
+      );
       await assertFails(
         updateDoc(doc(memberDb, 'jamRooms', 'MNL-4K9A7B2C'), {
           queue: [makeTrack(1)],
@@ -634,10 +655,16 @@ describe('firestore.rules strict security model', () => {
         })
       );
 
-      // Member CANNOT delete owner's track or shrink tracks
+      // Member CANNOT delete owner's track, delete even their own appended track, or clear tracks
       await assertFails(
         updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
           tracks: [memberTrack],
+          updatedAt: 1_700_000_001_310,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [makeTrack(1)],
           updatedAt: 1_700_000_001_310,
         })
       );
@@ -932,6 +959,34 @@ describe('firestore.rules strict security model', () => {
         initialTrack.id,
         nextTrack.id,
         addedTrack.id,
+      ]);
+
+      // 3b) Guest CANNOT remove even their own appended track when allowGuestControl is false;
+      // Host CAN remove it and Guest observes the updated queue in real time.
+      await assertFails(
+        updateDoc(doc(guestDb, 'jamRooms', roomId), {
+          queue: [initialTrack, nextTrack],
+          updatedByClientId: 'jam-guest-e2e',
+          updatedAt: now + 22,
+        })
+      );
+
+      const guestSeesHostRemoval = waitForSnapshot(
+        guestDb,
+        roomId,
+        (r) => Array.isArray(r.queue) && r.queue.length === 2 && !r.queue.some((tr) => tr.id === addedTrack.id)
+      );
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId), {
+          queue: [initialTrack, nextTrack],
+          updatedByClientId: 'jam-host-e2e',
+          updatedAt: now + 25,
+        })
+      );
+      const guestQueueAfterRemoval = await guestSeesHostRemoval;
+      expect(guestQueueAfterRemoval.queue.map((t) => t.id)).toEqual([
+        initialTrack.id,
+        nextTrack.id,
       ]);
 
       // 4) Guest casts first skip vote (1/2 -> threshold not reached); Guest cannot advance track directly

@@ -1,7 +1,7 @@
-// MONOLITH — Dynamic Home Stream Node Router (Localhost vs Remote Cloudflare Tunnel)
+// ECHOLITH - Dynamic Home Stream Node Router (Localhost vs Remote Stream Node via Lightweight Firestore REST)
 'use client';
 
-import { isFirebaseConfigured } from './firebaseConfig';
+import { firebaseConfig, isFirebaseConfigured } from './firebaseConfig';
 import { isIOS, isNativeApp } from './platform';
 import type { TrackItem } from './store';
 
@@ -494,6 +494,8 @@ const POSITIVE_HEALTH_CACHE_TTL_MS = 5_000;
 const NEGATIVE_HEALTH_CACHE_TTL_MS = 2_000;
 const STALE_HEALTH_RECHECK_MS = 60_000;
 const FIRESTORE_SETTLE_TIMEOUT_MS = 6_000;
+const FIRESTORE_REST_TIMEOUT_MS = 4_500;
+const FIRESTORE_REST_REFRESH_TTL_MS = 5 * 60 * 1000;
 const RECONNECT_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
 
 let nodeState: StreamNodeState = {
@@ -505,8 +507,8 @@ let nodeState: StreamNodeState = {
   lastSuccessAt: null,
 };
 
-let firestoreUnsub: (() => void) | null = null;
-let firestoreSubStarting = false;
+let firestoreSyncInFlight = false;
+let lastFirestoreRestFetchAt = 0;
 let firestoreSettleTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<(state: StreamNodeState) => void>();
 let activeAudiusHostCache = AUDIUS_FALLBACK_HOST;
@@ -594,7 +596,7 @@ function scheduleAutoReconnect(): void {
       stopAutoReconnect(true);
       return;
     }
-    if (!firestoreUnsub && !firestoreSubStarting && isFirebaseConfigured) {
+    if (!firestoreSyncInFlight && isFirebaseConfigured) {
       firestoreInitialResolved = false;
       firestoreDocConfirmedOffline = false;
       startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
@@ -847,35 +849,20 @@ async function evaluateAndUpdateNode(options?: {
     !firestoreDocConfirmedOffline &&
     options?.bypassCache
   ) {
-    try {
-      const [{ db }, { doc, getDoc }] = await Promise.all([
-        import('./firebase'),
-        import('firebase/firestore'),
-      ]);
-      if (db) {
-        const snap = await Promise.race([
-          getDoc(doc(db, 'system', 'streamNode')),
-          sleep(4000).then(() => null),
-        ]);
-        if (snap && snap.exists()) {
-          firestoreInitialResolved = true;
-          const data = snap.data() as { url?: string; status?: string } | undefined;
-          const remoteUrl = (data?.url || '').trim().replace(/\/+$/, '');
-          const explicitlyOffline = data?.status === 'offline';
-          firestoreDocConfirmedOffline = explicitlyOffline;
-          const nextFirestoreUrl = explicitlyOffline ? '' : remoteUrl;
-          nodeState = {
-            ...nodeState,
-            firestoreUrl: nextFirestoreUrl,
-          };
-          if (nextFirestoreUrl) {
-            saveLastWorkingNodeUrl(nextFirestoreUrl);
-            candidateUrl = customUrl || nextFirestoreUrl;
-          }
-        }
+    const parsed = await fetchStreamNodeDocViaRest(4000);
+    if (parsed) {
+      firestoreInitialResolved = true;
+      lastFirestoreRestFetchAt = Date.now();
+      firestoreDocConfirmedOffline = parsed.explicitlyOffline;
+      const nextFirestoreUrl = parsed.explicitlyOffline ? '' : parsed.url;
+      nodeState = {
+        ...nodeState,
+        firestoreUrl: nextFirestoreUrl,
+      };
+      if (nextFirestoreUrl) {
+        saveLastWorkingNodeUrl(nextFirestoreUrl);
+        candidateUrl = customUrl || nextFirestoreUrl;
       }
-    } catch {
-      // Non-fatal; auto-reconnect backoff will retry
     }
   }
 
@@ -1002,7 +989,12 @@ export async function recheckStreamNodeHealth(options?: {
     healthResultCache.clear();
     stopAutoReconnect(true);
   }
-  if (!firestoreUnsub && !firestoreSubStarting && isFirebaseConfigured && isBrowserOnline()) {
+  if (
+    (force || !nodeState.firestoreUrl) &&
+    !firestoreSyncInFlight &&
+    isFirebaseConfigured &&
+    isBrowserOnline()
+  ) {
     firestoreInitialResolved = false;
     firestoreDocConfirmedOffline = false;
     startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
@@ -1040,7 +1032,14 @@ export async function maybeRecheckStreamNodeOnResume(
     stopAutoReconnect(true);
   }
 
-  if (!firestoreUnsub && !firestoreSubStarting && isFirebaseConfigured) {
+  const restDocStale =
+    lastFirestoreRestFetchAt === 0 ||
+    Date.now() - lastFirestoreRestFetchAt > FIRESTORE_REST_REFRESH_TTL_MS;
+  if (
+    !firestoreSyncInFlight &&
+    isFirebaseConfigured &&
+    (reason === 'online' || !nodeState.firestoreUrl || restDocStale)
+  ) {
     firestoreInitialResolved = false;
     firestoreDocConfirmedOffline = false;
     startOnlineStreamNodeSync(getCustomNodeUrl() || getLastWorkingNodeUrl());
@@ -1064,14 +1063,70 @@ export async function maybeRecheckStreamNodeOnResume(
   });
 }
 
+interface FirestoreRestStreamNodeDoc {
+  fields?: {
+    url?: { stringValue?: string };
+    status?: { stringValue?: string };
+  };
+}
+
+/**
+ * Pure parser for the Firestore REST API response of documents/system/streamNode.
+ * Avoids loading the 565 KB firebase/firestore Web SDK just to read one public routing URL.
+ */
+export function parseStreamNodeFirestoreRestDoc(
+  raw: unknown
+): { url: string; explicitlyOffline: boolean } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const fields = (raw as FirestoreRestStreamNodeDoc).fields;
+  if (!fields || typeof fields !== 'object') return null;
+
+  const rawUrl =
+    typeof fields.url?.stringValue === 'string'
+      ? fields.url.stringValue.trim().replace(/\/+$/, '')
+      : '';
+  const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+  const explicitlyOffline = fields.status?.stringValue === 'offline';
+
+  return { url, explicitlyOffline };
+}
+
+async function fetchStreamNodeDocViaRest(
+  timeoutMs = FIRESTORE_REST_TIMEOUT_MS
+): Promise<{ url: string; explicitlyOffline: boolean } | null> {
+  const projectId = firebaseConfig.projectId.trim();
+  if (!isFirebaseConfigured || !projectId || !isBrowserOnline()) return null;
+
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents/system/streamNode`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data: unknown = await res.json().catch(() => null);
+    return parseStreamNodeFirestoreRestDoc(data);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let deferredOnlineInitListenerAttached = false;
 
 function startOnlineStreamNodeSync(optimisticUrl: string): void {
-  // Subscribe to Firestore system/streamNode lazily if configured (refreshes URL in background)
-  if (isFirebaseConfigured && !firestoreUnsub && !firestoreSubStarting) {
-    firestoreSubStarting = true;
+  // Fetch public system/streamNode via lightweight Firestore REST API (zero firebase/firestore SDK download)
+  if (isFirebaseConfigured && !firestoreSyncInFlight) {
+    firestoreSyncInFlight = true;
 
-    // Safety net separated from UI boot timeout: if Firestore has not responded within 6000ms,
+    // Safety net separated from UI boot timeout: if Firestore REST has not responded within 6000ms,
     // evaluate using any known candidate without discarding cached last-working URL.
     if (firestoreSettleTimer) clearTimeout(firestoreSettleTimer);
     firestoreSettleTimer = setTimeout(() => {
@@ -1084,66 +1139,46 @@ function startOnlineStreamNodeSync(optimisticUrl: string): void {
       }
     }, FIRESTORE_SETTLE_TIMEOUT_MS);
 
-    void Promise.all([import('./firebase'), import('firebase/firestore')])
-      .then(([{ db }, { doc, onSnapshot }]) => {
-        firestoreSubStarting = false;
-        if (!db || firestoreUnsub) {
-          if (!db) {
-            firestoreInitialResolved = true;
-          }
+    void fetchStreamNodeDocViaRest(FIRESTORE_REST_TIMEOUT_MS)
+      .then((parsed) => {
+        firestoreInitialResolved = true;
+        if (firestoreSettleTimer) {
+          clearTimeout(firestoreSettleTimer);
+          firestoreSettleTimer = null;
+        }
+        if (!parsed) {
+          void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
           return;
         }
-        const nodeRef = doc(db, 'system', 'streamNode');
-        firestoreUnsub = onSnapshot(
-          nodeRef,
-          (snap) => {
-            firestoreInitialResolved = true;
-            if (firestoreSettleTimer) {
-              clearTimeout(firestoreSettleTimer);
-              firestoreSettleTimer = null;
-            }
-            const data = snap.data() as { url?: string; status?: string } | undefined;
-            const remoteUrl = (data?.url || '').trim().replace(/\/+$/, '');
-            const explicitlyOffline = data?.status === 'offline';
-            firestoreDocConfirmedOffline = explicitlyOffline;
-            const nextFirestoreUrl = explicitlyOffline ? '' : remoteUrl;
-            const sameActiveUrl =
-              Boolean(nextFirestoreUrl) &&
-              !getCustomNodeUrl() &&
-              nextFirestoreUrl === nodeState.activeUrl &&
-              nodeState.status === 'online';
+        lastFirestoreRestFetchAt = Date.now();
+        firestoreDocConfirmedOffline = parsed.explicitlyOffline;
+        const nextFirestoreUrl = parsed.explicitlyOffline ? '' : parsed.url;
+        const sameActiveUrl =
+          Boolean(nextFirestoreUrl) &&
+          !getCustomNodeUrl() &&
+          nextFirestoreUrl === nodeState.activeUrl &&
+          nodeState.status === 'online';
 
-            nodeState = {
-              ...nodeState,
-              firestoreUrl: nextFirestoreUrl,
-            };
-            if (nextFirestoreUrl) {
-              saveLastWorkingNodeUrl(nextFirestoreUrl);
-            }
-            void evaluateAndUpdateNode({
-              background: sameActiveUrl || nodeState.status === 'offline',
-            });
-          },
-          (err) => {
-            firestoreInitialResolved = true;
-            if (firestoreSettleTimer) {
-              clearTimeout(firestoreSettleTimer);
-              firestoreSettleTimer = null;
-            }
-            if (firestoreUnsub) {
-              try {
-                firestoreUnsub();
-              } catch {}
-              firestoreUnsub = null;
-            }
-            console.warn('[STREAM NODE] Firestore node listener error:', err);
-            void evaluateAndUpdateNode({ background: nodeState.status === 'online' });
-          }
-        );
+        nodeState = {
+          ...nodeState,
+          firestoreUrl: nextFirestoreUrl,
+        };
+        if (nextFirestoreUrl) {
+          saveLastWorkingNodeUrl(nextFirestoreUrl);
+        }
+        void evaluateAndUpdateNode({
+          background: sameActiveUrl || nodeState.status === 'offline',
+        });
       })
       .catch(() => {
-        firestoreSubStarting = false;
         firestoreInitialResolved = true;
+        if (firestoreSettleTimer) {
+          clearTimeout(firestoreSettleTimer);
+          firestoreSettleTimer = null;
+        }
+      })
+      .finally(() => {
+        firestoreSyncInFlight = false;
       });
   } else if (!isFirebaseConfigured) {
     firestoreInitialResolved = true;

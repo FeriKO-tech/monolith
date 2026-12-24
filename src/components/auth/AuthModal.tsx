@@ -17,6 +17,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
+import { ensureFirebaseAuthWired } from '@/lib/store/cloudBridge';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 import {
@@ -72,6 +73,9 @@ export const AuthModal: React.FC = () => {
 
   useEffect(() => {
     if (!isAuthModalOpen) return;
+    if (isFirebaseConfigured) {
+      ensureFirebaseAuthWired();
+    }
     const activeInvite = pendingInviteCode || getPendingInviteCode();
     if (activeInvite && activeInvite !== pendingInviteCode) {
       setPendingInviteCodeState(activeInvite);
@@ -120,6 +124,7 @@ export const AuthModal: React.FC = () => {
   };
 
   const handleGoogleLogin = async () => {
+    ensureFirebaseAuthWired();
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
@@ -145,6 +150,7 @@ export const AuthModal: React.FC = () => {
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
+    ensureFirebaseAuthWired();
     setLocalError(null);
     setInfoMessage(null);
     setAuthRestrictedError(null);
@@ -184,6 +190,8 @@ export const AuthModal: React.FC = () => {
           className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80"
         >
           <motion.div
+            data-auth-modal="true"
+            data-firebase-configured={isFirebaseConfigured ? 'true' : 'false'}
             initial={{ scale: 0.94, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.94, opacity: 0 }}
@@ -237,7 +245,10 @@ export const AuthModal: React.FC = () => {
             </div>
 
             {!isFirebaseConfigured ? (
-              <div className="p-4 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-3 text-xs text-white/70">
+              <div
+                data-auth-zero-config="true"
+                className="p-4 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] space-y-3 text-xs text-white/70"
+              >
                 <div className="flex items-center gap-2 font-mono text-white font-semibold">
                   <ShieldAlert className="w-4 h-4 text-[var(--accent)] shrink-0" />
                   <span>{t('auth.localOnlyTitle')}</span>

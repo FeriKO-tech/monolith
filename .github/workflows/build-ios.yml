@@ -14,7 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    uses: ./.github/workflows/reusable-ci-gate.yml
+
   build-ios:
+    needs: ci-gate
     runs-on: macos-latest
     timeout-minutes: 60
 

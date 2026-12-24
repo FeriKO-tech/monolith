@@ -372,9 +372,12 @@ export default function AboutPage() {
 
         <footer className="pt-6 pb-8 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-white/45">
           <span>ECHOLITH Audio Lab • Neo-Noir Cross-Platform Player</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <Link href="/" className="hover:text-white transition-colors">
               Player
+            </Link>
+            <Link href="/privacy" className="hover:text-white transition-colors">
+              Privacy
             </Link>
             <a
               href={ECHOLITH_DISCORD_URL}

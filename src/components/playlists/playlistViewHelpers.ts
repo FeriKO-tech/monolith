@@ -146,8 +146,7 @@ export function canRemoveCollabTrack(
   uid?: string | null
 ): boolean {
   if (!uid || trackIndex < 0 || trackIndex >= collabDoc.tracks.length) return false;
-  const ct = collabDoc.tracks[trackIndex];
-  return Boolean(collabDoc.ownerUid === uid || ct?.addedByUid === uid);
+  return collabDoc.ownerUid === uid;
 }
 
 export function classifyImportedTrackSource(

@@ -1,5 +1,6 @@
 // ECHOLITH - Playlists, Delta Import Sync, Tombstones & Collaborative Playlists Slice
 import {
+  ensureFirebaseAuthWired,
   flushCloudSyncNowLazy as flushCloudSyncNow,
   loadCollabPlaylistsModule,
   scheduleCloudSyncLazy as scheduleCloudSync,
@@ -763,6 +764,9 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       (c) => `collab:${c.id}` === playlistId || c.id === playlistId
     );
     if (collabDoc) {
+      if (collabDoc.ownerUid !== get().authUser?.uid) {
+        return;
+      }
       if (
         fromIndex < 0 ||
         toIndex < 0 ||
@@ -810,6 +814,9 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
       (c) => `collab:${c.id}` === playlistId || c.id === playlistId
     );
     if (collabDoc) {
+      if (collabDoc.ownerUid !== get().authUser?.uid) {
+        return 0;
+      }
       const seenIds = new Set<string>();
       const seenMeta = new Set<string>();
       const deduped = collabDoc.tracks.filter((tr) => {
@@ -935,6 +942,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
   clearCollabError: () => set({ collabError: null }),
 
   makePlaylistCollaborative: async (playlistId) => {
+    ensureFirebaseAuthWired();
     const { authUser, playlists, collabPlaylists } = get();
     if (!authUser) {
       const msg = t(get().locale, 'auth.guestPromptCollab');
@@ -984,6 +992,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
   },
 
   joinIncomingCollabPlaylist: async () => {
+    ensureFirebaseAuthWired();
     const { authUser, incomingCollabPlaylist } = get();
     if (!incomingCollabPlaylist) return;
     if (!authUser) {
@@ -1015,6 +1024,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
   },
 
   addTrackToCollab: async (collabId, track) => {
+    ensureFirebaseAuthWired();
     const { authUser, collabPlaylists } = get();
     if (!authUser) {
       get().promptAuthForAction(t(get().locale, 'auth.guestPromptCollab'));
@@ -1040,11 +1050,10 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const { authUser, collabPlaylists } = get();
     if (!authUser) return;
     const targetDoc = collabPlaylists.find((c) => c.id === collabId);
-    if (!targetDoc) return;
-    const item = targetDoc.tracks[index];
-    if (targetDoc.ownerUid !== authUser.uid && item?.addedByUid !== authUser.uid) {
+    if (!targetDoc || targetDoc.ownerUid !== authUser.uid) {
       return;
     }
+    const item = targetDoc.tracks[index];
     try {
       const collab = await loadCollabPlaylistsModule();
       await collab.removeTrackAtCollabPlaylist(targetDoc, index);

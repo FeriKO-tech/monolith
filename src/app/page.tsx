@@ -1965,12 +1965,20 @@ function MonolithMainApp() {
                 </ErrorBoundary>
                 <footer className="pt-4 pb-1 border-t border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono text-white/65">
                   <span>ECHOLITH Audio Lab</span>
-                  <a
-                    href="/about"
-                    className="inline-flex items-center min-h-[44px] md:min-h-0 px-1 hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  >
-                    About &amp; FAQ
-                  </a>
+                  <div className="flex items-center gap-3">
+                    <a
+                      href="/about"
+                      className="inline-flex items-center min-h-[44px] md:min-h-0 px-1 hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      About &amp; FAQ
+                    </a>
+                    <a
+                      href="/privacy"
+                      className="inline-flex items-center min-h-[44px] md:min-h-0 px-1 hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      Privacy
+                    </a>
+                  </div>
                 </footer>
               </>
             )}

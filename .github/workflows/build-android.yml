@@ -14,7 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    uses: ./.github/workflows/reusable-ci-gate.yml
+
   build-android:
+    needs: ci-gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

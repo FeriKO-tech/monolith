@@ -14,7 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    uses: ./.github/workflows/reusable-ci-gate.yml
+
   build-windows:
+    needs: ci-gate
     runs-on: windows-latest
     timeout-minutes: 30
 

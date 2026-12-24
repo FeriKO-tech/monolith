@@ -27,7 +27,11 @@ import {
   loadThemeFromStorage,
   normalizeThemeConfig,
 } from '../themeEngine';
-import { isFirebaseConfigured } from '../firebaseConfig';
+import {
+  isFirebaseConfigured,
+  markAuthRedirectPending,
+  markAuthSessionHint,
+} from '../firebaseConfig';
 import {
   getPendingInviteCode,
   redeemInviteWithNode,
@@ -46,10 +50,12 @@ import { getHealthyAudiusHost } from '../directProviders';
 import { formatFirestoreSocialError } from '../firestoreSocialUtils';
 import {
   getLastActiveJamRoomIdSync,
+  hasFirebaseAuthBootSignal,
   loadCollabPlaylistsModule,
   loadFirebaseModule,
   loadJamEngineModule,
   registerCloudSyncHooksLazy,
+  registerFirebaseAuthTrigger,
   resetConnectPermissionStateLazy,
   scheduleCloudSyncLazy,
   setCloudSyncStatusListenerLazy,
@@ -710,6 +716,8 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       const expectGuestMigration = wasGuestSession && hasLocalGuestData;
 
       setLastSignedInUid(user.uid);
+      markAuthSessionHint(true);
+      markAuthRedirectPending(false);
       set({
         authUser: {
           uid: user.uid,
@@ -822,52 +830,67 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       }
     };
 
-    void loadFirebaseModule().then((fb) => {
-      // Never stall offline startup waiting for OAuth redirect results
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        fb.consumeGoogleRedirectResult().then((outcome) => {
-          if (outcome.error) {
+    let firebaseAuthStarted = false;
+    const startFirebaseAuthWiring = () => {
+      if (firebaseAuthStarted) return;
+      firebaseAuthStarted = true;
+
+      void loadFirebaseModule().then((fb) => {
+        // Never stall offline startup waiting for OAuth redirect results
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          fb.consumeGoogleRedirectResult().then((outcome) => {
+            if (outcome.error) {
+              set({
+                authRestrictedError: outcome.error,
+                isAuthModalOpen: true,
+              });
+              return;
+            }
+            if (outcome.user) {
+              applyAuthenticatedUserToStore(outcome.user);
+            }
+          });
+        }
+
+        fb.subscribeToAuthChanges((user, restrictedError) => {
+          const previousUid = get().authUser?.uid || getLastSignedInUid();
+
+          if (restrictedError) {
+            markAuthSessionHint(false);
+            markAuthRedirectPending(false);
+            stopCloudSyncLazy();
+            if (previousUid) {
+              resetAccountSessionInStore();
+            }
             set({
-              authRestrictedError: outcome.error,
+              authUser: null,
+              authRestrictedError: restrictedError,
               isAuthModalOpen: true,
             });
             return;
           }
-          if (outcome.user) {
-            applyAuthenticatedUserToStore(outcome.user);
+
+          if (user) {
+            applyAuthenticatedUserToStore(user);
+          } else {
+            markAuthSessionHint(false);
+            markAuthRedirectPending(false);
+            stopCloudSyncLazy();
+            stopJamRoomListenersLazy();
+            stopCollabPlaylistsSubscriptionLazy();
+            resetConnectPermissionStateLazy();
+            if (previousUid) {
+              resetAccountSessionInStore();
+            }
+            set({ authUser: null, jamRoom: null, collabPlaylists: [] });
           }
         });
-      }
-
-      fb.subscribeToAuthChanges((user, restrictedError) => {
-        const previousUid = get().authUser?.uid || getLastSignedInUid();
-
-        if (restrictedError) {
-          stopCloudSyncLazy();
-          if (previousUid) {
-            resetAccountSessionInStore();
-          }
-          set({
-            authUser: null,
-            authRestrictedError: restrictedError,
-            isAuthModalOpen: true,
-          });
-          return;
-        }
-
-        if (user) {
-          applyAuthenticatedUserToStore(user);
-        } else {
-          stopCloudSyncLazy();
-          stopJamRoomListenersLazy();
-          stopCollabPlaylistsSubscriptionLazy();
-          resetConnectPermissionStateLazy();
-          if (previousUid) {
-            resetAccountSessionInStore();
-          }
-          set({ authUser: null, jamRoom: null, collabPlaylists: [] });
-        }
       });
-    });
+    };
+
+    registerFirebaseAuthTrigger(startFirebaseAuthWiring);
+    if (hasFirebaseAuthBootSignal()) {
+      startFirebaseAuthWiring();
+    }
   }
 }

@@ -33,6 +33,8 @@ import {
   isFirebaseConfigComplete,
   isFirebaseConfigured,
   isSuperAdminEmail,
+  markAuthRedirectPending,
+  markAuthSessionHint,
   type FirebaseClientConfig,
 } from './firebaseConfig';
 
@@ -257,6 +259,7 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
 
   // Native WebViews (Tauri Desktop / Capacitor Mobile) cannot rely on OAuth popups
   if (isTauri() || isCapacitor()) {
+    markAuthRedirectPending(true);
     await signInWithRedirect(auth, googleProvider);
     return { user: null, redirected: true };
   }
@@ -266,11 +269,15 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
     const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
     if (!access.allowed) {
       await signOut(auth);
+      markAuthSessionHint(false);
       throw new Error(access.reason || 'Access restricted to invited accounts');
     }
+    markAuthRedirectPending(false);
+    markAuthSessionHint(true);
     return { user: result.user, redirected: false };
   } catch (err) {
     if (shouldFallbackToRedirect(err)) {
+      markAuthRedirectPending(true);
       await signInWithRedirect(auth, googleProvider);
       return { user: null, redirected: true };
     }
@@ -298,6 +305,7 @@ export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
         STARTUP_AUTH_TIMEOUT_MS,
         null
       );
+      markAuthRedirectPending(false);
       if (!result?.user) {
         return { user: null, error: null };
       }
@@ -315,10 +323,12 @@ export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
         const reason = access.reason || 'Access restricted to invited accounts';
         lastRedirectAuthError = reason;
         await signOut(activeAuth);
+        markAuthSessionHint(false);
         return { user: null, error: reason };
       }
 
       lastRedirectAuthError = null;
+      markAuthSessionHint(true);
       return { user: result.user, error: null };
     } catch (err) {
       const msg = formatFirebaseAuthError(err);
@@ -338,8 +348,10 @@ export async function signInWithEmail(email: string, password: string): Promise<
   const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
   if (!access.allowed) {
     await signOut(auth);
+    markAuthSessionHint(false);
     throw new Error(access.reason || 'Access restricted to invited accounts');
   }
+  markAuthSessionHint(true);
   return result.user;
 }
 
@@ -370,8 +382,10 @@ export async function signUpWithEmail(email: string, password: string): Promise<
   const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
   if (!access.allowed) {
     await signOut(auth);
+    markAuthSessionHint(false);
     throw new Error(access.reason || 'Access restricted to invited accounts');
   }
+  markAuthSessionHint(true);
   return result.user;
 }
 
@@ -387,6 +401,8 @@ export async function resetPasswordForEmail(email: string): Promise<void> {
 }
 
 export async function signOutUser(): Promise<void> {
+  markAuthSessionHint(false);
+  markAuthRedirectPending(false);
   if (!auth) return;
   await signOut(auth);
 }

@@ -147,6 +147,8 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    - `echolith_yt_resolver_source_total{source="failed"}` and `echolith_http_errors_5xx_total`: rising counts indicate upstream YouTube throttling, cookie expiry, or `bgutil-provider` downtime.
    - `echolith_sc_hls_segment_errors_total`: rising counts indicate SoundCloud CDN timeouts or expired HMAC segment tokens.
    - `providerBreakers` in `GET /api/health` and `GET /api/admin/status`: shows circuit breaker state (`closed`, `open`, `half-open`) and consecutive failure counts for `youtube`, `soundcloud`, `spotify`, and `audius` search/catalog adapters.
+   - `cspReports` in `GET /api/admin/status`: shows bounded in-memory Content-Security-Policy-Report-Only violation aggregates reported to `POST /api/csp-report`.
+   - External uptime monitoring: HetrixTools continuously probes `GET /api/health` from 4 European locations and routes downtime/recovery alerts directly to Telegram.
 
 ### Caddy and Container Logs
 1. Inspect host Caddy logs for TLS errors, upstream 502/503 retries (`lb_try_duration`), or slow iOS Range requests:

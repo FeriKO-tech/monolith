@@ -27,7 +27,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { useMonolithStore, TrackItem } from '@/lib/store';
-import { isFirebaseConfigured } from '@/lib/firebase';
+import { isFirebaseConfigured } from '@/lib/firebaseConfig';
 import {
   buildJamInviteUrl,
   getJamSkipThreshold,
@@ -420,6 +420,8 @@ export const JamModal: React.FC = () => {
         >
           <motion.div
             data-mobile-sheet="true"
+            data-jam-modal="true"
+            data-firebase-configured={isFirebaseConfigured ? 'true' : 'false'}
             initial={{ opacity: 0, scale: 0.96, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 20 }}
@@ -501,8 +503,16 @@ export const JamModal: React.FC = () => {
             )}
 
             {!isFirebaseConfigured ? (
-              <div className="p-5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] text-xs font-mono text-white/60">
-                {t('jam.firebaseMissing')}
+              <div
+                data-jam-zero-config="true"
+                className="p-5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] space-y-2.5 text-xs font-mono text-white/70"
+              >
+                <p>{t('jam.firebaseMissing')}</p>
+                {pendingJamRoomId && (
+                  <div className="inline-flex items-center px-2.5 py-1 rounded-[var(--radius-sm)] bg-white/[0.06] border border-[var(--border-subtle)] text-white/90 tracking-widest">
+                    {pendingJamRoomId}
+                  </div>
+                )}
               </div>
             ) : !authUser ? (
               <div className="p-5 rounded-[var(--radius-md)] bg-black/45 border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1008,8 +1018,7 @@ export const JamModal: React.FC = () => {
                         ) : (
                           jamRoom.queue.map((item, idx) => {
                             const isActive = jamRoom.currentTrack?.id === item.id;
-                            const canRemove =
-                              isHost || item.addedByUid === authUser.uid || jamRoom.allowGuestControl;
+                            const canRemove = isHost || jamRoom.allowGuestControl;
                             return (
                               <div
                                 key={`${item.id}-${idx}`}

@@ -68,6 +68,49 @@ export const isAppCheckConfigured = Boolean(
   isFirebaseConfigured && isUsableFirebaseConfigField(appCheckSiteKey)
 );
 
+export const AUTH_HINT_STORAGE_KEY = 'monolith_auth_hint_v1';
+export const AUTH_REDIRECT_PENDING_KEY = 'monolith_auth_redirect_pending';
+
+export function markAuthSessionHint(active: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (active) {
+      window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(AUTH_HINT_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function hasAuthSessionHint(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(AUTH_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markAuthRedirectPending(pending: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pending) {
+      window.sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(AUTH_REDIRECT_PENDING_KEY);
+    }
+  } catch {}
+}
+
+export function hasAuthRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(AUTH_REDIRECT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function getSuperAdminEmails(): string[] {
   if (!rawAllowedEmails) return [];
   return Array.from(
