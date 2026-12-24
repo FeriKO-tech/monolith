@@ -46,7 +46,7 @@ export async function getHealthyAudiusHost(): Promise<string> {
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(`${host}/v1/tracks/trending?limit=1&app_name=MONOLITH`, {
+      const res = await fetch(`${host}/v1/tracks/trending?limit=1&app_name=ECHOLITH`, {
         signal: controller.signal,
       });
       clearTimeout(t);
@@ -139,8 +139,8 @@ function normalizeAudiusTrack(t: AudiusApiTrack, recommendReason?: string): Trac
 export async function searchAudiusDirect(query?: string, limit = 20): Promise<TrackItem[]> {
   const host = await getHealthyAudiusHost();
   const endpoint = query?.trim()
-    ? `${host}/v1/tracks/search?query=${encodeURIComponent(query.trim())}&app_name=MONOLITH`
-    : `${host}/v1/tracks/trending?app_name=MONOLITH`;
+    ? `${host}/v1/tracks/search?query=${encodeURIComponent(query.trim())}&app_name=ECHOLITH`
+    : `${host}/v1/tracks/trending?app_name=ECHOLITH`;
 
   const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
   if (!res.ok) return [];
@@ -157,7 +157,7 @@ export async function fetchAudiusRelatedDirect(
   const host = await getHealthyAudiusHost();
   const q = artistOrGenre.trim() || 'electronic';
   const res = await fetch(
-    `${host}/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=MONOLITH`,
+    `${host}/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=ECHOLITH`,
     { headers: { Accept: 'application/json' } }
   );
   if (!res.ok) return [];
@@ -184,7 +184,7 @@ export async function fetchAudiusForYouDirect(
       try {
         const q = s.genre || s.artist || 'electronic';
         const res = await fetch(
-          `${host}/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=MONOLITH`
+          `${host}/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=ECHOLITH`
         );
         if (res.ok) {
           const json = (await res.json()) as AudiusListResponse;
@@ -200,7 +200,7 @@ export async function fetchAudiusForYouDirect(
     }),
     (async () => {
       try {
-        const res = await fetch(`${host}/v1/tracks/trending?app_name=MONOLITH`);
+        const res = await fetch(`${host}/v1/tracks/trending?app_name=ECHOLITH`);
         if (res.ok) {
           const json = (await res.json()) as AudiusListResponse;
           if (Array.isArray(json?.data)) {

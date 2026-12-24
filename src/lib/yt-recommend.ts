@@ -2,6 +2,11 @@ import dns from 'node:dns';
 import { Innertube, Log } from 'youtubei.js';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { isValidYtVideoId } from './yt-stream-resolver';
+import {
+  extractArtistFromTitlePrefix,
+  extractInnertubeArtistInfo,
+  sanitizeRealArtistName,
+} from './youtube/music/artistExtractor';
 import { upgradeSafeBaseCoverUrl } from './coverArt';
 import {
   filterMusicOnlyTracks,
@@ -276,10 +281,18 @@ function buildRecommendedTrack(params: {
   if (!Number.isFinite(duration) || duration <= 0) return null;
   if (duration < MIN_DURATION_SEC || duration > MAX_DURATION_SEC) return null;
 
-  const cleanTitle = (params.title || '').replace(/\s+/g, ' ').trim();
+  let cleanTitle = (params.title || '').replace(/\s+/g, ' ').trim();
   if (!cleanTitle || isHardNonMusicTrack(cleanTitle, duration)) return null;
 
-  const artist = cleanArtistName(params.artist);
+  let resolvedArtist = sanitizeRealArtistName(params.artist);
+  if (!resolvedArtist) {
+    const split = extractArtistFromTitlePrefix(cleanTitle);
+    if (split) {
+      resolvedArtist = split.artist;
+      cleanTitle = split.title;
+    }
+  }
+  const artist = cleanArtistName(resolvedArtist);
   const origin: MusicTrackOrigin = params.origin || 'ytmusic-song';
   if (
     !isLikelyMusicTrack(
@@ -418,12 +431,13 @@ function extractUpNextFromPanel(panel: unknown, seedVideoId: string): Recommende
 
     const duration = extractNodeDurationSeconds(item) || extractNodeDurationSeconds(node);
 
-    const artistsArr = Array.isArray(item.artists)
-      ? (item.artists as { name?: string }[])
-          .map((a) => a?.name?.trim())
-          .filter((name): name is string => Boolean(name))
-      : [];
-    const artist = artistsArr.length > 0 ? artistsArr.join(', ') : getTextString(item.author);
+    const rawTitle = getTextString(item.title) || getTextString(node.title);
+    const extractedFromItem = extractInnertubeArtistInfo(item, rawTitle, '', '');
+    const extractedArtist = extractedFromItem.artist
+      ? extractedFromItem
+      : extractInnertubeArtistInfo(node, rawTitle, '', '');
+    const artist = extractedArtist.artist;
+    const resolvedTitle = extractedArtist.title || rawTitle;
 
     const thumbs = Array.isArray(item.thumbnail)
       ? (item.thumbnail as { url?: string }[])
@@ -436,7 +450,7 @@ function extractUpNextFromPanel(panel: unknown, seedVideoId: string): Recommende
     const hasAlbum = Boolean(albumObj?.name && albumObj.name.trim().length > 0);
     const built = buildRecommendedTrack({
       videoId,
-      title: getTextString(item.title),
+      title: resolvedTitle,
       artist,
       rawChannel: artist,
       duration,
@@ -594,14 +608,12 @@ export async function searchRecommendedTracksFast(
       if (item.is_live === true || item.is_upcoming === true) continue;
       const videoId = item.id;
       if (!videoId || seenIds.has(videoId) || !isValidYtVideoId(videoId)) continue;
-      const artistName =
-        item.artists?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
-        item.authors?.map((a) => a?.name?.trim()).filter(Boolean).join(', ') ||
-        item.author?.name ||
-        '';
+      const rawTitle = getTextString(item.title);
+      const extracted = extractInnertubeArtistInfo(item, rawTitle, '', '');
+      const artistName = extracted.artist;
       const built = buildRecommendedTrack({
         videoId,
-        title: item.title,
+        title: extracted.title || rawTitle,
         artist: artistName,
         rawChannel: artistName,
         duration: extractNodeDurationSeconds(item as unknown as Record<string, unknown>),

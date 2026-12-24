@@ -101,6 +101,9 @@ async function installDeterministicApiMocks(
   // Force deterministic locale and suppress first-run onboarding popups
   await page.addInitScript((loc) => {
     try {
+      const existingRaw = localStorage.getItem('monolith_settings');
+      const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+      localStorage.setItem('monolith_settings', JSON.stringify({ ...existing, locale: loc }));
       localStorage.setItem('monolith_locale_v1', loc);
       localStorage.setItem('monolith_onboarding_done_v1', '1');
       localStorage.setItem('monolith_taste_onboarding_done_v1', '1');
@@ -532,7 +535,7 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     expect(unexpectedOfflineConsoleErrors).toEqual([]);
   });
 
-  test('5. Mobile UX (360x800): zero overflow and zero clipped Hero chips across en, ru, uk', async ({
+  test('5. Mobile UX (360x800): zero overflow, zero clipped first-screen labels, >= 44px touch targets, and deferred tour across en, ru, uk', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -542,7 +545,19 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     for (const loc of ['en', 'ru', 'uk'] as const) {
       await page.addInitScript((nextLoc) => {
         try {
+          const existingRaw = localStorage.getItem('monolith_settings');
+          const existing = existingRaw
+            ? (JSON.parse(existingRaw) as Record<string, unknown>)
+            : {};
+          localStorage.setItem(
+            'monolith_settings',
+            JSON.stringify({ ...existing, locale: nextLoc })
+          );
           localStorage.setItem('monolith_locale_v1', nextLoc);
+          if (nextLoc === 'en') {
+            // Verify cold-start visit does NOT auto-open the 6-step guide modal
+            localStorage.removeItem('monolith_guide_v1_seen');
+          }
         } catch {}
       }, loc);
 
@@ -550,9 +565,25 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
 
       const mobileHero = page.locator('[data-mobile-quick-hero="true"]');
       await expect(mobileHero).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.lang))
+        .toBe(loc);
+
+      if (loc === 'en') {
+        // Wait past the legacy 1400ms auto-open delay and verify no tour modal blocks first paint
+        await page.waitForTimeout(1600);
+        await expect(page.getByText(/Monolitik Guide|Гид Monolitik|Гід Monolitik/i)).toHaveCount(0);
+      }
 
       // Desktop greeting / Wave action row must stay hidden on mobile (no duplicate CTAs)
       await expect(page.locator('[data-desktop-greeting-bar="true"]')).toBeHidden();
+
+      // Viewport meta must not disable pinch-to-zoom (WCAG / Lighthouse)
+      const viewportContent = await page.evaluate(
+        () => document.querySelector('meta[name="viewport"]')?.getAttribute('content') || ''
+      );
+      expect(viewportContent).not.toMatch(/maximum-scale\s*=\s*1(?:\b|$)/i);
+      expect(viewportContent).not.toMatch(/user-scalable\s*=\s*(?:no|0)/i);
 
       // Zero horizontal scroll at 360px
       const overflow = await page.evaluate(() => ({
@@ -594,6 +625,85 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
           chip.spanClientW + 1
         );
       }
+
+      // First-screen audit: ZERO clipped labels on visible buttons/tabs and >= 44x44px touch targets
+      const firstScreenAudit = await page.evaluate(() => {
+        const vh = window.innerHeight;
+        const clipped: Array<{ label: string; text: string; sw: number; cw: number }> = [];
+        const smallTargets: Array<{ label: string; w: number; h: number }> = [];
+
+        const selectors = [
+          'header button',
+          '[data-mobile-quick-hero="true"] button',
+          '[data-discover-top-block="true"] button',
+          'nav[aria-label="Mobile Navigation"] button',
+          '[data-track-row="true"] button',
+        ];
+        const seen = new Set<Element>();
+
+        for (const sel of selectors) {
+          document.querySelectorAll(sel).forEach((el) => {
+            if (seen.has(el)) return;
+            seen.add(el);
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            if (rect.bottom <= 0 || rect.top >= vh) return;
+            const style = getComputedStyle(el);
+            if (
+              style.visibility === 'hidden' ||
+              style.display === 'none' ||
+              Number(style.opacity) === 0
+            ) {
+              return;
+            }
+
+            const label = (
+              (el.textContent || '').replace(/\s+/g, ' ').trim() ||
+              el.getAttribute('aria-label') ||
+              el.getAttribute('title') ||
+              sel
+            ).slice(0, 48);
+
+            if (rect.width < 43.5 || rect.height < 43.5) {
+              smallTargets.push({
+                label,
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+              });
+            }
+
+            // Skip dynamic track/artist names inside track rows when checking UI chrome label clipping
+            if (el.closest('[data-track-row="true"]')) return;
+
+            el.querySelectorAll('span, div').forEach((child) => {
+              if (child.children.length > 0) return;
+              const txt = (child.textContent || '').trim();
+              if (!txt) return;
+              const cr = child.getBoundingClientRect();
+              if (cr.width <= 0 || cr.height <= 0) return;
+              if (child.scrollWidth > child.clientWidth + 1) {
+                clipped.push({
+                  label,
+                  text: txt,
+                  sw: child.scrollWidth,
+                  cw: child.clientWidth,
+                });
+              }
+            });
+          });
+        }
+
+        return { clipped, smallTargets };
+      });
+
+      expect(
+        firstScreenAudit.clipped,
+        `clipped first-screen labels in locale=${loc}`
+      ).toEqual([]);
+      expect(
+        firstScreenAudit.smallTargets,
+        `first-screen buttons < 44x44px in locale=${loc}`
+      ).toEqual([]);
 
       // MobileNav buttons must also have >= 12px labels
       const navFontSizes = await page

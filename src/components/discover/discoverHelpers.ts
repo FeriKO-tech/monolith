@@ -1,4 +1,8 @@
 // ECHOLITH - Pure Types, Cache & Filter Helpers for DiscoverSearch
+import {
+  extractArtistFromTitlePrefix,
+  sanitizeRealArtistName,
+} from '@/lib/youtube/music/artistExtractor';
 import type { Playlist, TrackItem } from '@/lib/store';
 import type { TasteProfile } from '@/lib/tasteEngine';
 import { isLikelyMusicTrack } from '@/lib/musicContentFilter';
@@ -235,11 +239,14 @@ export function buildOnRepeatMixTracks(params: {
       seen.add(found.id);
       picked.push(found);
     } else if (!seen.has(candidateId)) {
+      const rawTitle = rp.title || 'YouTube Track';
+      const cleanStoredArtist = sanitizeRealArtistName(rp.artist);
+      const titleSplit = !cleanStoredArtist ? extractArtistFromTitlePrefix(rawTitle) : null;
       seen.add(candidateId);
       picked.push({
         id: candidateId,
-        title: rp.title || 'YouTube Track',
-        artist: rp.artist || 'YouTube Artist',
+        title: titleSplit ? titleSplit.title : rawTitle,
+        artist: cleanStoredArtist || titleSplit?.artist || 'YouTube Artist',
         album: 'On Repeat',
         genre: 'Electronic',
         bpm: 0,

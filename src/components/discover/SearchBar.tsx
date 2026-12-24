@@ -140,24 +140,24 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                   ? t('discover.lyricSearchPlaceholder')
                   : t('discover.searchPlaceholder')
               }
-              className={`w-full pl-10 ${
-                searchQuery ? 'pr-[104px]' : 'pr-12'
-              } py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-sm text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
+              className={`w-full min-h-[44px] sm:min-h-0 pl-10 ${
+                searchQuery ? 'pr-[138px] sm:pr-[104px]' : 'pr-12'
+              } py-2.5 sm:py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-sm text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
             />
-            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+            <div className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
               {searchQuery && (
                 <>
                   <button
                     type="button"
                     onClick={onClearSearch}
-                    className="p-1.5 rounded text-white/65 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1.5 rounded text-white/65 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     aria-label={t('discover.clearSearch')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="submit"
-                    className="p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1.5 rounded bg-[var(--accent)]/90 hover:bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     aria-label={t('common.find')}
                   >
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -169,7 +169,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 onClick={onOpenVoiceModal}
                 title={t('discover.voiceSearchTooltip')}
                 aria-label={t('discover.voiceSearchBtn')}
-                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-white/75 hover:text-[var(--accent)] hover:bg-white/[0.08] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-white/75 hover:text-[var(--accent)] hover:bg-white/[0.08] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
                 <Mic className="w-4 h-4" />
               </button>
@@ -259,7 +259,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           onClick={onToggleLyricSearchMode}
           title={t('discover.byLyricsTooltip')}
           aria-label={t('discover.byLyricsBtn')}
-          className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-auto sm:w-auto sm:px-3 sm:py-2 rounded-[var(--radius-md)] border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+          className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-auto sm:w-auto sm:px-3 sm:py-2 rounded-[var(--radius-md)] border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
             lyricSearchMode
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] shadow-[var(--glow-shadow)]'
               : 'bg-white/[0.04] text-white/80 border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-active)]'
@@ -281,7 +281,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-3 py-2 md:py-1.5 rounded-[var(--radius-md)] text-xs font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   isActive
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                     : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
@@ -313,7 +313,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 key={chip.id}
                 type="button"
                 onClick={() => onSelectFilter(chip.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-pill)] text-xs font-mono uppercase tracking-wider transition-colors duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-2.5 py-2 md:py-1 rounded-[var(--radius-pill)] text-xs font-mono uppercase tracking-wider transition-colors duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   isActive
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                     : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'

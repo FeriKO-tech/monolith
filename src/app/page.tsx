@@ -1967,7 +1967,7 @@ function MonolithMainApp() {
                   <span>ECHOLITH Audio Lab</span>
                   <a
                     href="/about"
-                    className="hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="inline-flex items-center min-h-[44px] md:min-h-0 px-1 hover:text-white transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     About &amp; FAQ
                   </a>

@@ -135,17 +135,14 @@ export const Header: React.FC = () => {
   );
   const { t, locale, setLocale } = useTranslation();
   const setGuideModalOpen = useMonolithStore((s) => s.setGuideModalOpen);
-  const tasteOnboardingDone = useMonolithStore((s) => s.tasteOnboardingDone);
-  const isAuthModalOpen = useMonolithStore((s) => s.isAuthModalOpen);
-  const isTheaterMode = useMonolithStore((s) => s.isTheaterMode);
   const incomingFriendRequestCount = useMonolithStore((s) => s.incomingFriendRequests.length);
   const supportConfig = useMonolithStore((s) => s.supportConfig);
   const telegramChatUrl = resolveActiveTelegramChatUrl(supportConfig);
 
-  // Auto-launch Monolitik interactive tour once for newcomers (never overlapping Taste Onboarding or Auth)
+  // Auto-launch Monolitik interactive tour gently once AFTER the user's first real track playback
+  // (never on cold start, and never overlapping Taste Onboarding, Auth, Theater, or other modals)
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
-    if ((authUser && !tasteOnboardingDone) || isAuthModalOpen || isTheaterMode) return;
     let seen = false;
     try {
       seen = localStorage.getItem('monolith_guide_v1_seen') === '1';
@@ -154,21 +151,80 @@ export const Header: React.FC = () => {
     }
     if (seen) return;
 
-    const timer = window.setTimeout(() => {
+    let hasStartedFirstPlay = false;
+    let triggerTimer: number | null = null;
+
+    const canAutoShowGuide = (): boolean => {
       try {
-        if (localStorage.getItem('monolith_guide_v1_seen') === '1') return;
+        if (localStorage.getItem('monolith_guide_v1_seen') === '1') return false;
       } catch {
-        return;
+        return false;
       }
       const st = useMonolithStore.getState();
-      if ((st.authUser && !st.tasteOnboardingDone) || st.isAuthModalOpen || st.isTheaterMode) {
+      if (st.isGuideModalOpen) return false;
+      if (st.authUser && !st.tasteOnboardingDone) return false;
+      if (
+        st.isAuthModalOpen ||
+        st.isTheaterMode ||
+        st.isCarModeOpen ||
+        st.edgeModeOpen ||
+        st.commandPaletteOpen ||
+        st.isNodeModalOpen ||
+        st.isAdminModalOpen ||
+        st.isThemeStudioOpen ||
+        st.isPulseModalOpen ||
+        st.isShortcutsModalOpen ||
+        st.isShareCardModalOpen ||
+        st.isJamModalOpen ||
+        st.isFriendsModalOpen ||
+        st.isSupportModalOpen ||
+        st.isFeedbackModalOpen ||
+        st.isScrobbleModalOpen ||
+        st.isTasteMigrationOpen
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const scheduleGuideLaunch = (delayMs: number) => {
+      if (triggerTimer) {
+        window.clearTimeout(triggerTimer);
+      }
+      triggerTimer = window.setTimeout(() => {
+        triggerTimer = null;
+        if (!canAutoShowGuide()) return;
+        useMonolithStore.getState().setGuideModalOpen(true);
+      }, delayMs);
+    };
+
+    const unsub = useMonolithStore.subscribe((state, prev) => {
+      if (state.isGuideModalOpen) {
+        if (triggerTimer) {
+          window.clearTimeout(triggerTimer);
+          triggerTimer = null;
+        }
         return;
       }
-      st.setGuideModalOpen(true);
-    }, 1400);
+      const startedRealPlayback = Boolean(state.currentTrack?.id && state.isPlaying);
+      if (startedRealPlayback && !hasStartedFirstPlay) {
+        hasStartedFirstPlay = true;
+        scheduleGuideLaunch(6000);
+        return;
+      }
+      if (hasStartedFirstPlay && prev.isPlaying && !state.isPlaying && !triggerTimer) {
+        scheduleGuideLaunch(800);
+      }
+    });
 
-    return () => window.clearTimeout(timer);
-  }, [authUser, tasteOnboardingDone, isAuthModalOpen, isTheaterMode]);
+    return () => {
+      unsub();
+      if (triggerTimer) {
+        window.clearTimeout(triggerTimer);
+        triggerTimer = null;
+      }
+    };
+  }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileMenuView, setMobileMenuView] = useState<'main' | 'settings'>('main');
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
@@ -312,28 +368,28 @@ export const Header: React.FC = () => {
         className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
       >
         {/* LEFT: Mobile (Logo + ECHOLITH + Status Dot) / Desktop (Page Title) */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setActivePage('discover')}
-            className="md:hidden flex items-center gap-2 min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="md:hidden min-h-[44px] py-1 pr-1 flex items-center gap-2 min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label="ECHOLITH"
           >
             <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--accent)] flex items-center justify-center text-[var(--accent-foreground)] shrink-0 shadow-[var(--glow-shadow)]">
               <BrandLogo className="w-4 h-4" />
             </span>
-            <span className="font-display font-black text-xs sm:text-sm tracking-[0.16em] text-white truncate">
+            <span className="font-display font-black text-xs sm:text-sm tracking-[0.14em] text-white truncate">
               ECHOLITH
             </span>
           </button>
 
-          {/* Mobile Compact Node Status Dot only (< md, no ONLINE text) */}
+          {/* Mobile Compact Node Status Dot only (< md, 44x44px hit target) */}
           <button
             type="button"
             onClick={() => setNodeModalOpen(true)}
             title={t('sidebar.nodeTooltip', { status: nodeStatusText })}
             aria-label={t('sidebar.nodeTooltip', { status: nodeStatusText })}
-            className="md:hidden w-7 h-7 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="md:hidden min-w-[44px] min-h-[44px] w-11 h-11 -mx-1.5 flex items-center justify-center rounded-full hover:bg-white/[0.08] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
@@ -438,13 +494,13 @@ export const Header: React.FC = () => {
           {/* Global Connect Devices modal listener + mobile header button (< md when signed in) */}
           <ConnectDevicesButton variant="header" />
 
-          {/* Mobile Quick Search / Command Icon (< md) */}
+          {/* Mobile Quick Search / Command Icon (< md, 44x44px hit target) */}
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
             title={t('header.quickCommandTooltip')}
             aria-label={t('header.quickCommand')}
-            className="md:hidden h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/85 hover:text-white transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="md:hidden min-h-[44px] min-w-[44px] h-11 w-11 flex items-center justify-center rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-white/85 hover:text-white transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} />
           </button>
@@ -556,7 +612,7 @@ export const Header: React.FC = () => {
             title={t('header.menuLabel')}
             aria-label={t('header.menuLabel')}
             aria-expanded={mobileMenuOpen}
-            className={`relative md:hidden h-9 px-2.5 flex items-center justify-center gap-1 rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+            className={`relative md:hidden min-h-[44px] min-w-[44px] h-11 px-2.5 flex items-center justify-center gap-1 rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               mobileMenuOpen
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)]'
                 : 'bg-white/[0.05] border-white/[0.1] text-white/85 hover:text-white'

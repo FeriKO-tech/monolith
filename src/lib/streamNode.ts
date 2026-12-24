@@ -1433,7 +1433,7 @@ export function resolveStreamUrl(
   // Stream Audius directly from public discovery nodes even when the stream node is online
   // so 320 kbps MP3 traffic never consumes Oracle VPS CPU/bandwidth.
   if (provider === 'audius' && id) {
-    return `${activeAudiusHostCache}/v1/tracks/${encodeURIComponent(id)}/stream?app_name=MONOLITH`;
+    return `${activeAudiusHostCache}/v1/tracks/${encodeURIComponent(id)}/stream?app_name=ECHOLITH`;
   }
 
   // If on localhost, use relative Next.js route directly

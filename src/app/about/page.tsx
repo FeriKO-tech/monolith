@@ -97,7 +97,7 @@ const FEATURE_BLOCKS = [
       'Offline Cache distinguishing pinned tracks and smart auto-cache, full-playlist caching, and Wi-Fi auto-cache for liked songs.',
       'Local Drop private playback for MP3, WAV, OGG, FLAC, and M4A files with ID3 tags stored locally in IndexedDB.',
       'Cross-device Connect remote control bar and timestamp-accurate Handoff resume banner.',
-      'Theme Studio with 9 presets, custom HEX colors, glass blur/opacity, ambient gradients, Adaptive Cover Sync, and shareable MNLTH codes.',
+      'Theme Studio with 9 presets, custom HEX colors, glass blur/opacity, ambient gradients, Adaptive Cover Sync, and shareable ECHOLITH theme codes.',
       'Automatic scrobbling to ListenBrainz (with token validation) and Last.fm, plus full layout-independent keyboard shortcuts.',
     ],
   },

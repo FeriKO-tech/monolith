@@ -1,4 +1,4 @@
-// MONOLITH — Utility functions
+// ECHOLITH - Utility functions
 
 export const MAX_DISPLAY_DURATION_SEC = 36000;
 
@@ -141,7 +141,7 @@ export function generateCoverSVG(seed: number, size = 300): string {
 
   // Technical metadata typography watermark
   shapes.push(
-    `<text x="18" y="${size - 18}" fill="white" font-family="monospace" font-size="9" font-weight="bold" opacity="0.4" letter-spacing="2">MNLTH // NOIR-0${patternType + 1}</text>` +
+    `<text x="18" y="${size - 18}" fill="white" font-family="monospace" font-size="9" font-weight="bold" opacity="0.4" letter-spacing="2">ECHOLITH // NOIR-0${patternType + 1}</text>` +
     `<text x="${size - 18}" y="24" fill="white" font-family="monospace" font-size="8" text-anchor="end" opacity="0.35">#${Math.abs(seed).toString(16).toUpperCase().padStart(4, '0')}</text>`
   );
 

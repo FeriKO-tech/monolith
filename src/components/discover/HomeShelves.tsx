@@ -190,7 +190,7 @@ export const HomeShelves: React.FC<HomeShelvesProps> = ({
                       e.stopPropagation();
                       onAddShelfTrackToQueue(tr);
                     }}
-                    className="p-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)] text-white/70 hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-all shrink-0"
+                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] hover:bg-[var(--accent)] text-white/70 hover:text-[var(--accent-foreground)] border border-[var(--border-subtle)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-all shrink-0"
                     title={t('table.addToQueueTooltip')}
                     aria-label={t('table.addToQueueTooltip')}
                   >

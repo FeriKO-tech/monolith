@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
   const cleanArtist = cleanQueryString(rawArtist);
 
   const headers = {
-    'User-Agent': 'MONOLITH-Music-Player/2.0 (https://github.com/monolith-player)',
+    'User-Agent': 'ECHOLITH-Music-Player/3.7 (https://echolith.web.app)',
   };
 
   try {

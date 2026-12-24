@@ -574,7 +574,7 @@ async function searchAudiusFallback(
   try {
     for (const host of AUDIUS_HOSTS) {
       const res = await fetch(
-        `${host}/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`,
+        `${host}/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=ECHOLITH`,
         {
           headers: { Accept: 'application/json' },
           signal: timedSignal,

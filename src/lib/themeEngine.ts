@@ -591,7 +591,7 @@ export function encodeThemeCode(config: UserThemeConfig): string {
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/g, '');
-    return `MNLTH:${b64}`;
+    return `ECHOLITH:${b64}`;
   }
   return json;
 }
@@ -602,8 +602,10 @@ export function decodeThemeCode(input: string): UserThemeConfig | null {
 
   try {
     let rawJson = trimmed;
-    if (trimmed.toUpperCase().startsWith('MNLTH:')) {
-      const token = trimmed.slice(6).trim().replace(/-/g, '+').replace(/_/g, '/');
+    const upper = trimmed.toUpperCase();
+    if (upper.startsWith('ECHOLITH:') || upper.startsWith('MNLTH:')) {
+      const prefixLen = upper.startsWith('ECHOLITH:') ? 9 : 6;
+      const token = trimmed.slice(prefixLen).trim().replace(/-/g, '+').replace(/_/g, '/');
       const padded = token + '='.repeat((4 - (token.length % 4)) % 4);
       const binary = window.atob(padded);
       const bytes = new Uint8Array(binary.length);

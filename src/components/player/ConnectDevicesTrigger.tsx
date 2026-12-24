@@ -91,7 +91,7 @@ export const ConnectDevicesButton: React.FC<ConnectDevicesButtonProps> = ({
           aria-label={t('connect.title')}
           className={
             variant === 'header'
-              ? `md:hidden relative h-9 w-9 flex items-center justify-center rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              ? `md:hidden relative min-h-[44px] min-w-[44px] h-11 w-11 flex items-center justify-center rounded-[var(--radius-md)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   isRemoteActive
                     ? 'bg-[var(--accent)]/20 border-[var(--border-active)] text-[var(--accent)]'
                     : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-white/85 hover:text-white'

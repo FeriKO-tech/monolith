@@ -4,6 +4,10 @@ import { generateSyntheticWaveform } from '../../waveformUtils';
 import { upgradeSafeBaseCoverUrl } from '../../coverArt';
 import { asRecord } from '../../typeGuards';
 import {
+  extractInnertubeArtistInfo,
+  sanitizeRealArtistName,
+} from './artistExtractor';
+import {
   asYtNode,
   getRecordProp,
   type ArtistSummary,
@@ -268,19 +272,25 @@ export function buildTrackFromYtItem(
   const videoId = extractCleanVideoId(typeof rawId === 'string' ? rawId : null);
   if (!videoId) return null;
 
-  const title =
+  const rawTitle =
     extractText(item.title) ||
     extractText(item.name) ||
     extractText(item.flex_columns?.[0]?.title) ||
     'Unknown Track';
 
-  const artistRefs = extractArtistRefs(item);
-  const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
+  const existingRefs = extractArtistRefs(item);
+  const extractedArtist = extractInnertubeArtistInfo(
+    item,
+    rawTitle,
+    fallbackArtist,
+    'YouTube Music'
+  );
+  const artistRefs = existingRefs.length > 0 ? existingRefs : extractedArtist.artistRefs;
   const artist =
-    artistFromRefs ||
-    cleanArtistName(extractText(getRecordProp(item.author, 'name'))) ||
-    cleanArtistName(fallbackArtist) ||
-    'YouTube Music';
+    existingRefs.length > 0
+      ? existingRefs.map((r) => r.name).join(', ')
+      : extractedArtist.artist;
+  const title = extractedArtist.title || rawTitle;
   const primaryArtistId = artistRefs.find((r) => r.id)?.id;
 
   const albumName = extractText(item?.album?.name) || fallbackAlbum || '';
@@ -343,14 +353,15 @@ export function buildCatalogFallbackTrackFromYtAlbumItem(
   const title = rawTitle.trim();
   if (!title || /^unknown track$/i.test(title)) return null;
 
-  const artistRefs = extractArtistRefs(item);
-  const artistFromRefs = artistRefs.map((r) => r.name).join(', ');
+  const existingRefs = extractArtistRefs(item);
+  const extractedArtist = extractInnertubeArtistInfo(item, title, fallbackArtist, '');
+  const artistRefs = existingRefs.length > 0 ? existingRefs : extractedArtist.artistRefs;
   const artist =
-    artistFromRefs ||
-    cleanArtistName(extractText(getRecordProp(item.author, 'name'))) ||
-    cleanArtistName(fallbackArtist) ||
-    '';
+    existingRefs.length > 0
+      ? existingRefs.map((r) => r.name).join(', ')
+      : sanitizeRealArtistName(extractedArtist.artist);
   if (!artist) return null;
+  const resolvedTitle = extractedArtist.title || title;
 
   const primaryArtistId = artistRefs.find((r) => r.id)?.id;
   const albumName = extractText(item?.album?.name) || fallbackAlbum || '';
@@ -361,11 +372,11 @@ export function buildCatalogFallbackTrackFromYtAlbumItem(
     ? upgradeSafeBaseCoverUrl(rawPrimaryCover, 'lg')
     : undefined;
 
-  const seedKey = `${artist.toLowerCase()}::${title.toLowerCase()}::${albumName.toLowerCase()}`;
+  const seedKey = `${artist.toLowerCase()}::${resolvedTitle.toLowerCase()}::${albumName.toLowerCase()}`;
   const catalogId = `yt-cat-${computeSeed(seedKey).toString(36)}`;
 
   const resolveParams = new URLSearchParams({
-    title: title.slice(0, 140),
+    title: resolvedTitle.slice(0, 140),
     artist: artist.slice(0, 140),
   });
   if (duration > 0) resolveParams.set('duration', String(duration));
@@ -373,7 +384,7 @@ export function buildCatalogFallbackTrackFromYtAlbumItem(
 
   return {
     id: catalogId,
-    title,
+    title: resolvedTitle,
     artist,
     ...(primaryArtistId ? { artistId: primaryArtistId } : {}),
     ...(artistRefs.length > 0 ? { artistRefs } : {}),
@@ -405,12 +416,13 @@ export function extractRawChannelName(rawItem: unknown): string {
     const names = item.authors.map((a) => extractText(a?.name ?? a)).filter(Boolean);
     if (names.length > 0) return names.join(', ');
   }
-  return (
+  const direct =
     extractText(getRecordProp(item.author, 'name')) ||
     extractText(item.author) ||
-    extractText(item.channel?.name) ||
-    ''
-  );
+    extractText(item.channel?.name);
+  if (direct) return direct;
+  const extracted = extractInnertubeArtistInfo(item, '', '', '');
+  return extracted.artist;
 }
 
 export function collectArtistsAndPlaylistsFromItem(

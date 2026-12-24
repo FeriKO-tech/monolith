@@ -967,7 +967,7 @@ const TrackRow = React.memo<TrackRowProps>(
           <button
             type="button"
             onClick={(e) => onToggleLike(track, e)}
-            className={`w-9 h-9 md:w-auto md:h-auto md:p-1.5 flex items-center justify-center rounded-[var(--radius-sm)] transition-transform active:scale-125 ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] md:w-auto md:h-auto md:min-w-0 md:min-h-0 md:p-1.5 flex items-center justify-center rounded-[var(--radius-sm)] transition-transform active:scale-125 ${
               isLiked
                 ? isCurrent
                   ? 'text-[var(--accent-foreground)]'
@@ -986,14 +986,14 @@ const TrackRow = React.memo<TrackRowProps>(
             />
           </button>
 
-          {/* Mobile More Action Sheet Trigger (< md only, 36x36px touch target) */}
+          {/* Mobile More Action Sheet Trigger (< md only, 44x44px touch target) */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenActionSheet(track, index);
             }}
-            className={`md:hidden w-9 h-9 flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
+            className={`md:hidden w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
               isCurrent
                 ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
                 : 'text-white/70 hover:text-white hover:bg-white/[0.08]'

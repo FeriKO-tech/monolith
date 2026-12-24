@@ -147,8 +147,8 @@ async function searchAudiusServerTracks(
   const limit = Math.max(1, Math.min(25, options?.limit ?? 15));
   const totalBudgetMs = Math.max(500, Math.min(4000, options?.timeoutMs ?? 2200));
   const endpoint = cleanQuery
-    ? `/v1/tracks/search?query=${encodeURIComponent(cleanQuery)}&app_name=MONOLITH`
-    : '/v1/tracks/trending?app_name=MONOLITH';
+    ? `/v1/tracks/search?query=${encodeURIComponent(cleanQuery)}&app_name=ECHOLITH`
+    : '/v1/tracks/trending?app_name=ECHOLITH';
 
   const startedAt = Date.now();
   let lastError: unknown = null;

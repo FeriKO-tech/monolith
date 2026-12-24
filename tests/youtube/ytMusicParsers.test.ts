@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractArtistFromTitlePrefix,
+  extractInnertubeArtistInfo,
+  sanitizeRealArtistName,
+} from '@/lib/youtube/music/artistExtractor';
+import {
   buildCatalogFallbackTrackFromYtAlbumItem,
   buildTrackFromYtItem,
   collectArtistsAndPlaylistsFromItem,
   collectMusicItemsFromSearchPayload,
   extractBrowseId,
+  extractRawChannelName,
   extractText,
   extractThumbnails,
   normalizePlaylistId,
@@ -169,5 +175,82 @@ describe('youtube/music nodeParsers - Innertube AST parsing, durations, live fil
     expect(isUnavailableYtPlaylistItem({ title: '[Deleted video]' })).toBe(true);
     expect(isUnavailableYtPlaylistItem({ title: '[Private video]' })).toBe(true);
     expect(isUnavailableYtPlaylistItem({ title: 'Valid Song' })).toBe(false);
+  });
+
+  it('extracts real artists from author.name, ownerText, longBylineText, subtitle, fallbackArtist, and title prefixes instead of falling back to YouTube Artist', () => {
+    expect(sanitizeRealArtistName('')).toBe('');
+    expect(sanitizeRealArtistName('YouTube Artist')).toBe('');
+    expect(sanitizeRealArtistName('Crystal Castles - Topic')).toBe('Crystal Castles');
+
+    // 1. author.name object
+    const fromAuthorObj = extractInnertubeArtistInfo(
+      { author: { name: 'Molchat Doma - Topic', channel_id: 'UCmolchat123456' } },
+      'Sudno'
+    );
+    expect(fromAuthorObj.artist).toBe('Molchat Doma');
+    expect(fromAuthorObj.artistRefs[0]?.id).toBe('UCmolchat123456');
+
+    // 2. ownerText / longBylineText / subtitle runs
+    const fromOwnerText = extractInnertubeArtistInfo(
+      { ownerText: { runs: [{ text: 'Poshlaya Molly' }] } },
+      'Kontrakt'
+    );
+    expect(fromOwnerText.artist).toBe('Poshlaya Molly');
+
+    const fromLongByline = extractInnertubeArtistInfo(
+      {
+        longBylineText: {
+          runs: [
+            { text: 'Song' },
+            { text: ' • ' },
+            { text: 'IC3PEAK', endpoint: { payload: { browseId: 'UCic3peak987654' } } },
+            { text: ' • ' },
+            { text: '3:12' },
+          ],
+        },
+      },
+      'Sad Bitch'
+    );
+    expect(fromLongByline.artist).toBe('IC3PEAK');
+    expect(fromLongByline.artistRefs[0]?.id).toBe('UCic3peak987654');
+
+    const fromSubtitle = extractInnertubeArtistInfo(
+      { subtitle: 'Song • Pastel Ghost • Abyss • 3:44' },
+      'Dark Beach'
+    );
+    expect(fromSubtitle.artist).toBe('Pastel Ghost');
+
+    // 3. buildTrackFromYtItem must preserve fallbackArtist when author is missing
+    const withFallback = buildTrackFromYtItem(
+      {
+        id: 'abc12345678',
+        title: { text: 'Track Without Author' },
+        duration: { seconds: 190 },
+      },
+      'Boards of Canada'
+    );
+    expect(withFallback?.artist).toBe('Boards of Canada');
+
+    // 4. Title "Artist - Track" extraction before generic fallback
+    expect(extractArtistFromTitlePrefix('Poshlaya Molly - Kontrakt')).toEqual({
+      artist: 'Poshlaya Molly',
+      title: 'Kontrakt',
+    });
+    expect(extractArtistFromTitlePrefix('Official Video - Track Name')).toBeNull();
+
+    const fromTitleSplit = buildTrackFromYtItem({
+      id: 'xyz98765432',
+      title: { text: 'Crystal Castles - Crimewave' },
+      duration: { seconds: 258 },
+    });
+    expect(fromTitleSplit?.artist).toBe('Crystal Castles');
+    expect(fromTitleSplit?.title).toBe('Crimewave');
+
+    // 5. extractRawChannelName reads ownerText / longBylineText
+    expect(
+      extractRawChannelName({
+        longBylineText: { runs: [{ text: 'Kino' }, { text: ' • ' }, { text: '4:15' }] },
+      })
+    ).toBe('Kino');
   });
 });

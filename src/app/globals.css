@@ -41,7 +41,8 @@
   --color-text-primary: #ffffff;
   --color-text-secondary: #8a8a8a;
   --color-text-muted: #444444;
-  --font-syne: var(--font-syne), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-syne: var(--font-syne), var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: var(--font-syne), var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
   --font-inter: var(--font-inter), sans-serif;
   --font-mono: var(--font-mono), monospace;
 }
@@ -112,8 +113,8 @@ a,
 
 /* Typography Helpers */
 .font-display {
-  font-family: var(--font-syne), var(--font-inter), sans-serif;
-  letter-spacing: -0.03em;
+  font-family: var(--font-syne), var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.025em;
 }
 
 .font-mono-num {

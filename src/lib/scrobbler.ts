@@ -1,4 +1,4 @@
-// MONOLITH — ListenBrainz & Last.fm Client Scrobbling Engine
+// ECHOLITH - ListenBrainz & Last.fm Client Scrobbling Engine
 'use client';
 
 import { resolveApiUrl } from './streamNode';

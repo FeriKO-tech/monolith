@@ -1,4 +1,4 @@
-// MONOLITH — ListenBrainz & Last.fm Scrobbling Server Proxy (Zero Secret Logging)
+// ECHOLITH - ListenBrainz & Last.fm Scrobbling Server Proxy (Zero Secret Logging)
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
@@ -129,11 +129,15 @@ export async function POST(req: NextRequest) {
       if (album) trackMetadata.release_name = album;
       if (durationSec) {
         trackMetadata.additional_info = {
-          media_player: 'MONOLITH',
+          media_player: 'ECHOLITH',
+          submission_client: 'ECHOLITH',
           duration_ms: durationSec * 1000,
         };
       } else {
-        trackMetadata.additional_info = { media_player: 'MONOLITH' };
+        trackMetadata.additional_info = {
+          media_player: 'ECHOLITH',
+          submission_client: 'ECHOLITH',
+        };
       }
 
       const payloadEntry: Record<string, unknown> = { track_metadata: trackMetadata };

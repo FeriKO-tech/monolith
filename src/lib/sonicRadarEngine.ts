@@ -40,6 +40,7 @@ export interface RadarVectorProfile {
   soundcloudRatio: number; // 0..1 target share of SoundCloud tracks
   ytKeywords: string;
   scKeywords: string;
+  scFallbackQueries: string[];
   artistShiftToken: string;
   radioFilter: 'all' | 'discover' | 'energy' | 'chill' | 'underground';
 }
@@ -193,7 +194,8 @@ export function getRadarVectorProfile(rawX: number, rawY: number): RadarVectorPr
         idealBpm: Math.round(136 + Math.max(0, y) * 28),
         soundcloudRatio: 0.52,
         ytKeywords: 'phonk hardtekk dark trap aggressive electronic',
-        scKeywords: 'drift phonk dark trap hardtekk underground',
+        scKeywords: 'drift phonk',
+        scFallbackQueries: ['hardtekk', 'dark trap', 'phonk'],
         artistShiftToken: 'phonk dark remix',
         radioFilter: 'underground',
       };
@@ -208,7 +210,8 @@ export function getRadarVectorProfile(rawX: number, rawY: number): RadarVectorPr
         idealBpm: Math.round(122 + Math.max(0, y) * 24),
         soundcloudRatio: 0.25,
         ytKeywords: 'dance pop electro upbeat synthpop sped up',
-        scKeywords: 'upbeat dance pop electro melodic',
+        scKeywords: 'electro pop',
+        scFallbackQueries: ['synthpop', 'future bass', 'dance pop'],
         artistShiftToken: 'dance electro upbeat',
         radioFilter: 'energy',
       };
@@ -223,7 +226,8 @@ export function getRadarVectorProfile(rawX: number, rawY: number): RadarVectorPr
         idealBpm: Math.round(92 + Math.min(0, y) * 20),
         soundcloudRatio: 0.42,
         ytKeywords: 'slowed reverb dark ambient night synthwave',
-        scKeywords: 'slowed reverb dark night ambient wave',
+        scKeywords: 'slowed reverb',
+        scFallbackQueries: ['darkwave', 'night ambient', 'post punk'],
         artistShiftToken: 'slowed reverb night',
         radioFilter: 'chill',
       };
@@ -238,7 +242,8 @@ export function getRadarVectorProfile(rawX: number, rawY: number): RadarVectorPr
         idealBpm: Math.round(94 + Math.min(0, y) * 18),
         soundcloudRatio: 0.25,
         ytKeywords: 'chill acoustic lofi warm indie soft',
-        scKeywords: 'chill lofi acoustic warm indie',
+        scKeywords: 'lofi chill',
+        scFallbackQueries: ['indie acoustic', 'chillout', 'downtempo'],
         artistShiftToken: 'chill acoustic lofi',
         radioFilter: 'chill',
       };
@@ -254,11 +259,123 @@ export function getRadarVectorProfile(rawX: number, rawY: number): RadarVectorPr
         idealBpm: 116,
         soundcloudRatio: 0.28,
         ytKeywords: 'electronic indie synthwave melodic hits',
-        scKeywords: 'electronic melodic wave indie',
+        scKeywords: 'synthwave',
+        scFallbackQueries: ['electronic', 'indie electronic', 'dream pop'],
         artistShiftToken: 'music mix',
         radioFilter: 'all',
       };
   }
+}
+
+/**
+ * Fetches SoundCloud candidates for Sonic Radar with automatic fallback to short,
+ * high-yield quadrant tag queries whenever personalized/seed queries yield too few valid tracks.
+ */
+export async function fetchRadarSoundCloudWithFallback<T extends RadarTrackLike>(params: {
+  vector: RadarVectorProfile;
+  primaryQuery?: string | null;
+  seedRelatedTracks?: T[];
+  minValidCount?: number;
+  limit: number;
+  maxAttempts?: number;
+  searchFn: (query: string, limit: number) => Promise<T[]>;
+}): Promise<T[]> {
+  const minValid = Math.max(1, params.minValidCount ?? 4);
+  const maxAttempts = Math.max(1, Math.min(4, params.maxAttempts ?? 3));
+  const collected: T[] = [];
+  const seenIds = new Set<string>();
+
+  const ingest = (items: T[] | null | undefined) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!item?.id || seenIds.has(item.id)) continue;
+      if (!isValidRadarTrack(item)) continue;
+      seenIds.add(item.id);
+      collected.push(item);
+      if (collected.length >= params.limit) break;
+    }
+  };
+
+  ingest(params.seedRelatedTracks);
+  if (collected.length >= minValid) {
+    return collected.slice(0, params.limit);
+  }
+
+  const candidateQueries: string[] = [];
+  const seenQueries = new Set<string>();
+  const pushQuery = (q?: string | null) => {
+    const clean = (q || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenQueries.has(key)) return;
+    seenQueries.add(key);
+    candidateQueries.push(clean);
+  };
+
+  pushQuery(params.primaryQuery);
+  pushQuery(params.vector.scKeywords);
+  for (const fallback of params.vector.scFallbackQueries) {
+    pushQuery(fallback);
+  }
+
+  let attempts = 0;
+  for (const query of candidateQueries) {
+    if (collected.length >= minValid || attempts >= maxAttempts) break;
+    attempts += 1;
+    try {
+      const batch = await params.searchFn(query, params.limit);
+      ingest(batch);
+    } catch {
+      // Continue to next fallback tag query
+    }
+  }
+
+  return collected.slice(0, params.limit);
+}
+
+/**
+ * Interleaves scored YouTube and SoundCloud candidates while honoring the quadrant
+ * SoundCloud quota so valid SoundCloud tracks are never starved out of the radar mix.
+ */
+export function balanceRadarDualSourceTracks<T>(params: {
+  ytRanked: Array<{ track: T; score: number }>;
+  scRanked: Array<{ track: T; score: number }>;
+  limit: number;
+  targetScRatio: number;
+  headroom?: number;
+}): T[] {
+  const { ytRanked, scRanked, limit, targetScRatio } = params;
+  const maxOut = limit + (params.headroom ?? 6);
+  const desiredSc = Math.min(
+    scRanked.length,
+    Math.max(scRanked.length > 0 ? Math.min(2, limit) : 0, Math.round(limit * targetScRatio))
+  );
+  const desiredYt = Math.min(ytRanked.length, Math.max(0, limit - desiredSc));
+
+  const mergedOrdered: T[] = [];
+  let yi = 0;
+  let si = 0;
+
+  while (mergedOrdered.length < maxOut && (yi < ytRanked.length || si < scRanked.length)) {
+    const scQuotaLeft = desiredSc - si;
+    const ytQuotaLeft = desiredYt - yi;
+    const pickSc =
+      si < scRanked.length &&
+      (yi >= ytRanked.length ||
+        (scQuotaLeft > 0 &&
+          (ytQuotaLeft <= 0 ||
+            (mergedOrdered.length % 2 === 1 && targetScRatio >= 0.4) ||
+            (mergedOrdered.length % 3 === 2 && targetScRatio < 0.4))));
+    if (pickSc) {
+      mergedOrdered.push(scRanked[si++].track);
+    } else if (yi < ytRanked.length) {
+      mergedOrdered.push(ytRanked[yi++].track);
+    } else if (si < scRanked.length) {
+      mergedOrdered.push(scRanked[si++].track);
+    }
+  }
+
+  return mergedOrdered;
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Syne, Inter, JetBrains_Mono } from "next/font/google";
+import { Unbounded, Inter, JetBrains_Mono } from "next/font/google";
 import { THEME_ZERO_FOUC_SCRIPT } from "@/lib/themeEngine";
 import {
   OG_IMAGE_PATH,
@@ -13,19 +13,23 @@ import {
 } from "@/lib/siteMeta";
 import "./globals.css";
 
-const syne = Syne({
+const unbounded = Unbounded({
   variable: "--font-syne",
-  subsets: ["latin"],
+  subsets: ["latin", "cyrillic"],
+  weight: ["500", "600", "700", "800", "900"],
+  display: "swap",
 });
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin", "cyrillic"],
+  display: "swap",
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-mono",
   subsets: ["latin", "cyrillic"],
+  display: "swap",
 });
 
 const structuredDataHtml = serializeJsonLd(buildStructuredDataJsonLd());
@@ -137,7 +141,6 @@ export const viewport: Viewport = {
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
 
@@ -183,7 +186,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${syne.variable} ${inter.variable} ${jetbrainsMono.variable} bg-[var(--bg-base)] text-white antialiased min-h-screen overflow-hidden`}
+        className={`${unbounded.variable} ${inter.variable} ${jetbrainsMono.variable} bg-[var(--bg-base)] text-white antialiased min-h-screen overflow-hidden`}
       >
         {children}
       </body>

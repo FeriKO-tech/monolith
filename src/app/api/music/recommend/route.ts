@@ -22,8 +22,10 @@ import {
   searchSoundCloudTracks,
 } from '@/lib/soundcloud';
 import {
+  balanceRadarDualSourceTracks,
   clampCoord,
   estimateTrackRadarCoords,
+  fetchRadarSoundCloudWithFallback,
   getRadarVectorProfile,
   isValidRadarTrack,
   scoreTrackForRadarVector,
@@ -432,7 +434,7 @@ async function handleDualGraphRecommend(req: NextRequest, input: DualGraphReques
             fetchAudius(
               `/v1/tracks/search?query=${encodeURIComponent(
                 genre || artist || 'electronic'
-              )}&app_name=MONOLITH`
+              )}&app_name=ECHOLITH`
             ),
             2000,
             null
@@ -575,7 +577,11 @@ async function handleDualGraphRecommend(req: NextRequest, input: DualGraphReques
       };
     },
     {
-      shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+      // Avoid pinning transient SoundCloud timeouts ("SC 0") into the shared LRU cache
+      shouldCache: (res) =>
+        Array.isArray(res?.tracks) &&
+        res.tracks.length > 0 &&
+        (res.sourceMix?.soundcloud ?? 0) > 0,
     }
   );
 
@@ -676,7 +682,7 @@ async function handlePersonalizedRadarRecommend(
     }
   }
 
-  const cacheKey = `rec:radar:v4:${hashCacheKey({
+  const cacheKey = `rec:radar:v5:${hashCacheKey({
     scope: effectiveScope,
     x: Number(x.toFixed(1)),
     y: Number(y.toFixed(1)),
@@ -749,14 +755,22 @@ async function handlePersonalizedRadarRecommend(
           ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
         );
 
-        const scShiftQuery = `${cur.artist} ${vector.scKeywords.split(' ').slice(0, 2).join(' ')}`.trim();
+        const scShiftQuery = `${cur.artist} ${vector.scKeywords}`.trim();
         tasks.push(
           withSoftTimeout(
-            searchSoundCloudTracks(scShiftQuery || vector.scKeywords, {
+            fetchRadarSoundCloudWithFallback({
+              vector,
+              primaryQuery: scShiftQuery,
+              minValidCount: Math.min(4, scFetchLimit),
               limit: scFetchLimit,
-              timeoutMs: 2200,
+              searchFn: (q, lim) =>
+                searchSoundCloudTracks(q, {
+                  limit: lim,
+                  timeoutMs: 3200,
+                  signal: req.signal,
+                }),
             }),
-            2400,
+            3800,
             []
           ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
         );
@@ -783,13 +797,22 @@ async function handlePersonalizedRadarRecommend(
             []
           ).then((tracks) => ({ origin: 'yt-vibe' as const, tracks }))
         );
+        const discoverScLimit = Math.max(10, scFetchLimit);
         tasks.push(
           withSoftTimeout(
-            searchSoundCloudTracks(vector.scKeywords, {
-              limit: Math.max(10, scFetchLimit),
-              timeoutMs: 2200,
+            fetchRadarSoundCloudWithFallback({
+              vector,
+              primaryQuery: vector.scKeywords,
+              minValidCount: Math.min(5, discoverScLimit),
+              limit: discoverScLimit,
+              searchFn: (q, lim) =>
+                searchSoundCloudTracks(q, {
+                  limit: lim,
+                  timeoutMs: 3200,
+                  signal: req.signal,
+                }),
             }),
-            2400,
+            3800,
             []
           ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
         );
@@ -801,8 +824,8 @@ async function handlePersonalizedRadarRecommend(
           if (seed.id.startsWith('sc-') && isValidSoundCloudTrackId(scSeedId)) {
             tasks.push(
               withSoftTimeout(
-                getSoundCloudRelatedTracks(scSeedId, { limit: 10, timeoutMs: 2100 }),
-                2300,
+                getSoundCloudRelatedTracks(scSeedId, { limit: 10, timeoutMs: 2500 }),
+                2700,
                 []
               ).then((tracks) => ({ origin: 'sc-rel' as const, tracks }))
             );
@@ -853,15 +876,23 @@ async function handlePersonalizedRadarRecommend(
 
         const scVibeQuery =
           topFavArtist && (vector.quadrant === 'dark-energetic' || vector.quadrant === 'dark-calm')
-            ? `${topFavArtist} ${vector.scKeywords.split(' ').slice(0, 2).join(' ')}`
+            ? `${topFavArtist} ${vector.scKeywords}`
             : vector.scKeywords;
         tasks.push(
           withSoftTimeout(
-            searchSoundCloudTracks(scVibeQuery, {
+            fetchRadarSoundCloudWithFallback({
+              vector,
+              primaryQuery: scVibeQuery,
+              minValidCount: Math.min(4, scFetchLimit),
               limit: scFetchLimit,
-              timeoutMs: 2200,
+              searchFn: (q, lim) =>
+                searchSoundCloudTracks(q, {
+                  limit: lim,
+                  timeoutMs: 3200,
+                  signal: req.signal,
+                }),
             }),
-            2400,
+            3800,
             []
           ).then((tracks) => ({ origin: 'sc-vibe' as const, tracks }))
         );
@@ -954,33 +985,12 @@ async function handlePersonalizedRadarRecommend(
       const ytRanked = dedupedScored.filter((c) => !c.isSc).sort((a, b) => b.score - a.score);
       const scRanked = dedupedScored.filter((c) => c.isSc).sort((a, b) => b.score - a.score);
 
-      const desiredSc = Math.min(
-        scRanked.length,
-        Math.max(scRanked.length > 0 ? 2 : 0, Math.round(input.limit * targetScRatio))
-      );
-      const desiredYt = Math.min(ytRanked.length, input.limit - desiredSc);
-
-      const mergedOrdered: RecommendTrackItem[] = [];
-      let yi = 0;
-      let si = 0;
-      while (mergedOrdered.length < input.limit + 6 && (yi < ytRanked.length || si < scRanked.length)) {
-        const scQuotaLeft = desiredSc - si;
-        const ytQuotaLeft = desiredYt - yi;
-        const pickSc =
-          si < scRanked.length &&
-          (yi >= ytRanked.length ||
-            (scQuotaLeft > 0 &&
-              (ytQuotaLeft <= 0 ||
-                (mergedOrdered.length % 2 === 1 && targetScRatio >= 0.4) ||
-                (mergedOrdered.length % 3 === 2 && targetScRatio < 0.4))));
-        if (pickSc) {
-          mergedOrdered.push(scRanked[si++].track);
-        } else if (yi < ytRanked.length) {
-          mergedOrdered.push(ytRanked[yi++].track);
-        } else if (si < scRanked.length) {
-          mergedOrdered.push(scRanked[si++].track);
-        }
-      }
+      const mergedOrdered = balanceRadarDualSourceTracks({
+        ytRanked,
+        scRanked,
+        limit: input.limit,
+        targetScRatio,
+      });
 
       const spaced = spaceTracksByArtist(mergedOrdered, {
         minGap: DEFAULT_MIN_ARTIST_GAP,
@@ -1016,7 +1026,11 @@ async function handlePersonalizedRadarRecommend(
       };
     },
     {
-      shouldCache: (res) => Array.isArray(res?.tracks) && res.tracks.length > 0,
+      // Avoid pinning transient SoundCloud timeouts ("SC 0") into the shared LRU cache
+      shouldCache: (res) =>
+        Array.isArray(res?.tracks) &&
+        res.tracks.length > 0 &&
+        (res.sourceMix?.soundcloud ?? 0) > 0,
     }
   );
 
@@ -1295,7 +1309,7 @@ export async function GET(req: NextRequest) {
           );
 
           try {
-            const audiusData = await fetchAudius('/v1/tracks/trending?app_name=MONOLITH');
+            const audiusData = await fetchAudius('/v1/tracks/trending?app_name=ECHOLITH');
             if (audiusData?.data && Array.isArray(audiusData.data)) {
               const audiusPicks = audiusData.data
                 .slice(0, 4)

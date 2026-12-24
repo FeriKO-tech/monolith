@@ -1380,9 +1380,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Студія тем і Adaptive Cover Sync',
     },
     summary: {
-      en: '9 presets, custom HEX colors, glass blur/opacity, glow, corner radius, ambient BG & MNLTH codes.',
-      ru: '9 пресетов, свои HEX-цвета, размытие стекла, свечение, радиусы, фон ambient и коды MNLTH.',
-      uk: '9 пресетів, власні HEX-кольори, розмиття скла, світіння, заокруглення, фон ambient і коди MNLTH.',
+      en: '9 presets, custom HEX colors, glass blur/opacity, glow, corner radius, ambient BG & ECHOLITH codes.',
+      ru: '9 пресетов, свои HEX-цвета, размытие стекла, свечение, радиусы, фон ambient и коды ECHOLITH.',
+      uk: '9 пресетів, власні HEX-кольори, розмиття скла, світіння, заокруглення, фон ambient і коди ECHOLITH.',
     },
     description: {
       en: 'Repaint every corner of ECHOLITH with zero flash on reload. Switch between 9 curated themes (including 3 Supporter editions), pick any accent/background/surface HEX colors, adjust border glow, glass blur & opacity, sharp/balanced/soft corners, radial or mesh ambient gradients, Compact Table density, and Adaptive Cover Sync (auto-matches colors to the current album art).',
@@ -1400,9 +1400,9 @@ export const MONOLITIK_CATALOG: MonolitikArticle[] = [
       uk: 'Меню у правому верхньому куті → «Студія тем».',
     },
     tip: {
-      en: 'Copy your `MNLTH:...` theme code to share a custom setup with friends, or paste someone else\'s code to apply it instantly.',
-      ru: 'Скопируй код темы `MNLTH:...`, чтобы поделиться своим дизайном с друзьями, или вставь чужой код для мгновенного импорта.',
-      uk: 'Скопіюй код теми `MNLTH:...`, щоб поділитися стилем із друзями, або встав чужий код для миттєвого застосування.',
+      en: 'Copy your `ECHOLITH:...` theme code to share a custom setup with friends, or paste someone else\'s code to apply it instantly.',
+      ru: 'Скопируй код темы `ECHOLITH:...`, чтобы поделиться своим дизайном с друзьями, или вставь чужой код для мгновенного импорта.',
+      uk: 'Скопіюй код теми `ECHOLITH:...`, щоб поділитися стилем із друзями, або встав чужий код для миттєвого застосування.',
     },
     keywords: [
       'theme', 'studio', 'colors', 'accent', 'glass', 'blur', 'ambient', 'mesh', 'adaptive', 'cover sync', 'compact', 'preset', 'noir', 'mnlth', 'export',

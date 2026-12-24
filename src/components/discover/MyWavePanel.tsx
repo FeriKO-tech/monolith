@@ -187,7 +187,7 @@ export const AutoMixesStrip: React.FC<AutoMixesStripProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div data-mobile-auto-mixes="true" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {mixes.map((mix) => {
           const MixIcon = mix.icon;
           const isActive = activeMixMode === mix.id;
@@ -196,8 +196,9 @@ export const AutoMixesStrip: React.FC<AutoMixesStripProps> = ({
               key={mix.id}
               type="button"
               title={mix.desc}
+              aria-label={`${mix.title}: ${mix.desc}`}
               onClick={() => onSelectMixMode(isActive ? 'wave' : mix.id)}
-              className={`flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`flex items-center gap-2 min-h-[44px] px-2.5 py-2 rounded-[var(--radius-md)] border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 isActive
                   ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)]'
                   : 'bg-white/[0.03] border-[var(--border-subtle)] hover:bg-white/[0.07] hover:border-[var(--border-active)]'
@@ -212,14 +213,9 @@ export const AutoMixesStrip: React.FC<AutoMixesStripProps> = ({
               >
                 <MixIcon className="w-3.5 h-3.5" />
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-display font-bold text-white truncate">
-                  {mix.title}
-                </div>
-                <div className="md:hidden text-xs font-mono text-white/70 truncate">
-                  {mix.desc}
-                </div>
-              </div>
+              <span className="min-w-0 text-xs font-sans font-bold text-white leading-tight">
+                {mix.title}
+              </span>
             </button>
           );
         })}

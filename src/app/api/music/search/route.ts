@@ -969,8 +969,8 @@ export async function GET(req: NextRequest) {
             async () => {
               const res = await fetchAudiusFast(
                 query && source !== 'trending'
-                  ? `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=MONOLITH`
-                  : '/v1/tracks/trending?app_name=MONOLITH'
+                  ? `/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=ECHOLITH`
+                  : '/v1/tracks/trending?app_name=ECHOLITH'
               );
               if (!res) {
                 throw new Error('Audius upstream hosts unavailable');
