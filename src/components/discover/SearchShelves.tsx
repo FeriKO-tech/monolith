@@ -233,6 +233,7 @@ export const SearchShelves: React.FC<SearchShelvesProps> = ({
 
       {isOnlineLoading && (
         <div
+          role="status"
           className="space-y-4 animate-pulse"
           aria-busy="true"
           aria-label={t('discover.computingStreams')}
