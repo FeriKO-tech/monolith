@@ -239,6 +239,7 @@ export const uk: Dictionary = {
   table: {
     tracksDefaultTitle: 'Треки',
     filterPlaceholder: 'Фільтр треків...',
+    genreFilterAria: 'Фільтр за жанром',
     colTitleArtist: 'Назва / Артист',
     colAlbumGenre: 'Альбом / Жанр',
     colActionsTime: 'Дії / Час',
@@ -846,6 +847,23 @@ export const uk: Dictionary = {
     guestPromptConnect: 'Увійдіть, щоб синхронізувати відтворення між пристроями та використовувати Connect Handoff.',
     guestMergedToast: 'Локальну бібліотеку перенесено в акаунт',
     continueAsGuest: 'Продовжити без акаунта',
+    accountMenuBtn: 'Акаунт і дані',
+    accountTitle: 'Акаунт і дані',
+    accountSubtitle: 'ХМАРНИЙ ПРОФІЛЬ ТА ПРИВАТНІСТЬ',
+    privacyPolicyLink: 'Політика конфіденційності',
+    dangerZoneTitle: 'НЕБЕЗПЕЧНА ЗОНА',
+    deleteAccountBtn: 'Видалити акаунт і дані',
+    deleteAccountWarning:
+      'Буде безповоротно видалено акаунт Firebase, синхронізовані дані та плейлисти у Firestore, код друга і статистику на Stream Node. Дія незворотна.',
+    deleteConfirmPrompt: 'Введіть DELETE для підтвердження видалення акаунта:',
+    deleteConfirmPlaceholder: 'DELETE',
+    deleteConfirmBtn: 'Видалити акаунт назавжди',
+    deletingAccount: 'Видалення акаунта...',
+    deleteAccountSuccess: 'Акаунт і хмарні дані видалено',
+    deleteRequiresRecentLogin:
+      'Для безпеки Firebase вимагає нещодавній вхід перед видаленням акаунта. Підтвердьте вхід нижче та повторіть спробу.',
+    reauthGoogleBtn: 'Підтвердити через Google',
+    signOutToReauthBtn: 'Вийти для повторного входу',
   },
   update: {
     availableBadge: 'ОНОВЛЕННЯ',

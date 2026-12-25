@@ -45,7 +45,6 @@ import {
   subscribeAppUpdater,
   triggerManualUpdateCheck,
 } from '@/lib/appUpdater';
-import audioEngine from '@/lib/audioEngine';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 
 const InstallAppModal = dynamic(
@@ -76,18 +75,6 @@ export const Sidebar: React.FC = () => {
     setSupportModalOpen,
     setFeedbackModalOpen,
     setScrobbleModalOpen,
-    currentTrack,
-    isPlaying,
-    offlineTrackIds,
-    activeAudioMeta,
-    eqGains,
-    reverbWet,
-    is8D,
-    autoGain,
-    vocalCutEnabled,
-    playbackRate,
-    standbyReady,
-    audioSampleRate,
   } = useMonolithStore(
     useShallow((s) => ({
       activePage: s.activePage,
@@ -111,18 +98,6 @@ export const Sidebar: React.FC = () => {
       setSupportModalOpen: s.setSupportModalOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       setScrobbleModalOpen: s.setScrobbleModalOpen,
-      currentTrack: s.currentTrack,
-      isPlaying: s.isPlaying,
-      offlineTrackIds: s.offlineTrackIds,
-      activeAudioMeta: s.activeAudioMeta,
-      eqGains: s.eqGains,
-      reverbWet: s.reverbWet,
-      is8D: s.is8D,
-      autoGain: s.autoGain,
-      vocalCutEnabled: s.vocalCutEnabled,
-      playbackRate: s.playbackRate,
-      standbyReady: s.standbyReady,
-      audioSampleRate: s.audioSampleRate,
     }))
   );
   const { locale, setLocale, t } = useTranslation();
@@ -196,120 +171,6 @@ export const Sidebar: React.FC = () => {
       setAdminModalOpen(true);
     }
   };
-
-  // Compute honest real-time audio telemetry from AudioEngine & store state
-  const telemetry = React.useMemo(() => {
-    const engineTel = audioEngine.getStreamTelemetry();
-    const dspActiveNow =
-      engineTel.dspActive ||
-      eqGains.some((g) => Math.abs(g) > 0.1) ||
-      reverbWet > 0.01 ||
-      is8D ||
-      autoGain ||
-      vocalCutEnabled ||
-      Math.abs(playbackRate - 1) > 0.005;
-    const isStandbyReady = standbyReady || engineTel.standbyReady;
-
-    if (!currentTrack) {
-      return {
-        sourceLabel: t('sidebar.idle'),
-        detailLabel: t('sidebar.awaitingSignal'),
-        dspActive: dspActiveNow,
-        standbyReady: isStandbyReady,
-        dspFlags: [] as string[],
-      };
-    }
-
-    const isOfflineCached =
-      engineTel.sourceType === 'OFFLINE VAULT' || offlineTrackIds.includes(currentTrack.id);
-    const isLocalFile =
-      engineTel.sourceType === 'LOCAL FILE' ||
-      Boolean(currentTrack.isLocal || currentTrack.source === 'local');
-    const isYoutube = currentTrack.source === 'youtube' || currentTrack.id.startsWith('yt-');
-    const isSoundcloud =
-      currentTrack.source === 'soundcloud' || currentTrack.id.startsWith('sc-');
-
-    const sourceLabel = isOfflineCached
-      ? t('sidebar.offlineVaultSource')
-      : isLocalFile
-      ? t('sidebar.localAudioSource')
-      : engineTel.sourceType === 'AUDIUS' || currentTrack.source === 'audius'
-      ? 'AUDIUS'
-      : engineTel.sourceType === 'SOUNDCLOUD' || isSoundcloud
-      ? 'SOUNDCLOUD'
-      : isYoutube || engineTel.sourceType === 'YT STREAM'
-      ? 'YT STREAM'
-      : 'WEB STREAM';
-
-    const formatMimeShort = (mime?: string): string => {
-      if (!mime) return '';
-      const low = mime.toLowerCase();
-      if (low.includes('webm') || low.includes('opus')) return 'WEBM/OPUS';
-      if (low.includes('mp4') || low.includes('m4a') || low.includes('aac')) return 'AAC/MP4';
-      if (low.includes('mpeg') || low.includes('mp3')) return 'MP3';
-      if (low.includes('flac')) return 'FLAC';
-      if (low.includes('wav')) return 'WAV';
-      if (low.includes('ogg')) return 'OGG';
-      return low.replace('audio/', '').toUpperCase();
-    };
-
-    const effectiveHz = activeAudioMeta?.sampleRateHz || audioSampleRate || engineTel.sampleRateHz;
-    const srLabel = effectiveHz
-      ? `${(effectiveHz / 1000).toFixed(1)} kHz`
-      : currentTrack.sampleRate || '';
-    const sizeLabel =
-      activeAudioMeta?.sizeBytes && activeAudioMeta.sizeBytes > 0
-        ? `${(activeAudioMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-        : '';
-
-    let detailLabel = 'OPUS / AAC • 48.0 kHz';
-    if (isLocalFile) {
-      const mimeShort = activeAudioMeta?.fileExt || formatMimeShort(activeAudioMeta?.mimeType);
-      const parts = [mimeShort || 'LOCAL', sizeLabel, srLabel].filter(Boolean);
-      detailLabel = parts.length > 0 ? parts.join(' • ') : currentTrack.bitrate || 'LOCAL MASTER';
-    } else if (isOfflineCached) {
-      const mimeShort = formatMimeShort(activeAudioMeta?.mimeType) || (isYoutube ? 'OPUS/AAC' : 'MP3');
-      const parts = [mimeShort, srLabel, sizeLabel || 'INDEXEDDB'].filter(Boolean);
-      detailLabel = parts.join(' • ');
-    } else if (isYoutube) {
-      detailLabel = srLabel ? `OPUS / AAC • ${srLabel}` : 'OPUS / AAC • STREAM';
-    } else if (isSoundcloud) {
-      detailLabel = srLabel ? `MP3 SC • ${srLabel}` : 'MP3 SC • STREAM';
-    } else if (currentTrack.source === 'audius') {
-      detailLabel = srLabel ? `MP3 320 • ${srLabel}` : 'MP3 320 • STREAM';
-    } else if (srLabel) {
-      detailLabel = srLabel;
-    }
-
-    const dspFlags: string[] = [];
-    if (eqGains.some((g) => Math.abs(g) > 0.1)) dspFlags.push('EQ');
-    if (reverbWet > 0.01) dspFlags.push(`REV ${Math.round(reverbWet * 100)}%`);
-    if (is8D) dspFlags.push('8D');
-    if (autoGain) dspFlags.push(t('sidebar.autoGainFlag'));
-    if (vocalCutEnabled) dspFlags.push(t('sidebar.vocalCutFlag'));
-    if (Math.abs(playbackRate - 1) > 0.005) dspFlags.push(`${playbackRate.toFixed(2)}x`);
-
-    return {
-      sourceLabel,
-      detailLabel,
-      dspActive: dspActiveNow,
-      standbyReady: isStandbyReady,
-      dspFlags,
-    };
-  }, [
-    currentTrack,
-    offlineTrackIds,
-    activeAudioMeta,
-    eqGains,
-    reverbWet,
-    is8D,
-    autoGain,
-    vocalCutEnabled,
-    playbackRate,
-    standbyReady,
-    audioSampleRate,
-    t,
-  ]);
 
   const nodeStatusText =
     streamNodeStatus === 'local'
@@ -397,7 +258,7 @@ export const Sidebar: React.FC = () => {
 
       {/* Main Navigation */}
       <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
-        <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/65">
+        <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/70">
           {!sidebarCollapsed && t('nav.navigation')}
         </div>
 
@@ -433,12 +294,12 @@ export const Sidebar: React.FC = () => {
         {/* Pinned Playlists Section */}
         {!sidebarCollapsed && (
           <div className="pt-6">
-            <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/65 truncate">
+            <div className="px-3 mb-2 text-xs font-mono-num font-semibold uppercase tracking-widest text-white/70 truncate">
               {t('nav.playlists')} ({playlists.length})
             </div>
             <div className="space-y-0.5">
               {playlists.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-white/65 italic">
+                <div className="px-3 py-2 text-xs text-white/70 italic">
                   {t('nav.noSavedPlaylists')}
                 </div>
               ) : (
@@ -754,10 +615,22 @@ export const Sidebar: React.FC = () => {
                   </span>
                 </button>
 
-                {/* 8. Sign Out (when authenticated) or Sign In (collapsed guest quick access) */}
+                {/* 8. Account & Sign Out (when authenticated) or Sign In (collapsed guest quick access) */}
                 {authUser ? (
                   <>
                     <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setAuthModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] text-white/85 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      <User className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{t('auth.accountMenuBtn')}</span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -953,77 +826,6 @@ export const Sidebar: React.FC = () => {
             </button>
           )}
         </div>
-      </div>
-
-      {/* Bottom Stream Telemetry Badge */}
-      <div className="p-3 border-t border-[var(--border-subtle)] bg-black/30">
-        {!sidebarCollapsed ? (
-          <div className="flex flex-col gap-1.5 p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono uppercase tracking-wider text-white/70 truncate">
-                {t('sidebar.telemetry')}
-              </span>
-              <span
-                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                  currentTrack && isPlaying ? 'animate-pulse' : ''
-                }`}
-                style={{
-                  backgroundColor: currentTrack ? 'var(--accent)' : 'rgba(255,255,255,0.25)',
-                  boxShadow: currentTrack ? '0 0 8px var(--accent)' : 'none',
-                }}
-              />
-            </div>
-            <span className="font-mono text-xs font-semibold text-white tracking-tight truncate">
-              {telemetry.sourceLabel}
-            </span>
-            <span className="font-mono text-xs text-white/70 truncate">
-              {telemetry.detailLabel}
-            </span>
-            {currentTrack && (
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                <span
-                  className={`px-1.5 py-0.5 rounded font-mono text-xs font-semibold border leading-none ${
-                    telemetry.dspActive
-                      ? 'bg-[var(--accent)]/15 border-[var(--border-active)] text-[var(--accent)]'
-                      : 'bg-black/35 border-[var(--border-subtle)] text-white/70'
-                  }`}
-                >
-                  {telemetry.dspActive ? t('sidebar.dspActiveOn') : t('sidebar.dspActiveOff')}
-                </span>
-                {telemetry.standbyReady && (
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 font-mono text-xs text-emerald-300 font-semibold leading-none">
-                    {t('sidebar.standbyReady')}
-                  </span>
-                )}
-                {telemetry.dspFlags.map((flag) => (
-                  <span
-                    key={flag}
-                    className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--border-active)] font-mono text-xs text-[var(--accent)] font-semibold leading-none"
-                  >
-                    {flag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div
-            title={`${telemetry.sourceLabel} - ${telemetry.detailLabel}${
-              telemetry.standbyReady ? ` • ${t('sidebar.standbyReady')}` : ''
-            }${
-              telemetry.dspFlags.length > 0 ? ` [${telemetry.dspFlags.join(', ')}]` : ''
-            }`}
-            className="w-8 h-8 mx-auto rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center"
-          >
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{
-                backgroundColor: currentTrack ? 'var(--accent)' : 'rgba(255,255,255,0.25)',
-                boxShadow: currentTrack ? '0 0 6px var(--accent)' : 'none',
-              }}
-            />
-          </div>
-        )}
       </div>
     </motion.aside>
     {!isNative && isInstallModalOpen && (

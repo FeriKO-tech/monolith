@@ -15,6 +15,105 @@ import { getSupportConfigSnapshot } from './supportStore';
 const LAST_BACKUP_STAMP_FILE = '.last-backup-ts';
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const BACKUP_ENC_MAGIC = Buffer.from('ECHE', 'ascii');
+const BACKUP_ENC_VERSION = 1;
+const BACKUP_IV_BYTES = 12;
+const BACKUP_AUTH_TAG_BYTES = 16;
+const BACKUP_ENC_HEADER_BYTES =
+  BACKUP_ENC_MAGIC.length + 1 + BACKUP_IV_BYTES + BACKUP_AUTH_TAG_BYTES;
+const BACKUP_ENC_AAD = Buffer.from('echolith-sqlite-backup-v1', 'ascii');
+const SQLITE_FILE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
+
+/**
+ * Derives a 32-byte AES-256 key from hex (64 chars), 32-byte base64, or a >=16 char passphrase.
+ */
+export function deriveBackupEncryptionKey(rawKey: string): Buffer {
+  const trimmed = rawKey.trim();
+  if (!trimmed) {
+    throw new Error('Backup encryption key is required.');
+  }
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    return Buffer.from(trimmed, 'hex');
+  }
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed) && trimmed.length >= 43 && trimmed.length <= 44) {
+    const decoded = Buffer.from(trimmed, 'base64');
+    if (decoded.length === 32) {
+      return decoded;
+    }
+  }
+  if (trimmed.length < 16) {
+    throw new Error(
+      'BACKUP_ENCRYPTION_KEY must be a 64-char hex key, 32-byte base64 key, or >= 16 char passphrase.'
+    );
+  }
+  return crypto.createHash('sha256').update(trimmed, 'utf8').digest();
+}
+
+/**
+ * Encrypts a gzipped SQLite snapshot with AES-256-GCM.
+ * Binary layout: "ECHE" (4B) | version=0x01 (1B) | iv (12B) | authTag (16B) | ciphertext.
+ */
+export function encryptBackupBuffer(gzippedPayload: Buffer, rawKey: string): Buffer {
+  if (!Buffer.isBuffer(gzippedPayload) || gzippedPayload.length === 0) {
+    throw new Error('Backup payload must be a non-empty buffer.');
+  }
+  const key = deriveBackupEncryptionKey(rawKey);
+  const iv = crypto.randomBytes(BACKUP_IV_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(BACKUP_ENC_AAD);
+  const encrypted = Buffer.concat([cipher.update(gzippedPayload), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const versionBuf = Buffer.from([BACKUP_ENC_VERSION]);
+  return Buffer.concat([BACKUP_ENC_MAGIC, versionBuf, iv, authTag, encrypted]);
+}
+
+/**
+ * Decrypts and authenticates an AES-256-GCM encrypted backup payload back to the gzip buffer.
+ */
+export function decryptBackupBuffer(encryptedPayload: Buffer, rawKey: string): Buffer {
+  if (!Buffer.isBuffer(encryptedPayload) || encryptedPayload.length < BACKUP_ENC_HEADER_BYTES + 1) {
+    throw new Error('Encrypted backup payload is truncated or invalid.');
+  }
+  if (!encryptedPayload.subarray(0, BACKUP_ENC_MAGIC.length).equals(BACKUP_ENC_MAGIC)) {
+    throw new Error('Invalid encrypted backup header magic.');
+  }
+  const version = encryptedPayload[BACKUP_ENC_MAGIC.length];
+  if (version !== BACKUP_ENC_VERSION) {
+    throw new Error(`Unsupported encrypted backup format version: ${version}`);
+  }
+  const key = deriveBackupEncryptionKey(rawKey);
+  const ivStart = BACKUP_ENC_MAGIC.length + 1;
+  const tagStart = ivStart + BACKUP_IV_BYTES;
+  const cipherStart = tagStart + BACKUP_AUTH_TAG_BYTES;
+
+  const iv = encryptedPayload.subarray(ivStart, tagStart);
+  const authTag = encryptedPayload.subarray(tagStart, cipherStart);
+  const ciphertext = encryptedPayload.subarray(cipherStart);
+
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAAD(BACKUP_ENC_AAD);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+/**
+ * Decrypts, gunzips, and validates that the restored bytes are a valid SQLite 3 database file.
+ */
+export function decryptAndRestoreBackupSnapshot(encryptedPayload: Buffer, rawKey: string): Buffer {
+  const gzBuffer = decryptBackupBuffer(encryptedPayload, rawKey);
+  const dbBuffer = zlib.gunzipSync(gzBuffer);
+  if (
+    dbBuffer.length < SQLITE_FILE_HEADER.length ||
+    !dbBuffer.subarray(0, SQLITE_FILE_HEADER.length).equals(SQLITE_FILE_HEADER)
+  ) {
+    throw new Error('Decrypted backup payload is not a valid SQLite 3 database.');
+  }
+  return dbBuffer;
+}
+
+function getBackupEncryptionKeyFromEnv(): string {
+  return (process.env.BACKUP_ENCRYPTION_KEY || '').trim();
+}
 
 interface BackupGlobalState {
   schedulerStarted: boolean;
@@ -89,6 +188,7 @@ export interface BackupSendResult {
   sizeBytes?: number;
   sentAt?: number;
   includedFiles?: string[];
+  encrypted?: boolean;
   error?: string;
 }
 
@@ -150,21 +250,44 @@ export async function sendDataBackupToTelegram(options?: {
   try {
     const now = Date.now();
     const isoDate = new Date(now).toISOString().slice(0, 10);
-    const filename = `echolith-backup-${isoDate}.db.gz`;
     const includedFiles = ['echolith.db'];
+    const rawEncKey = getBackupEncryptionKeyFromEnv();
 
     // Create atomic standalone snapshot via VACUUM INTO (safe during active WAL writes)
     createConsistentBackup(tmpSnapshotPath);
     const snapshotBuffer = await fs.readFile(/*turbopackIgnore: true*/ tmpSnapshotPath);
     const gzBuffer = zlib.gzipSync(snapshotBuffer, { level: 9 });
-    const sizeBytes = gzBuffer.byteLength;
+
+    let uploadBuffer: Buffer;
+    let filename: string;
+    let mimeType: string;
+    let encrypted = false;
+
+    if (rawEncKey) {
+      uploadBuffer = encryptBackupBuffer(gzBuffer, rawEncKey);
+      filename = `echolith-backup-${isoDate}.db.gz.enc`;
+      mimeType = 'application/octet-stream';
+      encrypted = true;
+    } else {
+      console.warn(
+        '[TELEGRAM BACKUP] BACKUP_ENCRYPTION_KEY is not set; uploading unencrypted gzip snapshot. Set BACKUP_ENCRYPTION_KEY in production.'
+      );
+      uploadBuffer = gzBuffer;
+      filename = `echolith-backup-${isoDate}.db.gz`;
+      mimeType = 'application/gzip';
+    }
+
+    const sizeBytes = uploadBuffer.byteLength;
     const sizeKb = (sizeBytes / 1024).toFixed(1);
 
     const { usersCount, supportersCount } = await computeBackupSummary();
     const modeLabel = options?.manual ? 'Manual Backup' : 'Daily Auto-Backup';
+    const encryptionLabel = encrypted
+      ? 'AES-256-GCM encrypted'
+      : 'UNENCRYPTED (set BACKUP_ENCRYPTION_KEY)';
     const caption = [
       `ECHOLITH ${modeLabel}`,
-      `Files: ${includedFiles.join(', ')} (SQLite WAL snapshot)`,
+      `Files: ${includedFiles.join(', ')} (SQLite WAL snapshot, ${encryptionLabel})`,
       `Users: ${usersCount} | Supporters: ${supportersCount}`,
       `Size: ${sizeKb} KB (${isoDate})`,
     ].join('\n');
@@ -174,7 +297,7 @@ export async function sendDataBackupToTelegram(options?: {
     form.append('caption', caption);
     form.append(
       'document',
-      new Blob([new Uint8Array(gzBuffer)], { type: 'application/gzip' }),
+      new Blob([new Uint8Array(uploadBuffer)], { type: mimeType }),
       filename
     );
 
@@ -206,6 +329,7 @@ export async function sendDataBackupToTelegram(options?: {
       sizeBytes,
       sentAt: now,
       includedFiles,
+      encrypted,
     };
   } catch (err) {
     return {

@@ -201,23 +201,26 @@ export const LibraryView: React.FC = () => {
   };
 
   return (
-    <div className="py-2 sm:p-6 max-w-6xl mx-auto space-y-6 select-none">
+    <div
+      data-library-view="true"
+      className="py-2 sm:p-6 max-w-6xl mx-auto space-y-6 select-none"
+    >
       {/* Header & Storage Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div className="space-y-1">
-          <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2.5">
-            <Library className="w-5 h-5 text-[var(--accent)]" />
+          <h1 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2.5">
+            <Library className="w-5 h-5 text-[var(--accent)] shrink-0" />
             <span>{t('library.title')}</span>
-          </h2>
-          <p className="text-xs text-white/65 font-mono">
+          </h1>
+          <p className="text-xs text-white/75 font-mono">
             {t('library.subtitle')}
           </p>
         </div>
 
         {/* Offline Storage Pill & Wipe Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-mono text-white/80">
-            <HardDrive className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <div className="flex items-center gap-2 px-3 py-2 sm:py-1.5 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-mono text-white/85">
+            <HardDrive className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             <span>
               {t('library.pinnedStat')}: <strong className="text-white">{pinnedTracks.length}</strong> ({pinnedMB} MB) •{' '}
               {t('library.autoStat')}: <strong className="text-[var(--accent)]">{autoTracks.length}/{AUTO_CACHE_MAX_TRACKS}</strong>{' '}
@@ -229,10 +232,10 @@ export const LibraryView: React.FC = () => {
             <button
               type="button"
               onClick={handleClearAllOffline}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+              className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
                 confirmClearAll
                   ? 'bg-rose-500/20 border-rose-400 text-rose-200 font-semibold'
-                  : 'bg-[var(--surface-2)] border-[var(--border-subtle)] text-white/60 hover:text-rose-300 hover:border-rose-400/40'
+                  : 'bg-[var(--surface-2)] border-[var(--border-subtle)] text-white/75 hover:text-rose-300 hover:border-rose-400/40'
               }`}
               title={t('library.clearAllTooltip')}
             >
@@ -244,56 +247,56 @@ export const LibraryView: React.FC = () => {
       </div>
 
       {/* Vault View Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-library-tabs="true" className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setActiveTab('all')}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+          className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
             activeTab === 'all'
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
-              : 'bg-[var(--surface-2)] text-white/65 border-[var(--border-subtle)] hover:text-white'
+              : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white'
           }`}
         >
-          <Library className="w-3.5 h-3.5" />
+          <Library className="w-3.5 h-3.5 shrink-0" />
           <span>{t('library.tabAllVault', { count: library.length })}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('liked')}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+          className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
             activeTab === 'liked'
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
-              : 'bg-[var(--surface-2)] text-white/65 border-[var(--border-subtle)] hover:text-white'
+              : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white'
           }`}
         >
-          <Heart className="w-3.5 h-3.5" />
+          <Heart className="w-3.5 h-3.5 shrink-0" />
           <span>{t('library.tabLiked', { count: likedTracks.length })}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('offline')}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+          className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
             activeTab === 'offline'
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
-              : 'bg-[var(--surface-2)] text-white/65 border-[var(--border-subtle)] hover:text-white'
+              : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white'
           }`}
         >
-          <CheckCircle2 className="w-3.5 h-3.5" />
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{t('library.tabOfflineSaved', { count: totalOfflineCount })}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('artists')}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
+          className={`min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3.5 py-2 rounded-[var(--radius-md)] text-xs font-mono border transition-all ${
             activeTab === 'artists'
               ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-[var(--accent)] font-bold shadow-[var(--glow-shadow)]'
-              : 'bg-[var(--surface-2)] text-white/65 border-[var(--border-subtle)] hover:text-white'
+              : 'bg-[var(--surface-2)] text-white/75 border-[var(--border-subtle)] hover:text-white'
           }`}
         >
-          <Users className="w-3.5 h-3.5" />
+          <Users className="w-3.5 h-3.5 shrink-0" />
           <span>{t('library.tabArtists', { count: followedArtists.length })}</span>
         </button>
       </div>

@@ -11,6 +11,7 @@ import {
   type PlaylistImportSource,
 } from './playlistSync';
 import { normalizeDeletedPlaylistIds } from './playlistTombstones';
+import { createSecureId } from './secureId';
 
 export type { PlaylistImportProvider, PlaylistImportSource };
 
@@ -1089,11 +1090,11 @@ export function getOrCreateDeviceId(): string {
   try {
     const existing = localStorage.getItem(DEVICE_ID_KEY);
     if (existing) return existing;
-    const generated = `dev-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    const generated = createSecureId('dev-', 8);
     localStorage.setItem(DEVICE_ID_KEY, generated);
     return generated;
   } catch {
-    return `dev-${Math.random().toString(36).slice(2, 8)}`;
+    return createSecureId('dev-', 8);
   }
 }
 

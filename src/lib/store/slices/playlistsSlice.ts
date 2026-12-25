@@ -22,6 +22,7 @@ import {
   normalizePlaylistImportSource,
 } from '../../playlistSync';
 import { isPlaylistTombstoned, normalizeDeletedPlaylistIds } from '../../playlistTombstones';
+import { createSecureId } from '../../secureId';
 import { matchImportedTrack, type SpotifyTrackPreviewItem } from '../../spotifyMatch';
 import {
   flushPendingStorageNow,
@@ -96,7 +97,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const { library, likedIds, playlists, authUser } = get();
     const tracks = fromLiked ? library.filter((tr) => likedIds[tr.id]) : [];
     const now = Date.now();
-    const newId = `playlist-${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const newId = createSecureId(`playlist-${now}-`, 6);
     const newPl: Playlist = {
       id: newId,
       name: name.trim() || 'Untitled Playlist',
@@ -118,7 +119,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
   addImportedPlaylist: (name, tracks, meta) => {
     const { playlists, library, authUser } = get();
     const now = Date.now();
-    const newId = `playlist-${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const newId = createSecureId(`playlist-${now}-`, 6);
     const cleanImportSource = normalizePlaylistImportSource(meta?.importSource);
     const newPl: Playlist = {
       id: newId,

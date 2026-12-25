@@ -5,6 +5,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { generateSyntheticWaveform } from './waveformUtils';
 import { buildTrackShareUrl, getPublicOgNodeOrigin } from './shareUrl';
+import { createSecureId } from './secureId';
 import type { TrackItem, MoodTag } from './store';
 
 export { buildTrackShareUrl };
@@ -154,7 +155,7 @@ export async function createPlaylistShareLink(playlist: {
 
   if (isFirebaseConfigured && db) {
     try {
-      const shareId = `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const shareId = createSecureId('pl_');
       const shareRef = doc(db, 'sharedPlaylists', shareId);
       const timeoutPromise = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Firestore share timeout')), 3000)

@@ -420,24 +420,24 @@ export const MoodMatrix: React.FC = () => {
   return (
     <div
       data-sonic-radar-view="true"
-      className="px-0 sm:px-2 lg:px-4 pt-0.5 pb-6 lg:pb-3 max-w-6xl mx-auto space-y-3.5 lg:space-y-3 select-none"
+      className="px-0 sm:px-2 lg:px-4 pt-0.5 pb-12 lg:pb-16 max-w-6xl mx-auto space-y-3 lg:space-y-2.5 select-none"
     >
       {/* Header Row + Auto-Vibe DSP Toggle */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="space-y-0.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="p-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)] shrink-0">
               <Activity className="w-4 h-4" />
             </span>
-            <h2 className="font-display font-black text-lg sm:text-xl lg:text-2xl tracking-tight text-white flex items-center gap-2">
+            <h1 className="font-display font-black text-lg sm:text-xl lg:text-2xl tracking-tight text-white flex items-center gap-2">
               <span>{t('radar.title')}</span>
               {isRadarLoading && (
                 <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
               )}
-            </h2>
+            </h1>
             <MonolitikHelpButton topicId="sonic-radar" />
           </div>
-          <p className="text-xs text-white/70 max-w-2xl leading-snug lg:truncate">
+          <p className="text-xs text-white/75 max-w-2xl leading-snug">
             {t('radar.subtitle')}
           </p>
         </div>
@@ -467,11 +467,11 @@ export const MoodMatrix: React.FC = () => {
               <Sliders className="w-4 h-4" />
             </div>
 
-            <div className="min-w-0 flex-1 sm:max-w-[205px]">
-              <div className="text-xs font-display font-bold text-white leading-tight truncate">
+            <div className="min-w-0 flex-1 sm:max-w-[235px]">
+              <div className="text-xs font-display font-bold text-white leading-tight">
                 {t('radar.autoVibeTitle')}
               </div>
-              <div className="text-xs font-mono text-white/60 truncate mt-0.5">
+              <div className="text-xs font-mono text-white/75 mt-0.5 leading-snug">
                 {isIosClient ? t('radar.autoVibeIosNote') : activeAutoVibeLabel}
               </div>
             </div>
@@ -497,7 +497,10 @@ export const MoodMatrix: React.FC = () => {
 
       {/* Mode Switcher Bar + Active Zone Readout */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-        <div className="grid grid-cols-4 sm:inline-flex items-center p-1 gap-1 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)]">
+        <div
+          data-radar-scopes="true"
+          className="grid grid-cols-2 sm:inline-flex items-center p-1 gap-1 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)]"
+        >
           {(
             [
               { id: 'taste' as const, label: t('radar.scopeTaste'), icon: Sparkles, disabled: false },
@@ -533,14 +536,14 @@ export const MoodMatrix: React.FC = () => {
                   triggerHaptic('light');
                   setRadarScope(item.id);
                 }}
-                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-mono transition-all truncate disabled:opacity-35 disabled:cursor-not-allowed ${
+                className={`min-h-[40px] sm:min-h-[34px] flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-mono transition-all whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold shadow-[var(--glow-shadow)]'
-                    : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                    : 'text-white/75 hover:text-white hover:bg-white/[0.05]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span>{item.label}</span>
               </button>
             );
           })}
@@ -591,26 +594,26 @@ export const MoodMatrix: React.FC = () => {
         </div>
       )}
 
-      {/* Main 2-Column Stage: Interactive Radar + Presets (Left) & Stream Preview + Launch CTA (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
-        {/* LEFT: 2D RADAR CANVAS + 4 QUICK PRESETS */}
-        <div className="lg:col-span-7 flex flex-col items-center space-y-2.5 lg:space-y-3">
+      {/* Main 2-Column Stage: Interactive Radar (Left) & Presets + Stream Preview + Launch CTA (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+        {/* LEFT: 2D RADAR CANVAS */}
+        <div className="lg:col-span-6 flex flex-col items-center space-y-2">
           {/* Top Horizontal X-Axis Label */}
-          <div className="w-full max-w-[460px] lg:max-w-[clamp(290px,calc(100dvh-23rem),470px)] flex items-center justify-between px-6 sm:px-8 text-xs font-mono tracking-wider text-white/70 uppercase">
-            <span className="truncate">{t('radar.axisAmbient')}</span>
-            <span className="text-white/65 px-2 shrink-0">← · →</span>
-            <span className="truncate text-right">{t('radar.axisIntense')}</span>
+          <div className="w-full max-w-[440px] lg:max-w-[clamp(260px,calc(100dvh-20.5rem),430px)] flex items-center justify-between px-6 sm:px-8 text-xs font-mono tracking-wider text-white/75 uppercase">
+            <span>{t('radar.axisAmbient')}</span>
+            <span className="text-white/70 px-2 shrink-0">← · →</span>
+            <span className="text-right">{t('radar.axisIntense')}</span>
           </div>
 
-          <div className="flex items-center justify-center w-full max-w-[460px] lg:max-w-[clamp(290px,calc(100dvh-23rem),470px)]">
+          <div className="flex items-center justify-center w-full max-w-[440px] lg:max-w-[clamp(260px,calc(100dvh-20.5rem),430px)]">
             {/* Left Vertical Y-Axis Label */}
             <div className="shrink-0 w-5 sm:w-6 flex items-center justify-center">
-              <span className="-rotate-90 whitespace-nowrap text-xs font-mono tracking-wider text-white/65 uppercase select-none">
+              <span className="-rotate-90 whitespace-nowrap text-xs font-mono tracking-wider text-white/75 uppercase select-none">
                 {t('radar.axisVerticalHint')}
               </span>
             </div>
 
-            {/* Interactive Square Radar Field (scales cleanly to fit 1366x768 & 1920x1080 without vertical clipping) */}
+            {/* Interactive Square Radar Field (scales cleanly to fit 1366x768 & 1920x1080 above DockPlayer) */}
             <div
               ref={matrixRef}
               onPointerDown={handlePointerDown}
@@ -618,7 +621,7 @@ export const MoodMatrix: React.FC = () => {
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               style={{ touchAction: 'none' }}
-              className="relative flex-1 max-w-[440px] lg:max-w-[clamp(260px,calc(100dvh-24.5rem),450px)] aspect-square rounded-3xl bg-[#07070c] border border-[var(--border-active)]/75 shadow-[0_18px_48px_rgba(0,0,0,0.75)] overflow-hidden cursor-crosshair touch-none"
+              className="relative flex-1 max-w-[410px] lg:max-w-[clamp(240px,calc(100dvh-21.5rem),410px)] aspect-square rounded-3xl bg-[#07070c] border border-[var(--border-active)]/75 shadow-[0_18px_48px_rgba(0,0,0,0.75)] overflow-hidden cursor-crosshair touch-none"
             >
               {/* Reactive Ambient Nebula Tracking Cursor */}
               <div
@@ -655,38 +658,38 @@ export const MoodMatrix: React.FC = () => {
               <div className="absolute top-1/2 left-0 right-0 h-[1px] bg-white/[0.18] pointer-events-none" />
 
               {/* 4 Localized Quadrant Labels */}
-              <div className="absolute top-2.5 left-3 pointer-events-none max-w-[44%]">
-                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
+              <div className="absolute top-2.5 left-3 pointer-events-none max-w-[45%]">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/80 leading-tight">
                   {t('radar.quadrantDarkEnergetic')}
                 </div>
-                <div className="text-xs font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/65 leading-tight">
                   {t('radar.quadrantDarkEnergeticSub')}
                 </div>
               </div>
 
-              <div className="absolute top-2.5 right-3 pointer-events-none text-right max-w-[44%]">
-                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
+              <div className="absolute top-2.5 right-3 pointer-events-none text-right max-w-[45%]">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/80 leading-tight">
                   {t('radar.quadrantBrightEnergetic')}
                 </div>
-                <div className="text-xs font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/65 leading-tight">
                   {t('radar.quadrantBrightEnergeticSub')}
                 </div>
               </div>
 
-              <div className="absolute bottom-2.5 left-3 pointer-events-none max-w-[44%]">
-                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
+              <div className="absolute bottom-2.5 left-3 pointer-events-none max-w-[45%]">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/80 leading-tight">
                   {t('radar.quadrantDarkCalm')}
                 </div>
-                <div className="text-xs font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/65 leading-tight">
                   {t('radar.quadrantDarkCalmSub')}
                 </div>
               </div>
 
-              <div className="absolute bottom-2.5 right-3 pointer-events-none text-right max-w-[44%]">
-                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/65 truncate">
+              <div className="absolute bottom-2.5 right-3 pointer-events-none text-right max-w-[45%]">
+                <div className="text-xs font-mono font-bold tracking-wider uppercase text-white/80 leading-tight">
                   {t('radar.quadrantBrightCalm')}
                 </div>
-                <div className="text-xs font-mono text-white/25 truncate">
+                <div className="text-xs font-mono text-white/65 leading-tight">
                   {t('radar.quadrantBrightCalmSub')}
                 </div>
               </div>
@@ -867,13 +870,17 @@ export const MoodMatrix: React.FC = () => {
             </div>
           </div>
 
-          {/* 4 Quick 1-Tap Vibe Presets */}
-          <div className="w-full max-w-[520px] space-y-1.5">
-            <div className="flex items-center justify-between px-1 text-xs font-mono uppercase tracking-widest text-white/65">
+        </div>
+
+        {/* RIGHT: 2x2 VIBE PRESETS + LAUNCH RADAR STREAM CTA + LIVE PREVIEW */}
+        <div className="lg:col-span-6 space-y-3">
+          {/* 4 Quick 1-Tap Vibe Presets in a spacious 2x2 grid (zero clipping in ru/uk/en, always above DockPlayer) */}
+          <div data-radar-presets="true" className="w-full space-y-1.5">
+            <div className="flex items-center justify-between gap-2 px-0.5 text-xs font-mono uppercase tracking-wider text-white/75">
               <span>{t('radar.presetsHeading')}</span>
-              <span className="hidden sm:inline text-white/65">{t('radar.hintClickPlay')}</span>
+              <span className="hidden xl:inline text-white/70">{t('radar.hintClickPlay')}</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {RADAR_PRESETS.map((preset) => {
                 const Icon = PRESET_ICON_MAP[preset.id];
                 const isSelected = activePresetId === preset.id;
@@ -881,24 +888,25 @@ export const MoodMatrix: React.FC = () => {
                   <button
                     key={preset.id}
                     type="button"
+                    data-radar-preset-btn="true"
                     onClick={() => commitSeekerCoords(preset.x, preset.y, true)}
-                    className={`flex flex-col items-start gap-0.5 p-2 rounded-2xl border text-left transition-all active:scale-[0.98] ${
+                    className={`min-h-[44px] flex flex-col items-start justify-center gap-0.5 px-3 py-2 rounded-2xl border text-left transition-all active:scale-[0.98] ${
                       isSelected
                         ? 'bg-[var(--accent)]/18 border-[var(--accent)] shadow-[var(--glow-shadow)]'
                         : 'bg-[var(--bg-surface)]/85 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05]'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-white min-w-0 w-full">
+                    <div className="flex items-center gap-1.5 text-white w-full">
                       <Icon
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isSelected ? 'text-[var(--accent)]' : 'text-white/65'
+                          isSelected ? 'text-[var(--accent)]' : 'text-white/75'
                         }`}
                       />
-                      <span className="text-xs font-display font-bold truncate">
+                      <span className="text-xs font-display font-bold leading-snug">
                         {t(preset.labelKey as Parameters<typeof t>[0])}
                       </span>
                     </div>
-                    <span className="text-xs font-mono text-white/65 truncate w-full">
+                    <span className="text-xs font-mono text-white/75 leading-snug w-full">
                       {t(preset.descKey as Parameters<typeof t>[0])}
                     </span>
                   </button>
@@ -906,18 +914,15 @@ export const MoodMatrix: React.FC = () => {
               })}
             </div>
           </div>
-        </div>
 
-        {/* RIGHT: LAUNCH RADAR STREAM CTA + LIVE PREVIEW OF FIRST 5 TRACKS */}
-        <div className="lg:col-span-5 space-y-3">
           {/* Primary Launch Stream CTA Card */}
           <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-active)]/70 shadow-xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-xs font-display font-bold text-white truncate">
+                <div className="text-xs font-display font-bold text-white leading-snug">
                   {t('radar.previewHeading')} ({rankedTracks.length})
                 </div>
-                <div className="text-xs font-mono text-white/65 truncate mt-0.5">
+                <div className="text-xs font-mono text-white/75 leading-snug mt-0.5">
                   {radarScope === 'vault'
                     ? t('radar.subtitleLocal')
                     : t('radar.subtitleOnline')}

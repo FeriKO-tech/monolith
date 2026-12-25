@@ -15,19 +15,26 @@ import {
   KeyRound,
   CheckCircle2,
   Globe,
+  Trash2,
+  LogOut,
+  ExternalLink,
 } from 'lucide-react';
 import { useMonolithStore } from '@/lib/store';
 import { ensureFirebaseAuthWired } from '@/lib/store/cloudBridge';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useTranslation, SUPPORTED_LOCALES, LOCALE_BUTTON_LABELS } from '@/lib/i18n';
 import {
+  canReauthenticateWithGooglePopup,
   clearLastGoogleRedirectError,
+  deleteCurrentUserAccountAndData,
   formatFirebaseAuthError,
   getLastGoogleRedirectError,
   isFirebaseConfigured,
+  reauthenticateCurrentUserWithGoogle,
   resetPasswordForEmail,
   signInWithGoogle,
   signInWithEmail,
+  signOutUser,
   signUpWithEmail,
 } from '@/lib/firebase';
 import { getPendingInviteCode, setPendingInviteCode } from '@/lib/accessClient';
@@ -37,6 +44,7 @@ type EmailFormMode = 'signin' | 'signup' | 'reset';
 
 export const AuthModal: React.FC = () => {
   const {
+    authUser,
     isAuthModalOpen,
     setAuthModalOpen,
     authRestrictedError,
@@ -44,8 +52,10 @@ export const AuthModal: React.FC = () => {
     authPromptReason,
     pendingInviteCode,
     setPendingInviteCodeState,
+    showPlaylistToast,
   } = useMonolithStore(
     useShallow((s) => ({
+      authUser: s.authUser,
       isAuthModalOpen: s.isAuthModalOpen,
       setAuthModalOpen: s.setAuthModalOpen,
       authRestrictedError: s.authRestrictedError,
@@ -53,6 +63,7 @@ export const AuthModal: React.FC = () => {
       authPromptReason: s.authPromptReason,
       pendingInviteCode: s.pendingInviteCode,
       setPendingInviteCodeState: s.setPendingInviteCodeState,
+      showPlaylistToast: s.showPlaylistToast,
     }))
   );
   const { locale, setLocale, t } = useTranslation();
@@ -66,6 +77,10 @@ export const AuthModal: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [needsRecentLogin, setNeedsRecentLogin] = useState(false);
 
   const manualInvite =
     manualInviteOverride ??
@@ -96,14 +111,59 @@ export const AuthModal: React.FC = () => {
     localError || authRestrictedError || (isAuthModalOpen ? getLastGoogleRedirectError() : null);
 
   const handleClose = React.useCallback(() => {
-    if (isLoading && isFirebaseConfigured) return;
+    if ((isLoading || isDeletingAccount) && isFirebaseConfigured) return;
     setManualInviteOverride(null);
     setLocalError(null);
     setInfoMessage(null);
+    setShowDeleteConfirm(false);
+    setDeleteConfirmInput('');
+    setNeedsRecentLogin(false);
     setAuthRestrictedError(null);
     clearLastGoogleRedirectError();
     setAuthModalOpen(false);
-  }, [isLoading, setAuthModalOpen, setAuthRestrictedError]);
+  }, [isDeletingAccount, isLoading, setAuthModalOpen, setAuthRestrictedError]);
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmInput.trim().toUpperCase() !== 'DELETE') return;
+    setLocalError(null);
+    setInfoMessage(null);
+    setNeedsRecentLogin(false);
+    setIsDeletingAccount(true);
+    try {
+      const outcome = await deleteCurrentUserAccountAndData();
+      if (outcome.ok) {
+        setShowDeleteConfirm(false);
+        setDeleteConfirmInput('');
+        setAuthModalOpen(false);
+        showPlaylistToast(t('auth.deleteAccountSuccess'));
+        return;
+      }
+      if (outcome.requiresRecentLogin) {
+        setNeedsRecentLogin(true);
+        setLocalError(t('auth.deleteRequiresRecentLogin'));
+        return;
+      }
+      setLocalError(outcome.error || 'Failed to delete account');
+    } catch (err) {
+      setLocalError(formatFirebaseAuthError(err));
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
+  const handleReauthGoogle = async () => {
+    setLocalError(null);
+    setIsDeletingAccount(true);
+    try {
+      await reauthenticateCurrentUserWithGoogle();
+      setNeedsRecentLogin(false);
+      setInfoMessage(t('auth.deleteConfirmPrompt'));
+    } catch (err) {
+      setLocalError(formatFirebaseAuthError(err));
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
 
   useEffect(() => {
     if (!isAuthModalOpen) return;
@@ -206,10 +266,10 @@ export const AuthModal: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-display font-bold text-base text-white tracking-tight truncate">
-                    {t('auth.vaultTitle')}
+                    {authUser ? t('auth.accountTitle') : t('auth.vaultTitle')}
                   </h3>
-                  <p className="text-xs font-mono text-white/65 uppercase tracking-wider truncate">
-                    {t('auth.vaultSubtitle')}
+                  <p className="text-xs font-mono text-white/70 uppercase tracking-wider truncate">
+                    {authUser ? t('auth.accountSubtitle') : t('auth.vaultSubtitle')}
                   </p>
                 </div>
               </div>
@@ -261,6 +321,162 @@ export const AuthModal: React.FC = () => {
                 >
                   {t('common.close')}
                 </button>
+              </div>
+            ) : authUser ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-[var(--radius-md)] bg-white/[0.03] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-display font-bold text-white truncate">
+                      {authUser.displayName || authUser.email?.split('@')[0] || 'ECHOLITH'}
+                    </div>
+                    <div className="text-xs font-mono text-white/70 truncate mt-0.5">
+                      {authUser.email}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void signOutUser().then(() => setAuthModalOpen(false));
+                    }}
+                    disabled={isDeletingAccount}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-mono text-white/85 hover:text-white transition-colors shrink-0 disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{t('sidebar.signOut')}</span>
+                  </button>
+                </div>
+
+                <a
+                  href="/privacy"
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-colors"
+                >
+                  <span>{t('auth.privacyPolicyLink')}</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-white/65 shrink-0" />
+                </a>
+
+                {errorMessage && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-200">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                {infoMessage && (
+                  <div className="p-3 rounded-[var(--radius-md)] bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-2.5 text-xs text-emerald-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{infoMessage}</span>
+                  </div>
+                )}
+
+                {/* Danger Zone: Two-step Account & Data Deletion */}
+                <div className="p-4 rounded-[var(--radius-md)] bg-rose-500/[0.06] border border-rose-500/25 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-rose-300 font-bold">
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t('auth.dangerZoneTitle')}</span>
+                  </div>
+
+                  {!showDeleteConfirm ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteConfirm(true);
+                        setLocalError(null);
+                        setNeedsRecentLogin(false);
+                      }}
+                      className="w-full py-2.5 px-3 rounded-[var(--radius-sm)] bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 hover:text-white font-mono text-xs font-semibold transition-colors"
+                    >
+                      {t('auth.deleteAccountBtn')}
+                    </button>
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="text-xs text-white/80 leading-relaxed">
+                        {t('auth.deleteAccountWarning')}
+                      </p>
+
+                      {needsRecentLogin && (
+                        <div className="flex flex-wrap gap-2">
+                          {canReauthenticateWithGooglePopup() && (
+                            <button
+                              type="button"
+                              onClick={handleReauthGoogle}
+                              disabled={isDeletingAccount}
+                              className="flex-1 py-2 px-3 rounded-[var(--radius-sm)] bg-white text-black font-semibold text-xs hover:bg-white/90 transition-colors disabled:opacity-50"
+                            >
+                              {t('auth.reauthGoogleBtn')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void signOutUser().then(() => {
+                                setShowDeleteConfirm(false);
+                                setDeleteConfirmInput('');
+                                setNeedsRecentLogin(false);
+                              });
+                            }}
+                            disabled={isDeletingAccount}
+                            className="flex-1 py-2 px-3 rounded-[var(--radius-sm)] bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white font-mono text-xs transition-colors disabled:opacity-50"
+                          >
+                            {t('auth.signOutToReauthBtn')}
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="echolith-delete-account-confirm"
+                          className="block text-xs font-mono text-rose-200"
+                        >
+                          {t('auth.deleteConfirmPrompt')}
+                        </label>
+                        <input
+                          id="echolith-delete-account-confirm"
+                          type="text"
+                          value={deleteConfirmInput}
+                          onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                          placeholder={t('auth.deleteConfirmPlaceholder')}
+                          disabled={isDeletingAccount}
+                          autoComplete="off"
+                          className="w-full px-3 py-2 rounded-[var(--radius-sm)] bg-black/60 border border-rose-500/35 text-xs font-mono text-white placeholder-white/50 focus:outline-none focus:border-rose-400"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowDeleteConfirm(false);
+                            setDeleteConfirmInput('');
+                            setLocalError(null);
+                            setNeedsRecentLogin(false);
+                          }}
+                          disabled={isDeletingAccount}
+                          className="px-3 py-2 rounded-[var(--radius-sm)] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-mono text-white/80 hover:text-white transition-colors disabled:opacity-50"
+                        >
+                          {t('common.cancel')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDeleteAccount}
+                          disabled={
+                            isDeletingAccount ||
+                            deleteConfirmInput.trim().toUpperCase() !== 'DELETE'
+                          }
+                          className="flex-1 py-2 px-3 rounded-[var(--radius-sm)] bg-rose-600 hover:bg-rose-500 text-white font-mono text-xs font-bold transition-colors disabled:opacity-40"
+                        >
+                          {isDeletingAccount ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>{t('auth.deletingAccount')}</span>
+                            </span>
+                          ) : (
+                            t('auth.deleteConfirmBtn')
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <>

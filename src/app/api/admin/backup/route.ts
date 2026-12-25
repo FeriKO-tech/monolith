@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
       sizeBytes: result.sizeBytes,
       sentAt: result.sentAt,
       includedFiles: result.includedFiles,
+      encrypted: Boolean(result.encrypted),
     },
     { status: 200 },
     req

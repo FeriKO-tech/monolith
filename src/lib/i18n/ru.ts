@@ -239,6 +239,7 @@ export const ru: Dictionary = {
   table: {
     tracksDefaultTitle: 'Треки',
     filterPlaceholder: 'Фильтр треков...',
+    genreFilterAria: 'Фильтр по жанру',
     colTitleArtist: 'Название / Артист',
     colAlbumGenre: 'Альбом / Жанр',
     colActionsTime: 'Действия / Время',
@@ -846,6 +847,23 @@ export const ru: Dictionary = {
     guestPromptConnect: 'Войдите, чтобы синхронизировать воспроизведение между устройствами и использовать Connect Handoff.',
     guestMergedToast: 'Локальная библиотека перенесена в аккаунт',
     continueAsGuest: 'Продолжить без аккаунта',
+    accountMenuBtn: 'Аккаунт и данные',
+    accountTitle: 'Аккаунт и данные',
+    accountSubtitle: 'ОБЛАЧНЫЙ ПРОФИЛЬ И ПРИВАТНОСТЬ',
+    privacyPolicyLink: 'Политика конфиденциальности',
+    dangerZoneTitle: 'ОПАСНАЯ ЗОНА',
+    deleteAccountBtn: 'Удалить аккаунт и данные',
+    deleteAccountWarning:
+      'Будут безвозвратно удалены аккаунт Firebase, синхронизированные данные и плейлисты в Firestore, код друга и статистика на Stream Node. Действие необратимо.',
+    deleteConfirmPrompt: 'Введите DELETE для подтверждения удаления аккаунта:',
+    deleteConfirmPlaceholder: 'DELETE',
+    deleteConfirmBtn: 'Удалить аккаунт навсегда',
+    deletingAccount: 'Удаление аккаунта...',
+    deleteAccountSuccess: 'Аккаунт и облачные данные удалены',
+    deleteRequiresRecentLogin:
+      'Для безопасности Firebase требует недавний вход перед удалением аккаунта. Подтвердите вход ниже и повторите попытку.',
+    reauthGoogleBtn: 'Подтвердить через Google',
+    signOutToReauthBtn: 'Выйти для повторного входа',
   },
   update: {
     availableBadge: 'ОБНОВЛЕНИЕ',

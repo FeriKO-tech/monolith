@@ -519,8 +519,9 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' });
 
-      // Must render cached ECHOLITH shell cleanly (never blank/white/black screen)
+      // Must render cached ECHOLITH shell cleanly and hydrate without error screen
       await expect(page.locator('body')).toContainText(/ECHOLITH/i);
+      await expect(page.locator('[data-static-shell="true"]')).toHaveCount(0);
       const renderedLen = await page.evaluate(() => document.body.innerText.trim().length);
       expect(renderedLen).toBeGreaterThan(20);
       await expect(page.getByText('Something went wrong')).toHaveCount(0);
@@ -716,6 +717,120 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
       for (const fs of navFontSizes) {
         expect(fs, `MobileNav fontSize (${loc})`).toBeGreaterThanOrEqual(12);
       }
+
+      // Discover track table title ("Персональный микс // Живая очередь рекомендаций") must NOT clip on 360px
+      const tableTitle = page.locator('[data-track-table-title="true"]').first();
+      await expect(tableTitle).toBeVisible();
+      const titleClip = await tableTitle.evaluate((el) => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+        text: (el.textContent || '').trim(),
+      }));
+      expect(titleClip.sw, `Discover title clip "${titleClip.text}" (${loc})`).toBeLessThanOrEqual(
+        titleClip.cw + 1
+      );
+
+      // Play a track so Mobile Mini-Player appears and verify all mini-player buttons are >= 44x44px
+      const playRow = page.getByText('Midnight Signal').first();
+      await expect(playRow).toBeVisible();
+      await playRow.click();
+
+      const miniPlayer = page.locator('[data-mobile-mini-player="true"]');
+      await expect(miniPlayer).toBeVisible();
+      const miniControlMetrics = await miniPlayer
+        .locator('[data-mobile-mini-controls="true"] button')
+        .evaluateAll((els) =>
+          els.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              label: el.getAttribute('aria-label') || '',
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+            };
+          })
+        );
+      expect(miniControlMetrics.length, `mini-player buttons (${loc})`).toBeGreaterThanOrEqual(2);
+      for (const btn of miniControlMetrics) {
+        expect(btn.w, `mini-player "${btn.label}" width (${loc})`).toBeGreaterThanOrEqual(44);
+        expect(btn.h, `mini-player "${btn.label}" height (${loc})`).toBeGreaterThanOrEqual(44);
+      }
+
+      // Navigate to Library via MobileNav (index 4: Home, Search, Wave, Playlists, Library)
+      const mobileNavButtons = page.locator('nav[aria-label="Mobile Navigation"] button');
+      await mobileNavButtons.nth(4).click();
+      const libraryView = page.locator('[data-library-view="true"]');
+      await expect(libraryView).toBeVisible();
+      await expect(libraryView.locator('h1')).toBeVisible();
+
+      const libraryGenreSelect = libraryView.locator('select').first();
+      await expect(libraryGenreSelect).toBeVisible();
+      const selectAria = await libraryGenreSelect.getAttribute('aria-label');
+      expect((selectAria || '').trim().length, `Library genre select aria-label (${loc})`).toBeGreaterThan(0);
+
+      const libTabMetrics = await libraryView
+        .locator('[data-library-tabs="true"] button')
+        .evaluateAll((els) =>
+          els.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              text: (el.textContent || '').trim(),
+              h: Math.round(r.height),
+            };
+          })
+        );
+      expect(libTabMetrics.length).toBe(4);
+      for (const tab of libTabMetrics) {
+        expect(tab.h, `Library tab "${tab.text}" height (${loc})`).toBeGreaterThanOrEqual(44);
+      }
+
+      const libOverflow = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth,
+      }));
+      expect(libOverflow.sw, `Library horizontal overflow (${loc})`).toBeLessThanOrEqual(
+        libOverflow.cw
+      );
+
+      // Navigate to Playlists via MobileNav (index 3)
+      await mobileNavButtons.nth(3).click();
+      const playlistsView = page.locator('[data-playlists-view="true"]');
+      await expect(playlistsView).toBeVisible();
+      const playlistsH1 = playlistsView.locator('h1').first();
+      await expect(playlistsH1).toBeVisible();
+      const plTitleClip = await playlistsH1.evaluate((el) => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+      }));
+      expect(plTitleClip.sw, `Playlists h1 clip (${loc})`).toBeLessThanOrEqual(plTitleClip.cw + 1);
+
+      const plBtnMetrics = await playlistsView
+        .locator('[data-playlists-header="true"] button')
+        .evaluateAll((els) =>
+          els.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              label: (el.textContent || el.getAttribute('aria-label') || '').trim(),
+              h: Math.round(r.height),
+              sw: el.scrollWidth,
+              cw: el.clientWidth,
+            };
+          })
+        );
+      expect(plBtnMetrics.length).toBeGreaterThanOrEqual(2);
+      for (const btn of plBtnMetrics) {
+        expect(btn.h, `Playlists button "${btn.label}" height (${loc})`).toBeGreaterThanOrEqual(44);
+        expect(btn.sw, `Playlists button "${btn.label}" clip (${loc})`).toBeLessThanOrEqual(
+          btn.cw + 1
+        );
+      }
+
+      const plOverflow = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth,
+      }));
+      expect(plOverflow.sw, `Playlists horizontal overflow (${loc})`).toBeLessThanOrEqual(
+        plOverflow.cw
+      );
     }
 
     expect(pageErrors).toEqual([]);
@@ -794,6 +909,111 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
     await expect(moreMenu).toBeVisible();
     await page.locator('header').first().click({ position: { x: 20, y: 20 } });
     await expect(moreMenu).toBeHidden();
+
+    // Single desktop Sign-In entry (in Sidebar, NOT duplicated in Header) and no Audio Lab / Stream Telemetry clutter
+    await expect(page.locator('header').getByText(/Local · Sign in/i)).toHaveCount(0);
+    await expect(page.locator('aside').getByText(/Local · Sign in/i)).toHaveCount(1);
+    await expect(page.locator('header').getByText(/AUDIO LAB/i)).toHaveCount(0);
+    await expect(page.locator('aside').getByText(/STREAM TELEMETRY/i)).toHaveCount(0);
+
+    // Visualizer switcher buttons expose accessible labels and pressed state
+    const visGroup = page.locator('header [role="group"]').first();
+    await expect(visGroup).toBeVisible();
+    await expect(visGroup.locator('button[aria-pressed]')).toHaveCount(4);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('7. Desktop Sonic Radar & Lazy Locales (1366x768 & 1920x1080): zero preset clipping, zero DockPlayer overlap, and en/ru/uk switching', async ({
+    page,
+  }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(page);
+    await installDeterministicApiMocks(page, 'ru');
+
+    for (const vp of [
+      { width: 1366, height: 768 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/', { waitUntil: 'networkidle' });
+
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.lang))
+        .toBe('ru');
+
+      // Start playback so DockPlayer sits at the bottom of the viewport
+      const trackCard = page.getByText('Midnight Signal').first();
+      await expect(trackCard).toBeVisible();
+      await trackCard.click();
+
+      const dockPlayer = page.locator('[data-desktop-dock-player="true"]');
+      await expect(dockPlayer).toBeVisible();
+
+      // Open Sonic Radar via Sidebar
+      await page.locator('aside button', { hasText: /Радар|Sonic Radar/i }).first().click();
+      const radarView = page.locator('[data-sonic-radar-view="true"]');
+      await expect(radarView).toBeVisible();
+      await expect(radarView.locator('h1')).toBeVisible();
+
+      const presetButtons = radarView.locator('[data-radar-preset-btn="true"]');
+      await expect(presetButtons).toHaveCount(4);
+
+      const dockBox = await dockPlayer.boundingBox();
+      expect(dockBox, `dock box at ${vp.width}x${vp.height}`).not.toBeNull();
+
+      const presetAudit = await presetButtons.evaluateAll((els) =>
+        els.map((el) => {
+          const rect = el.getBoundingClientRect();
+          const clippedChildren: string[] = [];
+          el.querySelectorAll('span').forEach((span) => {
+            if (span.scrollWidth > span.clientWidth + 1) {
+              clippedChildren.push((span.textContent || '').trim());
+            }
+          });
+          return {
+            text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+            top: rect.top,
+            bottom: rect.bottom,
+            sw: el.scrollWidth,
+            cw: el.clientWidth,
+            clippedChildren,
+          };
+        })
+      );
+
+      for (const preset of presetAudit) {
+        expect(
+          preset.clippedChildren,
+          `clipped preset labels "${preset.text}" at ${vp.width}x${vp.height}`
+        ).toEqual([]);
+        expect(
+          preset.sw,
+          `preset button overflow "${preset.text}" at ${vp.width}x${vp.height}`
+        ).toBeLessThanOrEqual(preset.cw + 1);
+        if (dockBox) {
+          expect(
+            preset.bottom,
+            `preset "${preset.text}" overlaps DockPlayer at ${vp.width}x${vp.height}`
+          ).toBeLessThanOrEqual(dockBox.y + 1);
+        }
+      }
+    }
+
+    // Verify interactive lazy locale switching RU -> UA -> EN updates UI dynamically without errors
+    const profileSettingsBtn = page.locator('aside button[aria-haspopup="menu"]').first();
+    await profileSettingsBtn.click();
+    await page.getByRole('button', { name: 'UA', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.lang))
+      .toBe('uk');
+    await expect(page.locator('aside')).toContainText('Бібліотека');
+
+    await page.getByRole('button', { name: 'EN', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.lang))
+      .toBe('en');
+    await expect(page.locator('aside')).toContainText('Library');
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

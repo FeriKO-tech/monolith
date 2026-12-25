@@ -12,6 +12,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
+import { createSecureId } from './secureId';
 import {
   SocialTrackSnapshot,
   sanitizeForFirestore,
@@ -81,7 +82,7 @@ export interface JamRoomDoc {
 
 export const JAM_CLIENT_ID =
   typeof window !== 'undefined'
-    ? `jam-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`
+    ? createSecureId('jam-', 8)
     : 'jam-server';
 
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -825,7 +826,7 @@ export async function sendJamChatMessage(
   lastChatSentAt = now;
 
   const newMessage: JamChatMessage = {
-    id: `msg-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: createSecureId(`msg-${now.toString(36)}-`, 6),
     uid: actor.uid,
     name: (actor.name || 'Listener').trim().slice(0, 40),
     text: sanitized,
@@ -866,7 +867,7 @@ export async function sendJamReaction(
   lastReactionSentAt = now;
 
   const reaction: JamReactionEvent = {
-    id: `rx-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: createSecureId(`rx-${now.toString(36)}-`, 6),
     emoji,
     uid: actor.uid,
     name: (actor.name || 'Listener').trim().slice(0, 32),

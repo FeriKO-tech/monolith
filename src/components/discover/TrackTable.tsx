@@ -1510,11 +1510,14 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       {/* Title & Optional Smart Filter Bar */}
       {!hideHeader && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[var(--border-subtle)] min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <h2 className="font-display font-bold text-base sm:text-lg text-white tracking-tight truncate min-w-0">
+          <div className="flex items-baseline gap-2 min-w-0 flex-1">
+            <h2
+              data-track-table-title="true"
+              className="font-display font-bold text-sm sm:text-lg text-white tracking-tight leading-snug break-words min-w-0"
+            >
               {resolvedTitle}
             </h2>
-            <span className="font-mono text-xs text-white/65 shrink-0">
+            <span className="font-mono text-xs text-white/75 shrink-0">
               ({displayedTracks.length})
             </span>
           </div>
@@ -1523,16 +1526,18 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
             <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
               <input
                 type="text"
+                aria-label={t('table.filterPlaceholder')}
                 placeholder={t('table.filterPlaceholder')}
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                className="min-w-0 px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/65 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
+                className="min-w-0 min-h-[44px] sm:min-h-[34px] px-3 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white placeholder-white/70 focus:outline-none focus:border-[var(--accent)] font-mono flex-1 sm:w-44"
               />
 
               <select
+                aria-label={t('table.genreFilterAria')}
                 value={selectedGenre}
                 onChange={(e) => setSelectedGenre(e.target.value)}
-                className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white/80 focus:outline-none font-mono max-w-[125px] shrink-0"
+                className="min-h-[44px] sm:min-h-[34px] px-2.5 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-white/[0.04] border border-[var(--border-subtle)] text-xs text-white/85 focus:outline-none font-mono max-w-[135px] shrink-0"
               >
                 {allGenres.map((g) => (
                   <option key={g} value={g} className="bg-[#111111] text-white">

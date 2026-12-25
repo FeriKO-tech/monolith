@@ -1,8 +1,6 @@
 import type { Dictionary, Locale } from './types';
 import { SUPPORTED_LOCALES } from './types';
 import { en } from './en';
-import { uk } from './uk';
-import { ru } from './ru';
 
 export type { Locale, Dictionary };
 export { SUPPORTED_LOCALES };
@@ -17,11 +15,89 @@ type NestedKeys<T> = {
 
 export type TranslationKey = NestedKeys<Dictionary>;
 
-const DICTIONARIES: Record<Locale, Dictionary> = {
+const loadedDictionaries: Partial<Record<Locale, Dictionary>> = {
   en,
-  uk,
-  ru,
 };
+
+const inflightLocaleLoads = new Map<Locale, Promise<Dictionary>>();
+const dictionaryListeners = new Set<() => void>();
+let dictionaryRevision = 0;
+
+function notifyDictionaryListeners(): void {
+  dictionaryRevision += 1;
+  for (const listener of dictionaryListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function isLocaleLoaded(locale: Locale): boolean {
+  return Boolean(loadedDictionaries[locale]);
+}
+
+export function getDictionaryRevision(): number {
+  return dictionaryRevision;
+}
+
+export function subscribeLocaleDictionaries(listener: () => void): () => void {
+  dictionaryListeners.add(listener);
+  return () => {
+    dictionaryListeners.delete(listener);
+  };
+}
+
+/**
+ * Lazily loads the dictionary chunk for non-English locales ('ru' / 'uk') on demand
+ * and caches it in memory. Concurrent calls share a single in-flight import promise.
+ */
+export async function ensureLocaleLoaded(locale: Locale): Promise<Dictionary> {
+  const safeLocale = normalizeLocale(locale);
+  const cached = loadedDictionaries[safeLocale];
+  if (cached) {
+    return cached;
+  }
+
+  const inflight = inflightLocaleLoads.get(safeLocale);
+  if (inflight) {
+    return inflight;
+  }
+
+  const loaderPromise: Promise<Dictionary> = (
+    safeLocale === 'ru'
+      ? import('./ru').then((m) => m.ru)
+      : safeLocale === 'uk'
+      ? import('./uk').then((m) => m.uk)
+      : Promise.resolve(en)
+  )
+    .then((dict) => {
+      loadedDictionaries[safeLocale] = dict;
+      notifyDictionaryListeners();
+      return dict;
+    })
+    .catch((err) => {
+      console.warn(`[i18n] Failed to load locale "${safeLocale}", falling back to "en":`, err);
+      return en;
+    })
+    .finally(() => {
+      inflightLocaleLoads.delete(safeLocale);
+    });
+
+  inflightLocaleLoads.set(safeLocale, loaderPromise);
+  return loaderPromise;
+}
+
+/**
+ * Test helper: unloads cached non-English locale dictionaries to verify lazy loading deterministically.
+ */
+export function resetLazyLocalesForTest(): void {
+  delete loadedDictionaries.ru;
+  delete loadedDictionaries.uk;
+  inflightLocaleLoads.clear();
+  notifyDictionaryListeners();
+}
 
 export const LOCALE_BUTTON_LABELS: Record<Locale, string> = {
   en: 'EN',
@@ -62,38 +138,38 @@ export function applyLocaleToDocument(locale: Locale): void {
   }
 }
 
+function lookupNestedKey(dict: Dictionary, parts: string[]): string | undefined {
+  let current: unknown = dict;
+  for (const part of parts) {
+    if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
+      current = (current as Record<string, unknown>)[part];
+    } else {
+      return undefined;
+    }
+  }
+  return typeof current === 'string' ? current : undefined;
+}
+
 export function t(
   locale: Locale,
   key: TranslationKey,
   params?: Record<string, string | number>
 ): string {
-  const dict = DICTIONARIES[locale] || DICTIONARIES.en;
+  const safeLocale = normalizeLocale(locale);
+  const loadedDict = loadedDictionaries[safeLocale];
+
+  // Auto-trigger lazy fetch in browser if a non-English locale was requested before preload completed
+  if (!loadedDict && safeLocale !== 'en' && typeof window !== 'undefined') {
+    void ensureLocaleLoaded(safeLocale);
+  }
+
   const parts = key.split('.');
-  let current: unknown = dict;
+  const resolved =
+    (loadedDict ? lookupNestedKey(loadedDict, parts) : undefined) ??
+    lookupNestedKey(en, parts) ??
+    key;
 
-  for (const part of parts) {
-    if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      current = undefined;
-      break;
-    }
-  }
-
-  if (typeof current !== 'string') {
-    let fallback: unknown = DICTIONARIES.en;
-    for (const part of parts) {
-      if (fallback && typeof fallback === 'object' && part in (fallback as Record<string, unknown>)) {
-        fallback = (fallback as Record<string, unknown>)[part];
-      } else {
-        fallback = undefined;
-        break;
-      }
-    }
-    current = typeof fallback === 'string' ? fallback : key;
-  }
-
-  let output = current as string;
+  let output = resolved;
   if (params) {
     for (const [paramKey, paramVal] of Object.entries(params)) {
       output = output.replace(new RegExp(`\\{\\{${paramKey}\\}\\}`, 'g'), String(paramVal));
@@ -125,7 +201,7 @@ export function formatTracksCount(locale: Locale, count: number): string {
     }
     return rule === 'one' ? `${safeCount} track` : `${safeCount} tracks`;
   } catch {
-    return `${safeCount} ${DICTIONARIES[locale]?.common.tracks || 'tracks'}`;
+    return `${safeCount} ${loadedDictionaries[locale]?.common.tracks || 'tracks'}`;
   }
 }
 

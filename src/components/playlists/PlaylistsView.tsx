@@ -189,18 +189,23 @@ export const PlaylistsView: React.FC = () => {
   }, [collab]);
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-8 select-none">
+    <div
+      data-playlists-view="true"
+      className="p-2 sm:p-6 max-w-6xl mx-auto space-y-6 sm:space-y-8 select-none"
+    >
       {/* Header */}
       <div
         data-playlists-header="true"
         className="flex flex-col lg:flex-row lg:items-center justify-between pb-3 border-b border-[var(--border-subtle)] gap-3"
       >
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2 whitespace-nowrap">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h1 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2 leading-snug">
             <ListMusic className="w-5 h-5 text-[var(--accent)] shrink-0" />
-            <span className="truncate">{t('playlists.title')}</span>
-          </h2>
-          <p className="text-xs text-white/65 font-mono truncate">{t('playlists.subtitle')}</p>
+            <span className="break-words">{t('playlists.title')}</span>
+          </h1>
+          <p className="text-xs text-white/75 font-mono leading-snug">
+            {t('playlists.subtitle')}
+          </p>
         </div>
 
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
@@ -208,7 +213,7 @@ export const PlaylistsView: React.FC = () => {
             <button
               type="button"
               onClick={() => restoreSystemPlaylists()}
-              className="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs whitespace-nowrap shrink-0 active:scale-95 transition-all shadow-sm"
+              className="min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white/90 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs whitespace-nowrap shrink-0 active:scale-95 transition-all shadow-sm"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
               <span>{t('playlists.restoreDefaultMixes')}</span>
@@ -218,7 +223,7 @@ export const PlaylistsView: React.FC = () => {
           <button
             type="button"
             onClick={importer.openImportModal}
-            className="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs whitespace-nowrap shrink-0 active:scale-95 transition-all shadow-sm"
+            className="min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] hover:bg-white/[0.12] text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-semibold text-xs whitespace-nowrap shrink-0 active:scale-95 transition-all shadow-sm"
             title={t('playlists.importTooltip')}
           >
             <Download className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -228,19 +233,23 @@ export const PlaylistsView: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs whitespace-nowrap shrink-0 hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
+            className="min-h-[44px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold text-xs whitespace-nowrap shrink-0 hover:opacity-90 active:scale-95 transition-all shadow-[var(--glow-shadow)]"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{t('playlists.newPlaylist')}</span>
           </button>
 
-          <MonolitikHelpButton topicId="playlists" size="md" />
+          <MonolitikHelpButton
+            topicId="playlists"
+            size="md"
+            className="min-w-[44px] min-h-[44px] w-11 h-11 sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9"
+          />
 
           {selectedPlaylistId && (
             <button
               type="button"
               onClick={handleCloseDetail}
-              className="text-xs font-mono text-white/60 hover:text-white px-2.5 xl:px-3 py-1.5 rounded-[var(--radius-sm)] bg-white/[0.05] border border-[var(--border-subtle)] hover:bg-white/[0.1] whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[44px] sm:min-h-[36px] text-xs font-mono text-white/80 hover:text-white px-3 py-2 sm:py-1.5 rounded-[var(--radius-sm)] bg-white/[0.05] border border-[var(--border-subtle)] hover:bg-white/[0.1] whitespace-nowrap shrink-0 transition-colors"
             >
               {t('playlists.backToAll')}
             </button>

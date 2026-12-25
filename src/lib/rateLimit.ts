@@ -33,6 +33,7 @@ export const RATE_LIMITS = {
   recognize: 10,
   transcribe: 12,
   cspReport: 30,
+  accountDelete: 5,
 } as const;
 
 interface RateLimitEntry {

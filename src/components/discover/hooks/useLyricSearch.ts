@@ -2,10 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useMonolithStore, type TrackItem } from '@/lib/store';
-import {
-  type LyricPhraseMatch,
-  searchTracksByLyricPhrase,
-} from '@/lib/lyricsProvider';
+import type { LyricPhraseMatch } from '@/lib/lyricsProvider';
 import {
   buildSpotifySearchQueries,
   pickBestTrackMatch,
@@ -76,7 +73,10 @@ export function useLyricSearch({
     const controller = new AbortController();
     let cancelled = false;
 
-    void searchTracksByLyricPhrase(clean, controller.signal)
+    void import('@/lib/lyricsProvider')
+      .then(({ searchTracksByLyricPhrase }) =>
+        searchTracksByLyricPhrase(clean, controller.signal)
+      )
       .then((matches) => {
         if (cancelled || controller.signal.aborted) return;
         setLyricFetchState({ reqKey: activeLyricReqKey, results: matches });

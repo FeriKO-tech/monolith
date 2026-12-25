@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -40,8 +41,17 @@ import { toggleMiniPlayer } from '@/lib/tauriBridge';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { ArtistLinks } from '@/components/ui/ArtistLinks';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
-import { WaveformScrubber } from './WaveformScrubber';
 import { formatTime, formatDuration, MAX_DISPLAY_DURATION_SEC } from '@/lib/utils';
+
+const WaveformScrubber = dynamic(
+  () => import('./WaveformScrubber').then((m) => m.WaveformScrubber),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-6 flex-1 rounded-full bg-white/[0.06] animate-pulse" aria-hidden="true" />
+    ),
+  }
+);
 import { useTranslation } from '@/lib/i18n';
 import { useClientValue } from '@/hooks/useClientEnv';
 
@@ -526,7 +536,7 @@ export const DockPlayer: React.FC = () => {
                     className={`relative p-1.5 rounded-full transition-all active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       isShuffled
                         ? 'text-[var(--accent)] bg-white/[0.08]'
-                        : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
+                        : 'text-white/75 hover:text-white hover:bg-white/[0.06]'
                     }`}
                     title={t('player.shuffle')}
                     aria-label={t('player.shuffle')}
@@ -597,7 +607,7 @@ export const DockPlayer: React.FC = () => {
                     className={`relative p-1.5 rounded-full transition-all active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                       repeatMode !== 'off'
                         ? 'text-[var(--accent)] bg-white/[0.08]'
-                        : 'text-white/65 hover:text-white hover:bg-white/[0.06]'
+                        : 'text-white/75 hover:text-white hover:bg-white/[0.06]'
                     }`}
                     title={t('player.repeatTooltip', { mode: repeatLabel })}
                     aria-label={t('player.repeatTooltip', { mode: repeatLabel })}
@@ -947,6 +957,7 @@ export const DockPlayer: React.FC = () => {
             {/* =================================================================== */}
             <motion.div
               key="mobile-mini-player"
+              data-mobile-mini-player="true"
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 24 }}
@@ -1012,7 +1023,7 @@ export const DockPlayer: React.FC = () => {
                 contain: 'layout style paint',
                 backfaceVisibility: 'hidden',
               }}
-              className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+18px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[60px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2.5 sm:px-3 flex items-center justify-between gap-2 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
+              className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+18px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[64px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2 sm:px-3 flex items-center justify-between gap-1.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
                 isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
               }`}
             >
@@ -1052,8 +1063,9 @@ export const DockPlayer: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right: Dislike (YT), Play/Pause & Next (comfortable >= 40px mobile tap targets) */}
+              {/* Right: Dislike (YT), Play/Pause & Next (>= 44x44px WCAG mobile tap targets) */}
               <div
+                data-mobile-mini-controls="true"
                 className="flex items-center gap-0.5 shrink-0"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1065,7 +1077,7 @@ export const DockPlayer: React.FC = () => {
                       triggerHaptic('light');
                       dislikeTrack(currentTrack);
                     }}
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-white/70 hover:text-rose-400 active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center text-white/75 hover:text-rose-400 active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     aria-label={t('player.dislikeTooltip')}
                   >
                     <ThumbsDown className="w-4 h-4" />
@@ -1075,7 +1087,7 @@ export const DockPlayer: React.FC = () => {
                   type="button"
                   onClick={handleTogglePlay}
                   disabled={isBuffering}
-                  className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   aria-label={isPlaying ? t('player.pause') : t('player.play')}
                 >
                   {isBuffering ? (
@@ -1094,7 +1106,7 @@ export const DockPlayer: React.FC = () => {
                     triggerHaptic('light');
                     playNext(false);
                   }}
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-white/85 hover:text-white active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center text-white/90 hover:text-white active:scale-90 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   aria-label={t('player.next')}
                 >
                   <SkipForward className="w-4 h-4" />

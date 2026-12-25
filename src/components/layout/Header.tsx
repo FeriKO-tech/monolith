@@ -31,6 +31,7 @@ import {
   ScanLine,
   Settings,
   RefreshCw,
+  Shield,
 } from 'lucide-react';
 import { useMonolithStore, VisualizerMode } from '@/lib/store';
 import {
@@ -402,12 +403,17 @@ export const Header: React.FC = () => {
             />
           </button>
 
-          <h1 className="hidden md:flex font-display text-lg font-bold tracking-tight text-white items-center gap-2 min-w-0 truncate">
-            <span className="truncate">{getPageTitle()}</span>
-            <span className="hidden xl:inline-block px-2 py-0.5 text-xs font-mono tracking-wider uppercase rounded-full bg-white/[0.08] text-white/75 shrink-0">
-              {t('header.audioLab')}
+          {activePage === 'library' ||
+          activePage === 'playlists' ||
+          activePage === 'sonic-radar' ? (
+            <span className="hidden md:flex font-display text-lg font-bold tracking-tight text-white items-center gap-2 min-w-0 truncate">
+              <span className="truncate">{getPageTitle()}</span>
             </span>
-          </h1>
+          ) : (
+            <h1 className="hidden md:flex font-display text-lg font-bold tracking-tight text-white items-center gap-2 min-w-0 truncate">
+              <span className="truncate">{getPageTitle()}</span>
+            </h1>
+          )}
         </div>
 
         {/* RIGHT CONTROL CLUSTER */}
@@ -526,27 +532,36 @@ export const Header: React.FC = () => {
           </button>
 
           {/* Visualizer Mode Switcher (desktop >= lg so 768px-1023px never clips) */}
-          <div className="hidden lg:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] shrink-0">
+          <div
+            role="group"
+            aria-label={t('guide.visualizerLabel')}
+            className="hidden lg:flex items-center p-0.5 rounded-[var(--radius-md)] bg-white/[0.04] border border-[var(--border-subtle)] shrink-0"
+          >
             {visualizerModes.map((mode) => {
               const Icon = mode.icon;
               const isSelected =
                 visualizerMode === mode.id ||
                 (mode.id === 'particles' && visualizerMode === 'mesh');
+              const accessibleLabel = `${t('guide.visualizerLabel')}: ${mode.label}`;
 
               return (
                 <button
                   key={mode.id}
                   type="button"
                   onClick={() => setVisualizerMode(mode.id)}
-                  title={mode.label}
-                  aria-label={mode.label}
-                  className={`p-1.5 rounded-[var(--radius-sm)] transition-[background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  title={accessibleLabel}
+                  aria-label={accessibleLabel}
+                  aria-pressed={isSelected}
+                  className={`flex items-center gap-1 px-1.5 py-1.5 rounded-[var(--radius-sm)] transition-[background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     isSelected
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                      : 'text-white/75 hover:text-white'
+                      : 'text-white/80 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden xl:inline text-xs font-mono leading-none">
+                    {mode.label}
+                  </span>
                 </button>
               );
             })}
@@ -584,19 +599,6 @@ export const Header: React.FC = () => {
             <Sliders className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
             <span className="hidden lg:inline">{t('header.dspFx')}</span>
           </button>
-
-          {/* Desktop Guest Local Status / Sign In pill (only when not signed in) */}
-          {!authUser && (
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              title={t('sidebar.signInSyncTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs transition-[background-color,color] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/85 shrink-0" />
-              <span>{t('header.localSignIn')}</span>
-            </button>
-          )}
 
           {/* Mobile Compact Avatar / Menu Popover Trigger (< md) */}
           <button
@@ -1273,7 +1275,25 @@ export const Header: React.FC = () => {
                       <ChevronRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
                     </button>
 
-                    {/* 6. Install App (Web only) */}
+                    {/* 7. Account & Data (Authenticated only) */}
+                    {authUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMobileMenu();
+                          setAuthModalOpen(true);
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] active:bg-white/[0.08] text-xs font-medium text-white/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Shield className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="truncate">{t('auth.accountMenuBtn')}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-white/65 shrink-0" />
+                      </button>
+                    )}
+
+                    {/* 8. Install App (Web only) */}
                     {!isNative && (
                       <button
                         type="button"

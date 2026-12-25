@@ -95,10 +95,10 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
 
 ## 4. Restoring SQLite (`echolith.db`) from a Telegram Backup
 
-`src/lib/telegramBackup.ts` creates atomic single-file snapshots via `VACUUM INTO` and uploads gzip-compressed files named `echolith-backup-YYYY-MM-DD.db.gz` daily (or on `POST /api/admin/backup`).
+`src/lib/telegramBackup.ts` creates atomic single-file snapshots via `VACUUM INTO` and uploads daily (or on `POST /api/admin/backup`). When `BACKUP_ENCRYPTION_KEY` is configured, files are AES-256-GCM encrypted and named `echolith-backup-YYYY-MM-DD.db.gz.enc` (without the key, an unencrypted `.db.gz` fallback is sent with a server warning).
 
 ### Procedure
-1. Copy the desired `echolith-backup-YYYY-MM-DD.db.gz` file to `~/monolith/` on the VPS.
+1. Copy the desired `echolith-backup-YYYY-MM-DD.db.gz.enc` (or legacy `.db.gz`) file to `~/monolith/` on the VPS.
 2. Stop the `monolith` container so no active WAL writer holds `/app/data/echolith.db`:
    ```bash
    cd ~/monolith
@@ -110,9 +110,16 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    mkdir -p ~/monolith/data/restore-archive-$TS
    cp -a ~/monolith/data/echolith.db* ~/monolith/data/restore-archive-$TS/ 2>/dev/null || true
    ```
-4. Decompress the backup into a staging file, remove stale `-wal` and `-shm` sidecar files, and replace `echolith.db`:
+4. Decrypt and decompress the backup into a staging file, remove stale `-wal` and `-shm` sidecar files, and replace `echolith.db`:
    ```bash
-   gunzip -c ~/monolith/echolith-backup-YYYY-MM-DD.db.gz > ~/monolith/data/echolith.db.restored
+   # For AES-256-GCM encrypted backups (.db.gz.enc):
+   BACKUP_ENCRYPTION_KEY="<your-key>" node ~/monolith/scripts/decrypt-backup.mjs \
+     ~/monolith/echolith-backup-YYYY-MM-DD.db.gz.enc \
+     ~/monolith/data/echolith.db.restored
+
+   # For legacy unencrypted backups (.db.gz):
+   # gunzip -c ~/monolith/echolith-backup-YYYY-MM-DD.db.gz > ~/monolith/data/echolith.db.restored
+
    rm -f ~/monolith/data/echolith.db-wal ~/monolith/data/echolith.db-shm
    mv ~/monolith/data/echolith.db.restored ~/monolith/data/echolith.db
    chmod 666 ~/monolith/data/echolith.db
@@ -147,7 +154,7 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    - `echolith_yt_resolver_source_total{source="failed"}` and `echolith_http_errors_5xx_total`: rising counts indicate upstream YouTube throttling, cookie expiry, or `bgutil-provider` downtime.
    - `echolith_sc_hls_segment_errors_total`: rising counts indicate SoundCloud CDN timeouts or expired HMAC segment tokens.
    - `providerBreakers` in `GET /api/health` and `GET /api/admin/status`: shows circuit breaker state (`closed`, `open`, `half-open`) and consecutive failure counts for `youtube`, `soundcloud`, `spotify`, and `audius` search/catalog adapters.
-   - `cspReports` in `GET /api/admin/status`: shows bounded in-memory Content-Security-Policy-Report-Only violation aggregates reported to `POST /api/csp-report`.
+   - `cspReports` in `GET /api/admin/status`: shows bounded SQLite-persisted (max 200 unique keys) Content-Security-Policy-Report-Only violation aggregates reported to `POST /api/csp-report`.
    - External uptime monitoring: HetrixTools continuously probes `GET /api/health` from 4 European locations and routes downtime/recovery alerts directly to Telegram.
 
 ### Caddy and Container Logs

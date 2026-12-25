@@ -11,9 +11,10 @@ const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'out');
 const indexHtmlPath = path.join(outDir, 'index.html');
 
-// Measured baseline after lazy Firebase/UI split (1,865,523 B total / 327,578 B largest) + headroom
-const MAX_TOTAL_INITIAL_JS_BYTES = 1_990_000;
-const MAX_LARGEST_CHUNK_BYTES = 380_000;
+// Measured baseline after lazy Firebase + lazy locales + deferred lyrics split (1,604,096 B raw / 473,190 B gzip / 251,699 B largest) + headroom
+const MAX_TOTAL_INITIAL_JS_BYTES = 1_740_000;
+const MAX_TOTAL_INITIAL_JS_GZIP_BYTES = 525_000;
+const MAX_LARGEST_CHUNK_BYTES = 310_000;
 
 const FORBIDDEN_INITIAL_TOKENS = [
   '@huggingface/transformers',
@@ -100,6 +101,14 @@ function main() {
     );
   }
 
+  if (totalGzipBytes > MAX_TOTAL_INITIAL_JS_GZIP_BYTES) {
+    violations.push(
+      `Total initial JS gzip ${formatKb(totalGzipBytes)} (${totalGzipBytes} B) exceeds budget ${formatKb(
+        MAX_TOTAL_INITIAL_JS_GZIP_BYTES
+      )} (${MAX_TOTAL_INITIAL_JS_GZIP_BYTES} B)`
+    );
+  }
+
   if (largest.bytes > MAX_LARGEST_CHUNK_BYTES) {
     violations.push(
       `Largest initial chunk ${largest.file} is ${formatKb(largest.bytes)} (${largest.bytes} B), exceeding budget ${formatKb(
@@ -125,7 +134,9 @@ function main() {
     ).padEnd(17)} | ${totalBytes <= MAX_TOTAL_INITIAL_JS_BYTES ? 'PASS  ' : 'FAIL  '} |`
   );
   console.log(
-    `| Total initial JS (gzip) | ${formatKb(totalGzipBytes).padEnd(17)} | ${'n/a'.padEnd(17)} | INFO   |`
+    `| Total initial JS (gzip) | ${formatKb(totalGzipBytes).padEnd(17)} | ${formatKb(
+      MAX_TOTAL_INITIAL_JS_GZIP_BYTES
+    ).padEnd(17)} | ${totalGzipBytes <= MAX_TOTAL_INITIAL_JS_GZIP_BYTES ? 'PASS  ' : 'FAIL  '} |`
   );
   console.log(
     `| Largest chunk (raw)     | ${formatKb(largest.bytes).padEnd(17)} | ${formatKb(

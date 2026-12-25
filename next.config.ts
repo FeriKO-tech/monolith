@@ -40,12 +40,45 @@ function resolveAppVersion(): string {
   return readPackageJsonVersion();
 }
 
+function resolveAppCommit(): string {
+  const candidates = [
+    process.env.NEXT_PUBLIC_COMMIT_SHA,
+    process.env.GITHUB_SHA,
+    process.env.COMMIT_SHA,
+  ];
+  for (const raw of candidates) {
+    const clean = (raw || '').trim();
+    if (/^[0-9a-f]{7,40}$/i.test(clean)) {
+      return clean.slice(0, 7).toLowerCase();
+    }
+  }
+
+  try {
+    const gitSha = execSync('git rev-parse --short=7 HEAD', {
+      cwd: process.cwd(),
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    })
+      .toString('utf8')
+      .trim();
+    if (/^[0-9a-f]{7,40}$/i.test(gitSha)) {
+      return gitSha.slice(0, 7).toLowerCase();
+    }
+  } catch {
+    // No .git directory or git binary (e.g., Docker build without build-arg)
+  }
+
+  return 'unknown';
+}
+
 const resolvedAppVersion = resolveAppVersion();
+const resolvedAppCommit = resolveAppCommit();
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   env: {
     NEXT_PUBLIC_APP_VERSION: resolvedAppVersion,
+    NEXT_PUBLIC_COMMIT_SHA: resolvedAppCommit,
   },
   ...(isStaticExport
     ? {

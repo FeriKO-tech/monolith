@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { isCapacitor, isDesktopApp } from './platform';
+import { createSecureId } from './secureId';
 
 export interface RemoteDeviceTrack {
   id: string;
@@ -87,12 +88,12 @@ export function getLocalDeviceId(): string {
       cachedDeviceId = existing;
       return existing;
     }
-    const generated = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const generated = createSecureId('dev_', 8);
     sessionStorage.setItem(DEVICE_ID_SESSION_KEY, generated);
     cachedDeviceId = generated;
     return generated;
   } catch {
-    cachedDeviceId = `dev_${Math.random().toString(36).slice(2, 10)}`;
+    cachedDeviceId = createSecureId('dev_', 8);
     return cachedDeviceId;
   }
 }
@@ -202,7 +203,7 @@ export async function sendRemoteCommand(
   const fromDeviceId = getLocalDeviceId();
   const ref = doc(db, 'users', uid, 'devices', targetDeviceId);
   const payload: RemoteDeviceCommand = {
-    id: `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    id: createSecureId('cmd_', 8),
     type: command.type,
     fromDeviceId,
     ts: Date.now(),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useMonolithStore } from '@/lib/store';
 import {
   t,
@@ -16,6 +16,10 @@ import {
   normalizeLocale,
   detectBrowserLocale,
   applyLocaleToDocument,
+  ensureLocaleLoaded,
+  isLocaleLoaded,
+  getDictionaryRevision,
+  subscribeLocaleDictionaries,
 } from './core';
 
 export type { Locale, Dictionary, TranslationKey };
@@ -25,6 +29,8 @@ export {
   normalizeLocale,
   detectBrowserLocale,
   applyLocaleToDocument,
+  ensureLocaleLoaded,
+  isLocaleLoaded,
   t,
   formatTracksCount,
   formatDaysCount,
@@ -35,11 +41,24 @@ export {
 export function useTranslation() {
   const locale = useMonolithStore((s) => s.locale);
   const setLocale = useMonolithStore((s) => s.setLocale);
+  const dictRevision = useSyncExternalStore(
+    subscribeLocaleDictionaries,
+    getDictionaryRevision,
+    getDictionaryRevision
+  );
+
+  useEffect(() => {
+    if (locale !== 'en' && !isLocaleLoaded(locale)) {
+      void ensureLocaleLoaded(locale);
+    }
+  }, [locale]);
 
   const translate = useCallback(
-    (key: TranslationKey, params?: Record<string, string | number>) =>
-      t(locale, key, params),
-    [locale]
+    (key: TranslationKey, params?: Record<string, string | number>) => {
+      void dictRevision;
+      return t(locale, key, params);
+    },
+    [locale, dictRevision]
   );
 
   const formatTracks = useCallback(

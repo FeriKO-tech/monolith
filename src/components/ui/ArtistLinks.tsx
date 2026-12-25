@@ -40,7 +40,7 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
             if (stopPropagation) e.stopPropagation();
             onOpenArtist(single);
           }}
-          className={`min-w-0 max-w-full inline-flex items-center min-h-[24px] -my-1 py-1 ${className} ${buttonClassName}`.trim()}
+          className={`relative min-w-0 max-w-full inline-flex items-center min-h-[28px] md:min-h-[24px] -my-1.5 py-1.5 md:-my-1 md:py-1 after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1 md:after:hidden ${className} ${buttonClassName}`.trim()}
           title={titlePrefix ? `${titlePrefix}: ${single}` : single}
         >
           <span className="truncate">{single}</span>
@@ -63,7 +63,7 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
                 if (stopPropagation) e.stopPropagation();
                 onOpenArtist(name);
               }}
-              className={`inline-flex items-center min-h-[24px] -my-1 py-1 hover:underline transition-opacity ${buttonClassName}`.trim()}
+              className={`relative inline-flex items-center min-h-[28px] md:min-h-[24px] -my-1.5 py-1.5 md:-my-1 md:py-1 after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1 md:after:hidden hover:underline transition-opacity ${buttonClassName}`.trim()}
               title={titlePrefix ? `${titlePrefix}: ${name}` : name}
             >
               {name}

@@ -239,6 +239,7 @@ export interface Dictionary {
   table: {
     tracksDefaultTitle: string;
     filterPlaceholder: string;
+    genreFilterAria: string;
     colTitleArtist: string;
     colAlbumGenre: string;
     colActionsTime: string;
@@ -832,6 +833,21 @@ export interface Dictionary {
     guestPromptConnect: string;
     guestMergedToast: string;
     continueAsGuest: string;
+    accountMenuBtn: string;
+    accountTitle: string;
+    accountSubtitle: string;
+    privacyPolicyLink: string;
+    dangerZoneTitle: string;
+    deleteAccountBtn: string;
+    deleteAccountWarning: string;
+    deleteConfirmPrompt: string;
+    deleteConfirmPlaceholder: string;
+    deleteConfirmBtn: string;
+    deletingAccount: string;
+    deleteAccountSuccess: string;
+    deleteRequiresRecentLogin: string;
+    reauthGoogleBtn: string;
+    signOutToReauthBtn: string;
   };
   update: {
     availableBadge: string;

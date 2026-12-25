@@ -7,6 +7,8 @@ Cross-platform music client and audio streaming proxy for Web/PWA, Windows deskt
 - Production web app: https://echolith.web.app
 - Desktop and mobile releases: https://github.com/FeriKO-tech/echolith-releases
 - Production incident procedures: [docs/RUNBOOK.md](docs/RUNBOOK.md)
+- Stream Node HTTP API reference: [docs/API.md](docs/API.md)
+- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 - Security policy: [SECURITY.md](SECURITY.md)
 - License: [LICENSE](LICENSE) (MIT)
@@ -76,6 +78,8 @@ Architecture decision records and operations docs:
 - [ADR 002: Operating Within a 1 GB RAM / 1/8 OCPU VPS Budget](docs/adr/002-1gb-vps-resource-budget.md)
 - [ADR 003: Zero-Cost Tiered Speech-to-Text Architecture](docs/adr/003-zero-cost-tiered-stt.md)
 - [ADR 004: Android Foreground Service and MediaSession Lifecycle](docs/adr/004-android-foreground-service-lifecycle.md)
+- [ADR 005: Guest Lazy Firebase Loading and Lightweight Firestore REST Stream Node Discovery](docs/adr/005-guest-lazy-firebase-and-rest-stream-node.md)
+- [Stream Node HTTP API Reference](docs/API.md)
 - [Operations Runbook: Incident Response, Rollback, and SQLite Recovery](docs/RUNBOOK.md)
 
 ## Zero-Config Local Run

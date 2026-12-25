@@ -521,3 +521,41 @@ export async function getAdminUsageReport(
     'DEFERRED'
   );
 }
+
+export interface DeletedAccountRecordsSummary {
+  email: string;
+  deletedUsageUsers: number;
+  deletedUsageDaily: number;
+  deletedAllowedEmails: number;
+}
+
+/**
+ * Atomically deletes a user's Stream Node SQLite rows from usage_daily, usage_users,
+ * and allowed_emails (if present) inside a single transaction.
+ */
+export async function deleteUserAccountRecords(
+  rawEmail: string
+): Promise<DeletedAccountRecordsSummary> {
+  const email = normalizeEmail(rawEmail);
+  if (!email || !isValidEmailFormat(email)) {
+    throw new Error('Valid user email is required.');
+  }
+
+  const db = getDatabase();
+  return runInTransaction(
+    db,
+    () => {
+      const dailyRes = db.prepare('DELETE FROM usage_daily WHERE email = ?').run(email);
+      const userRes = db.prepare('DELETE FROM usage_users WHERE email = ?').run(email);
+      const allowedRes = db.prepare('DELETE FROM allowed_emails WHERE email = ?').run(email);
+
+      return {
+        email,
+        deletedUsageUsers: Number(userRes.changes ?? 0),
+        deletedUsageDaily: Number(dailyRes.changes ?? 0),
+        deletedAllowedEmails: Number(allowedRes.changes ?? 0),
+      };
+    },
+    'IMMEDIATE'
+  );
+}

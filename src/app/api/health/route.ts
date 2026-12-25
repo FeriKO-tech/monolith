@@ -9,6 +9,24 @@ import { warmSoundCloudClientIdOnce } from '@/lib/soundcloud';
 import { isServerShuttingDown } from '@/lib/observability/shutdown';
 import { listMusicSourceHealth } from '@/lib/music/musicSource';
 
+function resolveHealthVersion(): string {
+  const raw = (process.env.NEXT_PUBLIC_APP_VERSION || process.env.npm_package_version || '').trim();
+  return raw ? raw.replace(/^v/i, '') : 'unknown';
+}
+
+function resolveHealthCommit(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_COMMIT_SHA ||
+    process.env.GITHUB_SHA ||
+    process.env.COMMIT_SHA ||
+    ''
+  ).trim();
+  if (/^[0-9a-f]{7,40}$/i.test(raw)) {
+    return raw.slice(0, 7).toLowerCase();
+  }
+  return raw || 'unknown';
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
@@ -17,12 +35,17 @@ export async function GET(req: NextRequest) {
   const blocked = guardApiRequest(req, 'health', RATE_LIMITS.health);
   if (blocked) return blocked;
 
+  const version = resolveHealthVersion();
+  const commit = resolveHealthCommit();
+
   if (isServerShuttingDown()) {
     return corsJson(
       {
         ok: false,
         service: 'monolith-node',
         status: 'draining',
+        version,
+        commit,
         ts: Date.now(),
       },
       {
@@ -60,6 +83,8 @@ export async function GET(req: NextRequest) {
     {
       ok: true,
       service: 'monolith-node',
+      version,
+      commit,
       ts: Date.now(),
       providerBreakers,
     },

@@ -239,6 +239,7 @@ export const en: Dictionary = {
   table: {
     tracksDefaultTitle: 'Tracks',
     filterPlaceholder: 'Filter tracks...',
+    genreFilterAria: 'Filter by genre',
     colTitleArtist: 'Title / Artist',
     colAlbumGenre: 'Album / Genre',
     colActionsTime: 'Actions / Time',
@@ -847,6 +848,23 @@ export const en: Dictionary = {
     guestPromptConnect: 'Sign in to sync playback across devices and use Connect Handoff.',
     guestMergedToast: 'Local library synced to your account',
     continueAsGuest: 'Continue without account',
+    accountMenuBtn: 'Account & Data',
+    accountTitle: 'Account & Data',
+    accountSubtitle: 'CLOUD PROFILE & PRIVACY',
+    privacyPolicyLink: 'Read Privacy Policy',
+    dangerZoneTitle: 'DANGER ZONE',
+    deleteAccountBtn: 'Delete account and data',
+    deleteAccountWarning:
+      'This permanently deletes your Firebase account, synced Firestore profile and playlists, friend code, and Stream Node usage records. This action cannot be undone.',
+    deleteConfirmPrompt: 'Type DELETE to confirm permanent account removal:',
+    deleteConfirmPlaceholder: 'DELETE',
+    deleteConfirmBtn: 'Permanently delete account',
+    deletingAccount: 'Deleting account...',
+    deleteAccountSuccess: 'Account and cloud data deleted',
+    deleteRequiresRecentLogin:
+      'For security, Firebase requires a fresh sign-in before deleting your account. Re-authenticate below and confirm again.',
+    reauthGoogleBtn: 'Verify with Google',
+    signOutToReauthBtn: 'Sign out to re-authenticate',
   },
   update: {
     availableBadge: 'UPDATE',

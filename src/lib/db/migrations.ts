@@ -74,6 +74,37 @@ export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'persistent_csp_reports',
+    up(db: SqliteDatabase) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS csp_reports (
+          rule_key TEXT PRIMARY KEY,
+          violated_directive TEXT NOT NULL,
+          blocked_uri TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0,
+          last_seen_at INTEGER NOT NULL DEFAULT 0,
+          sample_document_uri TEXT NOT NULL DEFAULT '',
+          sample_source_file TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_csp_reports_last_seen_at
+          ON csp_reports(last_seen_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_csp_reports_count
+          ON csp_reports(count DESC, last_seen_at DESC);
+
+        CREATE TABLE IF NOT EXISTS csp_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          total_received INTEGER NOT NULL DEFAULT 0
+        );
+
+        INSERT OR IGNORE INTO csp_meta (id, total_received)
+        VALUES (1, 0);
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION =

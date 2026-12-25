@@ -1,5 +1,5 @@
 // ECHOLITH - UI Navigation, Modals, Edge Visualizer, Theme Studio & Locale Slice
-import { applyLocaleToDocument, normalizeLocale } from '../../i18n/core';
+import { applyLocaleToDocument, ensureLocaleLoaded, normalizeLocale } from '../../i18n/core';
 import { saveSettingsToStorage } from '../../storage';
 import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import {
@@ -50,6 +50,9 @@ export const createUiSlice: MonolithSliceCreator<UiSlice> = (set, get) => ({
 
   setLocale: (locale) => {
     const safeLocale = normalizeLocale(locale);
+    if (safeLocale !== 'en') {
+      void ensureLocaleLoaded(safeLocale);
+    }
     set({ locale: safeLocale });
     applyLocaleToDocument(safeLocale);
     saveSettingsToStorage({ locale: safeLocale });

@@ -5,6 +5,7 @@ import { scheduleCloudSyncLazy as scheduleCloudSync } from '../cloudBridge';
 import {
   applyLocaleToDocument,
   detectBrowserLocale,
+  ensureLocaleLoaded,
   normalizeLocale,
   t,
 } from '../../i18n/core';
@@ -745,6 +746,9 @@ export const createLibrarySlice: MonolithSliceCreator<LibrarySlice> = (set, get)
       : [];
     set({ locale: initialLocale, hiddenSystemPlaylistIds: initialHiddenSystem });
     applyLocaleToDocument(initialLocale);
+    if (initialLocale !== 'en') {
+      void ensureLocaleLoaded(initialLocale);
+    }
 
     if (settings.volume !== undefined) {
       set({ volume: settings.volume });

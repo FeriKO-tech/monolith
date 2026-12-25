@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { closeDatabase } from '@/lib/db/sqlite';
 
 type NextRouteHandler = (req: NextRequest) => Promise<Response>;
 
@@ -53,6 +55,27 @@ interface FirebaseJsonConfig {
 }
 
 describe('Content-Security-Policy-Report-Only policy and config synchronization', () => {
+  let tmpDir = '';
+  const prevDbPath = process.env.MONOLITH_DB_PATH;
+
+  beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'echolith-csp-test-'));
+    process.env.MONOLITH_DB_PATH = path.join(tmpDir, 'csp.db');
+    closeDatabase();
+  });
+
+  afterAll(() => {
+    closeDatabase();
+    if (prevDbPath === undefined) {
+      delete process.env.MONOLITH_DB_PATH;
+    } else {
+      process.env.MONOLITH_DB_PATH = prevDbPath;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('enforces baseline hardening directives without wildcards or unsafe-eval in script-src', () => {
     const header = buildCspReportOnlyHeader();
     const entry = getCspReportOnlyHeaderEntry();
@@ -120,6 +143,14 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
     expect(summary.uniqueRules).toBe(2);
     expect(summary.topViolations[0].count).toBe(2);
     expect(summary.topViolations[0].blockedUri).toBe('https://evil.example/x.js');
+
+    // Verify SQLite persistence across database close and reopen (container restart)
+    closeDatabase();
+    const afterRestart = getCspReportSummary();
+    expect(afterRestart.totalReceived).toBe(3);
+    expect(afterRestart.uniqueRules).toBe(2);
+    expect(afterRestart.topViolations[0].blockedUri).toBe('https://evil.example/x.js');
+
     resetCspReportStore();
   });
 

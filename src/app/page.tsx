@@ -198,7 +198,7 @@ import {
   setDesktopTrayLocale,
   setDesktopWindowTitle,
 } from '@/lib/tauriBridge';
-import { fetchTrackLyrics, SyncedLyricLine } from '@/lib/lyricsProvider';
+import type { SyncedLyricLine } from '@/lib/lyricsProvider';
 import { extractYtVideoId } from '@/lib/tasteEngine';
 import { getTrackMetaFromMap, resolveVerifiedTrackBpm } from '@/lib/bpmDetector';
 import { formatDisplayTrackTitle } from '@/lib/utils';
@@ -384,7 +384,113 @@ export default function Home() {
   }, [windowMode]);
 
   if (windowMode === 'pending') {
-    return <div className="h-screen w-screen bg-[var(--bg-base)]" />;
+    return (
+      <div
+        data-static-shell="true"
+        className="relative flex flex-col h-[100dvh] w-screen bg-[var(--bg-base)] text-white overflow-hidden font-sans"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0"
+          style={{ backgroundImage: 'var(--ambient-gradient)' }}
+        />
+        <div className="relative flex flex-1 min-h-0 w-full overflow-hidden">
+          <aside
+            aria-hidden="true"
+            className="hidden md:flex flex-col w-[240px] h-full glass-panel border-0 border-r border-[var(--border-subtle)] shrink-0"
+          >
+            <div className="flex items-center gap-2 h-18 px-3.5 border-b border-[var(--border-subtle)]">
+              <div className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] shrink-0" />
+              <span className="font-display font-black text-base tracking-wide text-white">
+                ECHOLITH
+              </span>
+            </div>
+            <div className="flex-1 py-4 px-3 space-y-2 text-sm font-medium text-white/45">
+              <div className="flex items-center px-3 h-9 rounded-[var(--radius-md)] bg-white/[0.08] text-white/85">
+                Discover
+              </div>
+              <div className="flex items-center px-3 h-9 rounded-[var(--radius-md)] bg-white/[0.04]">
+                Sonic Radar
+              </div>
+              <div className="flex items-center px-3 h-9 rounded-[var(--radius-md)] bg-white/[0.04]">
+                Library
+              </div>
+              <div className="flex items-center px-3 h-9 rounded-[var(--radius-md)] bg-white/[0.04]">
+                Playlists
+              </div>
+            </div>
+          </aside>
+
+          <div className="relative flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0">
+            <header
+              aria-hidden="true"
+              className="sticky top-0 z-20 flex items-center justify-between h-14 md:h-18 px-3.5 sm:px-6 md:px-10 border-b border-[var(--border-subtle)] bg-[var(--surface-header)] shrink-0"
+            >
+              <div className="flex items-center gap-2">
+                <div className="md:hidden w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent)] shrink-0" />
+                <span className="font-display font-bold text-base md:text-lg tracking-tight text-white">
+                  ECHOLITH
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="h-8 w-24 rounded-full bg-white/[0.06]" />
+                <div className="hidden md:block h-8 w-20 rounded-full bg-white/[0.06]" />
+              </div>
+            </header>
+
+            <main className="flex-1 overflow-hidden px-3.5 sm:px-8 md:px-10 py-3.5 sm:py-4">
+              <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
+                <div className="md:hidden rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
+                  <div className="h-7 w-40 rounded bg-white/[0.1]" />
+                  <div className="h-4 w-56 rounded bg-white/[0.06]" />
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="h-11 rounded-[var(--radius-md)] bg-white/[0.07]" />
+                    <div className="h-11 rounded-[var(--radius-md)] bg-white/[0.07]" />
+                  </div>
+                </div>
+
+                <div className="hidden md:block rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="h-6 w-48 rounded bg-white/[0.09]" />
+                    <div className="h-9 w-36 rounded-full bg-[var(--accent)]/25" />
+                  </div>
+                  <div className="h-11 w-full rounded-[var(--radius-md)] bg-white/[0.05]" />
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-24 rounded-full bg-white/[0.08]" />
+                    <div className="h-7 w-24 rounded-full bg-white/[0.05]" />
+                    <div className="h-7 w-28 rounded-full bg-white/[0.05]" />
+                    <div className="h-7 w-20 rounded-full bg-white/[0.05]" />
+                  </div>
+                </div>
+
+                <div className="space-y-2.5" aria-hidden="true">
+                  <div className="h-5 w-36 rounded bg-white/[0.08]" />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {[0, 1, 2, 3, 4, 5].map((idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-2.5 p-2 rounded-[var(--radius-md)] bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)]"
+                      >
+                        <div className="w-11 h-11 rounded-[var(--radius-sm)] bg-white/[0.08] shrink-0" />
+                        <div className="flex-1 space-y-1.5 min-w-0">
+                          <div className="h-3.5 w-3/4 rounded bg-white/[0.09]" />
+                          <div className="h-3 w-1/2 rounded bg-white/[0.05]" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </main>
+
+            <div
+              aria-hidden="true"
+              className="md:hidden fixed bottom-0 inset-x-0 h-[58px] bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]"
+            />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (windowMode === 'mini') {
@@ -951,7 +1057,8 @@ const DesktopPresenceBridges: React.FC = React.memo(() => {
       return;
     }
 
-    void fetchTrackLyrics(currentTrack)
+    void import('@/lib/lyricsProvider')
+      .then(({ fetchTrackLyrics }) => fetchTrackLyrics(currentTrack))
       .then((res) => {
         if (cancelled) return;
         const lines =
@@ -1963,8 +2070,8 @@ function MonolithMainApp() {
                 <ErrorBoundary moduleName="Discover">
                   <DiscoverSearch />
                 </ErrorBoundary>
-                <footer className="pt-4 pb-1 border-t border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono text-white/70">
-                  <span>ECHOLITH Audio Lab</span>
+                <footer className="pt-4 pb-1 border-t border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono text-white/75">
+                  <span>ECHOLITH</span>
                   <div className="flex items-center gap-3">
                     <a
                       href="/about"

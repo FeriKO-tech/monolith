@@ -13,10 +13,22 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut,
+  deleteUser,
+  reauthenticateWithPopup,
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  Firestore,
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  query,
+  where,
+} from 'firebase/firestore';
+import { resolveApiUrl } from './streamNode';
 import {
   checkEmailAccessWithNode,
   getPendingInviteCode,
@@ -115,6 +127,9 @@ export function formatFirebaseAuthError(err: unknown): string {
   }
   if (code.includes('account-exists-with-different-credential')) {
     return 'An account already exists with the same email using a different sign-in method.';
+  }
+  if (code.includes('requires-recent-login')) {
+    return 'For security, please sign in again before deleting your account.';
   }
   return message || 'Authentication failed';
 }
@@ -405,6 +420,151 @@ export async function signOutUser(): Promise<void> {
   markAuthRedirectPending(false);
   if (!auth) return;
   await signOut(auth);
+}
+
+const RECENT_LOGIN_MAX_AGE_MS = 4.5 * 60 * 1000;
+
+export interface AccountDeletionResult {
+  ok: boolean;
+  requiresRecentLogin?: boolean;
+  nodeDeleted?: boolean;
+  error?: string;
+}
+
+export function canReauthenticateWithGooglePopup(): boolean {
+  if (!auth?.currentUser || !googleProvider || isTauri() || isCapacitor()) {
+    return false;
+  }
+  return auth.currentUser.providerData.some((p) => p.providerId === 'google.com');
+}
+
+export async function reauthenticateCurrentUserWithGoogle(): Promise<void> {
+  if (!auth?.currentUser || !googleProvider) {
+    throw new Error('Firebase Auth is not configured');
+  }
+  await reauthenticateWithPopup(auth.currentUser, googleProvider);
+}
+
+/**
+ * Deletes the currently signed-in user's Firestore documents, Stream Node SQLite rows,
+ * and Firebase Auth user. Checks session freshness first so a stale session returns
+ * { ok: false, requiresRecentLogin: true } before deleting any user data.
+ */
+export async function deleteCurrentUserAccountAndData(): Promise<AccountDeletionResult> {
+  if (!auth?.currentUser) {
+    return { ok: false, error: 'No signed-in account found.' };
+  }
+
+  const currentUser = auth.currentUser;
+  const uid = currentUser.uid;
+
+  let idToken = '';
+  try {
+    const tokenResult = await currentUser.getIdTokenResult(true);
+    idToken = tokenResult.token;
+    const authTimeMs = Date.parse(tokenResult.authTime);
+    if (Number.isFinite(authTimeMs) && Date.now() - authTimeMs > RECENT_LOGIN_MAX_AGE_MS) {
+      return {
+        ok: false,
+        requiresRecentLogin: true,
+        error: 'For security, please sign in again before deleting your account.',
+      };
+    }
+  } catch (err) {
+    const code = String((err as { code?: unknown })?.code || '').toLowerCase();
+    if (code.includes('requires-recent-login')) {
+      return {
+        ok: false,
+        requiresRecentLogin: true,
+        error: formatFirebaseAuthError(err),
+      };
+    }
+    return { ok: false, error: formatFirebaseAuthError(err) };
+  }
+
+  // Stop background listeners so cloud sync does not recreate deleted user docs
+  try {
+    const bridge = await import('./store/cloudBridge');
+    bridge.stopCloudSyncLazy();
+    bridge.stopCollabPlaylistsSubscriptionLazy();
+    bridge.stopJamRoomListenersLazy();
+  } catch {}
+
+  // 1. Delete user-owned Firestore documents permitted by firestore.rules
+  if (db) {
+    try {
+      const devicesSnap = await getDocs(collection(db, 'users', uid, 'devices'));
+      await Promise.all(devicesSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+    } catch {}
+
+    await Promise.allSettled([
+      deleteDoc(doc(db, 'users', uid)),
+      deleteDoc(doc(db, 'publicProfiles', uid)),
+    ]);
+
+    try {
+      const { getFriendCodeForUid } = await import('./socialProfiles');
+      const code = getFriendCodeForUid(uid);
+      if (code) {
+        await deleteDoc(doc(db, 'friendCodes', code));
+      }
+    } catch {}
+
+    try {
+      const [sentSnap, receivedSnap] = await Promise.all([
+        getDocs(query(collection(db, 'friendRequests'), where('fromUid', '==', uid))),
+        getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', uid))),
+      ]);
+      const allReqs = [...sentSnap.docs, ...receivedSnap.docs];
+      await Promise.all(allReqs.map((d) => deleteDoc(d.ref).catch(() => {})));
+    } catch {}
+  }
+
+  // 2. Delete user rows from Stream Node SQLite (usage_daily, usage_users, allowed_emails)
+  let nodeDeleted = false;
+  if (idToken) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(resolveApiUrl('/api/account/delete'), {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+          signal: controller.signal,
+        });
+        nodeDeleted = res.ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      nodeDeleted = false;
+    }
+  }
+
+  // 3. Delete Firebase Authentication account
+  try {
+    await deleteUser(currentUser);
+    markAuthSessionHint(false);
+    markAuthRedirectPending(false);
+    return { ok: true, nodeDeleted };
+  } catch (err) {
+    const code = String((err as { code?: unknown })?.code || '').toLowerCase();
+    if (code.includes('requires-recent-login')) {
+      return {
+        ok: false,
+        requiresRecentLogin: true,
+        nodeDeleted,
+        error: formatFirebaseAuthError(err),
+      };
+    }
+    return {
+      ok: false,
+      nodeDeleted,
+      error: formatFirebaseAuthError(err),
+    };
+  }
 }
 
 export function subscribeToAuthChanges(

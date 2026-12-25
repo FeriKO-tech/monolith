@@ -68,6 +68,7 @@ import {
 import {
   applyLocaleToDocument,
   detectBrowserLocale,
+  ensureLocaleLoaded,
   normalizeLocale,
   t,
 } from '../i18n/core';
@@ -565,6 +566,9 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
         resolvedTheme.adaptiveCover ? get().dynamicCoverColors : null
       );
       applyLocaleToDocument(resolvedLocale);
+      if (resolvedLocale !== 'en') {
+        void ensureLocaleLoaded(resolvedLocale);
+      }
 
       audioEngine.setCrossfadeDuration(Math.max(0, Math.min(8, cloudData.crossfadeDuration ?? 0)));
       audioEngine.setAutoGain(cloudData.autoGain ?? false);

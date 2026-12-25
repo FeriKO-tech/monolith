@@ -12,6 +12,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
+import { createSecureId } from './secureId';
 import {
   AudioQualityMode,
   CustomDSPPreset,
@@ -139,7 +140,7 @@ export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 const CLIENT_ID =
   typeof window !== 'undefined'
-    ? `client-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`
+    ? createSecureId('client-', 8)
     : 'server';
 
 let activeUid: string | null = null;

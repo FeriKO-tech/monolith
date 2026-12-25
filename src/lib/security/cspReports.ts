@@ -1,8 +1,9 @@
-// ECHOLITH - Bounded In-Memory CSP Violation Report Sanitizer & Aggregator
+// ECHOLITH - Persistent Bounded CSP Violation Report Sanitizer & SQLite Aggregator
 // Strips URL queries, fragments, and credentials so tokens/PII are never stored or logged.
+import { getDatabase, runInTransaction } from '../db/sqlite';
 
 export const MAX_CSP_REPORT_BODY_BYTES = 8 * 1024; // 8 KB hard cap
-const MAX_CSP_AGGREGATE_KEYS = 200;
+export const MAX_CSP_AGGREGATE_KEYS = 200;
 const MAX_FIELD_LEN = 160;
 
 export interface SanitizedCspViolation {
@@ -21,23 +22,13 @@ export interface CspViolationAggregateEntry {
   sampleSourceFile?: string;
 }
 
-interface CspReportGlobalStore {
-  entries: Map<string, CspViolationAggregateEntry>;
-  totalReceived: number;
-}
-
-const globalCspStore = globalThis as typeof globalThis & {
-  __monolithCspReports?: CspReportGlobalStore;
-};
-
-function getCspStore(): CspReportGlobalStore {
-  if (!globalCspStore.__monolithCspReports) {
-    globalCspStore.__monolithCspReports = {
-      entries: new Map(),
-      totalReceived: 0,
-    };
-  }
-  return globalCspStore.__monolithCspReports;
+interface CspReportRow extends Record<string, unknown> {
+  violated_directive: string;
+  blocked_uri: string;
+  count: number;
+  last_seen_at: number;
+  sample_document_uri: string;
+  sample_source_file: string | null;
 }
 
 export function sanitizeCspDirective(raw: unknown): string {
@@ -160,37 +151,61 @@ export function recordCspViolations(
   now = Date.now()
 ): number {
   if (violations.length === 0) return 0;
-  const store = getCspStore();
 
-  for (const v of violations) {
-    const key = `${v.violatedDirective}|${v.blockedUri}`;
-    const existing = store.entries.get(key);
-    if (existing) {
-      store.entries.delete(key);
-      existing.count += 1;
-      existing.lastSeenAt = now;
-      existing.sampleDocumentUri = v.documentUri;
-      if (v.sourceFile) existing.sampleSourceFile = v.sourceFile;
-      store.entries.set(key, existing);
-    } else {
-      while (store.entries.size >= MAX_CSP_AGGREGATE_KEYS) {
-        const oldestKey = store.entries.keys().next().value;
-        if (oldestKey === undefined) break;
-        store.entries.delete(oldestKey);
+  const db = getDatabase();
+  return runInTransaction(
+    db,
+    () => {
+      const upsertStmt = db.prepare(
+        `INSERT INTO csp_reports
+           (rule_key, violated_directive, blocked_uri, count, last_seen_at, sample_document_uri, sample_source_file)
+         VALUES (?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT(rule_key) DO UPDATE SET
+           count = csp_reports.count + 1,
+           last_seen_at = excluded.last_seen_at,
+           sample_document_uri = excluded.sample_document_uri,
+           sample_source_file = COALESCE(excluded.sample_source_file, csp_reports.sample_source_file)`
+      );
+
+      for (const v of violations) {
+        const key = `${v.violatedDirective}|${v.blockedUri}`;
+        upsertStmt.run(
+          key,
+          v.violatedDirective,
+          v.blockedUri,
+          now,
+          v.documentUri,
+          v.sourceFile ?? null
+        );
       }
-      store.entries.set(key, {
-        violatedDirective: v.violatedDirective,
-        blockedUri: v.blockedUri,
-        count: 1,
-        lastSeenAt: now,
-        sampleDocumentUri: v.documentUri,
-        ...(v.sourceFile ? { sampleSourceFile: v.sourceFile } : {}),
-      });
-    }
-    store.totalReceived += 1;
-  }
 
-  return violations.length;
+      db.prepare(
+        `INSERT INTO csp_meta (id, total_received)
+         VALUES (1, ?)
+         ON CONFLICT(id) DO UPDATE SET total_received = csp_meta.total_received + excluded.total_received`
+      ).run(violations.length);
+
+      // Cap total unique rows to MAX_CSP_AGGREGATE_KEYS by evicting oldest last_seen_at entries
+      const countRow = db
+        .prepare('SELECT COUNT(*) AS cnt FROM csp_reports')
+        .get<{ cnt?: number | bigint }>();
+      const totalUnique = Number(countRow?.cnt ?? 0);
+      if (totalUnique > MAX_CSP_AGGREGATE_KEYS) {
+        const excess = totalUnique - MAX_CSP_AGGREGATE_KEYS;
+        db.prepare(
+          `DELETE FROM csp_reports
+           WHERE rule_key IN (
+             SELECT rule_key FROM csp_reports
+             ORDER BY last_seen_at ASC, rowid ASC
+             LIMIT ?
+           )`
+        ).run(excess);
+      }
+
+      return violations.length;
+    },
+    'IMMEDIATE'
+  );
 }
 
 export function getCspReportSummary(): {
@@ -198,19 +213,52 @@ export function getCspReportSummary(): {
   uniqueRules: number;
   topViolations: CspViolationAggregateEntry[];
 } {
-  const store = getCspStore();
-  const topViolations = Array.from(store.entries.values())
-    .sort((a, b) => b.count - a.count || b.lastSeenAt - a.lastSeenAt)
-    .slice(0, 20);
-  return {
-    totalReceived: store.totalReceived,
-    uniqueRules: store.entries.size,
-    topViolations,
-  };
+  const db = getDatabase();
+  return runInTransaction(
+    db,
+    () => {
+      const metaRow = db
+        .prepare('SELECT total_received FROM csp_meta WHERE id = 1')
+        .get<{ total_received?: number | bigint }>();
+      const uniqueRow = db
+        .prepare('SELECT COUNT(*) AS cnt FROM csp_reports')
+        .get<{ cnt?: number | bigint }>();
+      const topRows = db
+        .prepare(
+          `SELECT violated_directive, blocked_uri, count, last_seen_at, sample_document_uri, sample_source_file
+           FROM csp_reports
+           ORDER BY count DESC, last_seen_at DESC
+           LIMIT 20`
+        )
+        .all<CspReportRow>();
+
+      const topViolations: CspViolationAggregateEntry[] = topRows.map((row) => ({
+        violatedDirective: String(row.violated_directive),
+        blockedUri: String(row.blocked_uri),
+        count: Math.max(0, Math.floor(Number(row.count) || 0)),
+        lastSeenAt: Number(row.last_seen_at) || 0,
+        sampleDocumentUri: String(row.sample_document_uri || ''),
+        ...(row.sample_source_file ? { sampleSourceFile: String(row.sample_source_file) } : {}),
+      }));
+
+      return {
+        totalReceived: Math.max(0, Math.floor(Number(metaRow?.total_received ?? 0))),
+        uniqueRules: Math.max(0, Math.floor(Number(uniqueRow?.cnt ?? 0))),
+        topViolations,
+      };
+    },
+    'DEFERRED'
+  );
 }
 
 export function resetCspReportStore(): void {
-  const store = getCspStore();
-  store.entries.clear();
-  store.totalReceived = 0;
+  const db = getDatabase();
+  runInTransaction(
+    db,
+    () => {
+      db.prepare('DELETE FROM csp_reports').run();
+      db.prepare('UPDATE csp_meta SET total_received = 0 WHERE id = 1').run();
+    },
+    'IMMEDIATE'
+  );
 }
