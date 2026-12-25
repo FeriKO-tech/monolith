@@ -16,46 +16,7 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      - dependency-name: "@capacitor/*"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@capgo/*"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@types/node"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "next"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "eslint"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "eslint-config-next"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "react"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "react-dom"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "electron"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "firebase"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "firebase-tools"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "framer-motion"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "typescript"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@vitest/coverage-v8"
+      - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
     commit-message:
@@ -77,8 +38,17 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      - dependency-name: "docker/*"
+      - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      - dependency-name: "docker/login-action"
+        versions:
+          - ">= 4.0.0"
+      - dependency-name: "docker/setup-buildx-action"
+        versions:
+          - ">= 4.0.0"
+      - dependency-name: "docker/build-push-action"
+        versions:
+          - ">= 7.0.0"
     commit-message:
       prefix: "chore(ci)"
