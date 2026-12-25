@@ -63,7 +63,7 @@ export const HeroSection: React.FC = () => {
   );
   const { t } = useTranslation();
   const isDesktop = useIsDesktopViewport();
-  const [tasteCalibrated, setTasteCalibrated] = useState(true);
+  const [tasteRevision, setTasteRevision] = useState(0);
 
   const playlistsTrackCount = useMemo(
     () => playlists.reduce((sum, pl) => sum + (pl.tracks?.length || 0), 0),
@@ -71,19 +71,20 @@ export const HeroSection: React.FC = () => {
   );
 
   useEffect(() => {
-    const syncCalibrated = () => {
-      setTasteCalibrated(
-        hasCalibratedTasteProfile({
-          likedIds,
-          followedArtistsCount: followedArtists.length,
-          playlistsTrackCount,
-        })
-      );
-    };
-    syncCalibrated();
-    window.addEventListener('monolith-taste-updated', syncCalibrated);
-    return () => window.removeEventListener('monolith-taste-updated', syncCalibrated);
-  }, [likedIds, followedArtists.length, playlistsTrackCount]);
+    const onTasteUpdated = () => setTasteRevision((v) => v + 1);
+    window.addEventListener('monolith-taste-updated', onTasteUpdated);
+    return () => window.removeEventListener('monolith-taste-updated', onTasteUpdated);
+  }, []);
+
+  const tasteCalibrated = useMemo(() => {
+    void tasteRevision;
+    if (typeof window === 'undefined') return true;
+    return hasCalibratedTasteProfile({
+      likedIds,
+      followedArtistsCount: followedArtists.length,
+      playlistsTrackCount,
+    });
+  }, [likedIds, followedArtists.length, playlistsTrackCount, tasteRevision]);
 
   const isWavePlaying = Boolean(
     isPlaying &&
@@ -129,7 +130,7 @@ export const HeroSection: React.FC = () => {
           <h1 className="font-display font-black text-xl text-white tracking-tight leading-tight">
             {t('discover.mobileWaveTitle')}
           </h1>
-          <p className="text-xs font-mono text-white/75 leading-snug line-clamp-2">
+          <p className="text-sm font-mono text-white/75 leading-snug line-clamp-2">
             {mobileWaveSubtitle}
           </p>
         </div>

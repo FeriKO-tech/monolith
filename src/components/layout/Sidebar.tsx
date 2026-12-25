@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { AnimatePresence, motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Compass,
@@ -207,13 +206,11 @@ export const Sidebar: React.FC = () => {
 
   return (
     <>
-    <motion.aside
-      initial={false}
-      animate={{ width: sidebarCollapsed ? 72 : 240 }}
-      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+    <aside
+      style={{ width: sidebarCollapsed ? 72 : 240 }}
       className={`hidden md:flex relative ${
         profileMenuOpen ? 'z-[60]' : 'z-30'
-      } flex-col h-full glass-panel border-0 border-r border-[var(--border-subtle)] hover:border-[var(--border-subtle)] select-none shrink-0`}
+      } flex-col h-full glass-panel border-0 border-r border-[var(--border-subtle)] hover:border-[var(--border-subtle)] select-none shrink-0 transition-[width] duration-[250ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none`}
     >
       {/* Brand Header */}
       <div className="flex items-center justify-between h-18 px-3.5 border-b border-[var(--border-subtle)]">
@@ -334,30 +331,17 @@ export const Sidebar: React.FC = () => {
       <div className="px-3 py-2.5 border-t border-white/[0.06]">
         <div ref={profileContainerRef} className="relative">
           {/* Popover Menu */}
-          <AnimatePresence>
-            {profileMenuOpen && (
-              <motion.div
-                role="menu"
-                aria-label={t('header.menuLabel')}
-                initial={
-                  sidebarCollapsed
-                    ? { opacity: 0, x: -8, scale: 0.97 }
-                    : { opacity: 0, y: 8, scale: 0.97 }
-                }
-                animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-                exit={
-                  sidebarCollapsed
-                    ? { opacity: 0, x: -6, scale: 0.97 }
-                    : { opacity: 0, y: 6, scale: 0.97 }
-                }
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                style={{ backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)' }}
-                className={`absolute z-[80] rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 text-xs overflow-y-auto ${
-                  sidebarCollapsed
-                    ? 'left-full ml-2 bottom-0 w-64 max-h-[min(calc(100dvh-2rem),calc(100dvh-7.5rem))]'
-                    : 'bottom-full mb-2 left-0 right-0 max-h-[min(calc(100dvh-2rem),calc(100dvh-11.5rem))]'
-                }`}
-              >
+          {profileMenuOpen && (
+            <div
+              role="menu"
+              aria-label={t('header.menuLabel')}
+              style={{ backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)' }}
+              className={`absolute z-[80] rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 text-xs overflow-y-auto ${
+                sidebarCollapsed
+                  ? 'left-full ml-2 bottom-0 w-64 max-h-[min(calc(100dvh-2rem),calc(100dvh-7.5rem))] ui-popover-right'
+                  : 'bottom-full mb-2 left-0 right-0 max-h-[min(calc(100dvh-2rem),calc(100dvh-11.5rem))] ui-popover-up'
+              }`}
+            >
                 {/* === BLOCK 1: Account & Features === */}
 
                 {/* 1. Friends & Blend */}
@@ -667,9 +651,8 @@ export const Sidebar: React.FC = () => {
                     </>
                   )
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
+          )}
 
           {/* Compact Profile / Guest Trigger */}
           {authUser ? (
@@ -827,7 +810,7 @@ export const Sidebar: React.FC = () => {
           )}
         </div>
       </div>
-    </motion.aside>
+    </aside>
     {!isNative && isInstallModalOpen && (
       <InstallAppModal
         isOpen={isInstallModalOpen}

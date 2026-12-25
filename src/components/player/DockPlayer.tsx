@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Play,
@@ -333,28 +332,18 @@ export const DockPlayer: React.FC = () => {
     ? 'sleep'
     : 'playlist';
 
-  const errorToast = (
-    <AnimatePresence>
-      {activeToastMessage && (
-        <motion.div
-          initial={{ opacity: 0, y: 12, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.94 }}
-          transition={{ duration: 0.2 }}
-          className="fixed md:absolute bottom-[calc(8.25rem+env(safe-area-inset-bottom))] md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full glass-panel border-white/20 text-white text-xs font-mono shadow-2xl pointer-events-auto max-w-[90vw] truncate"
-        >
-          {activeToastKind === 'sleep' ? (
-            <Moon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-          ) : activeToastKind === 'playlist' ? (
-            <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          ) : (
-            <AlertCircle className="w-3.5 h-3.5 text-white/90 shrink-0 animate-pulse" />
-          )}
-          <span className="tracking-wide truncate">{activeToastMessage}</span>
-        </motion.div>
+  const errorToast = activeToastMessage ? (
+    <div className="fixed md:absolute bottom-[calc(8.25rem+env(safe-area-inset-bottom))] md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full glass-panel border-white/20 text-white text-xs font-mono shadow-2xl pointer-events-auto max-w-[90vw] truncate ui-toast-up">
+      {activeToastKind === 'sleep' ? (
+        <Moon className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+      ) : activeToastKind === 'playlist' ? (
+        <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+      ) : (
+        <AlertCircle className="w-3.5 h-3.5 text-white/90 shrink-0 animate-pulse" />
       )}
-    </AnimatePresence>
-  );
+      <span className="tracking-wide truncate">{activeToastMessage}</span>
+    </div>
+  ) : null;
 
   const handleShareTrack = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -412,28 +401,22 @@ export const DockPlayer: React.FC = () => {
     <>
       {errorToast}
 
-      <AnimatePresence>
-        {currentTrack && (
-          <>
-            {/* =================================================================== */}
-            {/* DESKTOP DOCK PLAYER (md and up)                                     */}
-            {/* Clean primary actions visible; secondary tools in accessible "..."  */}
-            {/* =================================================================== */}
-            <motion.div
-              key="desktop-dock-player"
-              data-desktop-dock-player="true"
-              initial={{ opacity: 0, y: 36 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 36 }}
-              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-3.5 lg:px-5 items-center justify-between gap-3 lg:gap-5 shadow-2xl transition-colors duration-150 ${
-                isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
-              }`}
-              style={{
-                willChange: 'transform',
-                backfaceVisibility: 'hidden',
-              }}
-            >
+      {currentTrack && (
+        <>
+          {/* =================================================================== */}
+          {/* DESKTOP DOCK PLAYER (md and up)                                     */}
+          {/* Clean primary actions visible; secondary tools in accessible "..."  */}
+          {/* =================================================================== */}
+          <div
+            data-desktop-dock-player="true"
+            className={`hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-6xl h-20 rounded-[var(--radius-lg)] glass-panel px-3.5 lg:px-5 items-center justify-between gap-3 lg:gap-5 shadow-2xl transition-colors duration-150 ui-dock-up ${
+              isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
+            }`}
+            style={{
+              willChange: 'transform',
+              backfaceVisibility: 'hidden',
+            }}
+          >
               {/* LEFT: Track Info & Primary Rating Actions (Like / Dislike) */}
               <div className="flex items-center gap-2.5 lg:gap-3 flex-[1.15] lg:flex-[1.3] min-w-[190px] lg:min-w-[250px] max-w-[400px]">
                 <button
@@ -560,12 +543,11 @@ export const DockPlayer: React.FC = () => {
                     <SkipBack className="w-4 h-4" />
                   </button>
 
-                  <motion.button
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.92 }}
                     onClick={() => handleTogglePlay()}
                     disabled={isBuffering}
-                    className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 transition-transform disabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+                    className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shadow-[var(--glow-shadow)] hover:scale-105 active:scale-[0.92] transition-transform disabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-black"
                     title={
                       isBuffering
                         ? t('player.bufferingStream')
@@ -588,7 +570,7 @@ export const DockPlayer: React.FC = () => {
                     ) : (
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     )}
-                  </motion.button>
+                  </button>
 
                   <button
                     type="button"
@@ -642,23 +624,17 @@ export const DockPlayer: React.FC = () => {
               <div className="flex items-center justify-end gap-1.5 lg:gap-2 shrink-0">
                 {jamRoom && (
                   <div className="relative hidden lg:flex items-center shrink-0">
-                    <AnimatePresence>
-                      {dockReaction && (
-                        <motion.div
-                          key={dockReaction.id}
-                          initial={{ opacity: 0, y: 6, scale: 0.75 }}
-                          animate={{ opacity: 1, y: -28, scale: 1 }}
-                          exit={{ opacity: 0, y: -44, scale: 0.85 }}
-                          transition={{ duration: 0.35, ease: 'easeOut' }}
-                          className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-base)]/95 border border-[var(--border-active)] shadow-[var(--glow-shadow)] whitespace-nowrap z-40"
-                        >
-                          <span className="text-sm leading-none">{dockReaction.emoji}</span>
-                          <span className="text-xs font-mono text-white/90 max-w-[90px] truncate">
-                            {dockReaction.name}
-                          </span>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                    {dockReaction && (
+                      <div
+                        key={dockReaction.id}
+                        className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-base)]/95 border border-[var(--border-active)] shadow-[var(--glow-shadow)] whitespace-nowrap z-40 ui-reaction-pop"
+                      >
+                        <span className="text-sm leading-none">{dockReaction.emoji}</span>
+                        <span className="text-xs font-mono text-white/90 max-w-[90px] truncate">
+                          {dockReaction.name}
+                        </span>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => setJamModalOpen(true)}
@@ -757,21 +733,16 @@ export const DockPlayer: React.FC = () => {
                     )}
                   </button>
 
-                  <AnimatePresence>
-                    {isMoreMenuVisible && (
-                      <motion.div
-                        role="menu"
-                        aria-label={t('player.moreActions')}
-                        data-dock-more-menu="true"
-                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 6, scale: 0.96 }}
-                        transition={{ duration: 0.14 }}
-                        style={{
-                          backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)',
-                        }}
-                        className="absolute right-0 bottom-full mb-3 w-64 rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 z-50"
-                      >
+                  {isMoreMenuVisible && (
+                    <div
+                      role="menu"
+                      aria-label={t('player.moreActions')}
+                      data-dock-more-menu="true"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--bg-surface) 97%, #050507)',
+                      }}
+                      className="absolute right-0 bottom-full mb-3 w-64 rounded-[var(--radius-lg)] border border-[var(--border-active)] shadow-2xl p-1.5 space-y-0.5 z-50 ui-popover-up"
+                    >
                         {/* Live Lyrics */}
                         <button
                           type="button"
@@ -944,24 +915,18 @@ export const DockPlayer: React.FC = () => {
                             <span className="truncate font-medium">{t('player.miniPlayer')}</span>
                           </button>
                         )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                    </div>
+                  )}
                 </div>
               </div>
-            </motion.div>
+            </div>
 
             {/* =================================================================== */}
             {/* MOBILE MINI-PLAYER (< md, anchored right above Bottom Nav)          */}
             {/* Supports swipe left/right (Next/Prev) and swipe up (Theater Mode)   */}
             {/* =================================================================== */}
-            <motion.div
-              key="mobile-mini-player"
+            <div
               data-mobile-mini-player="true"
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 24 }}
-              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
               onTouchStart={(e) => {
                 if (e.touches.length !== 1) return;
                 touchStartRef.current = {
@@ -1023,7 +988,7 @@ export const DockPlayer: React.FC = () => {
                 contain: 'layout style paint',
                 backfaceVisibility: 'hidden',
               }}
-              className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+18px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[64px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2 sm:px-3 flex items-center justify-between gap-1.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ${
+              className={`md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom)+18px)] inset-x-2 sm:inset-x-2.5 z-[38] h-[64px] rounded-[var(--radius-md)] glass-panel border-t-[var(--border-active)] px-2 sm:px-3 flex items-center justify-between gap-1.5 shadow-[0_-10px_32px_rgba(0,0,0,0.85)] overflow-hidden cursor-pointer select-none touch-pan-y transition-opacity duration-150 ui-dock-up ${
                 isTheaterMode ? 'pointer-events-none opacity-0 invisible' : 'opacity-100'
               }`}
             >
@@ -1112,10 +1077,9 @@ export const DockPlayer: React.FC = () => {
                   <SkipForward className="w-4 h-4" />
                 </button>
               </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+            </div>
+        </>
+      )}
     </>
   );
 };

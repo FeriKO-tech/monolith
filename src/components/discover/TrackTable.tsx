@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Play,
@@ -1679,21 +1678,14 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       </div>
 
       {/* Mobile Swipe-to-Queue Toast (< md) */}
-      <AnimatePresence>
-        {queueToastTitle && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            className="md:hidden fixed bottom-[calc(7.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[65] max-w-[90vw] px-3.5 py-2 rounded-full bg-[#0a0a0e]/[0.96] border border-[var(--border-active)] shadow-[var(--glow-shadow)] flex items-center gap-2 text-xs font-mono text-white pointer-events-none"
-          >
-            <ListPlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            <span className="truncate">
-              {t('table.addedToQueueToast', { title: queueToastTitle })}
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {queueToastTitle && (
+        <div className="md:hidden fixed bottom-[calc(7.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[65] max-w-[90vw] px-3.5 py-2 rounded-full bg-[#0a0a0e]/[0.96] border border-[var(--border-active)] shadow-[var(--glow-shadow)] flex items-center gap-2 text-xs font-mono text-white pointer-events-none ui-toast-up">
+          <ListPlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          <span className="truncate">
+            {t('table.addedToQueueToast', { title: queueToastTitle })}
+          </span>
+        </div>
+      )}
 
       {/* Mobile Bottom Sheet Track Menu (< md) */}
       {actionSheetState && (

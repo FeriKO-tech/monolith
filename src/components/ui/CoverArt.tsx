@@ -36,6 +36,10 @@ const SHARED_CDN_HOSTS = new Set([
   'yt3.googleusercontent.com',
 ]);
 
+function isSharedCdnHost(host: string): boolean {
+  return SHARED_CDN_HOSTS.has(host) || host === 'sndcdn.com' || host.endsWith('.sndcdn.com');
+}
+
 // Process-wide negative caches so broken/timed-out external covers are never re-requested
 const failedCoverUrls = new Set<string>();
 const failedCoverHosts = new Map<string, { strikes: number; cooldownUntil: number }>();
@@ -97,7 +101,7 @@ function extractCoverHost(url: string): string | null {
 function isCoverUrlBlocked(url: string): boolean {
   if (failedCoverUrls.has(url)) return true;
   const host = extractCoverHost(url);
-  if (!host || SHARED_CDN_HOSTS.has(host)) return false;
+  if (!host || isSharedCdnHost(host)) return false;
   const entry = failedCoverHosts.get(host);
   if (!entry) return false;
   if (entry.cooldownUntil > 0) {
@@ -123,7 +127,7 @@ function markCoverUrlFailed(url: string, isTimeout: boolean): void {
 
   if (isTimeout) {
     const host = extractCoverHost(url);
-    if (host && !SHARED_CDN_HOSTS.has(host)) {
+    if (host && !isSharedCdnHost(host)) {
       const prev = failedCoverHosts.get(host) || { strikes: 0, cooldownUntil: 0 };
       const strikes = prev.strikes + 1;
       failedCoverHosts.set(host, {
@@ -176,6 +180,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
 
     const raw = cascaded.filter((u) => !isCoverUrlBlocked(u));
 
+    const rawPrimary = (coverUrl || '').trim();
     const seenUrls = new Set<string>();
     const seenExternalHosts = new Set<string>();
     const result: string[] = [];
@@ -183,8 +188,10 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
     for (const url of raw) {
       if (seenUrls.has(url)) continue;
       const host = extractCoverHost(url);
-      if (host && !SHARED_CDN_HOSTS.has(host)) {
-        if (seenExternalHosts.has(host)) continue;
+      if (host && !isSharedCdnHost(host)) {
+        // Keep the original primary URL right behind its resized variant for zero-404 fallback;
+        // host timeouts still cool down the whole host via failedCoverHosts.
+        if (seenExternalHosts.has(host) && url !== rawPrimary) continue;
         seenExternalHosts.add(host);
       }
       seenUrls.add(url);

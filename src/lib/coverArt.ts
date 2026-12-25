@@ -107,13 +107,7 @@ export function upgradeCoverUrl(
   const preset = resolveCoverPreset(size);
   const dataSaver = Boolean(options?.dataSaver);
 
-  // 1. Google / YouTube Music square album covers & artist avatars/banners
-  if (GOOGLE_ART_HOSTS.has(host)) {
-    const targetCssPx = resolveTargetCssPixels(size);
-    return optimizeCoverUrl(url, targetCssPx, { dataSaver });
-  }
-
-  // 2. YouTube video thumbnails (i.ytimg.com / img.youtube.com)
+  // 1. YouTube video thumbnails (i.ytimg.com / img.youtube.com)
   if (YT_IMG_HOSTS.has(host)) {
     const videoId = extractYtThumbVideoId(url);
     if (!videoId) return url;
@@ -134,7 +128,9 @@ export function upgradeCoverUrl(
     return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   }
 
-  return url;
+  // 2. Google / YouTube Music, SoundCloud, and Audius slot-sized artwork
+  const targetCssPx = resolveTargetCssPixels(size);
+  return optimizeCoverUrl(url, targetCssPx, { dataSaver });
 }
 
 /**
@@ -194,16 +190,6 @@ export function buildCoverCascade(
   for (const raw of rawList) {
     const host = parseHostSafe(raw);
 
-    if (host && GOOGLE_ART_HOSTS.has(host)) {
-      const upgraded = upgradeCoverUrl(raw, size, { dataSaver });
-      pushUnique(upgraded);
-      // Keep original URL right behind as fallback in case a specific resize token fails
-      if (raw !== upgraded) {
-        pushUnique(raw);
-      }
-      continue;
-    }
-
     if (host && YT_IMG_HOSTS.has(host)) {
       const vid = extractYtThumbVideoId(raw);
       if (vid) {
@@ -232,7 +218,12 @@ export function buildCoverCascade(
       }
     }
 
-    pushUnique(raw);
+    const upgraded = upgradeCoverUrl(raw, size, { dataSaver });
+    pushUnique(upgraded);
+    // Keep original URL right behind as fallback in case a resized variant 404s
+    if (raw !== upgraded) {
+      pushUnique(raw);
+    }
   }
 
   return result;

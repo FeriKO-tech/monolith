@@ -418,7 +418,103 @@ input[type="range"]::-moz-range-track {
   -webkit-text-fill-color: transparent;
 }
 
+/* Lightweight CSS transitions replacing eager framer-motion in first-paint shell */
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ui-popover-up {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes ui-popover-right {
+  from { opacity: 0; transform: translate3d(-8px, 0, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes ui-sheet-up {
+  from { transform: translate3d(0, 100%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ui-drawer-left {
+  from { transform: translate3d(100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ui-dock-up {
+  from { opacity: 0; transform: translate3d(0, 28px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ui-toast-up {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes ui-banner-down {
+  from { opacity: 0; transform: translate3d(0, -8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ui-reaction-pop {
+  0% { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.75); }
+  16% { opacity: 1; transform: translate3d(0, -28px, 0) scale(1); }
+  84% { opacity: 1; transform: translate3d(0, -28px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(0, -44px, 0) scale(0.85); }
+}
+
+.ui-fade-in {
+  animation: ui-fade-in 180ms ease-out;
+}
+
+.ui-popover-up {
+  animation: ui-popover-up 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-popover-right {
+  animation: ui-popover-right 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-sheet-up {
+  animation: ui-sheet-up 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-drawer-left {
+  animation: ui-drawer-left 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-dock-up {
+  animation: ui-dock-up 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-toast-up {
+  animation: ui-toast-up 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-banner-down {
+  animation: ui-banner-down 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-reaction-pop {
+  animation: ui-reaction-pop 2200ms ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .ui-fade-in,
+  .ui-popover-up,
+  .ui-popover-right,
+  .ui-sheet-up,
+  .ui-drawer-left,
+  .ui-dock-up,
+  .ui-toast-up,
+  .ui-banner-down,
+  .ui-reaction-pop {
+    animation: ui-fade-in 120ms ease-out !important;
+  }
+
   .lyrics-line {
     transition: opacity 150ms ease, color 150ms ease !important;
     filter: none !important;

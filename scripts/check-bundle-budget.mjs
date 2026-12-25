@@ -11,16 +11,18 @@ const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'out');
 const indexHtmlPath = path.join(outDir, 'index.html');
 
-// Measured baseline after lazy Firebase + lazy locales + deferred lyrics split (1,604,096 B raw / 473,190 B gzip / 251,699 B largest) + headroom
-const MAX_TOTAL_INITIAL_JS_BYTES = 1_740_000;
-const MAX_TOTAL_INITIAL_JS_GZIP_BYTES = 525_000;
-const MAX_LARGEST_CHUNK_BYTES = 310_000;
+// Measured baseline after lazy Firebase + lazy locales + deferred lyrics + framer-motion removal (1,449,900 B raw / 421,800 B gzip / 249,300 B largest) + headroom
+const MAX_TOTAL_INITIAL_JS_BYTES = 1_580_000;
+const MAX_TOTAL_INITIAL_JS_GZIP_BYTES = 465_000;
+const MAX_LARGEST_CHUNK_BYTES = 290_000;
 
 const FORBIDDEN_INITIAL_TOKENS = [
   '@huggingface/transformers',
   'onnxruntime-web',
   'node:sqlite',
   'DatabaseSync',
+  'MotionConfig',
+  'LayoutGroup',
 ];
 
 function formatKb(bytes) {

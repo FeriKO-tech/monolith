@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
@@ -273,16 +272,11 @@ export const UpdateBanner: React.FC = () => {
 
   return (
     <>
-      <AnimatePresence>
-        {showNativeBanner && updateInfo && (
-          <motion.div
-            key={`native-update-${updateInfo.tag}`}
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
-            className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
-          >
+      {showNativeBanner && updateInfo && (
+        <div
+          key={`native-update-${updateInfo.tag}`}
+          className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20 ui-banner-down"
+        >
             <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg space-y-1.5">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 min-w-0">
@@ -368,18 +362,14 @@ export const UpdateBanner: React.FC = () => {
                 </div>
               )}
             </div>
-          </motion.div>
+          </div>
         )}
 
-        {showWebBanner && (
-          <motion.div
-            key={`web-update-${webSig}`}
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
-            className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20"
-          >
+      {showWebBanner && (
+        <div
+          key={`web-update-${webSig}`}
+          className="mx-3 sm:mx-8 md:mx-10 mt-2.5 shrink-0 z-20 ui-banner-down"
+        >
             <div className="max-w-7xl mx-auto px-3 py-2 rounded-[var(--radius-md)] glass-panel border border-[var(--border-active)] shadow-lg">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 min-w-0">
@@ -413,36 +403,28 @@ export const UpdateBanner: React.FC = () => {
                 </div>
               </div>
             </div>
-          </motion.div>
+          </div>
         )}
-      </AnimatePresence>
 
       {/* Manual Update Check Feedback Toast (3.5s, never shown on silent background polls) */}
-      <AnimatePresence>
-        {manualToast && (
-          <motion.div
-            key="manual-update-toast"
-            initial={{ opacity: 0, y: -10, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ duration: 0.18 }}
-            role="status"
-            aria-live="polite"
-            className={`fixed top-[calc(var(--titlebar-h,0px)+16px)] right-4 z-[115] max-w-[min(360px,calc(100vw-2rem))] flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#0b0c12]/[0.96] border shadow-[0_14px_38px_rgba(0,0,0,0.75)] text-xs font-medium ${
-              manualToast.kind === 'error'
-                ? 'border-rose-400/35 text-rose-200'
-                : 'border-[var(--border-active)] text-white/90'
-            }`}
-          >
-            {manualToast.kind === 'error' ? (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
-            )}
-            <span className="truncate">{manualToast.message}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {manualToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed top-[calc(var(--titlebar-h,0px)+16px)] right-4 z-[115] max-w-[min(360px,calc(100vw-2rem))] flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#0b0c12]/[0.96] border shadow-[0_14px_38px_rgba(0,0,0,0.75)] text-xs font-medium ui-banner-down ${
+            manualToast.kind === 'error'
+              ? 'border-rose-400/35 text-rose-200'
+              : 'border-[var(--border-active)] text-white/90'
+          }`}
+        >
+          {manualToast.kind === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+          )}
+          <span className="truncate">{manualToast.message}</span>
+        </div>
+      )}
     </>
   );
 };

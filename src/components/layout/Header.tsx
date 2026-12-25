@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Search,
@@ -255,11 +254,14 @@ export const Header: React.FC = () => {
       unsub();
     };
   }, []);
-  const sheetDragControls = useDragControls();
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const sheetDragRef = useRef<{ pointerId: number; startY: number; startAt: number } | null>(null);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const closeMobileMenu = useCallback(() => {
+    sheetDragRef.current = null;
+    setSheetDragY(0);
     setMobileMenuOpen(false);
     setMobileMenuView('main');
   }, []);
@@ -651,50 +653,70 @@ export const Header: React.FC = () => {
       </header>
 
       {/* Mobile Native Bento Bottom Sheet (< md, rendered outside overflow-hidden header) */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <div className="md:hidden">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="fixed inset-0 z-[85] bg-black/70"
-              onClick={closeMobileMenu}
-            />
+      {mobileMenuOpen && (
+        <div className="md:hidden">
+          <div
+            className="fixed inset-0 z-[85] bg-black/70 ui-fade-in"
+            onClick={closeMobileMenu}
+          />
 
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label={
-                mobileMenuView === 'settings' ? t('header.settingsLabel') : t('header.menuLabel')
-              }
-              data-mobile-bento-sheet={mobileMenuView}
-              data-mobile-sheet="true"
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              drag="y"
-              dragControls={sheetDragControls}
-              dragListener={false}
-              dragConstraints={{ top: 0 }}
-              dragElastic={{ top: 0.04, bottom: 0.55 }}
-              dragSnapToOrigin
-              onDragEnd={(_, info) => {
-                if (info.offset.y > 80 || info.velocity.y > 400) {
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              mobileMenuView === 'settings' ? t('header.settingsLabel') : t('header.menuLabel')
+            }
+            data-mobile-bento-sheet={mobileMenuView}
+            data-mobile-sheet="true"
+            style={
+              sheetDragY > 0
+                ? { transform: `translate3d(0, ${sheetDragY}px, 0)`, transition: 'none' }
+                : { transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)' }
+            }
+            className="fixed inset-x-0 bottom-0 z-[90] flex flex-col max-h-[82dvh] rounded-t-[24px] bg-[#0a0a0e]/[0.98] border-t border-white/[0.12] shadow-[0_-18px_48px_rgba(0,0,0,0.85)] overflow-hidden ui-sheet-up"
+          >
+            {/* Drag Handle Hit Zone (touch-none so dragging never conflicts with inner scroll) */}
+            <div
+              onPointerDown={(e) => {
+                sheetDragRef.current = {
+                  pointerId: e.pointerId,
+                  startY: e.clientY,
+                  startAt: Date.now(),
+                };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {}
+              }}
+              onPointerMove={(e) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                const dy = Math.max(0, e.clientY - drag.startY);
+                setSheetDragY(dy);
+              }}
+              onPointerUp={(e) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                sheetDragRef.current = null;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {}
+                const dy = Math.max(0, e.clientY - drag.startY);
+                const elapsedMs = Math.max(16, Date.now() - drag.startAt);
+                const velocityPxPerSec = (dy / elapsedMs) * 1000;
+                if (dy > 80 || velocityPxPerSec > 400) {
                   closeMobileMenu();
+                } else {
+                  setSheetDragY(0);
                 }
               }}
-              className="fixed inset-x-0 bottom-0 z-[90] flex flex-col max-h-[82dvh] rounded-t-[24px] bg-[#0a0a0e]/[0.98] border-t border-white/[0.12] shadow-[0_-18px_48px_rgba(0,0,0,0.85)] overflow-hidden"
+              onPointerCancel={() => {
+                sheetDragRef.current = null;
+                setSheetDragY(0);
+              }}
+              className="shrink-0 pt-2.5 pb-2 px-4 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
             >
-              {/* Drag Handle Hit Zone (touch-none so dragging never conflicts with inner scroll) */}
-              <div
-                onPointerDown={(e) => sheetDragControls.start(e)}
-                className="shrink-0 pt-2.5 pb-2 px-4 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
-              >
-                <span className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
-              </div>
+              <span className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
+            </div>
 
               {/* Scrollable Sheet Body with generous Android/iOS safe-area bottom clearance */}
               <div
@@ -1314,10 +1336,9 @@ export const Header: React.FC = () => {
                   </div>
                 )}
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {!isNative && isInstallModalOpen && (
         <InstallAppModal
