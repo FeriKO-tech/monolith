@@ -31,9 +31,9 @@ export const LyricResults: React.FC<LyricResultsProps> = ({
       <div className="flex items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-2">
           <Quote className="w-4 h-4 text-[var(--accent)]" />
-          <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/85">
+          <h2 className="font-display text-xs font-bold uppercase tracking-widest text-white/85">
             {t('discover.byLyricsHeading')}
-          </h3>
+          </h2>
         </div>
         {lyricStatusNotice && (
           <span className="text-xs font-mono text-amber-300">{lyricStatusNotice}</span>

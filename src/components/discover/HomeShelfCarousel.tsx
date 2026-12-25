@@ -7,7 +7,7 @@ import { CoverArt } from '@/components/ui/CoverArt';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { useTranslation } from '@/lib/i18n';
 import type { AutoMixShelfCard, ShelfArtistItem, ShelfTrackItem } from '@/lib/tasteEngine';
-import { upgradeSafeBaseCoverUrl } from '@/lib/coverArt';
+import { optimizeCoverUrl } from '@/lib/coverUrl';
 import {
   armPointerDownPrefetch,
   cancelPendingHoverPrefetch,
@@ -36,28 +36,51 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
 }) => {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
-  const syncScrollButtons = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    setCanLeft(el.scrollLeft > 8);
-    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+  const scheduleSyncScrollButtons = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = scrollRef.current;
+      if (!el) return;
+      const nextLeft = el.scrollLeft > 8;
+      const nextRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 8;
+      setCanLeft((prev) => (prev === nextLeft ? prev : nextLeft));
+      setCanRight((prev) => (prev === nextRight ? prev : nextRight));
+    });
   }, []);
 
   useEffect(() => {
-    syncScrollButtons();
     const el = scrollRef.current;
     if (!el) return;
-    const onScroll = () => syncScrollButtons();
+    scheduleSyncScrollButtons();
+    const onScroll = () => scheduleSyncScrollButtons();
     el.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', syncScrollButtons, { passive: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => scheduleSyncScrollButtons());
+      ro.observe(el);
+    } else {
+      window.addEventListener('resize', scheduleSyncScrollButtons, { passive: true });
+    }
+
     return () => {
       el.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', syncScrollButtons);
+      if (ro) {
+        ro.disconnect();
+      } else {
+        window.removeEventListener('resize', scheduleSyncScrollButtons);
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
-  }, [syncScrollButtons, children]);
+  }, [scheduleSyncScrollButtons]);
 
   const scrollByAmount = (dir: -1 | 1) => {
     const el = scrollRef.current;
@@ -69,7 +92,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
   return (
     <section
       data-first-music-shelf={isFirstShelf ? 'true' : undefined}
-      className="space-y-2.5"
+      className={`space-y-2.5 ${isFirstShelf ? '' : 'below-fold-shelf'}`.trim()}
     >
       <div className="flex items-end justify-between gap-3 px-0.5">
         <div className="min-w-0">
@@ -79,9 +102,9 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
               <span className="truncate">{subtitle}</span>
             </div>
           )}
-          <h3 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
+          <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
             {title}
-          </h3>
+          </h2>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -92,7 +115,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
               onClick={() => scrollByAmount(-1)}
               disabled={!canLeft}
               aria-label={t('discover.shelfScrollLeft')}
-              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-8 h-8 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-white flex items-center justify-center transition-[background-color,color,opacity] disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -101,7 +124,7 @@ export const HomeShelfCarousel: React.FC<HomeShelfCarouselProps> = ({
               onClick={() => scrollByAmount(1)}
               disabled={!canRight}
               aria-label={t('discover.shelfScrollRight')}
-              className="w-7 h-7 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white flex items-center justify-center transition-colors disabled:opacity-25 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="w-8 h-8 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-white flex items-center justify-center transition-[background-color,color,opacity] disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -124,11 +147,12 @@ export interface AutoMixCardProps {
   title: string;
   description: string;
   tracksCountLabel: string;
+  priority?: boolean;
   onPlay: () => void;
 }
 
 export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
-  ({ mix, title, description, tracksCountLabel, onPlay }) => {
+  ({ mix, title, description, tracksCountLabel, priority = false, onPlay }) => {
     const covers = mix.collageCovers.slice(0, 4);
     const isArchive = mix.kind === 'archive';
 
@@ -136,7 +160,7 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
       <button
         type="button"
         onClick={onPlay}
-        className="group snap-start shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-all duration-200 text-left flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        className="group snap-start shrink-0 w-[162px] sm:w-[178px] p-2.5 rounded-[var(--radius-lg)] bg-gradient-to-b from-[var(--accent)]/[0.14] via-[var(--bg-surface)] to-[var(--bg-surface)] border border-[var(--border-active)]/60 hover:border-[var(--accent)] shadow-lg hover:shadow-[var(--glow-shadow)] transition-shadow duration-200 text-left flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <div className="relative w-full aspect-square rounded-[var(--radius-md)] overflow-hidden bg-black/60 border border-white/10">
           {covers.length >= 4 ? (
@@ -144,12 +168,13 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
               {covers.map((url, idx) => (
                 <Image
                   key={`${url}-${idx}`}
-                  src={upgradeSafeBaseCoverUrl(url, 'md') || url}
+                  src={optimizeCoverUrl(url, 90) || url}
                   alt=""
                   width={90}
                   height={90}
                   unoptimized
-                  loading="lazy"
+                  loading={priority ? 'eager' : 'lazy'}
+                  fetchPriority={priority && idx === 0 ? 'high' : undefined}
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
@@ -157,12 +182,13 @@ export const AutoMixCard: React.FC<AutoMixCardProps> = React.memo(
             </div>
           ) : covers.length > 0 ? (
             <Image
-              src={upgradeSafeBaseCoverUrl(covers[0], 'md') || covers[0]}
+              src={optimizeCoverUrl(covers[0], 178) || covers[0]}
               alt={title}
               width={178}
               height={178}
               unoptimized
-              loading="lazy"
+              loading={priority ? 'eager' : 'lazy'}
+              fetchPriority={priority ? 'high' : undefined}
               decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             />
@@ -210,18 +236,17 @@ export interface ShelfTrackCardProps {
   track: ShelfTrackItem;
   isCurrent: boolean;
   isPlaying: boolean;
+  priority?: boolean;
   onPlay: (track: ShelfTrackItem) => void;
   onOpenArtist?: (track: ShelfTrackItem) => void;
 }
 
 export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
-  ({ track, isCurrent, isPlaying, onPlay, onOpenArtist }) => {
+  ({ track, isCurrent, isPlaying, priority = false, onPlay, onOpenArtist }) => {
     const isSc = track.source === 'soundcloud' || track.id.startsWith('sc-');
 
     return (
       <div
-        role="button"
-        tabIndex={0}
         onMouseEnter={() => {
           if (!isCurrent && track.source !== 'local') {
             prefetchTrackDebounced(track, 90);
@@ -244,26 +269,19 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
         onPointerCancel={() => {
           cancelPendingTouchPrefetch();
         }}
-        onClick={() => onPlay(track)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onPlay(track);
-          }
-        }}
-        className={`group snap-start shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-all duration-200 cursor-pointer flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+        className={`group relative isolate snap-start shrink-0 w-[148px] sm:w-[164px] p-2.5 rounded-[var(--radius-lg)] border transition-[background-color,box-shadow] duration-200 cursor-pointer flex flex-col gap-2 ${
           isCurrent
             ? 'bg-[var(--accent)]/15 border-[var(--accent)] shadow-[var(--glow-shadow)]'
             : 'bg-[var(--bg-surface)]/90 border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05]'
         }`}
       >
-        <div className="relative w-full aspect-square rounded-[var(--radius-md)] overflow-hidden bg-black/50">
+        <div className="relative z-[1] pointer-events-none w-full aspect-square rounded-[var(--radius-md)] overflow-hidden bg-black/50">
           <CoverArt
             seed={track.coverSeed || track.title.length * 19}
             coverUrl={track.coverUrl}
             coverFallbacks={track.coverFallbacks}
             size={164}
-            quality="md"
+            priority={priority}
             className="w-full h-full group-hover:scale-105 transition-transform duration-300"
             alt={track.title}
           />
@@ -279,8 +297,8 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
               <MiniEqualizer isPlaying={isPlaying} />
             </div>
           ) : (
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-end justify-end p-2">
-              <span className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all shadow-[var(--glow-shadow)]">
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-[background-color] flex items-end justify-end p-2">
+              <span className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-[opacity,transform] shadow-[var(--glow-shadow)]">
                 <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
               </span>
             </div>
@@ -288,18 +306,25 @@ export const ShelfTrackCard: React.FC<ShelfTrackCardProps> = React.memo(
         </div>
 
         <div className="min-w-0 px-0.5">
-          <div className="text-sm font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
-            {track.title}
-          </div>
+          <button
+            type="button"
+            onClick={() => onPlay(track)}
+            aria-label={`${track.title} - ${track.artist}`}
+            className="inline-flex items-center min-w-[24px] min-h-[24px] -my-1 py-1 w-full text-left focus-visible:outline-none before:content-[''] before:absolute before:inset-0 before:z-0 before:rounded-[var(--radius-lg)] focus-visible:before:ring-2 focus-visible:before:ring-[var(--accent)]"
+          >
+            <span className="relative z-[1] text-sm font-display font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+              {track.title}
+            </span>
+          </button>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenArtist?.(track);
             }}
-            className="block w-full text-left text-xs font-mono text-white/70 hover:text-white truncate mt-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-sm"
+            className="relative z-10 inline-flex items-center min-w-[24px] min-h-[24px] -my-1 py-1 max-w-full text-left text-xs font-mono text-white/75 hover:text-white mt-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-sm"
           >
-            {track.artist}
+            <span className="truncate">{track.artist}</span>
           </button>
         </div>
       </div>
@@ -321,15 +346,14 @@ export const ShelfArtistCircleCard: React.FC<ShelfArtistCircleCardProps> = React
       <button
         type="button"
         onClick={() => onOpen(artist)}
-        className="group snap-start shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-all duration-200 flex flex-col items-center justify-center text-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        className="group snap-start shrink-0 w-[132px] sm:w-[144px] p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-[background-color] duration-200 flex flex-col items-center justify-center text-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <div className="relative">
           <CoverArt
             seed={artist.name.length * 29}
             coverUrl={artist.avatarUrl}
             size={92}
-            quality="md"
-            className="rounded-full border border-white/15 group-hover:border-[var(--accent)] group-hover:scale-105 transition-all duration-300 shadow-lg"
+            className="rounded-full border border-white/15 group-hover:border-[var(--accent)] group-hover:scale-105 transition-transform duration-300 shadow-lg"
             alt={artist.name}
           />
           {artist.source === 'soundcloud' && (

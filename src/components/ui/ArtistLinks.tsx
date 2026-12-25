@@ -40,20 +40,20 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
             if (stopPropagation) e.stopPropagation();
             onOpenArtist(single);
           }}
-          className={`min-w-0 max-w-full block ${className} ${buttonClassName}`.trim()}
+          className={`min-w-0 max-w-full inline-flex items-center min-h-[24px] -my-1 py-1 ${className} ${buttonClassName}`.trim()}
           title={titlePrefix ? `${titlePrefix}: ${single}` : single}
         >
-          {single}
+          <span className="truncate">{single}</span>
         </button>
       );
     }
 
     return (
-      <span className={`min-w-0 max-w-full block truncate ${className}`.trim()}>
+      <span className={`min-w-0 max-w-full inline-flex items-center flex-wrap ${className}`.trim()}>
         {artists.map((name, idx) => (
           <React.Fragment key={`${name}-${idx}`}>
             {idx > 0 && (
-              <span className={separatorClassName || 'opacity-60'} aria-hidden="true">
+              <span className={separatorClassName || 'opacity-70'} aria-hidden="true">
                 {', '}
               </span>
             )}
@@ -63,7 +63,7 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = React.memo(
                 if (stopPropagation) e.stopPropagation();
                 onOpenArtist(name);
               }}
-              className={`inline hover:underline transition-colors ${buttonClassName}`.trim()}
+              className={`inline-flex items-center min-h-[24px] -my-1 py-1 hover:underline transition-opacity ${buttonClassName}`.trim()}
               title={titlePrefix ? `${titlePrefix}: ${name}` : name}
             >
               {name}

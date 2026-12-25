@@ -5,11 +5,11 @@
   --bg-base: #000000;
   --bg-surface: #080808;
   --surface-1: #080808;
-  --surface-2: #111111;
+  --surface-2: #141414;
   --bg-surface-glass: rgba(8, 8, 8, 0.82);
   --surface-glass: rgba(8, 8, 8, 0.82);
   --surface-header: rgba(0, 0, 0, 0.88);
-  --glass-blur: 8px;
+  --glass-blur: 24px;
   --glass-blur-ratio: 1.000;
   --glass-opacity: 0.82;
   --accent: #ffffff;
@@ -17,11 +17,11 @@
   --accent-foreground: #000000;
   --accent-secondary: #a1a1aa;
   --accent-secondary-rgb: 161, 161, 170;
-  --border-glow: 0.2;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-active: rgba(255, 255, 255, 0.28);
-  --border-hover: rgba(255, 255, 255, 0.28);
-  --glow-shadow: 0 0 12px rgba(255, 255, 255, 0.16);
+  --border-glow: 0.20;
+  --border-subtle: rgba(255, 255, 255, 0.100);
+  --border-active: rgba(255, 255, 255, 0.384);
+  --border-hover: rgba(255, 255, 255, 0.384);
+  --glow-shadow: 0 0 10px rgba(255, 255, 255, 0.164);
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -129,11 +129,16 @@ a,
     -webkit-backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
     backdrop-filter: blur(min(var(--glass-blur, 8px), 8px));
     border: 1px solid var(--border-subtle);
-    transition: background-color 0.25s ease, border-color 0.2s ease, box-shadow 0.25s ease;
   }
 
   .glass-panel:hover {
     border-color: var(--border-active);
+  }
+
+  /* Defer layout and paint of below-the-fold home shelves until scrolled near viewport */
+  .below-fold-shelf {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 260px;
   }
 }
 
@@ -168,13 +173,11 @@ header.fixed {
 .theme-surface {
   background-color: var(--bg-surface);
   border-color: var(--border-subtle);
-  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
 }
 
 .theme-surface-elevated {
   background-color: var(--surface-2);
   border-color: var(--border-subtle);
-  transition: background-color 0.45s ease, border-color 0.35s ease, box-shadow 0.45s ease;
 }
 
 .theme-accent-btn {

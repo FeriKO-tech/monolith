@@ -109,7 +109,7 @@ export const DiscoverSearch: React.FC = () => {
       {/* Unified Compact Top Block (Desktop Greeting + Single My Wave CTA + Search + Tabs) */}
       <div
         data-discover-top-block="true"
-        className="p-3 sm:p-3.5 md:p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/92 border border-[var(--border-subtle)] hover:border-[var(--border-active)] transition-colors duration-200 shadow-xl space-y-2.5 relative z-20"
+        className="p-3 sm:p-3.5 md:p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/92 border border-[var(--border-subtle)] hover:border-[var(--border-active)] shadow-xl space-y-2.5 relative z-20"
       >
         <MyWaveDesktopBar
           greetingKey={d.greetingKey}
@@ -243,7 +243,11 @@ export const DiscoverSearch: React.FC = () => {
       {d.showTracksSection &&
         !(d.loadError && d.displayedTracks.length === 0 && d.activeTab !== 'vault') && (
           <div data-first-music-shelf={d.firstForYouShelfKind === 'table' ? 'true' : undefined}>
-            <TrackTable tracks={d.displayedTracks} title={tableTitle} />
+            <TrackTable
+              tracks={d.displayedTracks}
+              title={tableTitle}
+              priorityRowCount={d.firstForYouShelfKind === 'table' ? 6 : 0}
+            />
           </div>
         )}
 

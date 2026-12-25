@@ -16,6 +16,7 @@ interface CoverArtProps {
   coverFallbacks?: string[];
   size?: number;
   quality?: CoverSizePreset;
+  priority?: boolean;
   className?: string;
   alt?: string;
   forceMonochrome?: boolean;
@@ -154,6 +155,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   coverFallbacks,
   size = 200,
   quality,
+  priority = false,
   className = '',
   alt = 'Cover Art',
   forceMonochrome = false,
@@ -163,7 +165,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   const dataSaver = useMonolithStore((s) => s.audioQuality === 'saver');
   const effectiveSizeOrPreset: CoverSizePreset | number = quality ?? size;
   const isHeroCover =
-    quality === 'lg' || quality === 'xl' || (!quality && size >= 200);
+    priority || quality === 'lg' || quality === 'xl' || (!quality && size >= 200);
 
   // List of validated candidate image URLs upgraded for the target slot resolution (respecting Data Saver),
   // excluding already-failed / timed-out URLs & dead hosts, deduplicated by hostname for non-shared CDNs.
@@ -197,7 +199,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
   const [svgFailed, setSvgFailed] = useState(false);
-  const [isInView, setIsInView] = useState(false);
+  const [isInView, setIsInView] = useState(isHeroCover);
 
   useEffect(() => {
     ensureOnlineCacheResetListener();
@@ -388,6 +390,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(({
             referrerPolicy="no-referrer"
             decoding="async"
             loading={isHeroCover ? 'eager' : 'lazy'}
+            fetchPriority={priority ? 'high' : undefined}
             onLoad={(e) => handleVerifiedImageLoad(e.currentTarget, currentImgSrc)}
             onError={() => advanceToFallback(currentImgSrc, false)}
             className={`absolute inset-0 w-full h-full object-cover ${

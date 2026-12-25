@@ -166,7 +166,12 @@ export default function RootLayout({
           href="https://monolith-node.duckdns.org"
           crossOrigin="anonymous"
         />
-        <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="anonymous" />
+        <link
+          rel="preconnect"
+          href="https://yt3.googleusercontent.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://lh3.googleusercontent.com" />
         <link rel="dns-prefetch" href="https://lrclib.net" />
         <script
           id="monolith-jsonld"

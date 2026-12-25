@@ -70,9 +70,9 @@ export const SearchShelves: React.FC<SearchShelvesProps> = ({
         <section className="space-y-2.5">
           <div className="flex items-center gap-2 px-1">
             <Users className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
+            <h2 className="font-display text-xs font-bold uppercase tracking-widest text-white/85">
               {t('discover.artistsMatching', { query: debouncedQuery })}
-            </h3>
+            </h2>
           </div>
 
           {searchArtists.length === 0 ? (
@@ -129,9 +129,9 @@ export const SearchShelves: React.FC<SearchShelvesProps> = ({
         <section className="space-y-2.5">
           <div className="flex items-center gap-2 px-1">
             <ListMusic className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="font-display text-xs font-bold uppercase tracking-widest text-white/80">
+            <h2 className="font-display text-xs font-bold uppercase tracking-widest text-white/85">
               {t('discover.playlistsMatching', { query: debouncedQuery })}
-            </h3>
+            </h2>
           </div>
 
           {searchPlaylists.length === 0 ? (
@@ -160,47 +160,41 @@ export const SearchShelves: React.FC<SearchShelvesProps> = ({
                 return (
                   <div
                     key={pl.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={openOrPlay}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openOrPlay();
-                      }
-                    }}
-                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-colors duration-150 flex items-center gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    className={`group p-3 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-active)] hover:bg-white/[0.05] transition-[background-color] duration-150 flex items-center gap-3 ${
                       resultFilter === 'playlists' ? '' : 'shrink-0 w-72'
                     }`}
                   >
-                    <CoverArt
-                      seed={pl.title.length * 17}
-                      coverUrl={pl.coverUrl}
-                      size={50}
-                      className="rounded-[var(--radius-sm)] shrink-0"
-                      alt={pl.title}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
-                          {pl.title}
-                        </span>
-                        {pl.source === 'soundcloud' && (
-                          <span className="font-mono text-xs px-1.5 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/75 shrink-0">
-                            SC
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs font-mono text-white/70 truncate mt-0.5">
-                        {[pl.author, pl.itemCount].filter(Boolean).join(' • ') ||
-                          t('common.playlist')}
-                      </div>
-                    </div>
-
-                    <div
-                      className="flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
+                    <button
+                      type="button"
+                      onClick={openOrPlay}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-[var(--radius-sm)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
+                      <CoverArt
+                        seed={pl.title.length * 17}
+                        coverUrl={pl.coverUrl}
+                        size={50}
+                        className="rounded-[var(--radius-sm)] shrink-0"
+                        alt={pl.title}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-display font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                            {pl.title}
+                          </span>
+                          {pl.source === 'soundcloud' && (
+                            <span className="font-mono text-xs px-1.5 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-white/[0.05] text-white/75 shrink-0">
+                              SC
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-mono text-white/70 truncate mt-0.5">
+                          {[pl.author, pl.itemCount].filter(Boolean).join(' • ') ||
+                            t('common.playlist')}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => onPlaylistAction(pl, true)}

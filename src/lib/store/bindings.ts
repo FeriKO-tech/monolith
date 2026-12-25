@@ -46,11 +46,11 @@ import {
   subscribeStreamNode,
 } from '../streamNode';
 import { normalizePlaylistImportSource } from '../playlistSync';
-import { getHealthyAudiusHost } from '../directProviders';
 import { formatFirestoreSocialError } from '../firestoreSocialUtils';
 import {
   getLastActiveJamRoomIdSync,
   hasFirebaseAuthBootSignal,
+  hasUrgentFirebaseBootSignal,
   loadCollabPlaylistsModule,
   loadFirebaseModule,
   loadJamEngineModule,
@@ -265,10 +265,22 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
   const isOnlineAtBoot = typeof navigator === 'undefined' || navigator.onLine !== false;
   set({ isOnline: isOnlineAtBoot });
 
-  // Defer online-only background probes when starting offline
+  // Defer non-critical background probes after initial paint to protect FCP/LCP/TBT.
+  // Audius host discovery runs lazily on demand inside directProviders when Audius fallback is actually used.
   if (isOnlineAtBoot) {
-    void get().loadSupportConfig();
-    getHealthyAudiusHost().catch(() => {});
+    setTimeout(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const runSupportProbe = () => {
+        if (!get().supportConfig) {
+          void get().loadSupportConfig();
+        }
+      };
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(runSupportProbe, { timeout: 1000 });
+      } else {
+        runSupportProbe();
+      }
+    }, 2000);
   }
 
   window.addEventListener('monolith-taste-updated', () => {
@@ -278,7 +290,6 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
   window.addEventListener('online', () => {
     set({ isOnline: true });
     void get().loadSupportConfig();
-    getHealthyAudiusHost().catch(() => {});
     const signedUid = get().authUser?.uid;
     if (signedUid) {
       startCloudSyncLazy(signedUid, {
@@ -684,6 +695,14 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
   }
 
   if (isFirebaseConfigured) {
+    let deferredCollabTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelDeferredCollabSub = () => {
+      if (deferredCollabTimer !== null) {
+        clearTimeout(deferredCollabTimer);
+        deferredCollabTimer = null;
+      }
+    };
+
     const applyAuthenticatedUserToStore = (user: {
       uid: string;
       email: string | null;
@@ -693,8 +712,10 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       if (get().authUser?.uid === user.uid) return;
       const previousUid = get().authUser?.uid || getLastSignedInUid();
       const wasGuestSession = !previousUid;
+      const isExistingSessionRestore = Boolean(previousUid && previousUid === user.uid);
 
       flushPendingStorageNow();
+      cancelDeferredCollabSub();
 
       // Isolate accounts strictly on direct user switch before loading new user's Firestore doc
       if (previousUid && previousUid !== user.uid) {
@@ -731,21 +752,36 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
       });
       const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
       if (onlineNow) {
+        // Defer heavy Firestore Listen/channel subscriptions on returning-session cold start
+        // so cached local library renders first without blocking FCP/LCP/TBT.
+        const cloudDeferMs = isExistingSessionRestore && !expectGuestMigration ? 1000 : 0;
         startCloudSyncLazy(user.uid, {
           expectGuestMigration,
+          deferMs: cloudDeferMs,
           onGuestMigrationSynced: () => {
             get().showPlaylistToast(t(get().locale, 'auth.guestMergedToast'));
           },
         });
         void get().loadSupportConfig();
-        void loadCollabPlaylistsModule().then((collab) => {
+        const startCollabSub = () => {
           if (get().authUser?.uid !== user.uid) return;
-          collab.subscribeUserCollabPlaylists(
-            user.uid,
-            (docs) => set({ collabPlaylists: docs, collabError: null }),
-            (errMsg) => set({ collabError: errMsg })
-          );
-        });
+          void loadCollabPlaylistsModule().then((collab) => {
+            if (get().authUser?.uid !== user.uid) return;
+            collab.subscribeUserCollabPlaylists(
+              user.uid,
+              (docs) => set({ collabPlaylists: docs, collabError: null }),
+              (errMsg) => set({ collabError: errMsg })
+            );
+          });
+        };
+        if (cloudDeferMs > 0) {
+          deferredCollabTimer = setTimeout(() => {
+            deferredCollabTimer = null;
+            startCollabSub();
+          }, cloudDeferMs);
+        } else {
+          startCollabSub();
+        }
       }
 
       if (
@@ -831,7 +867,16 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     };
 
     let firebaseAuthStarted = false;
+    let deferredAuthTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelDeferredAuthBoot = () => {
+      if (deferredAuthTimer !== null) {
+        clearTimeout(deferredAuthTimer);
+        deferredAuthTimer = null;
+      }
+    };
+
     const startFirebaseAuthWiring = () => {
+      cancelDeferredAuthBoot();
       if (firebaseAuthStarted) return;
       firebaseAuthStarted = true;
 
@@ -856,6 +901,7 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
           const previousUid = get().authUser?.uid || getLastSignedInUid();
 
           if (restrictedError) {
+            cancelDeferredCollabSub();
             markAuthSessionHint(false);
             markAuthRedirectPending(false);
             stopCloudSyncLazy();
@@ -873,6 +919,7 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
           if (user) {
             applyAuthenticatedUserToStore(user);
           } else {
+            cancelDeferredCollabSub();
             markAuthSessionHint(false);
             markAuthRedirectPending(false);
             stopCloudSyncLazy();
@@ -889,8 +936,17 @@ export function wireAuthAndCloudSyncSubscriptions(set: SetStateFn, get: GetState
     };
 
     registerFirebaseAuthTrigger(startFirebaseAuthWiring);
-    if (hasFirebaseAuthBootSignal()) {
+    if (hasUrgentFirebaseBootSignal()) {
       startFirebaseAuthWiring();
+    } else if (hasFirebaseAuthBootSignal()) {
+      deferredAuthTimer = setTimeout(() => {
+        deferredAuthTimer = null;
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(() => startFirebaseAuthWiring(), { timeout: 500 });
+        } else {
+          startFirebaseAuthWiring();
+        }
+      }, 900);
     }
   }
 }

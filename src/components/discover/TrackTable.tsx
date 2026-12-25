@@ -57,6 +57,7 @@ import {
   resolveVerifiedTrackBpm,
 } from '@/lib/bpmDetector';
 import { useTranslation } from '@/lib/i18n';
+import { useIsDesktopViewport } from '@/hooks/useClientEnv';
 import {
   armPointerDownPrefetch,
   cancelPendingHoverPrefetch,
@@ -71,6 +72,7 @@ interface TrackTableProps {
   title?: string;
   showFilters?: boolean;
   hideHeader?: boolean;
+  priorityRowCount?: number;
   playlistReorder?: {
     canMove: boolean;
     onMove: (from: number, to: number) => void;
@@ -88,9 +90,13 @@ const EMPTY_PLAYLISTS: Playlist[] = [];
 const EMPTY_DOWNLOAD_PROGRESS: Record<string, number> = {};
 const TRACK_ROW_STYLE_DEFAULT: React.CSSProperties = {
   contain: 'layout style',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 58px',
 };
 const TRACK_ROW_STYLE_COMPACT: React.CSSProperties = {
   contain: 'layout style',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 46px',
 };
 type RowFeedbackType = 'v' | 'next' | 'q' | 'sh' | 'pl';
 
@@ -217,6 +223,8 @@ interface TrackRowProps {
   track: TrackItem;
   index: number;
   totalCount: number;
+  isDesktop: boolean;
+  priorityCover: boolean;
   compactMode: boolean;
   isCurrent: boolean;
   isPlaying: boolean;
@@ -264,6 +272,8 @@ const TrackRow = React.memo<TrackRowProps>(
     track,
     index,
     totalCount,
+    isDesktop,
+    priorityCover,
     compactMode,
     isCurrent,
     isPlaying,
@@ -316,6 +326,7 @@ const TrackRow = React.memo<TrackRowProps>(
 
     // Mobile swipe-right to add to queue + long-press for TrackActionSheet (< md)
     const [swipeX, setSwipeX] = useState(0);
+    const [isRowEngaged, setIsRowEngaged] = useState(false);
     const touchStartRef = useRef<{ x: number; y: number } | null>(null);
     const suppressClickRef = useRef(false);
     const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -409,12 +420,22 @@ const TrackRow = React.memo<TrackRowProps>(
           setSwipeX(0);
         }}
         onMouseEnter={() => {
+          if (isDesktop) setIsRowEngaged(true);
           if (!isCurrent && !isOffline) {
             prefetchTrackDebounced(track, 90);
           }
         }}
         onMouseLeave={() => {
+          if (isDesktop) setIsRowEngaged(false);
           cancelPendingHoverPrefetch();
+        }}
+        onFocus={() => {
+          if (isDesktop) setIsRowEngaged(true);
+        }}
+        onBlur={(e) => {
+          if (isDesktop && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsRowEngaged(false);
+          }
         }}
         onPointerDown={(e) => {
           if (!isCurrent && !isOffline && !track.isLocal && track.source !== 'local') {
@@ -452,7 +473,7 @@ const TrackRow = React.memo<TrackRowProps>(
             ? TRACK_ROW_STYLE_COMPACT
             : TRACK_ROW_STYLE_DEFAULT
         }
-        className={`flex items-center gap-2.5 sm:gap-3 rounded-[var(--radius-md)] cursor-pointer transition-colors duration-150 border group relative touch-pan-y ${
+        className={`flex items-center gap-2.5 sm:gap-3 rounded-[var(--radius-md)] cursor-pointer transition-[background-color] duration-150 border group relative touch-pan-y ${
           isMenuOpen ? 'z-40' : ''
         } ${
           compactMode ? 'px-2 sm:px-2.5 py-1.5' : 'px-2.5 sm:px-3 py-2 sm:py-2.5'
@@ -464,30 +485,32 @@ const TrackRow = React.memo<TrackRowProps>(
             : 'bg-white/[0.015] border-[var(--border-subtle)] hover:bg-white/[0.05] hover:border-[var(--border-active)] text-white'
         }`}
       >
-        {/* Column 1: Index / Reorder Grip (Desktop >= sm; opacity-only hover for 0 layout thrash) */}
-        <div className="hidden sm:flex relative w-7 h-5 items-center justify-center shrink-0">
-          {canReorderHere && (
-            <GripVertical
-              className={`w-3.5 h-3.5 hidden mr-0.5 cursor-grab ${
-                isCurrent ? 'opacity-65' : 'text-white/65'
+        {/* Column 1: Index / Reorder Grip (Desktop only; opacity-only hover for 0 layout thrash) */}
+        {isDesktop && (
+          <div className="flex relative w-7 h-5 items-center justify-center shrink-0">
+            {canReorderHere && (
+              <GripVertical
+                className={`w-3.5 h-3.5 hidden mr-0.5 cursor-grab ${
+                  isCurrent ? 'opacity-80' : 'text-white/70'
+                }`}
+              />
+            )}
+            <span className="flex items-center justify-center opacity-100 group-hover:opacity-0 transition-opacity duration-100 pointer-events-none">
+              {isCurrent ? (
+                <MiniEqualizer isPlaying={isPlaying} />
+              ) : (
+                <span className="font-mono text-xs text-white/70">
+                  {index + 1}
+                </span>
+              )}
+            </span>
+            <Play
+              className={`w-3.5 h-3.5 absolute inset-0 m-auto opacity-0 group-hover:opacity-100 transition-opacity duration-100 pointer-events-none translate-x-[1px] ${
+                isCurrent ? 'text-[var(--accent-foreground)] fill-current' : 'text-white fill-white'
               }`}
             />
-          )}
-          <span className="flex items-center justify-center opacity-100 group-hover:opacity-0 transition-opacity duration-100 pointer-events-none">
-            {isCurrent ? (
-              <MiniEqualizer isPlaying={isPlaying} />
-            ) : (
-              <span className="font-mono text-xs text-white/65">
-                {index + 1}
-              </span>
-            )}
-          </span>
-          <Play
-            className={`w-3.5 h-3.5 absolute inset-0 m-auto opacity-0 group-hover:opacity-100 transition-opacity duration-100 pointer-events-none translate-x-[1px] ${
-              isCurrent ? 'text-[var(--accent-foreground)] fill-current' : 'text-white fill-white'
-            }`}
-          />
-        </div>
+          </div>
+        )}
 
         {/* Column 2: Cover & Title / Artist (Strictly bounded flex-1) */}
         <div className="min-w-0 flex-1 flex items-center gap-2.5 sm:gap-3">
@@ -497,10 +520,11 @@ const TrackRow = React.memo<TrackRowProps>(
               coverUrl={track.coverUrl}
               coverFallbacks={track.coverFallbacks}
               size={compactMode ? 32 : 38}
+              priority={priorityCover}
               className="rounded-[var(--radius-sm)] shadow-sm"
             />
-            {isCurrent && (
-              <div className="sm:hidden absolute inset-0 bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center">
+            {!isDesktop && isCurrent && (
+              <div className="absolute inset-0 bg-black/45 rounded-[var(--radius-sm)] flex items-center justify-center">
                 <MiniEqualizer isPlaying={isPlaying} />
               </div>
             )}
@@ -515,34 +539,35 @@ const TrackRow = React.memo<TrackRowProps>(
               {displayTitle}
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-              {/* Mobile (< md): plain non-clickable text so tapping row center always plays the track */}
-              <span
-                className={`md:hidden min-w-0 max-w-full block truncate text-xs text-left ${
-                  isCurrent ? 'opacity-80' : 'text-white/70'
-                }`}
-              >
-                {track.artist}
-              </span>
-              {/* Desktop (>= md): interactive clickable collaborator links */}
-              <span className="hidden md:flex items-center min-w-0">
-                <ArtistLinks
-                  artist={track.artist}
-                  onOpenArtist={(name) => onOpenArtist(name, track)}
-                  stopPropagation
-                  titlePrefix={t('nav.artistProfile')}
-                  className={`text-xs truncate text-left ${
-                    isCurrent ? 'opacity-80' : 'text-white/70'
+              {isDesktop ? (
+                <span className="flex items-center min-w-0">
+                  <ArtistLinks
+                    artist={track.artist}
+                    onOpenArtist={(name) => onOpenArtist(name, track)}
+                    stopPropagation
+                    titlePrefix={t('nav.artistProfile')}
+                    className={`text-xs truncate text-left ${
+                      isCurrent ? 'opacity-85' : 'text-white/75'
+                    }`}
+                    buttonClassName={
+                      isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
+                    }
+                  />
+                </span>
+              ) : (
+                <span
+                  className={`min-w-0 max-w-full block truncate text-xs text-left ${
+                    isCurrent ? 'opacity-85' : 'text-white/75'
                   }`}
-                  buttonClassName={
-                    isCurrent ? 'hover:opacity-100 hover:underline' : 'hover:text-white hover:underline'
-                  }
-                />
-              </span>
+                >
+                  {track.artist}
+                </span>
+              )}
               <span
                 className={`font-mono text-xs px-1 py-0.2 rounded-[var(--radius-sm)] border shrink-0 ${
                   isCurrent
-                    ? 'border-current/25 bg-black/10 opacity-80'
-                    : 'border-[var(--border-subtle)] bg-white/[0.04] text-white/70'
+                    ? 'border-current/25 bg-black/10 opacity-85'
+                    : 'border-[var(--border-subtle)] bg-white/[0.04] text-white/75'
                 }`}
               >
                 {track.source === 'audius'
@@ -569,16 +594,16 @@ const TrackRow = React.memo<TrackRowProps>(
                 </span>
               )}
             </div>
-            {track.recommendReason && (() => {
+            {isDesktop && track.recommendReason && (() => {
               const localizedReason = localizeRecommendReason(track.recommendReason, t);
               return (
                 <div
-                  className={`hidden sm:flex text-xs font-mono mt-0.5 truncate items-center gap-1 ${
-                    isCurrent ? 'opacity-65' : 'text-white/65'
+                  className={`flex text-xs font-mono mt-0.5 truncate items-center gap-1 ${
+                    isCurrent ? 'opacity-80' : 'text-white/70'
                   }`}
                   title={localizedReason}
                 >
-                  <Sparkles className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                  <Sparkles className="w-2.5 h-2.5 shrink-0 opacity-80" />
                   <span className="truncate">{localizedReason}</span>
                 </div>
               );
@@ -587,350 +612,362 @@ const TrackRow = React.memo<TrackRowProps>(
         </div>
 
         {/* Column 3: Album & Genre (lg+) */}
-        <div className="hidden lg:block w-36 shrink-0 min-w-0">
-          {albumGenreMeta.primaryIsGenreOnly ? (
-            <span
-              className={`text-xs font-mono uppercase block truncate ${
-                isCurrent ? 'opacity-70' : 'text-white/65'
-              }`}
-              title={albumGenreMeta.primary}
-            >
-              {albumGenreMeta.primary}
-            </span>
-          ) : (
-            <>
+        {isDesktop && (
+          <div className="hidden lg:block w-36 shrink-0 min-w-0">
+            {albumGenreMeta.primaryIsGenreOnly ? (
               <span
-                className={`text-xs block truncate ${
-                  isCurrent ? 'opacity-80' : 'text-white/60'
+                className={`text-xs font-mono uppercase block truncate ${
+                  isCurrent ? 'opacity-80' : 'text-white/70'
                 }`}
                 title={albumGenreMeta.primary}
               >
                 {albumGenreMeta.primary}
               </span>
-              {albumGenreMeta.secondary && (
+            ) : (
+              <>
                 <span
-                  className={`text-xs font-mono uppercase block truncate ${
-                    isCurrent ? 'opacity-55' : 'text-white/65'
+                  className={`text-xs block truncate ${
+                    isCurrent ? 'opacity-85' : 'text-white/75'
                   }`}
-                  title={albumGenreMeta.secondary}
+                  title={albumGenreMeta.primary}
                 >
-                  {albumGenreMeta.secondary}
+                  {albumGenreMeta.primary}
                 </span>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Column 4: BPM & Tags (lg+) */}
-        <div className="hidden lg:flex w-24 shrink-0 items-center gap-1.5">
-          <span
-            className={`font-mono text-xs px-2 py-0.5 rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 ${
-              isCurrent
-                ? 'bg-black/15 font-semibold'
-                : resolvedBpm > 0
-                ? 'bg-white/[0.06] text-white/60'
-                : 'bg-white/[0.04] text-white/65'
-            } ${resolvedBpm === 0 && isCurrent && isPlaying ? 'animate-pulse' : ''}`}
-            title={
-              resolvedBpm > 0
-                ? `${resolvedBpm} BPM`
-                : isCurrent && isPlaying
-                ? t('table.bpmAnalyzingTooltip')
-                : t('table.bpmNotAnalyzedTooltip')
-            }
-          >
-            {resolvedBpm > 0
-              ? `${resolvedBpm} BPM`
-              : isCurrent && isPlaying
-              ? '... BPM'
-              : '-- BPM'}
-          </span>
-        </div>
-
-        {/* Column 5: Desktop Quick Actions & Time (>= md only — zero collision on mobile) */}
-        <div className="hidden md:flex items-center justify-end gap-1 shrink-0">
-          {/* Playlist Reorder Up/Down (only when unfiltered manual playlist) */}
-          {canReorderHere && (
-            <div className="flex items-center gap-0.5 mr-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-              <button
-                type="button"
-                disabled={index === 0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onMoveRow(index, index - 1);
-                }}
-                className="p-1 rounded hover:bg-white/[0.1] disabled:opacity-25 transition-colors duration-150"
-                title={t('table.moveUp')}
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={index === totalCount - 1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onMoveRow(index, index + 1);
-                }}
-                className="p-1 rounded hover:bg-white/[0.1] disabled:opacity-25 transition-colors duration-150"
-                title={t('table.moveDown')}
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Explicit Remove from Playlist button */}
-          {hasPlaylistRemove && canRemovePlaylistRow && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemovePlaylistRow(track, index);
-              }}
-              className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-colors duration-150 ${
-                isCurrent
-                  ? 'hover:bg-black/15 hover:text-rose-700'
-                  : 'text-white/70 hover:text-rose-400 hover:bg-rose-500/15'
-              }`}
-              title={t('table.removeFromPlaylist')}
-              aria-label={t('table.removeFromPlaylist')}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Explicit Remove from Vault / Offline Cache button */}
-          {removeRowTooltip && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCustomRemoveRow(track, index);
-              }}
-              className={`p-1 rounded opacity-80 group-hover:opacity-100 transition-colors duration-150 ${
-                isCurrent
-                  ? 'hover:bg-black/15 hover:text-rose-700'
-                  : 'text-white/70 hover:text-rose-400 hover:bg-rose-500/15'
-              }`}
-              title={removeRowTooltip}
-              aria-label={removeRowTooltip}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Save to Vault */}
-          {(track.source === 'audius' ||
-            track.source === 'youtube' ||
-            track.source === 'soundcloud') && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSaveOnline(track);
-              }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-                isSavedOnline
-                  ? 'opacity-100 text-[var(--accent)]'
-                  : isCurrent
-                  ? 'text-[var(--accent-foreground)]/70 hover:bg-black/15'
-                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-              }`}
-              title={isSavedOnline ? t('table.savedInVaultTooltip') : t('table.saveToVaultTooltip')}
-            >
-              {rowFeedback === 'v' || isSavedOnline ? (
-                <BookmarkCheck className="w-3.5 h-3.5" />
-              ) : (
-                <BookmarkPlus className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {/* Radio */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStartRadio(track);
-            }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-              isCurrent
-                ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-            }`}
-            title={t('table.startRadioTooltip')}
-          >
-            <Radio className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Play Next */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlayNext(track);
-            }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-              isCurrent
-                ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-            }`}
-            title={t('table.playNextTooltip')}
-          >
-            {rowFeedback === 'next' ? (
-              <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-            ) : (
-              <CornerDownRight className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {/* Add to Queue */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddToQueue(track);
-            }}
-            className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-              isCurrent
-                ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-            }`}
-            title={t('table.addToQueueTooltip')}
-          >
-            {rowFeedback === 'q' ? (
-              <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-            ) : (
-              <ListPlus className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {/* Share Track */}
-          {!track.isLocal && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onShareTrack(track);
-              }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-                isCurrent
-                  ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-              }`}
-              title={t('table.shareTrackTooltip')}
-            >
-              {rowFeedback === 'sh' ? (
-                <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {/* Dislike */}
-          {(track.source === 'youtube' || track.id.startsWith('yt-') || !track.isLocal) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDislikeTrack(track);
-              }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-                isCurrent
-                  ? 'text-[var(--accent-foreground)]/75 hover:text-rose-600 hover:bg-black/15'
-                  : 'text-white/65 hover:text-rose-400 hover:bg-white/[0.08]'
-              }`}
-              title={t('table.dislikeTooltip')}
-            >
-              <ThumbsDown className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Add to Playlist Popover */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePlaylistMenu(track.id);
-              }}
-              className={`p-1 rounded opacity-0 group-hover:opacity-100 transition-colors duration-150 ${
-                isCurrent
-                  ? 'text-[var(--accent-foreground)]/75 hover:bg-black/15'
-                  : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-              }`}
-              title={t('table.addToPlaylistTooltip')}
-            >
-              {rowFeedback === 'pl' ? (
-                <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
-              ) : (
-                <FolderPlus className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            {isMenuOpen && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[#0c0c10]/[0.97] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
-              >
-                <div className="px-2 py-1 text-xs font-mono uppercase tracking-wider text-white/65 border-b border-[var(--border-subtle)] mb-1">
-                  {t('table.addToPlaylistHeader')}
-                </div>
-                {playlists.length === 0 ? (
-                  <div className="px-2 py-1.5 text-xs text-white/65 italic">
-                    {t('table.noPlaylistsYet')}
-                  </div>
-                ) : (
-                  playlists.map((pl) => {
-                    const alreadyIn = pl.tracks.some((pt) => pt.id === track.id);
-                    return (
-                      <button
-                        key={pl.id}
-                        onClick={() => onRequestAddToPlaylist(pl.id, track)}
-                        className="w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-xs text-white/75 hover:text-white hover:bg-white/[0.08] transition-colors duration-150"
-                      >
-                        <span className="truncate">{pl.name}</span>
-                        {alreadyIn && (
-                          <span className="font-mono text-xs text-[var(--accent)] shrink-0 ml-1.5">
-                            {t('table.inList')}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
+                {albumGenreMeta.secondary && (
+                  <span
+                    className={`text-xs font-mono uppercase block truncate ${
+                      isCurrent ? 'opacity-80' : 'text-white/70'
+                    }`}
+                    title={albumGenreMeta.secondary}
+                  >
+                    {albumGenreMeta.secondary}
+                  </span>
                 )}
-              </div>
+              </>
             )}
           </div>
+        )}
 
-          {/* Duration */}
-          <span
-            className={`font-mono text-xs ml-1.5 w-10 text-right ${
-              isCurrent ? 'opacity-80 font-bold' : 'text-white/70'
-            }`}
-          >
-            {formatDuration(resolvedDuration)}
-          </span>
-        </div>
+        {/* Column 4: BPM & Tags (lg+) */}
+        {isDesktop && (
+          <div className="hidden lg:flex w-24 shrink-0 items-center gap-1.5">
+            <span
+              className={`font-mono text-xs px-2 py-0.5 rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 ${
+                isCurrent
+                  ? 'bg-black/15 font-semibold'
+                  : resolvedBpm > 0
+                  ? 'bg-white/[0.06] text-white/75'
+                  : 'bg-white/[0.04] text-white/70'
+              } ${resolvedBpm === 0 && isCurrent && isPlaying ? 'animate-pulse' : ''}`}
+              title={
+                resolvedBpm > 0
+                  ? `${resolvedBpm} BPM`
+                  : isCurrent && isPlaying
+                  ? t('table.bpmAnalyzingTooltip')
+                  : t('table.bpmNotAnalyzedTooltip')
+              }
+            >
+              {resolvedBpm > 0
+                ? `${resolvedBpm} BPM`
+                : isCurrent && isPlaying
+                ? '... BPM'
+                : '-- BPM'}
+            </span>
+          </div>
+        )}
+
+        {/* Column 5: Desktop Quick Actions & Time (mounted lazily on hover/focus to keep DOM lean) */}
+        {isDesktop && (
+          <div className="flex items-center justify-end gap-1 shrink-0">
+            {/* Playlist Reorder Up/Down (only when unfiltered manual playlist) */}
+            {canReorderHere && isRowEngaged && (
+              <div className="flex items-center gap-0.5 mr-0.5">
+                <button
+                  type="button"
+                  disabled={index === 0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMoveRow(index, index - 1);
+                  }}
+                  className="p-1.5 rounded hover:bg-white/[0.1] disabled:opacity-35 transition-colors duration-150"
+                  title={t('table.moveUp')}
+                  aria-label={t('table.moveUp')}
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={index === totalCount - 1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMoveRow(index, index + 1);
+                  }}
+                  className="p-1.5 rounded hover:bg-white/[0.1] disabled:opacity-35 transition-colors duration-150"
+                  title={t('table.moveDown')}
+                  aria-label={t('table.moveDown')}
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Explicit Remove from Playlist button */}
+            {hasPlaylistRemove && canRemovePlaylistRow && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemovePlaylistRow(track, index);
+                }}
+                className={`p-1.5 rounded opacity-85 group-hover:opacity-100 transition-colors duration-150 ${
+                  isCurrent
+                    ? 'hover:bg-black/15 hover:text-rose-700'
+                    : 'text-white/75 hover:text-rose-400 hover:bg-rose-500/15'
+                }`}
+                title={t('table.removeFromPlaylist')}
+                aria-label={t('table.removeFromPlaylist')}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Explicit Remove from Vault / Offline Cache button */}
+            {removeRowTooltip && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCustomRemoveRow(track, index);
+                }}
+                className={`p-1.5 rounded opacity-85 group-hover:opacity-100 transition-colors duration-150 ${
+                  isCurrent
+                    ? 'hover:bg-black/15 hover:text-rose-700'
+                    : 'text-white/75 hover:text-rose-400 hover:bg-rose-500/15'
+                }`}
+                title={removeRowTooltip}
+                aria-label={removeRowTooltip}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Save to Vault (rendered when already saved or row engaged) */}
+            {(track.source === 'audius' ||
+              track.source === 'youtube' ||
+              track.source === 'soundcloud') &&
+              (isSavedOnline || isRowEngaged || rowFeedback === 'v') && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSaveOnline(track);
+                  }}
+                  className={`p-1.5 rounded transition-colors duration-150 ${
+                    isSavedOnline
+                      ? 'text-[var(--accent)]'
+                      : isCurrent
+                      ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                      : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                  title={isSavedOnline ? t('table.savedInVaultTooltip') : t('table.saveToVaultTooltip')}
+                  aria-label={isSavedOnline ? t('table.savedInVaultTooltip') : t('table.saveToVaultTooltip')}
+                >
+                  {rowFeedback === 'v' || isSavedOnline ? (
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                  ) : (
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
+            {/* Hover / Focus Action Strip */}
+            {(isRowEngaged || isMenuOpen || rowFeedback !== null) && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartRadio(track);
+                  }}
+                  className={`p-1.5 rounded transition-colors duration-150 ${
+                    isCurrent
+                      ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                      : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                  title={t('table.startRadioTooltip')}
+                  aria-label={t('table.startRadioTooltip')}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayNext(track);
+                  }}
+                  className={`p-1.5 rounded transition-colors duration-150 ${
+                    isCurrent
+                      ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                      : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                  title={t('table.playNextTooltip')}
+                  aria-label={t('table.playNextTooltip')}
+                >
+                  {rowFeedback === 'next' ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  ) : (
+                    <CornerDownRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToQueue(track);
+                  }}
+                  className={`p-1.5 rounded transition-colors duration-150 ${
+                    isCurrent
+                      ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                      : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                  title={t('table.addToQueueTooltip')}
+                  aria-label={t('table.addToQueueTooltip')}
+                >
+                  {rowFeedback === 'q' ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  ) : (
+                    <ListPlus className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {!track.isLocal && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onShareTrack(track);
+                    }}
+                    className={`p-1.5 rounded transition-colors duration-150 ${
+                      isCurrent
+                        ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                        : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title={t('table.shareTrackTooltip')}
+                    aria-label={t('table.shareTrackTooltip')}
+                  >
+                    {rowFeedback === 'sh' ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    ) : (
+                      <Share2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+
+                {(track.source === 'youtube' || track.id.startsWith('yt-') || !track.isLocal) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDislikeTrack(track);
+                    }}
+                    className={`p-1.5 rounded transition-colors duration-150 ${
+                      isCurrent
+                        ? 'text-[var(--accent-foreground)]/80 hover:text-rose-600 hover:bg-black/15'
+                        : 'text-white/75 hover:text-rose-400 hover:bg-white/[0.08]'
+                    }`}
+                    title={t('table.dislikeTooltip')}
+                    aria-label={t('table.dislikeTooltip')}
+                  >
+                    <ThumbsDown className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTogglePlaylistMenu(track.id);
+                    }}
+                    className={`p-1.5 rounded transition-colors duration-150 ${
+                      isCurrent
+                        ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
+                        : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title={t('table.addToPlaylistTooltip')}
+                    aria-label={t('table.addToPlaylistTooltip')}
+                  >
+                    {rowFeedback === 'pl' ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    ) : (
+                      <FolderPlus className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {isMenuOpen && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute right-0 top-full mt-1 w-48 rounded-[var(--radius-md)] bg-[#0c0c10]/[0.97] border border-[var(--border-active)] p-1.5 shadow-2xl z-50 text-left font-sans"
+                    >
+                      <div className="px-2 py-1 text-xs font-mono uppercase tracking-wider text-white/70 border-b border-[var(--border-subtle)] mb-1">
+                        {t('table.addToPlaylistHeader')}
+                      </div>
+                      {playlists.length === 0 ? (
+                        <div className="px-2 py-1.5 text-xs text-white/70 italic">
+                          {t('table.noPlaylistsYet')}
+                        </div>
+                      ) : (
+                        playlists.map((pl) => {
+                          const alreadyIn = pl.tracks.some((pt) => pt.id === track.id);
+                          return (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              onClick={() => onRequestAddToPlaylist(pl.id, track)}
+                              className="w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-xs text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors duration-150"
+                            >
+                              <span className="truncate">{pl.name}</span>
+                              {alreadyIn && (
+                                <span className="font-mono text-xs text-[var(--accent)] shrink-0 ml-1.5">
+                                  {t('table.inList')}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Duration */}
+            <span
+              className={`font-mono text-xs ml-1.5 w-10 text-right ${
+                isCurrent ? 'opacity-85 font-bold' : 'text-white/75'
+              }`}
+            >
+              {formatDuration(resolvedDuration)}
+            </span>
+          </div>
+        )}
 
         {/* Rightmost controls: Desktop Offline Download (>= md) + Like + Mobile Menu (< md) */}
         <div className="flex items-center justify-end gap-0.5 sm:gap-1 shrink-0">
-          {canDownload && (
+          {isDesktop && canDownload && (isOffline || isDownloading || isRowEngaged) && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleOffline(track, isOffline);
               }}
-              className={`hidden md:flex p-1 rounded transition-colors duration-150 items-center gap-0.5 ${
-                isOffline || isDownloading
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover:opacity-100'
-              } ${
+              className={`flex p-1.5 rounded transition-colors duration-150 items-center gap-0.5 ${
                 isCurrent
-                  ? 'opacity-85 hover:opacity-100 hover:bg-black/15'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
+                  ? 'opacity-90 hover:opacity-100 hover:bg-black/15'
+                  : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
               }`}
               title={
                 isDownloading
@@ -967,14 +1004,14 @@ const TrackRow = React.memo<TrackRowProps>(
           <button
             type="button"
             onClick={(e) => onToggleLike(track, e)}
-            className={`w-11 h-11 min-w-[44px] min-h-[44px] md:w-auto md:h-auto md:min-w-0 md:min-h-0 md:p-1.5 flex items-center justify-center rounded-[var(--radius-sm)] transition-transform active:scale-125 ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] md:w-7 md:h-7 md:min-w-[28px] md:min-h-[28px] md:p-1.5 flex items-center justify-center rounded-[var(--radius-sm)] transition-transform active:scale-125 ${
               isLiked
                 ? isCurrent
                   ? 'text-[var(--accent-foreground)]'
                   : 'text-[var(--accent)]'
                 : isCurrent
-                ? 'opacity-60 hover:opacity-100'
-                : 'text-white/65 hover:text-white'
+                ? 'opacity-80 hover:opacity-100'
+                : 'text-white/75 hover:text-white'
             }`}
             title={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
             aria-label={isLiked ? t('table.unlikeTooltip') : t('table.likeTooltip')}
@@ -987,22 +1024,24 @@ const TrackRow = React.memo<TrackRowProps>(
           </button>
 
           {/* Mobile More Action Sheet Trigger (< md only, 44x44px touch target) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenActionSheet(track, index);
-            }}
-            className={`md:hidden w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
-              isCurrent
-                ? 'text-[var(--accent-foreground)]/80 hover:bg-black/15'
-                : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-            }`}
-            title={t('table.trackActionsTooltip')}
-            aria-label={t('table.trackActionsTooltip')}
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
+          {!isDesktop && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenActionSheet(track, index);
+              }}
+              className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-150 ${
+                isCurrent
+                  ? 'text-[var(--accent-foreground)]/85 hover:bg-black/15'
+                  : 'text-white/75 hover:text-white hover:bg-white/[0.08]'
+              }`}
+              title={t('table.trackActionsTooltip')}
+              aria-label={t('table.trackActionsTooltip')}
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
       </div>
@@ -1017,10 +1056,12 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   title,
   showFilters = false,
   hideHeader = false,
+  priorityRowCount = 0,
   playlistReorder,
   onRemoveRow,
 }) => {
   const { t } = useTranslation();
+  const isDesktop = useIsDesktopViewport();
   const resolvedTitle = title ?? t('table.tracksDefaultTitle');
   const {
     currentTrackId,
@@ -1176,8 +1217,9 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   const downloadingSet = useMemo(() => new Set(downloadingTrackIds), [downloadingTrackIds]);
   const savedLibrarySet = useMemo(() => new Set(library.map((tr) => tr.id)), [library]);
 
-  const PROGRESSIVE_BATCH_SIZE = 80;
-  const [visibleCount, setVisibleCount] = useState(PROGRESSIVE_BATCH_SIZE);
+  const INITIAL_TRACK_BATCH_SIZE = 20;
+  const LOAD_MORE_TRACK_BATCH_SIZE = 30;
+  const [visibleCount, setVisibleCount] = useState(INITIAL_TRACK_BATCH_SIZE);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const displayedTracks = useMemo(() => {
@@ -1207,7 +1249,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   const firstTrackKey = tracks.length > 0 ? tracks[0].id : '';
   useEffect(() => {
     if (dragIdxRef.current !== null) return;
-    setVisibleCount(PROGRESSIVE_BATCH_SIZE);
+    setVisibleCount(INITIAL_TRACK_BATCH_SIZE);
   }, [title, selectedGenre, searchFilter, firstTrackKey]);
 
   const visibleTracks = useMemo(
@@ -1229,7 +1271,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
           setVisibleCount((prev) =>
-            Math.min(displayedTracks.length, prev + PROGRESSIVE_BATCH_SIZE)
+            Math.min(displayedTracks.length, prev + LOAD_MORE_TRACK_BATCH_SIZE)
           );
         }
       },
@@ -1506,14 +1548,16 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
       {/* Table Container */}
       <div className="w-full">
         {/* Header Columns (desktop only >= md; mobile stays Spotify-clean) */}
-        <div className="hidden md:flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-xs font-mono uppercase tracking-wider text-white/65 border-b border-white/[0.04]">
-          <div className="hidden sm:block w-7 text-center shrink-0">#</div>
-          <div className="min-w-0 flex-1">{t('table.colTitleArtist')}</div>
-          <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>
-          <div className="hidden lg:block w-24 shrink-0">BPM</div>
-          <div className="hidden md:block shrink-0 text-right pr-2">{t('table.colActionsTime')}</div>
-          <div className="w-16 md:w-14 text-right pr-1 shrink-0">{t('table.colFav')}</div>
-        </div>
+        {isDesktop && (
+          <div className="flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 text-xs font-mono uppercase tracking-wider text-white/70 border-b border-white/[0.04]">
+            <div className="w-7 text-center shrink-0">#</div>
+            <div className="min-w-0 flex-1">{t('table.colTitleArtist')}</div>
+            <div className="hidden lg:block w-36 shrink-0">{t('table.colAlbumGenre')}</div>
+            <div className="hidden lg:block w-24 shrink-0">BPM</div>
+            <div className="shrink-0 text-right pr-2">{t('table.colActionsTime')}</div>
+            <div className="w-16 md:w-14 text-right pr-1 shrink-0">{t('table.colFav')}</div>
+          </div>
+        )}
 
         {/* Track Rows */}
         <div className={compactMode ? 'space-y-0.5 mt-1' : 'space-y-1 mt-1'}>
@@ -1551,6 +1595,8 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
                   track={track}
                   index={index}
                   totalCount={displayedTracks.length}
+                  isDesktop={isDesktop}
+                  priorityCover={priorityRowCount > 0 && index < priorityRowCount}
                   compactMode={compactMode}
                   isCurrent={isCurrent}
                   isPlaying={isCurrent && isPlaying}
@@ -1607,9 +1653,20 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
             {hasMoreTracks && (
               <div
                 ref={loadMoreSentinelRef}
-                className="h-6 w-full"
-                aria-hidden="true"
-              />
+                className="flex items-center justify-center pt-2"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleCount((prev) =>
+                      Math.min(displayedTracks.length, prev + LOAD_MORE_TRACK_BATCH_SIZE)
+                    )
+                  }
+                  className="min-h-[44px] md:min-h-[32px] px-4 py-1.5 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-[background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  +{displayedTracks.length - visibleCount}
+                </button>
+              </div>
             )}
             </>
           )}

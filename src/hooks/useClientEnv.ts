@@ -50,6 +50,14 @@ export function useMediaQuery(query: string, serverFallback: boolean): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => serverFallback);
 }
 
+/**
+ * Hydration-safe desktop breakpoint hook (matches Tailwind md: >= 768px).
+ * Lets heavy desktop-only or mobile-only subtrees avoid mounting hidden duplicate DOM.
+ */
+export function useIsDesktopViewport(): boolean {
+  return useMediaQuery('(min-width: 768px)', true);
+}
+
 interface ClockChannel {
   now: number;
   listeners: Set<() => void>;

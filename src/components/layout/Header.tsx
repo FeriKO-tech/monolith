@@ -365,7 +365,7 @@ export const Header: React.FC = () => {
     <>
       <header
         style={{ transform: 'translateZ(0)', willChange: 'transform' }}
-        className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0 transition-colors duration-200"
+        className="sticky top-0 z-30 w-full max-w-full pt-[env(safe-area-inset-top)] h-[calc(3.5rem+env(safe-area-inset-top))] md:h-18 px-3 sm:px-6 flex items-center justify-between gap-2 overflow-hidden glass-panel border-0 border-b border-[var(--border-subtle)] hover:border-[var(--border-subtle)] shrink-0"
       >
         {/* LEFT: Mobile (Logo + ECHOLITH + Status Dot) / Desktop (Page Title) */}
         <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
@@ -482,7 +482,7 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setJamModalOpen(true)}
               title={t('sidebar.jamTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/80 hover:text-white transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-white transition-[background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <Radio className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.5} />
               <span className="hidden lg:inline text-xs font-mono text-white/85">
@@ -509,7 +509,7 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
-            className="hidden md:flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-all duration-200 group shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="hidden md:flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.2] transition-[background-color] duration-200 group shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             title={t('header.quickCommandTooltip')}
             aria-label={t('header.quickCommand')}
           >
@@ -540,10 +540,10 @@ export const Header: React.FC = () => {
                   onClick={() => setVisualizerMode(mode.id)}
                   title={mode.label}
                   aria-label={mode.label}
-                  className={`p-1.5 rounded-[var(--radius-sm)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`p-1.5 rounded-[var(--radius-sm)] transition-[background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     isSelected
                       ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--glow-shadow)]'
-                      : 'text-white/70 hover:text-white'
+                      : 'text-white/75 hover:text-white'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -558,7 +558,7 @@ export const Header: React.FC = () => {
             onClick={() => setGuideModalOpen(true)}
             title={t('guide.navTooltip')}
             aria-label={t('guide.navLabel')}
-            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-[var(--accent)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="hidden md:flex items-center justify-center h-8 w-8 rounded-[var(--radius-md)] bg-white/[0.05] hover:bg-[var(--accent)]/15 border border-[var(--border-subtle)] hover:border-[var(--border-active)] text-white/85 hover:text-[var(--accent)] transition-[background-color,color] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
               <path d="M7.5 4h9l2 2.5v11l-2 2.5h-9l-2-2.5v-11L7.5 4Z" stroke="currentColor" strokeWidth="1.6" />
@@ -575,7 +575,7 @@ export const Header: React.FC = () => {
             title={t('header.dspFx')}
             aria-label={t('header.dspFx')}
             aria-pressed={rightPanel === 'dsp'}
-            className={`hidden md:flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-all border whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+            className={`hidden md:flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-mono transition-[background-color,color] border whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               rightPanel === 'dsp'
                 ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                 : 'bg-white/[0.05] text-white/85 border-[var(--border-subtle)] hover:text-white hover:bg-white/[0.08]'
@@ -591,7 +591,7 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setAuthModalOpen(true)}
               title={t('sidebar.signInSyncTooltip')}
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-md)] bg-white/[0.04] hover:bg-white/[0.09] text-white/85 hover:text-white border border-[var(--border-subtle)] hover:border-[var(--border-active)] font-mono text-xs transition-[background-color,color] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/85 shrink-0" />
               <span>{t('header.localSignIn')}</span>

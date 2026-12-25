@@ -142,7 +142,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               }
               className={`w-full min-h-[44px] sm:min-h-0 pl-10 ${
                 searchQuery ? 'pr-[138px] sm:pr-[104px]' : 'pr-12'
-              } py-2.5 sm:py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-sm text-white placeholder-white/65 focus:outline-none focus:border-[var(--border-active)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors font-mono [&::-webkit-search-cancel-button]:hidden`}
+              } py-2.5 sm:py-2 rounded-[var(--radius-md)] bg-black/60 border border-[var(--border-subtle)] text-sm text-white placeholder-white/70 focus:outline-none focus:border-[var(--border-active)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] font-mono [&::-webkit-search-cancel-button]:hidden`}
             />
             <div className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
               {searchQuery && (
@@ -281,7 +281,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-3 py-2 md:py-1.5 rounded-[var(--radius-md)] text-xs font-mono tracking-wider uppercase transition-colors duration-150 whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-3 py-2 md:py-1.5 rounded-[var(--radius-md)] text-xs font-mono tracking-wider uppercase transition-[background-color,color] duration-150 whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   isActive
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                     : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'
@@ -313,7 +313,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 key={chip.id}
                 type="button"
                 onClick={() => onSelectFilter(chip.id)}
-                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-2.5 py-2 md:py-1 rounded-[var(--radius-pill)] text-xs font-mono uppercase tracking-wider transition-colors duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                className={`flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0 px-2.5 py-2 md:py-1 rounded-[var(--radius-pill)] text-xs font-mono uppercase tracking-wider transition-[background-color,color] duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   isActive
                     ? 'bg-[var(--accent)] text-[var(--accent-foreground)] font-bold border-[var(--accent)] shadow-[var(--glow-shadow)]'
                     : 'bg-white/[0.03] text-white/75 border-[var(--border-subtle)] hover:bg-white/[0.08] hover:text-white'

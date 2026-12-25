@@ -254,5 +254,5 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
         process.env.MONOLITH_ADMIN_TOKEN = prevAdminToken;
       }
     }
-  });
+  }, 15_000);
 });

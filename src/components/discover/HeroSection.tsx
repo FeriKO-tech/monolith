@@ -18,6 +18,7 @@ import { hasCalibratedTasteProfile } from '@/lib/tasteEngine';
 import { MiniEqualizer } from '@/components/ui/MiniEqualizer';
 import { triggerHaptic } from '@/lib/haptics';
 import { useTranslation } from '@/lib/i18n';
+import { useIsDesktopViewport } from '@/hooks/useClientEnv';
 
 /**
  * Mobile-only (< md) signature "My Wave" hero card.
@@ -61,6 +62,7 @@ export const HeroSection: React.FC = () => {
     }))
   );
   const { t } = useTranslation();
+  const isDesktop = useIsDesktopViewport();
   const [tasteCalibrated, setTasteCalibrated] = useState(true);
 
   const playlistsTrackCount = useMemo(
@@ -96,6 +98,8 @@ export const HeroSection: React.FC = () => {
     : t('discover.mobileWaveAutoSub');
 
   const showEmptyTasteNudge = isOnline && !tasteCalibrated && forYouBasedOn.length === 0;
+
+  if (isDesktop) return null;
 
   return (
     <div

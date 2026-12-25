@@ -1,6 +1,10 @@
 // Unified Cover Art URL Upgrade & High-Resolution Fallback Cascade
 // Isomorphic (safe for both Next.js Server API routes and Client React components).
 
+import { optimizeCoverUrl } from './coverUrl';
+
+export { optimizeCoverUrl };
+
 export type CoverSizePreset = 'thumb' | 'sm' | 'md' | 'lg' | 'xl';
 
 export interface CoverUpgradeOptions {
@@ -35,25 +39,22 @@ export function resolveCoverPreset(size: CoverSizePreset | number = 'lg'): Cover
   return 'xl';
 }
 
-function getTargetGooglePixels(
-  preset: CoverSizePreset,
-  dataSaver: boolean
-): number {
-  if (dataSaver) {
-    if (preset === 'thumb' || preset === 'sm') return 120;
-    if (preset === 'md') return 240;
-    return 480;
+function resolveTargetCssPixels(size: CoverSizePreset | number = 'lg'): number {
+  if (typeof size === 'number' && Number.isFinite(size) && size > 0) {
+    return size;
   }
-  switch (preset) {
+  switch (size) {
     case 'thumb':
+      return 44;
     case 'sm':
-      return 240; // Sharp on 2x/3x Retina list rows and dock mini-cover
+      return 48;
     case 'md':
-      return 544; // Sharp for ArtistView / AlbumView cards
+      return 160;
     case 'lg':
+      return 320;
     case 'xl':
     default:
-      return 800; // Full clarity in TheaterMode, hero banners, and ShareCardModal PNGs
+      return 544;
   }
 }
 
@@ -108,35 +109,8 @@ export function upgradeCoverUrl(
 
   // 1. Google / YouTube Music square album covers & artist avatars/banners
   if (GOOGLE_ART_HOSTS.has(host)) {
-    const targetPx = getTargetGooglePixels(preset, dataSaver);
-
-    // Already requested original full-size (=s0)
-    if (/=s0(?=$|[?#&])/i.test(url)) {
-      return url;
-    }
-
-    // Handle =wNNN-hNNN... (preserves aspect ratio for wide artist banners!)
-    const whMatch = url.match(/=w(\d+)-h(\d+)([^/?#&]*)/i);
-    if (whMatch) {
-      const origW = Number.parseInt(whMatch[1], 10) || targetPx;
-      const origH = Number.parseInt(whMatch[2], 10) || targetPx;
-      const isWideBanner = origW > origH * 1.2;
-
-      if (isWideBanner) {
-        const bannerW = dataSaver ? Math.min(origW, 640) : Math.max(origW, targetPx === 800 ? 1200 : targetPx);
-        const bannerH = Math.max(120, Math.round(bannerW * (origH / origW)));
-        return url.replace(/=w\d+-h\d+[^/?#&]*/i, `=w${bannerW}-h${bannerH}-l90-rj`);
-      }
-
-      return url.replace(/=w\d+-h\d+[^/?#&]*/i, `=w${targetPx}-h${targetPx}-l90-rj`);
-    }
-
-    // Handle =sNNN...
-    if (/=s\d+[^/?#&]*/i.test(url)) {
-      return url.replace(/=s\d+[^/?#&]*/i, `=s${targetPx}-c-k-c0x00ffffff-no-rj`);
-    }
-
-    return url;
+    const targetCssPx = resolveTargetCssPixels(size);
+    return optimizeCoverUrl(url, targetCssPx, { dataSaver });
   }
 
   // 2. YouTube video thumbnails (i.ytimg.com / img.youtube.com)
@@ -221,7 +195,7 @@ export function buildCoverCascade(
     const host = parseHostSafe(raw);
 
     if (host && GOOGLE_ART_HOSTS.has(host)) {
-      const upgraded = upgradeCoverUrl(raw, preset, { dataSaver });
+      const upgraded = upgradeCoverUrl(raw, size, { dataSaver });
       pushUnique(upgraded);
       // Keep original URL right behind as fallback in case a specific resize token fails
       if (raw !== upgraded) {

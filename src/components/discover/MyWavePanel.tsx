@@ -3,6 +3,7 @@
 import React from 'react';
 import { Compass, Loader2, Moon, Play, RefreshCw, Repeat, Sparkles, Zap } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n';
+import { useIsDesktopViewport } from '@/hooks/useClientEnv';
 import type { GreetingKey, MixMode, ProviderTab } from './discoverHelpers';
 
 interface MyWaveDesktopBarProps {
@@ -43,6 +44,8 @@ export const MyWaveDesktopBar: React.FC<MyWaveDesktopBarProps> = ({
   onRefresh,
 }) => {
   const { t } = useTranslation();
+  const isDesktop = useIsDesktopViewport();
+  if (!isDesktop) return null;
 
   return (
     <div

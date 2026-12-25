@@ -68,16 +68,9 @@ export function ensureFirebaseAuthWired(): void {
   }
 }
 
-/**
- * Returns true only when there is concrete evidence of an existing/prior session,
- * an in-flight OAuth redirect, or a cloud/social deep link (?jam=, ?collab=, ?share=, ?friend=, ?invite=).
- * Clean guests with no auth or deep-link signals skip downloading firebase/auth and firebase/firestore
- * until they explicitly interact with a cloud feature.
- */
-export function hasFirebaseAuthBootSignal(): boolean {
+export function hasUrgentFirebaseBootSignal(): boolean {
   if (typeof window === 'undefined') return false;
-  if (hasAuthSessionHint() || hasAuthRedirectPending()) return true;
-  if (getLastSignedInUid()) return true;
+  if (hasAuthRedirectPending()) return true;
   if (getPendingInviteCode()) return true;
   if (getLastActiveJamRoomIdSync()) return true;
   if (
@@ -104,6 +97,19 @@ export function hasFirebaseAuthBootSignal(): boolean {
     }
   } catch {}
   return false;
+}
+
+/**
+ * Returns true only when there is concrete evidence of an existing/prior session,
+ * an in-flight OAuth redirect, or a cloud/social deep link (?jam=, ?collab=, ?share=, ?friend=, ?invite=).
+ * Clean guests with no auth or deep-link signals skip downloading firebase/auth and firebase/firestore
+ * until they explicitly interact with a cloud feature.
+ */
+export function hasFirebaseAuthBootSignal(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (hasAuthSessionHint()) return true;
+  if (getLastSignedInUid()) return true;
+  return hasUrgentFirebaseBootSignal();
 }
 
 export function loadFirebaseModule(): Promise<FirebaseModule> {
@@ -174,13 +180,40 @@ export function registerCloudSyncHooksLazy(hooks: {
   }
 }
 
-export function startCloudSyncLazy(
+let deferredCloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let deferredCloudSyncIdleId: number | null = null;
+let deferredCloudSyncRequest: {
+  uid: string;
+  options?: {
+    expectGuestMigration?: boolean;
+    onGuestMigrationSynced?: () => void;
+  };
+} | null = null;
+
+function clearDeferredCloudSyncTimers(): void {
+  if (deferredCloudSyncTimer !== null) {
+    clearTimeout(deferredCloudSyncTimer);
+    deferredCloudSyncTimer = null;
+  }
+  if (
+    deferredCloudSyncIdleId !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelIdleCallback === 'function'
+  ) {
+    window.cancelIdleCallback(deferredCloudSyncIdleId);
+    deferredCloudSyncIdleId = null;
+  }
+}
+
+function startCloudSyncImmediately(
   uid: string,
   options?: {
     expectGuestMigration?: boolean;
     onGuestMigrationSynced?: () => void;
   }
 ): void {
+  clearDeferredCloudSyncTimers();
+  deferredCloudSyncRequest = null;
   if (loadedCloudSync) {
     bindPendingCloudSyncListeners(loadedCloudSync);
     loadedCloudSync.startCloudSync(uid, options);
@@ -191,19 +224,65 @@ export function startCloudSyncLazy(
   });
 }
 
+function promoteDeferredCloudSyncIfPending(): void {
+  if (!deferredCloudSyncRequest) return;
+  const req = deferredCloudSyncRequest;
+  startCloudSyncImmediately(req.uid, req.options);
+}
+
+export function startCloudSyncLazy(
+  uid: string,
+  options?: {
+    expectGuestMigration?: boolean;
+    onGuestMigrationSynced?: () => void;
+    deferMs?: number;
+  }
+): void {
+  const deferMs = options?.deferMs ?? 0;
+  const syncOptions = {
+    expectGuestMigration: options?.expectGuestMigration,
+    onGuestMigrationSynced: options?.onGuestMigrationSynced,
+  };
+
+  if (deferMs <= 0 || typeof window === 'undefined') {
+    startCloudSyncImmediately(uid, syncOptions);
+    return;
+  }
+
+  clearDeferredCloudSyncTimers();
+  deferredCloudSyncRequest = { uid, options: syncOptions };
+  deferredCloudSyncTimer = setTimeout(() => {
+    deferredCloudSyncTimer = null;
+    const run = () => {
+      deferredCloudSyncIdleId = null;
+      if (deferredCloudSyncRequest?.uid !== uid) return;
+      startCloudSyncImmediately(uid, syncOptions);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      deferredCloudSyncIdleId = window.requestIdleCallback(run, { timeout: 500 });
+    } else {
+      run();
+    }
+  }, deferMs);
+}
+
 export function stopCloudSyncLazy(): void {
+  clearDeferredCloudSyncTimers();
+  deferredCloudSyncRequest = null;
   if (loadedCloudSync) {
     loadedCloudSync.stopCloudSync();
   }
 }
 
 export function scheduleCloudSyncLazy(): void {
+  promoteDeferredCloudSyncIfPending();
   if (loadedCloudSync) {
     loadedCloudSync.scheduleCloudSync();
   }
 }
 
 export function flushCloudSyncNowLazy(): Promise<boolean> {
+  promoteDeferredCloudSyncIfPending();
   if (loadedCloudSync) {
     return loadedCloudSync.flushCloudSyncNow();
   }
@@ -211,6 +290,7 @@ export function flushCloudSyncNowLazy(): Promise<boolean> {
 }
 
 export function writePlaybackStateNowLazy(payload: CloudPlaybackState): void {
+  promoteDeferredCloudSyncIfPending();
   if (loadedCloudSync) {
     loadedCloudSync.writePlaybackStateNow(payload);
     return;
