@@ -46,7 +46,7 @@
     "three": "^0.187.0",
     "undici": "^7.30.5",
     "youtubei.js": "^18.3.0",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
