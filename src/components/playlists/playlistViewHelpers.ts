@@ -2,7 +2,7 @@
 import type { Playlist, TrackItem } from '@/lib/store';
 import type { CollabPlaylistDoc } from '@/lib/collabPlaylists';
 import type { PlaylistImportProvider, PlaylistImportSource } from '@/lib/playlistSync';
-import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
+import { canRemoveCollabTrackItem, hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import type { TranslationKey } from '@/lib/i18n';
 
 export type PlaylistSortMode =
@@ -145,8 +145,7 @@ export function canRemoveCollabTrack(
   trackIndex: number,
   uid?: string | null
 ): boolean {
-  if (!uid || trackIndex < 0 || trackIndex >= collabDoc.tracks.length) return false;
-  return collabDoc.ownerUid === uid;
+  return canRemoveCollabTrackItem(collabDoc, trackIndex, uid);
 }
 
 export function classifyImportedTrackSource(

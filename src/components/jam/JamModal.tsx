@@ -37,7 +37,7 @@ import {
 } from '@/lib/jamEngine';
 import { resolveApiUrl } from '@/lib/streamNode';
 import { searchAudiusDirect } from '@/lib/directProviders';
-import { hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
+import { canRemoveJamQueueItem, hydrateSocialTrack } from '@/lib/firestoreSocialUtils';
 import { CoverArt } from '@/components/ui/CoverArt';
 import { useTranslation } from '@/lib/i18n';
 import { SupporterBadge } from '@/components/support/SupporterBadge';
@@ -1018,7 +1018,7 @@ export const JamModal: React.FC = () => {
                         ) : (
                           jamRoom.queue.map((item, idx) => {
                             const isActive = jamRoom.currentTrack?.id === item.id;
-                            const canRemove = isHost || jamRoom.allowGuestControl;
+                            const canRemove = canRemoveJamQueueItem(jamRoom, idx, authUser?.uid);
                             return (
                               <div
                                 key={`${item.id}-${idx}`}

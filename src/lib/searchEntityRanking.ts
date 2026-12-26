@@ -85,7 +85,7 @@ const EXTRA_GENERIC_ARTIST_RE =
   /^(?:youtube(?:\s*(?:music|audio|artist|creator))?|soundcloud(?:\s*artist)?|audius(?:\s*creator)?|spotify|release|various(?:\s*artists?)?|unknown(?:\s*artist)?|music|audio|official|topic|lyrics?|remix(?:es)?|prod\.?|beats?)$/i;
 
 const JUNK_PLAYLIST_TITLE_RE =
-  /\b(?:baby\s+monkeys?|monkeys?|funny\s+(?:cats?|dogs?|animals?|videos?|moments?)|pranks?|fail(?:s|ure)?\s+compilation|gameplay|walkthrough|let'?s\s+play|full\s+movie|episodes?\s+\d+|podcasts?|breaking\s+news|tutorials?|unboxing|mukbang|cooking|recipes?|daily\s+vlogs?|cartoons?|nursery\s+rhymes?|audiobooks?|lectures?|asmr\s+eating|приколы|мультики|прохождение|подкаст(?:ы)?|рецепты|влог(?:и)?|уроки)\b/i;
+  /(?<![\p{L}\p{N}])(?:baby\s+monkeys?|monkeys?|funny\s+(?:cats?|dogs?|animals?|videos?|moments?)|pranks?|fail(?:s|ure)?\s+compilation|gameplay|walkthrough|let'?s\s+play|full\s+movie|episodes?\s+\d+|podcasts?|breaking\s+news|tutorials?|unboxing|mukbang|cooking|recipes?|daily\s+vlogs?|cartoons?|nursery\s+rhymes?|audiobooks?|lectures?|asmr\s+eating|приколы|мультики|прохождение|подкаст(?:ы)?|рецепты|влог(?:и)?|уроки)(?![\p{L}\p{N}])/iu;
 
 const TITLE_FEAT_RE =
   /(?:[\(\[\{]\s*|\s+)(?:feat\.?|ft\.?|featuring|with|prod\.?\s*(?:by)?|при\s+уч\.?)\s+([^)\]\}\-–—|]+)/gi;

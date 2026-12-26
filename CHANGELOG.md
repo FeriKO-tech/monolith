@@ -12,7 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Cross-Origin-Opener-Policy: same-origin-allow-popups` header synchronized across `src/lib/security/csp.ts`, `firebase.json` (both hosting targets), and `next.config.ts`, verified by unit tests.
 - Built-in SQLite `PRAGMA integrity_check` verification in `scripts/decrypt-backup.mjs` with an end-to-end CLI encryption/decryption roundtrip test in `tests/db/telegramBackup.test.ts`.
 - Persistent SQLite WAL CSP violation telemetry (`src/lib/security/cspReports.ts`), authenticated `/api/account/delete` endpoint with RS256 Firebase ID token verification, AES-256-GCM encrypted Telegram SQLite backups, and `/privacy` policy page.
-- Dedicated unit test suites covering `uiSlice`, `librarySlice`, `socialSlice`, `streamNode`, `trackTableHelpers`, and `discordPresenceHelpers`, raising global Vitest thresholds (`17%` lines / `16%` statements / `16%` functions / `14%` branches) and enforcing 12 per-file coverage gates.
+- v2 Firestore subcollections for Jam (`jamRooms/{roomId}/queueItems/{itemId}`) and Collaborative Playlists (`collabPlaylists/{collabId}/trackItems/{itemId}`) with dual-read legacy compatibility, strict per-item ownership rules in `firestore.rules`, UI/store parity allowing members to remove tracks they personally added, and real Firestore Emulator tests (`npm run test:rules`).
+- Dedicated unit test suites covering `lyricsUtils`, `searchEntityRanking`, `playlistSync`, `spotifyCatalog`, `cloudSync`, `storage`, `themeEngine`, `ytHeadChunkCache`, `proxyResponse`, `youtubeDiskCache`, `catalogStream`, `shutdown`, `uiSlice`, `librarySlice`, `socialSlice`, `streamNode`, `trackTableHelpers`, and `discordPresenceHelpers`, raising global Vitest thresholds (`23%` lines / `22%` statements / `21%` functions / `19%` branches) and enforcing 22 per-file coverage gates.
 - Unified `MusicSource` provider interface (`youtube`, `soundcloud`, `spotify`, `audius`) and reusable 3-state `CircuitBreaker` (`src/lib/music/`) wired into `/api/music/search` with `providerBreakers` telemetry in `/api/health` and `/api/admin/status`.
 - Scoped ESLint layer boundary rules (`no-restricted-imports`, `max-lines: 800`) in `eslint.config.mjs` preventing `src/lib/**` from importing UI/App Router modules and `src/components/**` from importing API routes or server-only Node packages.
 - Open-source and release documentation: `LICENSE` (MIT), `SECURITY.md`, `CHANGELOG.md`, Zero-Config local startup guide, and unit tests for zero-config Firebase startup, `CircuitBreaker`, `MusicSource`, SoundCloud helpers, and YouTube Music node parsers.
@@ -28,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Grouped `.env.example` into clear optional local-dev, Firebase, VPS Node, and optional integration sections.
 
 ### Fixed
+- Fixed Unicode word-boundary matching in `src/lib/searchEntityRanking.ts` so Cyrillic non-music junk playlists are filtered reliably alongside English terms.
 - Hardened WebKit/Safari Offline Vault playback by synchronously priming `AudioContext` and audio decks on user gesture before async playback transitions.
 - Pinned `undici@7` and routed `ytProxy.ts` and `soundcloudHlsCache.ts` through `undici.fetch` for Node 22 `Agent`/`ProxyAgent` dispatcher compatibility.
 - Updated the CI `firestore-rules` job to Java 25 for compatibility with current `firebase-tools` emulator builds.

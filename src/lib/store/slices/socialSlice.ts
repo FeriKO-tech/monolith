@@ -4,6 +4,7 @@ import audioEngine from '../../audioEngine';
 import type { HandoffTrackSnapshot } from '../../cloudSync';
 import { getHealthyAudiusHost } from '../../directProviders';
 import {
+  canRemoveJamQueueItem,
   formatFirestoreSocialError,
   getDisplayNameForUser,
   hydrateSocialTrack,
@@ -752,9 +753,7 @@ export const createSocialSlice: MonolithSliceCreator<SocialSlice> = (set, get) =
   removeTrackFromJam: async (index) => {
     const { jamRoom, authUser } = get();
     if (!jamRoom || !authUser) return;
-    if (index < 0 || index >= jamRoom.queue.length) return;
-    const isHost = jamRoom.hostUid === authUser.uid;
-    if (!isHost && !jamRoom.allowGuestControl) return;
+    if (!canRemoveJamQueueItem(jamRoom, index, authUser.uid)) return;
     try {
       const jam = await loadJamEngineModule();
       await jam.removeTrackFromJamRoom(jamRoom.roomId, jamRoom.queue, index);

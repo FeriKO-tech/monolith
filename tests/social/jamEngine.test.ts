@@ -2,8 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TrackItem } from '@/lib/store';
 
 interface MockSnap {
+  id: string;
   exists: () => boolean;
   data: () => Record<string, unknown> | undefined;
+}
+
+interface MockCollectionSnap {
+  forEach: (cb: (d: MockSnap) => void) => void;
 }
 
 const firestoreMocks = vi.hoisted(() => {
@@ -12,11 +17,31 @@ const firestoreMocks = vi.hoisted(() => {
     string,
     { onNext: (snap: MockSnap) => void; onError?: (err: unknown) => void; unsub: ReturnType<typeof vi.fn> }
   >();
+  const collectionSnapshotCallbacks = new Map<
+    string,
+    { onNext: (snap: MockCollectionSnap) => void; onError?: (err: unknown) => void; unsub: ReturnType<typeof vi.fn> }
+  >();
 
   const makeSnap = (path: string): MockSnap => ({
+    id: path.split('/').pop() || path,
     exists: () => docs.has(path),
     data: () => (docs.has(path) ? structuredClone(docs.get(path)) : undefined),
   });
+
+  const makeCollectionSnap = (colPath: string): MockCollectionSnap => {
+    const prefix = `${colPath}/`;
+    const matches: MockSnap[] = [];
+    for (const [k] of docs) {
+      if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) {
+        matches.push(makeSnap(k));
+      }
+    }
+    return {
+      forEach: (cb) => {
+        matches.forEach(cb);
+      },
+    };
+  };
 
   const applyPatch = (target: Record<string, unknown>, patch: Record<string, unknown>) => {
     const next = structuredClone(target);
@@ -49,26 +74,71 @@ const firestoreMocks = vi.hoisted(() => {
   return {
     docs,
     snapshotCallbacks,
+    collectionSnapshotCallbacks,
     makeSnap,
+    makeCollectionSnap,
     applyPatch,
-    doc: vi.fn((_db: unknown, col: string, id: string) => ({ path: `${col}/${id}`, id })),
+    collection: vi.fn((_db: unknown, ...segments: string[]) => ({
+      __isCollection: true,
+      path: segments.join('/'),
+    })),
+    doc: vi.fn((_db: unknown, ...segments: string[]) => ({
+      path: segments.join('/'),
+      id: segments[segments.length - 1],
+    })),
     getDoc: vi.fn(async (ref: { path: string }) => makeSnap(ref.path)),
+    getDocs: vi.fn(async (ref: { path: string }) => makeCollectionSnap(ref.path)),
     setDoc: vi.fn(async (ref: { path: string }, data: Record<string, unknown>) => {
       docs.set(ref.path, structuredClone(data));
+    }),
+    deleteDoc: vi.fn(async (ref: { path: string }) => {
+      docs.delete(ref.path);
     }),
     updateDoc: vi.fn(async (ref: { path: string }, patch: Record<string, unknown>) => {
       const existing = docs.get(ref.path) || {};
       docs.set(ref.path, applyPatch(existing, patch));
     }),
+    writeBatch: vi.fn(() => {
+      const ops: Array<() => void> = [];
+      return {
+        set: (ref: { path: string }, data: Record<string, unknown>) => {
+          ops.push(() => docs.set(ref.path, structuredClone(data)));
+        },
+        update: (ref: { path: string }, patch: Record<string, unknown>) => {
+          ops.push(() => {
+            const existing = docs.get(ref.path) || {};
+            docs.set(ref.path, applyPatch(existing, patch));
+          });
+        },
+        delete: (ref: { path: string }) => {
+          ops.push(() => docs.delete(ref.path));
+        },
+        commit: async () => {
+          ops.forEach((fn) => fn());
+        },
+      };
+    }),
     deleteField: vi.fn(() => ({ __delete: true })),
     onSnapshot: vi.fn(
       (
-        ref: { path: string },
-        onNext: (snap: MockSnap) => void,
+        ref: { path: string; __isCollection?: boolean },
+        onNext: (snap: unknown) => void,
         onError?: (err: unknown) => void
       ) => {
         const unsub = vi.fn();
-        snapshotCallbacks.set(ref.path, { onNext, onError, unsub });
+        if (ref.__isCollection) {
+          collectionSnapshotCallbacks.set(ref.path, {
+            onNext: onNext as (snap: MockCollectionSnap) => void,
+            onError,
+            unsub,
+          });
+        } else {
+          snapshotCallbacks.set(ref.path, {
+            onNext: onNext as (snap: MockSnap) => void,
+            onError,
+            unsub,
+          });
+        }
         return unsub;
       }
     ),
@@ -104,10 +174,14 @@ const firebaseMockState = vi.hoisted(() => ({
 }));
 
 vi.mock('firebase/firestore', () => ({
+  collection: firestoreMocks.collection,
   doc: firestoreMocks.doc,
   getDoc: firestoreMocks.getDoc,
+  getDocs: firestoreMocks.getDocs,
   setDoc: firestoreMocks.setDoc,
+  deleteDoc: firestoreMocks.deleteDoc,
   updateDoc: firestoreMocks.updateDoc,
+  writeBatch: firestoreMocks.writeBatch,
   deleteField: firestoreMocks.deleteField,
   onSnapshot: firestoreMocks.onSnapshot,
   runTransaction: firestoreMocks.runTransaction,
@@ -176,6 +250,7 @@ describe('jamEngine - room lifecycle, queue sync, chat/reactions, vote-skip, and
     vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
     firestoreMocks.docs.clear();
     firestoreMocks.snapshotCallbacks.clear();
+    firestoreMocks.collectionSnapshotCallbacks.clear();
     vi.clearAllMocks();
     firebaseMockState.isFirebaseConfigured = true;
     firebaseMockState.db = { __mockDb: true };
@@ -372,7 +447,7 @@ describe('jamEngine - room lifecycle, queue sync, chat/reactions, vote-skip, and
     const t1 = toJamTrackItem(makeTrack('t1'), { uid: 'host-1', name: 'Host' })!;
     const t2 = toJamTrackItem(makeTrack('t2'), { uid: 'host-1', name: 'Host' })!;
 
-    await createJamRoomSession({
+    const created = await createJamRoomSession({
       host: { uid: 'host-1', name: 'Host' },
       currentTrack: makeTrack('t1'),
       isPlaying: true,
@@ -381,10 +456,13 @@ describe('jamEngine - room lifecycle, queue sync, chat/reactions, vote-skip, and
       onRoomUpdate: vi.fn(),
       onError: vi.fn(),
     });
-    const roomId = Array.from(firestoreMocks.docs.keys())[0].replace('jamRooms/', '');
-    // Trigger snapshot to prime lastRoomDiffSnapshot
+    const roomId = created.roomId;
+    // Trigger snapshots to prime lastRoomDiffSnapshot
     firestoreMocks.snapshotCallbacks.get(`jamRooms/${roomId}`)?.onNext(
       firestoreMocks.makeSnap(`jamRooms/${roomId}`)
+    );
+    firestoreMocks.collectionSnapshotCallbacks.get(`jamRooms/${roomId}/queueItems`)?.onNext(
+      firestoreMocks.makeCollectionSnap(`jamRooms/${roomId}/queueItems`)
     );
     firestoreMocks.updateDoc.mockClear();
 
@@ -404,7 +482,7 @@ describe('jamEngine - room lifecycle, queue sync, chat/reactions, vote-skip, and
     await Promise.resolve();
     expect(firestoreMocks.updateDoc).toHaveBeenCalledTimes(1);
 
-    // Queue append & remove
+    // v2 subcollection queue append & remove
     expect(await appendTrackToJamRoom(roomId, [t1, t2], makeTrack('t3'), { uid: 'g1', name: 'Guest' })).toBe(true);
     await expect(
       appendTrackToJamRoom(roomId, [], makeTrack('loc1', { streamUrl: '', isLocal: true }), {
@@ -413,11 +491,18 @@ describe('jamEngine - room lifecycle, queue sync, chat/reactions, vote-skip, and
       })
     ).rejects.toThrow(/Local audio files/i);
 
-    const queued = (firestoreMocks.docs.get(`jamRooms/${roomId}`) as unknown as JamRoomDoc).queue;
-    expect(queued.map((x) => x.id)).toContain('t3');
-    await removeTrackFromJamRoom(roomId, queued, queued.length - 1);
-    const afterRemove = (firestoreMocks.docs.get(`jamRooms/${roomId}`) as unknown as JamRoomDoc).queue;
-    expect(afterRemove.map((x) => x.id)).not.toContain('t3');
+    const subPrefix = `jamRooms/${roomId}/queueItems/`;
+    const subQueueEntries = Array.from(firestoreMocks.docs.entries())
+      .filter(([k]) => k.startsWith(subPrefix))
+      .map(([, v]) => v as unknown as JamRoomDoc['queue'][number])
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+    expect(subQueueEntries.map((x) => x.id)).toContain('t3');
+    const addedIdx = subQueueEntries.findIndex((x) => x.id === 't3');
+    await removeTrackFromJamRoom(roomId, subQueueEntries, addedIdx);
+    const remainingIds = Array.from(firestoreMocks.docs.entries())
+      .filter(([k]) => k.startsWith(subPrefix))
+      .map(([, v]) => (v as { id: string }).id);
+    expect(remainingIds).not.toContain('t3');
 
     // Chat sanitization & 1000ms spam cooldown
     vi.advanceTimersByTime(2000);

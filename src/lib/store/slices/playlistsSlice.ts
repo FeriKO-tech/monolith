@@ -6,6 +6,7 @@ import {
   scheduleCloudSyncLazy as scheduleCloudSync,
 } from '../cloudBridge';
 import {
+  canRemoveCollabTrackItem,
   formatFirestoreSocialError,
   getDisplayNameForUser,
   hydrateSocialTrack,
@@ -1051,7 +1052,7 @@ export const createPlaylistsSlice: MonolithSliceCreator<PlaylistsSlice> = (set, 
     const { authUser, collabPlaylists } = get();
     if (!authUser) return;
     const targetDoc = collabPlaylists.find((c) => c.id === collabId);
-    if (!targetDoc || targetDoc.ownerUid !== authUser.uid) {
+    if (!targetDoc || !canRemoveCollabTrackItem(targetDoc, index, authUser.uid)) {
       return;
     }
     const item = targetDoc.tracks[index];

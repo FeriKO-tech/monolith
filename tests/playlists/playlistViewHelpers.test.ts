@@ -173,6 +173,20 @@ describe('playlistViewHelpers - filtering, sorting, duplicates, covers, and coll
     expect(canRemoveCollabTrack(collabDoc, 1, 'guest-uid')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, 1, 'outsider')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, -1, 'owner-uid')).toBe(false);
+
+    // v2 subcollection items allow members to remove tracks they personally added
+    const v2CollabDoc: CollabPlaylistDoc = {
+      ...collabDoc,
+      tracksSchemaVersion: 2,
+      tracks: [
+        { ...collabDoc.tracks[0], trackItemId: 'cti-guest-1', order: 1000 },
+        { ...collabDoc.tracks[1], trackItemId: 'cti-owner-1', order: 2000 },
+      ],
+    };
+    expect(canRemoveCollabTrack(v2CollabDoc, 0, 'guest-uid')).toBe(true);
+    expect(canRemoveCollabTrack(v2CollabDoc, 1, 'guest-uid')).toBe(false);
+    expect(canRemoveCollabTrack(v2CollabDoc, 0, 'owner-uid')).toBe(true);
+    expect(canRemoveCollabTrack(v2CollabDoc, 0, 'outsider')).toBe(false);
     expect(canRemoveCollabTrack(collabDoc, 0, null)).toBe(false);
 
     expect(classifyImportedTrackSource(makeTrack('sp-1', { catalogMeta: true }))).toBe('catalog');

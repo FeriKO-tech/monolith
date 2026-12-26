@@ -2,19 +2,24 @@
 'use client';
 
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteField,
   onSnapshot,
   runTransaction,
+  writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { createSecureId } from './secureId';
 import {
   SocialTrackSnapshot,
+  mergeOrderedSocialItems,
   sanitizeForFirestore,
   toSocialTrackSnapshot,
   formatFirestoreSocialError,
@@ -34,6 +39,8 @@ export interface JamTrackItem extends SocialTrackSnapshot {
   addedByUid: string;
   addedByName: string;
   addedAt: number;
+  queueItemId?: string;
+  order?: number;
 }
 
 export interface JamChatMessage {
@@ -72,6 +79,7 @@ export interface JamRoomDoc {
   positionSec: number;
   positionUpdatedAt: number;
   queue: JamTrackItem[];
+  queueSchemaVersion?: number;
   participants: Record<string, JamParticipant>;
   messages?: JamChatMessage[];
   lastReaction?: JamReactionEvent | null;
@@ -154,6 +162,9 @@ export async function checkJamRoomStillActive(
 }
 
 let activeRoomUnsub: Unsubscribe | null = null;
+let activeQueueUnsub: Unsubscribe | null = null;
+let latestRawRoomDoc: JamRoomDoc | null = null;
+let latestSubQueueItems: JamTrackItem[] = [];
 let jamSessionGen = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let visibilityCleanup: (() => void) | null = null;
@@ -289,6 +300,14 @@ function clearJamRoomResources(): void {
     } catch {}
     activeRoomUnsub = null;
   }
+  if (activeQueueUnsub) {
+    try {
+      activeQueueUnsub();
+    } catch {}
+    activeQueueUnsub = null;
+  }
+  latestRawRoomDoc = null;
+  latestSubQueueItems = [];
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -381,19 +400,70 @@ function startHeartbeat(
   }
 }
 
+function parseJamQueueSnapshot(snap: {
+  forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
+}): JamTrackItem[] {
+  const items: JamTrackItem[] = [];
+  snap.forEach((docSnap) => {
+    const raw = docSnap.data() as Partial<JamTrackItem> | undefined;
+    if (!raw || typeof raw.id !== 'string' || !raw.id) return;
+    items.push({
+      ...(raw as JamTrackItem),
+      queueItemId: docSnap.id,
+    });
+  });
+  return items;
+}
+
+function getNextJamQueueOrder(items: readonly JamTrackItem[]): number {
+  let maxOrder = 0;
+  for (const item of items) {
+    const candidate =
+      typeof item.order === 'number' && Number.isFinite(item.order)
+        ? item.order
+        : Number(item.addedAt) || 0;
+    if (candidate > maxOrder) maxOrder = candidate;
+  }
+  return maxOrder > 0 ? maxOrder + 1000 : Date.now();
+}
+
 function subscribeToJamDoc(
   roomId: string,
   uid: string,
   onRoomUpdate: (room: JamRoomDoc | null, closedMessage?: string) => void,
   onError: (message: string) => void,
   onResumeFromBackground?: () => void,
-  expectedGen?: number
+  expectedGen?: number,
+  initialSubQueue: JamTrackItem[] = []
 ): void {
   if (!db) return;
   if (expectedGen !== undefined && expectedGen !== jamSessionGen) return;
   const activeGen = expectedGen ?? ++jamSessionGen;
   clearJamRoomResources();
+  latestSubQueueItems = [...initialSubQueue];
   startHeartbeat(roomId, uid, onResumeFromBackground);
+
+  const emitMergedRoom = () => {
+    if (activeGen !== jamSessionGen || !latestRawRoomDoc) return;
+    const mergedRoom: JamRoomDoc = {
+      ...latestRawRoomDoc,
+      queue: mergeOrderedSocialItems(latestRawRoomDoc.queue, latestSubQueueItems, 60),
+    };
+    lastRoomDiffSnapshot = captureRoomDiffSnapshot(mergedRoom);
+    if (mergedRoom.hostUid === uid && mergedRoom.currentTrack?.id) {
+      const now = Date.now();
+      const evalState = evaluateJamSkipVotes(mergedRoom, now, uid);
+      if (evalState.thresholdReached) {
+        const skipKey = `${roomId}:${mergedRoom.currentTrack.id}:${mergedRoom.positionUpdatedAt || 0}`;
+        const recentlyHandled =
+          lastHostVoteSkipKey === skipKey && now - lastHostVoteSkipAt < 5_000;
+        if (hostVoteSkipInFlightKey !== skipKey && !recentlyHandled) {
+          void executeHostVoteSkip(roomId, mergedRoom.currentTrack.id, uid, skipKey, activeGen);
+        }
+      }
+    }
+    onRoomUpdate(mergedRoom);
+  };
 
   activeRoomUnsub = onSnapshot(
     doc(db, 'jamRooms', roomId),
@@ -410,25 +480,25 @@ function subscribeToJamDoc(
         onRoomUpdate(null, 'Host ended this Jam session.');
         return;
       }
-      lastRoomDiffSnapshot = captureRoomDiffSnapshot(data);
-      if (data.hostUid === uid && data.currentTrack?.id) {
-        const now = Date.now();
-        const evalState = evaluateJamSkipVotes(data, now, uid);
-        if (evalState.thresholdReached) {
-          const skipKey = `${roomId}:${data.currentTrack.id}:${data.positionUpdatedAt || 0}`;
-          const recentlyHandled =
-            lastHostVoteSkipKey === skipKey && now - lastHostVoteSkipAt < 5_000;
-          if (hostVoteSkipInFlightKey !== skipKey && !recentlyHandled) {
-            void executeHostVoteSkip(roomId, data.currentTrack.id, uid, skipKey, activeGen);
-          }
-        }
-      }
-      onRoomUpdate(data);
+      latestRawRoomDoc = data;
+      emitMergedRoom();
     },
     (err) => {
       if (activeGen !== jamSessionGen) return;
       stopJamRoomListeners();
       onError(formatFirestoreSocialError(err, 'ECHOLITH Jam'));
+    }
+  );
+
+  activeQueueUnsub = onSnapshot(
+    collection(db, 'jamRooms', roomId, 'queueItems'),
+    (snap) => {
+      if (activeGen !== jamSessionGen) return;
+      latestSubQueueItems = parseJamQueueSnapshot(snap);
+      emitMergedRoom();
+    },
+    () => {
+      // Keep parent room stream alive if subcollection read fails transiently
     }
   );
 }
@@ -489,6 +559,14 @@ export async function createJamRoomSession(params: {
     serializedQueue.unshift(serializedCurrent);
   }
 
+  const initialSubQueue: JamTrackItem[] = serializedQueue.map((item, idx) =>
+    sanitizeForFirestore({
+      ...item,
+      queueItemId: createSecureId('jqi-', 8),
+      order: (idx + 1) * 1000,
+    })
+  );
+
   const docData: JamRoomDoc = sanitizeForFirestore({
     roomId,
     hostUid: params.host.uid,
@@ -500,7 +578,8 @@ export async function createJamRoomSession(params: {
     isPlaying: Boolean(serializedCurrent && params.isPlaying),
     positionSec: Math.max(0, Number(params.positionSec) || 0),
     positionUpdatedAt: now,
-    queue: serializedQueue,
+    queue: [],
+    queueSchemaVersion: 2,
     participants: {
       [params.host.uid]: {
         name: params.host.name,
@@ -517,8 +596,19 @@ export async function createJamRoomSession(params: {
   });
 
   await setDoc(doc(db, 'jamRooms', roomId), docData);
+  if (initialSubQueue.length > 0) {
+    const batch = writeBatch(db);
+    for (const item of initialSubQueue) {
+      batch.set(doc(db, 'jamRooms', roomId, 'queueItems', item.queueItemId!), item);
+    }
+    await batch.commit();
+  }
+  const hydratedDoc: JamRoomDoc = {
+    ...docData,
+    queue: initialSubQueue,
+  };
   if (sessionGen !== jamSessionGen) {
-    return docData;
+    return hydratedDoc;
   }
   subscribeToJamDoc(
     roomId,
@@ -526,9 +616,10 @@ export async function createJamRoomSession(params: {
     params.onRoomUpdate,
     params.onError,
     params.onResumeFromBackground,
-    sessionGen
+    sessionGen,
+    initialSubQueue
   );
-  return docData;
+  return hydratedDoc;
 }
 
 export async function joinJamRoomSession(params: {
@@ -575,8 +666,21 @@ export async function joinJamRoomSession(params: {
     }),
   });
 
+  let initialSubQueue: JamTrackItem[] = [];
+  try {
+    const queueSnap = await getDocs(collection(db, 'jamRooms', roomId, 'queueItems'));
+    initialSubQueue = parseJamQueueSnapshot(queueSnap);
+  } catch {
+    initialSubQueue = [];
+  }
+
+  const hydratedData: JamRoomDoc = {
+    ...data,
+    queue: mergeOrderedSocialItems(data.queue, initialSubQueue, 60),
+  };
+
   if (sessionGen !== jamSessionGen) {
-    return data;
+    return hydratedData;
   }
 
   subscribeToJamDoc(
@@ -585,9 +689,10 @@ export async function joinJamRoomSession(params: {
     params.onRoomUpdate,
     params.onError,
     params.onResumeFromBackground,
-    sessionGen
+    sessionGen,
+    initialSubQueue
   );
-  return data;
+  return hydratedData;
 }
 
 export async function leaveJamRoomSession(roomId: string, uid: string): Promise<void> {
@@ -694,16 +799,73 @@ export async function pushJamPlaybackState(
     (patch.isPlaying !== undefined &&
       (prevSnapshot ? Boolean(patch.isPlaying) !== prevSnapshot.isPlaying : true));
 
-  await updateDoc(
-    doc(db, 'jamRooms', roomId),
-    sanitizeForFirestore({
-      ...patch,
-      ...(trackChanged ? { skipVotes: null } : {}),
-      ...(shouldUpdatePositionTimestamp ? { positionUpdatedAt: now } : {}),
-      updatedByClientId: JAM_CLIENT_ID,
-      updatedAt: now,
-    })
-  );
+  const isV2Room =
+    latestRawRoomDoc?.roomId === roomId &&
+    ((latestRawRoomDoc.queueSchemaVersion ?? 0) >= 2 || latestSubQueueItems.length > 0);
+
+  const firestore = db;
+  const parentPatch = { ...patch };
+  if (patch.queue !== undefined && isV2Room) {
+    delete parentPatch.queue;
+    const desired = patch.queue.slice(0, 60);
+    const desiredIds = new Set(
+      desired.map((item) => item.queueItemId).filter((id): id is string => Boolean(id))
+    );
+    const existingById = new Map<string, JamTrackItem>();
+    for (const existing of latestSubQueueItems) {
+      if (existing.queueItemId) existingById.set(existing.queueItemId, existing);
+    }
+    const batch = writeBatch(firestore);
+    let batchOps = 0;
+    for (const existing of latestSubQueueItems) {
+      if (existing.queueItemId && !desiredIds.has(existing.queueItemId)) {
+        batch.delete(doc(firestore, 'jamRooms', roomId, 'queueItems', existing.queueItemId));
+        batchOps += 1;
+      }
+    }
+    const nextSubItems: JamTrackItem[] = [];
+    desired.forEach((item, idx) => {
+      const targetOrder = (idx + 1) * 1000;
+      if (item.queueItemId && existingById.has(item.queueItemId)) {
+        const prev = existingById.get(item.queueItemId)!;
+        if (prev.order !== targetOrder) {
+          batch.update(doc(firestore, 'jamRooms', roomId, 'queueItems', item.queueItemId), {
+            order: targetOrder,
+          });
+          batchOps += 1;
+        }
+        nextSubItems.push({ ...prev, order: targetOrder });
+      } else {
+        const newId = item.queueItemId || createSecureId('jqi-', 8);
+        const newItem: JamTrackItem = sanitizeForFirestore({
+          ...item,
+          queueItemId: newId,
+          order: targetOrder,
+        });
+        batch.set(doc(firestore, 'jamRooms', roomId, 'queueItems', newId), newItem);
+        batchOps += 1;
+        nextSubItems.push(newItem);
+      }
+    });
+    if (batchOps > 0) {
+      await batch.commit();
+      latestSubQueueItems = nextSubItems;
+    }
+  }
+
+  const hasParentFieldChanges = Object.keys(parentPatch).length > 0;
+  if (hasParentFieldChanges) {
+    await updateDoc(
+      doc(db, 'jamRooms', roomId),
+      sanitizeForFirestore({
+        ...parentPatch,
+        ...(trackChanged ? { skipVotes: null } : {}),
+        ...(shouldUpdatePositionTimestamp ? { positionUpdatedAt: now } : {}),
+        updatedByClientId: JAM_CLIENT_ID,
+        updatedAt: now,
+      })
+    );
+  }
 
   if (nextSnapshot) {
     lastRoomDiffSnapshot = nextSnapshot;
@@ -736,7 +898,7 @@ export function scheduleJamSeekBroadcast(
 
 export async function appendTrackToJamRoom(
   roomId: string,
-  _existingQueue: JamTrackItem[],
+  existingQueue: JamTrackItem[],
   track: TrackItem,
   actor: { uid: string; name: string }
 ): Promise<boolean> {
@@ -747,23 +909,23 @@ export async function appendTrackToJamRoom(
   }
 
   const roomRef = doc(db, 'jamRooms', roomId);
-  return runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) return false;
-    const data = snap.data() as JamRoomDoc;
-    if (!data.active) return false;
-    const baseQueue = Array.isArray(data.queue) ? data.queue : [];
-    const nextQueue = [...baseQueue, jamItem].slice(-60);
-    tx.update(
-      roomRef,
-      sanitizeForFirestore({
-        queue: nextQueue,
-        updatedByClientId: JAM_CLIENT_ID,
-        updatedAt: Date.now(),
-      })
-    );
-    return true;
+  const snap = await getDoc(roomRef);
+  if (!snap.exists()) return false;
+  const data = snap.data() as JamRoomDoc;
+  if (!data.active) return false;
+
+  const queueItemId = createSecureId('jqi-', 8);
+  const order = getNextJamQueueOrder(
+    existingQueue.length > 0 ? existingQueue : latestSubQueueItems
+  );
+  const subDoc: JamTrackItem = sanitizeForFirestore({
+    ...jamItem,
+    queueItemId,
+    order,
   });
+
+  await setDoc(doc(db, 'jamRooms', roomId, 'queueItems', queueItemId), subDoc);
+  return true;
 }
 
 export async function removeTrackFromJamRoom(
@@ -772,8 +934,15 @@ export async function removeTrackFromJamRoom(
   index: number
 ): Promise<void> {
   if (!isFirebaseConfigured || !db || !roomId) return;
+  const target = existingQueue[index];
+  if (target?.queueItemId) {
+    await deleteDoc(doc(db, 'jamRooms', roomId, 'queueItems', target.queueItemId));
+    return;
+  }
+
+  // Legacy v1 array fallback for rooms created before subcollection migration
   const roomRef = doc(db, 'jamRooms', roomId);
-  const targetTrackId = existingQueue[index]?.id;
+  const targetTrackId = target?.id;
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
@@ -922,7 +1091,8 @@ async function executeHostVoteSkip(
         return { skipped: false, nextTrack: null as JamTrackItem | null };
       }
 
-      const nextTrack = selectNextJamTrack(data.queue, expectedTrackId);
+      const effectiveQueue = mergeOrderedSocialItems(data.queue, latestSubQueueItems, 60);
+      const nextTrack = selectNextJamTrack(effectiveQueue, expectedTrackId);
       tx.update(
         roomRef,
         sanitizeForFirestore({
@@ -1014,7 +1184,8 @@ export async function voteSkipInJamRoom(
     // Only the host mutates playback state directly; guests only write their skip vote
     // and the host's onSnapshot listener executes the skip when threshold is reached.
     if (isHost && nextUids.length >= evalState.threshold) {
-      const nextTrack = selectNextJamTrack(data.queue, trackId);
+      const effectiveQueue = mergeOrderedSocialItems(data.queue, latestSubQueueItems, 60);
+      const nextTrack = selectNextJamTrack(effectiveQueue, trackId);
       tx.update(
         roomRef,
         sanitizeForFirestore({

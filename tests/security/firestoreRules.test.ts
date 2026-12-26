@@ -1068,4 +1068,231 @@ describe('firestore.rules strict security model', () => {
       );
     });
   });
+
+  describe('jamRooms/{roomId}/queueItems v2 subcollection', () => {
+    const roomId = 'MNL-SUBQ1234';
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = asDb(ctx.firestore());
+        await setDoc(doc(adminDb, 'jamRooms', roomId), buildJamRoomSeed({
+          roomId,
+          queue: [],
+          queueSchemaVersion: 2,
+          allowGuestControl: false,
+        }));
+        await setDoc(doc(adminDb, 'jamRooms', roomId, 'queueItems', 'jqi-host-1'), {
+          ...makeTrack(1),
+          addedByUid: 'host',
+          addedByName: 'Host',
+          queueItemId: 'jqi-host-1',
+          order: 1000,
+        });
+        await setDoc(doc(adminDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-1'), {
+          ...makeTrack(2),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          queueItemId: 'jqi-member-1',
+          order: 2000,
+        });
+      });
+    });
+
+    it('enforces member creation, own-track deletion, anti-spoofing, and outsider denial', async () => {
+      const guestDb = asDb(testEnv.unauthenticatedContext().firestore());
+      const hostDb = asDb(testEnv.authenticatedContext('host').firestore());
+      const memberDb = asDb(testEnv.authenticatedContext('member').firestore());
+      const outsiderDb = asDb(testEnv.authenticatedContext('outsider').firestore());
+
+      // Unauthenticated cannot read or write; signed-in can read
+      await assertFails(getDocs(collection(guestDb, 'jamRooms', roomId, 'queueItems')));
+      await assertSucceeds(getDocs(collection(memberDb, 'jamRooms', roomId, 'queueItems')));
+
+      // Member can append their own subcollection queue item
+      await assertSucceeds(
+        setDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-2'), {
+          ...makeTrack(3),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          queueItemId: 'jqi-member-2',
+          order: 3000,
+        })
+      );
+
+      // Member CANNOT spoof addedByUid of host
+      await assertFails(
+        setDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-spoof'), {
+          ...makeTrack(4),
+          addedByUid: 'host',
+          addedByName: 'Host',
+          queueItemId: 'jqi-spoof',
+          order: 4000,
+        })
+      );
+
+      // Outsider CANNOT add or delete queue items
+      await assertFails(
+        setDoc(doc(outsiderDb, 'jamRooms', roomId, 'queueItems', 'jqi-out'), {
+          ...makeTrack(5),
+          addedByUid: 'outsider',
+          addedByName: 'Outsider',
+          queueItemId: 'jqi-out',
+          order: 5000,
+        })
+      );
+      await assertFails(deleteDoc(doc(outsiderDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-1')));
+
+      // Member CAN delete their OWN track even with allowGuestControl=false
+      await assertSucceeds(deleteDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-1')));
+
+      // Member CANNOT delete host track or update order when allowGuestControl=false
+      await assertFails(deleteDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-host-1')));
+      await assertFails(
+        updateDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-host-1'), { order: 9000 })
+      );
+
+      // Host CAN update order (preserving addedByUid) and delete any member track
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-2'), { order: 500 })
+      );
+      await assertFails(
+        updateDoc(doc(hostDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-2'), {
+          addedByUid: 'host',
+        })
+      );
+      await assertSucceeds(deleteDoc(doc(hostDb, 'jamRooms', roomId, 'queueItems', 'jqi-member-2')));
+
+      // Closing room blocks further queue item writes
+      await assertSucceeds(
+        updateDoc(doc(hostDb, 'jamRooms', roomId), { active: false, isPlaying: false })
+      );
+      await assertFails(
+        setDoc(doc(memberDb, 'jamRooms', roomId, 'queueItems', 'jqi-after-close'), {
+          ...makeTrack(6),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          queueItemId: 'jqi-after-close',
+          order: 6000,
+        })
+      );
+    });
+  });
+
+  describe('collabPlaylists/{collabId}/trackItems v2 subcollection', () => {
+    const collabId = 'cpl_sub_1';
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = asDb(ctx.firestore());
+        await setDoc(
+          doc(adminDb, 'collabPlaylists', collabId),
+          buildCollabSeed({
+            id: collabId,
+            tracks: [],
+            tracksSchemaVersion: 2,
+          })
+        );
+        await setDoc(doc(adminDb, 'collabPlaylists', collabId, 'trackItems', 'cti-owner-1'), {
+          ...makeTrack(1),
+          addedByUid: 'owner',
+          addedByName: 'Owner',
+          trackItemId: 'cti-owner-1',
+          order: 1000,
+        });
+        await setDoc(doc(adminDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-1'), {
+          ...makeTrack(2),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          trackItemId: 'cti-member-1',
+          order: 2000,
+        });
+      });
+    });
+
+    it('enforces member append, member own-track delete, owner reorder/delete, and blocks spoofing/outsiders', async () => {
+      const guestDb = asDb(testEnv.unauthenticatedContext().firestore());
+      const ownerDb = asDb(testEnv.authenticatedContext('owner').firestore());
+      const memberDb = asDb(testEnv.authenticatedContext('member').firestore());
+      const outsiderDb = asDb(testEnv.authenticatedContext('outsider').firestore());
+
+      await assertFails(getDocs(collection(guestDb, 'collabPlaylists', collabId, 'trackItems')));
+      await assertSucceeds(getDocs(collection(memberDb, 'collabPlaylists', collabId, 'trackItems')));
+
+      // Member appends own track item
+      await assertSucceeds(
+        setDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-2'), {
+          ...makeTrack(3),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          trackItemId: 'cti-member-2',
+          order: 3000,
+        })
+      );
+
+      // Member cannot forge owner's addedByUid
+      await assertFails(
+        setDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-spoof'), {
+          ...makeTrack(4),
+          addedByUid: 'owner',
+          addedByName: 'Owner',
+          trackItemId: 'cti-spoof',
+          order: 4000,
+        })
+      );
+
+      // Outsider cannot add or delete
+      await assertFails(
+        setDoc(doc(outsiderDb, 'collabPlaylists', collabId, 'trackItems', 'cti-out'), {
+          ...makeTrack(5),
+          addedByUid: 'outsider',
+          addedByName: 'Outsider',
+          trackItemId: 'cti-out',
+          order: 5000,
+        })
+      );
+      await assertFails(
+        deleteDoc(doc(outsiderDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-1'))
+      );
+
+      // Member CAN delete their OWN track, CANNOT delete owner track, CANNOT reorder
+      await assertSucceeds(
+        deleteDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-1'))
+      );
+      await assertFails(
+        deleteDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-owner-1'))
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-2'), {
+          order: 100,
+        })
+      );
+
+      // Owner CAN reorder (keeping addedByUid immutable) and delete any track
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-2'), {
+          order: 100,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-2'), {
+          addedByUid: 'owner',
+        })
+      );
+      await assertSucceeds(
+        deleteDoc(doc(ownerDb, 'collabPlaylists', collabId, 'trackItems', 'cti-member-2'))
+      );
+
+      // Closing collab playlist blocks new subcollection writes
+      await assertSucceeds(updateDoc(doc(ownerDb, 'collabPlaylists', collabId), { active: false }));
+      await assertFails(
+        setDoc(doc(memberDb, 'collabPlaylists', collabId, 'trackItems', 'cti-closed'), {
+          ...makeTrack(6),
+          addedByUid: 'member',
+          addedByName: 'Member',
+          trackItemId: 'cti-closed',
+          order: 6000,
+        })
+      );
+    });
+  });
 });

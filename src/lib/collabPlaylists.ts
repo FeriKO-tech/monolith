@@ -3,8 +3,10 @@
 
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteField,
@@ -13,11 +15,14 @@ import {
   where,
   arrayUnion,
   arrayRemove,
+  writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
+import { createSecureId } from './secureId';
 import {
   SocialTrackSnapshot,
+  mergeOrderedSocialItems,
   sanitizeForFirestore,
   toSocialTrackSnapshot,
   formatFirestoreSocialError,
@@ -28,6 +33,8 @@ export interface CollabPlaylistTrack extends SocialTrackSnapshot {
   addedByUid: string;
   addedByName: string;
   addedAt: number;
+  trackItemId?: string;
+  order?: number;
 }
 
 export interface CollabPlaylistDoc {
@@ -40,12 +47,43 @@ export interface CollabPlaylistDoc {
   memberUids: string[];
   memberNames?: Record<string, string>;
   tracks: CollabPlaylistTrack[];
+  tracksSchemaVersion?: number;
   active: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
 let collabUnsub: Unsubscribe | null = null;
+const collabTrackUnsubs = new Map<string, Unsubscribe>();
+const rawCollabDocs = new Map<string, CollabPlaylistDoc>();
+const subTracksByCollab = new Map<string, CollabPlaylistTrack[]>();
+
+function parseCollabTracksSnapshot(snap: {
+  forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
+}): CollabPlaylistTrack[] {
+  const items: CollabPlaylistTrack[] = [];
+  snap.forEach((docSnap) => {
+    const raw = docSnap.data() as Partial<CollabPlaylistTrack> | undefined;
+    if (!raw || typeof raw.id !== 'string' || !raw.id) return;
+    items.push({
+      ...(raw as CollabPlaylistTrack),
+      trackItemId: docSnap.id,
+    });
+  });
+  return items;
+}
+
+function getNextCollabTrackOrder(items: readonly CollabPlaylistTrack[]): number {
+  let maxOrder = 0;
+  for (const item of items) {
+    const candidate =
+      typeof item.order === 'number' && Number.isFinite(item.order)
+        ? item.order
+        : Number(item.addedAt) || 0;
+    if (candidate > maxOrder) maxOrder = candidate;
+  }
+  return maxOrder > 0 ? maxOrder + 1000 : Date.now();
+}
 
 export function buildCollabInviteUrl(collabId: string): string {
   if (typeof window === 'undefined') return '';
@@ -60,6 +98,14 @@ export function stopCollabPlaylistsSubscription(): void {
     } catch {}
     collabUnsub = null;
   }
+  collabTrackUnsubs.forEach((unsub) => {
+    try {
+      unsub();
+    } catch {}
+  });
+  collabTrackUnsubs.clear();
+  rawCollabDocs.clear();
+  subTracksByCollab.clear();
 }
 
 export function subscribeUserCollabPlaylists(
@@ -73,6 +119,19 @@ export function subscribeUserCollabPlaylists(
     return;
   }
 
+  const emitMergedList = () => {
+    const list: CollabPlaylistDoc[] = [];
+    rawCollabDocs.forEach((rawDoc, id) => {
+      const subItems = subTracksByCollab.get(id) || [];
+      list.push({
+        ...rawDoc,
+        tracks: mergeOrderedSocialItems(rawDoc.tracks, subItems, MAX_COLLAB_TRACKS),
+      });
+    });
+    list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    onUpdate(list);
+  };
+
   // Query single array-contains field so no custom Firestore composite index is needed
   const q = query(
     collection(db, 'collabPlaylists'),
@@ -82,20 +141,49 @@ export function subscribeUserCollabPlaylists(
   collabUnsub = onSnapshot(
     q,
     (snap) => {
-      const list: CollabPlaylistDoc[] = [];
+      const activeIds = new Set<string>();
       snap.forEach((docSnap) => {
         const data = docSnap.data() as CollabPlaylistDoc;
         if (data && data.active !== false) {
-          list.push({
+          const id = data.id || docSnap.id;
+          activeIds.add(id);
+          rawCollabDocs.set(id, {
             ...data,
-            id: data.id || docSnap.id,
+            id,
             tracks: Array.isArray(data.tracks) ? data.tracks : [],
             memberUids: Array.isArray(data.memberUids) ? data.memberUids : [],
           });
+          if (!collabTrackUnsubs.has(id) && db) {
+            const subUnsub = onSnapshot(
+              collection(db, 'collabPlaylists', id, 'trackItems'),
+              (subSnap) => {
+                subTracksByCollab.set(id, parseCollabTracksSnapshot(subSnap));
+                emitMergedList();
+              },
+              () => {
+                // Keep parent playlist list intact if subcollection fails transiently
+              }
+            );
+            collabTrackUnsubs.set(id, subUnsub);
+          }
         }
       });
-      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      onUpdate(list);
+
+      for (const existingId of Array.from(rawCollabDocs.keys())) {
+        if (!activeIds.has(existingId)) {
+          rawCollabDocs.delete(existingId);
+          subTracksByCollab.delete(existingId);
+          const unsub = collabTrackUnsubs.get(existingId);
+          if (unsub) {
+            try {
+              unsub();
+            } catch {}
+            collabTrackUnsubs.delete(existingId);
+          }
+        }
+      }
+
+      emitMergedList();
     },
     (err) => {
       onError(formatFirestoreSocialError(err, 'Collaborative Playlists'));
@@ -144,6 +232,14 @@ export async function createCollaborativePlaylist(params: {
     .filter((t): t is CollabPlaylistTrack => Boolean(t))
     .slice(0, MAX_COLLAB_TRACKS);
 
+  const subTracks: CollabPlaylistTrack[] = tracks.map((item, idx) =>
+    sanitizeForFirestore({
+      ...item,
+      trackItemId: createSecureId('cti-', 8),
+      order: (idx + 1) * 1000,
+    })
+  );
+
   const docPayload: CollabPlaylistDoc = sanitizeForFirestore({
     id: collabId,
     name: params.playlist.name || 'Collaborative Playlist',
@@ -155,14 +251,25 @@ export async function createCollaborativePlaylist(params: {
     memberNames: {
       [params.owner.uid]: params.owner.name,
     },
-    tracks,
+    tracks: [],
+    tracksSchemaVersion: 2,
     active: true,
     createdAt: now,
     updatedAt: now,
   });
 
   await setDoc(doc(db, 'collabPlaylists', collabId), docPayload);
-  return docPayload;
+  if (subTracks.length > 0) {
+    const batch = writeBatch(db);
+    for (const item of subTracks) {
+      batch.set(doc(db, 'collabPlaylists', collabId, 'trackItems', item.trackItemId!), item);
+    }
+    await batch.commit();
+  }
+  return {
+    ...docPayload,
+    tracks: subTracks,
+  };
 }
 
 export async function fetchCollabPlaylistPreview(
@@ -173,10 +280,17 @@ export async function fetchCollabPlaylistPreview(
   if (!snap.exists()) return null;
   const data = snap.data() as CollabPlaylistDoc;
   if (data.active === false) return null;
+  let subItems: CollabPlaylistTrack[] = [];
+  try {
+    const subSnap = await getDocs(collection(db, 'collabPlaylists', collabId, 'trackItems'));
+    subItems = parseCollabTracksSnapshot(subSnap);
+  } catch {
+    subItems = [];
+  }
   return {
     ...data,
     id: data.id || snap.id,
-    tracks: Array.isArray(data.tracks) ? data.tracks : [],
+    tracks: mergeOrderedSocialItems(data.tracks, subItems, MAX_COLLAB_TRACKS),
     memberUids: Array.isArray(data.memberUids) ? data.memberUids : [],
   };
 }
@@ -197,6 +311,34 @@ export async function joinCollaborativePlaylist(
 
 const MAX_COLLAB_TRACKS = 200;
 
+async function loadFreshCollabTracks(docItem: CollabPlaylistDoc): Promise<CollabPlaylistTrack[]> {
+  if (!db) return Array.isArray(docItem.tracks) ? docItem.tracks : [];
+  let legacyTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks)
+    ? docItem.tracks.filter((t) => !t.trackItemId)
+    : [];
+  let subTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks)
+    ? docItem.tracks.filter((t) => Boolean(t.trackItemId))
+    : [];
+  try {
+    const freshSnap = await getDoc(doc(db, 'collabPlaylists', docItem.id));
+    if (freshSnap.exists()) {
+      const freshData = freshSnap.data() as Partial<CollabPlaylistDoc>;
+      if (Array.isArray(freshData.tracks)) {
+        legacyTracks = freshData.tracks;
+      }
+    }
+  } catch {
+    // Fall back to local snapshot if parent read is momentarily unavailable
+  }
+  try {
+    const subSnap = await getDocs(collection(db, 'collabPlaylists', docItem.id, 'trackItems'));
+    subTracks = parseCollabTracksSnapshot(subSnap);
+  } catch {
+    // Fall back to local subcollection snapshot if momentarily unavailable
+  }
+  return mergeOrderedSocialItems(legacyTracks, subTracks, MAX_COLLAB_TRACKS);
+}
+
 export async function addTrackToCollabPlaylist(
   docItem: CollabPlaylistDoc,
   track: TrackItem,
@@ -210,19 +352,7 @@ export async function addTrackToCollabPlaylist(
     throw new Error('Local files without a stream URL cannot be added to a collaborative playlist.');
   }
 
-  const ref = doc(db, 'collabPlaylists', docItem.id);
-  let baseTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks) ? docItem.tracks : [];
-  try {
-    const freshSnap = await getDoc(ref);
-    if (freshSnap.exists()) {
-      const freshData = freshSnap.data() as Partial<CollabPlaylistDoc>;
-      if (Array.isArray(freshData.tracks)) {
-        baseTracks = freshData.tracks;
-      }
-    }
-  } catch {
-    // Fall back to local snapshot if read is momentarily unavailable
-  }
+  const baseTracks = await loadFreshCollabTracks(docItem);
 
   if (baseTracks.length >= MAX_COLLAB_TRACKS) {
     return false;
@@ -232,20 +362,17 @@ export async function addTrackToCollabPlaylist(
     return false;
   }
 
+  const trackItemId = createSecureId('cti-', 8);
   const entry: CollabPlaylistTrack = sanitizeForFirestore({
     ...snap,
     addedByUid: actor.uid,
     addedByName: actor.name,
     addedAt: Date.now(),
+    trackItemId,
+    order: getNextCollabTrackOrder(baseTracks),
   });
 
-  // Preserve existing prefix order and cap strictly at MAX_COLLAB_TRACKS
-  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, entry].slice(0, MAX_COLLAB_TRACKS);
-
-  await updateDoc(ref, {
-    tracks: nextTracks,
-    updatedAt: Date.now(),
-  });
+  await setDoc(doc(db, 'collabPlaylists', docItem.id, 'trackItems', trackItemId), entry);
   return true;
 }
 
@@ -258,25 +385,14 @@ export async function addTracksToCollabPlaylist(
     return 0;
   }
 
-  const ref = doc(db, 'collabPlaylists', docItem.id);
-  let baseTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks) ? docItem.tracks : [];
-  try {
-    const freshSnap = await getDoc(ref);
-    if (freshSnap.exists()) {
-      const freshData = freshSnap.data() as Partial<CollabPlaylistDoc>;
-      if (Array.isArray(freshData.tracks)) {
-        baseTracks = freshData.tracks;
-      }
-    }
-  } catch {
-    // Fall back to local snapshot if read is momentarily unavailable
-  }
+  const baseTracks = await loadFreshCollabTracks(docItem);
 
   const remainingSlots = Math.max(0, MAX_COLLAB_TRACKS - baseTracks.length);
   if (remainingSlots === 0) return 0;
 
   const existingIds = new Set(baseTracks.map((t) => t.id));
   const now = Date.now();
+  let nextOrder = getNextCollabTrackOrder(baseTracks);
   const additions: CollabPlaylistTrack[] = [];
 
   for (const track of tracks) {
@@ -291,18 +407,20 @@ export async function addTracksToCollabPlaylist(
         addedByUid: actor.uid,
         addedByName: actor.name,
         addedAt: now,
+        trackItemId: createSecureId('cti-', 8),
+        order: nextOrder,
       })
     );
+    nextOrder += 1000;
   }
 
   if (additions.length === 0) return 0;
 
-  // Preserve existing prefix order and cap strictly at MAX_COLLAB_TRACKS
-  const nextTracks: CollabPlaylistTrack[] = [...baseTracks, ...additions].slice(0, MAX_COLLAB_TRACKS);
-  await updateDoc(ref, {
-    tracks: nextTracks,
-    updatedAt: now,
-  });
+  const batch = writeBatch(db);
+  for (const item of additions) {
+    batch.set(doc(db, 'collabPlaylists', docItem.id, 'trackItems', item.trackItemId!), item);
+  }
+  await batch.commit();
   return additions.length;
 }
 
@@ -314,6 +432,14 @@ export async function removeTrackAtCollabPlaylist(
     throw new Error('Firebase is not configured');
   }
   const targetTrack = docItem.tracks[index];
+  if (targetTrack?.trackItemId) {
+    await deleteDoc(
+      doc(db, 'collabPlaylists', docItem.id, 'trackItems', targetTrack.trackItemId)
+    );
+    return;
+  }
+
+  // Legacy v1 array fallback for collaborative playlists created before subcollection migration
   const ref = doc(db, 'collabPlaylists', docItem.id);
   let baseTracks: CollabPlaylistTrack[] = Array.isArray(docItem.tracks) ? docItem.tracks : [];
   try {
@@ -359,6 +485,22 @@ export async function reorderCollabPlaylistTracks(
   const nextTracks = [...docItem.tracks];
   const [moved] = nextTracks.splice(fromIndex, 1);
   nextTracks.splice(toIndex, 0, moved);
+
+  const firestore = db;
+  const hasSubItems = nextTracks.some((item) => Boolean(item.trackItemId));
+  if (hasSubItems) {
+    const batch = writeBatch(firestore);
+    nextTracks.forEach((item, idx) => {
+      if (item.trackItemId) {
+        batch.update(doc(firestore, 'collabPlaylists', docItem.id, 'trackItems', item.trackItemId), {
+          order: (idx + 1) * 1000,
+        });
+      }
+    });
+    await batch.commit();
+    return;
+  }
+
   await updateDoc(doc(db, 'collabPlaylists', docItem.id), {
     tracks: sanitizeForFirestore(nextTracks),
     updatedAt: Date.now(),
@@ -370,6 +512,55 @@ export async function replaceCollabPlaylistTracks(
   nextTracks: CollabPlaylistTrack[]
 ): Promise<void> {
   if (!isFirebaseConfigured || !db) return;
+  let existingSubItems: CollabPlaylistTrack[] = [];
+  try {
+    const subSnap = await getDocs(collection(db, 'collabPlaylists', collabId, 'trackItems'));
+    existingSubItems = parseCollabTracksSnapshot(subSnap);
+  } catch {
+    existingSubItems = [];
+  }
+
+  const useSubcollection =
+    existingSubItems.length > 0 || nextTracks.some((item) => Boolean(item.trackItemId));
+
+  const firestore = db;
+  if (useSubcollection) {
+    const keptIds = new Set(
+      nextTracks.map((item) => item.trackItemId).filter((id): id is string => Boolean(id))
+    );
+    const batch = writeBatch(firestore);
+    for (const existing of existingSubItems) {
+      if (existing.trackItemId && !keptIds.has(existing.trackItemId)) {
+        batch.delete(doc(firestore, 'collabPlaylists', collabId, 'trackItems', existing.trackItemId));
+      }
+    }
+    nextTracks.slice(0, MAX_COLLAB_TRACKS).forEach((item, idx) => {
+      const targetOrder = (idx + 1) * 1000;
+      if (item.trackItemId) {
+        batch.update(doc(firestore, 'collabPlaylists', collabId, 'trackItems', item.trackItemId), {
+          order: targetOrder,
+        });
+      } else {
+        const newId = createSecureId('cti-', 8);
+        batch.set(
+          doc(firestore, 'collabPlaylists', collabId, 'trackItems', newId),
+          sanitizeForFirestore({
+            ...item,
+            trackItemId: newId,
+            order: targetOrder,
+          })
+        );
+      }
+    });
+    await batch.commit();
+    await updateDoc(doc(firestore, 'collabPlaylists', collabId), {
+      tracks: [],
+      tracksSchemaVersion: 2,
+      updatedAt: Date.now(),
+    });
+    return;
+  }
+
   await updateDoc(doc(db, 'collabPlaylists', collabId), {
     tracks: sanitizeForFirestore(nextTracks),
     updatedAt: Date.now(),

@@ -14,12 +14,36 @@ const firestoreMocks = vi.hoisted(() => {
     onError?: (err: unknown) => void;
     unsub: ReturnType<typeof vi.fn>;
   } | null = null;
+  const subCollectionSubs = new Map<
+    string,
+    {
+      onNext: (snap: { forEach: (cb: (d: MockDocSnap) => void) => void }) => void;
+      onError?: (err: unknown) => void;
+      unsub: ReturnType<typeof vi.fn>;
+    }
+  >();
 
   const makeSnap = (path: string, id: string): MockDocSnap => ({
     id,
     exists: () => docs.has(path),
     data: () => (docs.has(path) ? structuredClone(docs.get(path)) : undefined),
   });
+
+  const makeCollectionSnap = (colPath: string) => {
+    const prefix = `${colPath}/`;
+    const matches: MockDocSnap[] = [];
+    for (const [k] of docs) {
+      if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) {
+        const id = k.slice(prefix.length);
+        matches.push(makeSnap(k, id));
+      }
+    }
+    return {
+      forEach: (cb: (d: MockDocSnap) => void) => {
+        matches.forEach(cb);
+      },
+    };
+  };
 
   const applyPatch = (target: Record<string, unknown>, patch: Record<string, unknown>) => {
     const next = structuredClone(target);
@@ -58,30 +82,71 @@ const firestoreMocks = vi.hoisted(() => {
   return {
     docs,
     getLatestQuerySub: () => latestQuerySub,
+    subCollectionSubs,
     makeSnap,
-    collection: vi.fn((_db: unknown, name: string) => ({ name })),
-    query: vi.fn((col: { name: string }, ...constraints: unknown[]) => ({ col, constraints })),
+    makeCollectionSnap,
+    collection: vi.fn((_db: unknown, ...segments: string[]) => ({
+      __isCollection: true,
+      name: segments.join('/'),
+      path: segments.join('/'),
+    })),
+    query: vi.fn((col: { name: string }, ...constraints: unknown[]) => ({
+      __isQuery: true,
+      col,
+      constraints,
+    })),
     where: vi.fn((field: string, op: string, val: unknown) => ({ field, op, val })),
-    doc: vi.fn((_db: unknown, col: string, id: string) => ({ path: `${col}/${id}`, id })),
+    doc: vi.fn((_db: unknown, ...segments: string[]) => ({
+      path: segments.join('/'),
+      id: segments[segments.length - 1],
+    })),
     getDoc: vi.fn(async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id)),
+    getDocs: vi.fn(async (ref: { path: string }) => makeCollectionSnap(ref.path)),
     setDoc: vi.fn(async (ref: { path: string }, data: Record<string, unknown>) => {
       docs.set(ref.path, structuredClone(data));
+    }),
+    deleteDoc: vi.fn(async (ref: { path: string }) => {
+      docs.delete(ref.path);
     }),
     updateDoc: vi.fn(async (ref: { path: string }, patch: Record<string, unknown>) => {
       const existing = docs.get(ref.path) || {};
       docs.set(ref.path, applyPatch(existing, patch));
+    }),
+    writeBatch: vi.fn(() => {
+      const ops: Array<() => void> = [];
+      return {
+        set: (ref: { path: string }, data: Record<string, unknown>) => {
+          ops.push(() => docs.set(ref.path, structuredClone(data)));
+        },
+        update: (ref: { path: string }, patch: Record<string, unknown>) => {
+          ops.push(() => {
+            const existing = docs.get(ref.path) || {};
+            docs.set(ref.path, applyPatch(existing, patch));
+          });
+        },
+        delete: (ref: { path: string }) => {
+          ops.push(() => docs.delete(ref.path));
+        },
+        commit: async () => {
+          ops.forEach((fn) => fn());
+        },
+      };
     }),
     deleteField: vi.fn(() => ({ __delete: true })),
     arrayUnion: vi.fn((...vals: unknown[]) => ({ __arrayUnion: vals })),
     arrayRemove: vi.fn((...vals: unknown[]) => ({ __arrayRemove: vals })),
     onSnapshot: vi.fn(
       (
-        _q: unknown,
+        target: { __isCollection?: boolean; path?: string },
         onNext: (snap: { forEach: (cb: (d: MockDocSnap) => void) => void }) => void,
         onError?: (err: unknown) => void
       ) => {
         const unsub = vi.fn();
-        latestQuerySub = { onNext, onError, unsub };
+        if (target?.__isCollection && target.path) {
+          subCollectionSubs.set(target.path, { onNext, onError, unsub });
+        } else {
+          latestQuerySub = { onNext, onError, unsub };
+        }
         return unsub;
       }
     ),
@@ -99,8 +164,11 @@ vi.mock('firebase/firestore', () => ({
   where: firestoreMocks.where,
   doc: firestoreMocks.doc,
   getDoc: firestoreMocks.getDoc,
+  getDocs: firestoreMocks.getDocs,
   setDoc: firestoreMocks.setDoc,
+  deleteDoc: firestoreMocks.deleteDoc,
   updateDoc: firestoreMocks.updateDoc,
+  writeBatch: firestoreMocks.writeBatch,
   deleteField: firestoreMocks.deleteField,
   arrayUnion: firestoreMocks.arrayUnion,
   arrayRemove: firestoreMocks.arrayRemove,
@@ -156,6 +224,7 @@ function makeTrack(index: number, overrides: Partial<TrackItem> = {}): TrackItem
 describe('collabPlaylists - creation, invites, subscriptions, track bounds, and mutations', () => {
   beforeEach(() => {
     firestoreMocks.docs.clear();
+    firestoreMocks.subCollectionSubs.clear();
     vi.clearAllMocks();
     firebaseMockState.isFirebaseConfigured = true;
     firebaseMockState.db = { __mockDb: true };
@@ -270,13 +339,13 @@ describe('collabPlaylists - creation, invites, subscriptions, track bounds, and 
 
     // Batch append respects 200-track ceiling without evicting track[0]
     const extra205 = Array.from({ length: 205 }, (_, i) => makeTrack(i + 10));
-    stored = firestoreMocks.docs.get(`collabPlaylists/${created.id}`) as unknown as CollabPlaylistDoc;
+    stored = (await fetchCollabPlaylistPreview(created.id))!;
     const addedCount = await addTracksToCollabPlaylist(stored, extra205, {
       uid: 'member-1',
       name: 'Member',
     });
     expect(addedCount).toBe(198);
-    stored = firestoreMocks.docs.get(`collabPlaylists/${created.id}`) as unknown as CollabPlaylistDoc;
+    stored = (await fetchCollabPlaylistPreview(created.id))!;
     expect(stored.tracks).toHaveLength(200);
     expect(stored.tracks[0].id).toBe('yt-tr-1');
 
@@ -285,21 +354,21 @@ describe('collabPlaylists - creation, invites, subscriptions, track bounds, and 
       await addTrackToCollabPlaylist(stored, makeTrack(999), { uid: 'member-1', name: 'Member' })
     ).toBe(false);
 
-    // Remove by index & reorder & replace & metadata update
+    // Remove by index (subcollection delete) & reorder & replace & metadata update
     await removeTrackAtCollabPlaylist(stored, 1);
-    stored = firestoreMocks.docs.get(`collabPlaylists/${created.id}`) as unknown as CollabPlaylistDoc;
+    stored = (await fetchCollabPlaylistPreview(created.id))!;
     expect(stored.tracks).toHaveLength(199);
 
     const firstIdBefore = stored.tracks[0].id;
     const secondIdBefore = stored.tracks[1].id;
     await reorderCollabPlaylistTracks(stored, 0, 1);
-    stored = firestoreMocks.docs.get(`collabPlaylists/${created.id}`) as unknown as CollabPlaylistDoc;
+    stored = (await fetchCollabPlaylistPreview(created.id))!;
     expect(stored.tracks[0].id).toBe(secondIdBefore);
     expect(stored.tracks[1].id).toBe(firstIdBefore);
 
     await replaceCollabPlaylistTracks(created.id, stored.tracks.slice(0, 2));
     await updateCollabPlaylistMeta(created.id, { name: '  Renamed Mix  ', description: '  Desc  ' });
-    stored = firestoreMocks.docs.get(`collabPlaylists/${created.id}`) as unknown as CollabPlaylistDoc;
+    stored = (await fetchCollabPlaylistPreview(created.id))!;
     expect(stored.tracks).toHaveLength(2);
     expect(stored.name).toBe('Renamed Mix');
     expect(stored.description).toBe('Desc');
