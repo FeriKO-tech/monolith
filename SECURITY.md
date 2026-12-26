@@ -7,8 +7,8 @@ Security fixes are applied to the `main` branch and shipped in the next release 
 | Version | Supported |
 | --- | --- |
 | `main` | Yes |
-| `v3.6.0` (latest release tag) | Yes |
-| `< v3.6.0` | No |
+| `v3.9.0` (latest release tag) | Yes |
+| `< v3.9.0` | No |
 
 ## Reporting a Vulnerability
 
