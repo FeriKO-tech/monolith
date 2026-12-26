@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-26
+
 ### Added
 - Static SSR Hero shell (`src/components/shell/StaticShell.tsx`) matching `HeroSection` geometry and typography for immediate Mobile LCP (`0.9s`) and `0` CLS in production Lighthouse runs.
 - SoundCloud (`-t500x500` -> `-t200x200`) and Audius (official and decentralized content nodes `480x480`/`1000x1000` -> `150x150`) cover sizing for small slots (`<= 200px`) with automatic full-resolution fallback in `src/lib/coverUrl.ts`, `src/lib/coverArt.ts`, and `src/components/ui/CoverArt.tsx`.

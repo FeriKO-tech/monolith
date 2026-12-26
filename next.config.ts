@@ -16,7 +16,7 @@ function readPackageJsonVersion(): string {
   } catch {
     // Ignore unreadable package.json
   }
-  return '3.7.0';
+  return '3.9.0';
 }
 
 function resolveAppVersion(): string {

@@ -1,7 +1,7 @@
 {
   "name": "echolith-desktop",
   "productName": "ECHOLITH",
-  "version": "3.1.0",
+  "version": "3.9.0",
   "description": "ECHOLITH Windows desktop shell (Electron)",
   "private": true,
   "main": "main.js",
