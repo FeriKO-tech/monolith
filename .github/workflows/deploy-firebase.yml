@@ -13,10 +13,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: deploy-firebase-prod
-  cancel-in-progress: false
-
 jobs:
   ci-gate:
     if: ${{ !inputs.gate_already_passed }}
