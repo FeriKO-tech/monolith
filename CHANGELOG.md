@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Automated production Firebase deployment workflow (`.github/workflows/deploy-firebase.yml`) gated behind `reusable-ci-gate.yml` in `.github/workflows/ci.yml` with fail-fast Firebase secret validation, isolated non-cancelling `deploy-firebase-prod` concurrency, temporary `GOOGLE_APPLICATION_CREDENTIALS` cleanup, and ordered `firestore:rules -> hosting` rollout.
+- Fork-safe Firebase PR Preview Channels workflow (`.github/workflows/firebase-preview.yml`) deploying 7-day preview builds (`pr-<number>`) on site `echolith` with automatic sticky PR comments.
+
 ## [3.9.0] - 2026-12-26
 
 ### Added

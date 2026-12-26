@@ -1,0 +1,203 @@
+name: Firebase PR Preview
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "discord-bot/**"
+      - "promo/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: firebase-preview-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate required Firebase preview secrets
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+          NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          REQUIRED_VARS=(
+            FIREBASE_SERVICE_ACCOUNT
+            NEXT_PUBLIC_FIREBASE_API_KEY
+            NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+            NEXT_PUBLIC_FIREBASE_PROJECT_ID
+            NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+            NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+            NEXT_PUBLIC_FIREBASE_APP_ID
+          )
+          MISSING=()
+          for VAR_NAME in "${REQUIRED_VARS[@]}"; do
+            if [ -z "${!VAR_NAME:-}" ]; then
+              MISSING+=("$VAR_NAME")
+            fi
+          done
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required Firebase secrets for PR preview: ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static web bundle for PR preview
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+          NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+          NEXT_PUBLIC_ALLOWED_EMAILS: ${{ secrets.NEXT_PUBLIC_ALLOWED_EMAILS }}
+          NEXT_PUBLIC_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npm run build:static
+
+      - name: Enforce initial JS bundle budget
+        run: npm run check:bundle
+
+      - name: Prepare temporary Google credentials
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          SA_FILE="${RUNNER_TEMP}/firebase-sa.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$SA_FILE"
+          chmod 600 "$SA_FILE"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=${SA_FILE}" >> "$GITHUB_ENV"
+
+      - name: Deploy Firebase Hosting preview channel (echolith)
+        id: deploy_preview
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          CHANNEL_ID="pr-${PR_NUMBER}"
+          OUT_JSON="${RUNNER_TEMP}/preview-deploy.json"
+          npx firebase-tools hosting:channel:deploy "$CHANNEL_ID" \
+            --project monolith-audio \
+            --only echolith \
+            --expires 7d \
+            --no-authorized-domains \
+            --non-interactive \
+            --json > "$OUT_JSON"
+
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync(process.argv[1], "utf8");
+            const data = JSON.parse(raw);
+            if (data.status !== "success" || !data.result) {
+              console.error("Unexpected Firebase preview deploy response:", raw.slice(0, 500));
+              process.exit(1);
+            }
+            const entry = data.result.echolith || Object.values(data.result)[0];
+            if (!entry || !entry.url) {
+              console.error("Preview URL missing from Firebase deploy response.");
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `preview_url=${entry.url}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `expire_time=${entry.expireTime || "7d"}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `channel_id=${process.argv[2]}\n`);
+          ' "$OUT_JSON" "$CHANNEL_ID"
+
+      - name: Post or update PR preview comment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.preview_url }}
+          EXPIRE_TIME: ${{ steps.deploy_preview.outputs.expire_time }}
+          CHANNEL_ID: ${{ steps.deploy_preview.outputs.channel_id }}
+        run: |
+          node -e '
+            (async () => {
+              const token = process.env.GITHUB_TOKEN;
+              const repo = process.env.REPO;
+              const prNumber = process.env.PR_NUMBER;
+              const shortSha = (process.env.HEAD_SHA || "").slice(0, 7);
+              const previewUrl = process.env.PREVIEW_URL;
+              const expireTime = process.env.EXPIRE_TIME;
+              const channelId = process.env.CHANNEL_ID;
+              const marker = "<!-- echolith-firebase-preview -->";
+              const body = [
+                marker,
+                "### ECHOLITH Firebase Preview",
+                "",
+                `- **URL**: ${previewUrl}`,
+                `- **Channel**: \`${channelId}\` (site \`echolith\`, expires \`${expireTime}\`)`,
+                `- **Commit**: \`${shortSha}\``,
+                "",
+                "Note: Preview channels deploy with `--no-authorized-domains` so production Firebase Auth domains remain untouched.",
+              ].join("\n");
+
+              const headers = {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "Content-Type": "application/json",
+              };
+
+              const listRes = await fetch(
+                `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
+                { headers }
+              );
+              if (!listRes.ok) {
+                throw new Error(`Failed to list PR comments: HTTP ${listRes.status}`);
+              }
+              const comments = await listRes.json();
+              const existing = Array.isArray(comments)
+                ? comments.find((c) => typeof c.body === "string" && c.body.includes(marker))
+                : null;
+
+              const targetUrl = existing
+                ? `https://api.github.com/repos/${repo}/issues/comments/${existing.id}`
+                : `https://api.github.com/repos/${repo}/issues/${prNumber}/comments`;
+              const method = existing ? "PATCH" : "POST";
+
+              const writeRes = await fetch(targetUrl, {
+                method,
+                headers,
+                body: JSON.stringify({ body }),
+              });
+              if (!writeRes.ok) {
+                throw new Error(`Failed to ${method} PR preview comment: HTTP ${writeRes.status}`);
+              }
+              console.log(`Updated PR #${prNumber} preview comment -> ${previewUrl}`);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '
+
+      - name: Clean up temporary files
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/firebase-sa.json" "${RUNNER_TEMP}/preview-deploy.json"

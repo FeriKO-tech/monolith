@@ -172,23 +172,28 @@ export ADMIN_TOKEN="<MONOLITH_ADMIN_TOKEN>"
    sudo docker compose -f ~/monolith/docker-compose.yml logs --tail=30 bgutil-provider
    ```
 
-## 6. Deploying Strict Firestore Security Rules
+## 6. Deploying Firebase Hosting and Firestore Security Rules
 
-Strict `firestore.rules` disable collection enumeration on `publicProfiles` (requiring `friendCodes/{code}` lookups) and restrict Jam guest writes during vote-skip so only the room host mutates playback state when `allowGuestControl` is `false`.
+Strict `firestore.rules` disable collection enumeration on `publicProfiles` (requiring `friendCodes/{code}` lookups), restrict Jam guest writes during vote-skip so only the room host mutates playback state when `allowGuestControl` is `false`, and enforce per-item ownership on v2 Jam/Collab subcollections (`queueItems` and `trackItems`).
 
-### Rollout Order
-1. Ship and verify the updated clients first across all channels:
-   - Web / PWA (`npm run deploy:web`)
-   - Android APK and Windows Desktop EXE releases (so active clients sync `friendCodes/{code}` on profile publish and use host-side vote-skip)
-2. Validate rules locally against the Firestore Emulator before publishing:
-   ```bash
-   npm run test:rules
-   ```
-3. Deploy the strict Firestore ruleset only after the new clients are live:
-   ```bash
-   npx firebase-tools deploy --only firestore:rules
-   ```
-4. Note: Legacy users who have not opened an updated client yet will not have a `friendCodes/{code}` document until their next profile publish; friend code lookup returns `null` ("profile not found") without throwing.
+### Automated Production Pipeline (`.github/workflows/deploy-firebase.yml`)
+1. On every `push` to `main` touching web or Firestore paths, `.github/workflows/ci.yml` runs `reusable-ci-gate.yml` (`quality`, `firestore-rules`, `e2e`) first and then triggers `.github/workflows/deploy-firebase.yml` under dedicated concurrency group `deploy-firebase-prod` (`cancel-in-progress: false`).
+2. Before building, the workflow fails fast if `FIREBASE_SERVICE_ACCOUNT` or any of the 6 `NEXT_PUBLIC_FIREBASE_*` secrets is missing (preventing accidental Zero-Config Local Mode production deploys).
+3. It runs `npm run build:static` and `npm run check:bundle`, writes `GOOGLE_APPLICATION_CREDENTIALS` to `${RUNNER_TEMP}/firebase-sa.json` with `0600` permissions (removed unconditionally in `if: always()`), and deploys in strict order:
+   - `npx firebase-tools deploy --only firestore:rules --project monolith-audio --non-interactive`
+   - `npx firebase-tools deploy --only hosting --project monolith-audio --non-interactive` (updates both `echolith` and `monolith-audio` sites)
+4. Manual re-deploys can be triggered anytime via `workflow_dispatch` on `.github/workflows/deploy-firebase.yml` (which re-runs `reusable-ci-gate.yml` before deploying).
+
+### PR Preview Channels (`.github/workflows/firebase-preview.yml`)
+- Internal pull requests targeting `main` (`head.repo.full_name == github.repository`, forks excluded from secret access) build `out/` and deploy an isolated preview channel `pr-<number>` on the `echolith` site with a 7-day TTL (`--expires 7d --no-authorized-domains`) and post/update a sticky PR comment with the preview URL.
+
+### Local Manual Fallback
+```bash
+npm run test:rules
+npx firebase-tools deploy --only firestore:rules --project monolith-audio
+npm run deploy:web
+```
+Note: Legacy users who have not opened an updated client yet will not have a `friendCodes/{code}` document until their next profile publish; friend code lookup returns `null` ("profile not found") without throwing.
 
 ## 7. Pre-Release Manual Mobile Verification Checklist
 

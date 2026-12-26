@@ -34,13 +34,14 @@ jobs:
       contents: read
     outputs:
       should_deploy: ${{ steps.filter.outputs.should_deploy }}
+      should_deploy_firebase: ${{ steps.filter.outputs.should_deploy_firebase }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Check whether node deploy paths changed
+      - name: Check whether node or Firebase deploy paths changed
         id: filter
         env:
           BEFORE_SHA: ${{ github.event.before }}
@@ -52,21 +53,36 @@ jobs:
               BASE_SHA="HEAD~1"
             else
               echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+              echo "should_deploy_firebase=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
           CHANGED=$(git diff --name-only "$BASE_SHA" "$CURRENT_SHA")
-          FILTERED=$(printf '%s\n' "$CHANGED" | grep -Ev '^(.+\.md|docs/|promo/|discord-bot/|\.github/workflows/deploy-discord-bot\.yml)' || true)
-          if [ -n "$FILTERED" ]; then
+          FILTERED_NODE=$(printf '%s\n' "$CHANGED" | grep -Ev '^(.+\.md|docs/|promo/|discord-bot/|\.github/workflows/deploy-discord-bot\.yml|\.github/workflows/deploy-firebase\.yml|\.github/workflows/firebase-preview\.yml|firestore\.rules|firebase\.json)' || true)
+          if [ -n "$FILTERED_NODE" ]; then
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+          FILTERED_FIREBASE=$(printf '%s\n' "$CHANGED" | grep -Ev '^(.+\.md|docs/|promo/|discord-bot/|Dockerfile|docker-compose\.yml|\.github/workflows/deploy-discord-bot\.yml|\.github/workflows/deploy-node\.yml|\.github/workflows/firebase-preview\.yml)' || true)
+          if [ -n "$FILTERED_FIREBASE" ]; then
+            echo "should_deploy_firebase=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy_firebase=false" >> "$GITHUB_OUTPUT"
           fi
 
   deploy-node:
     needs: [ci-gate, detect-node-changes]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-node-changes.outputs.should_deploy == 'true'
     uses: ./.github/workflows/deploy-node.yml
+    with:
+      gate_already_passed: true
+    secrets: inherit
+
+  deploy-firebase:
+    needs: [ci-gate, detect-node-changes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-node-changes.outputs.should_deploy_firebase == 'true'
+    uses: ./.github/workflows/deploy-firebase.yml
     with:
       gate_already_passed: true
     secrets: inherit
