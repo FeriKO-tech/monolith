@@ -20,11 +20,11 @@ export const metadata: Metadata = {
   title: 'About & FAQ',
   description: ABOUT_DESCRIPTION,
   alternates: {
-    canonical: '/about',
+    canonical: '/about/',
   },
   openGraph: {
     type: 'website',
-    url: '/about',
+    url: '/about/',
     siteName: SITE_NAME,
     title: ABOUT_TITLE,
     description: ABOUT_DESCRIPTION,
@@ -376,9 +376,9 @@ export default function AboutPage() {
             <Link href="/" className="hover:text-white transition-colors">
               Player
             </Link>
-            <Link href="/privacy" className="hover:text-white transition-colors">
+            <a href="/privacy/" className="hover:text-white transition-colors">
               Privacy
-            </Link>
+            </a>
             <a
               href={ECHOLITH_DISCORD_URL}
               target="_blank"

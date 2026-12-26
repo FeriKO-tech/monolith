@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import Link from 'next/link';
 import {
   X,
   Monitor,
@@ -324,8 +323,8 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                     </a>
                   </div>
 
-                  <Link
-                    href="/install#ios-ipa-guide"
+                  <a
+                    href="/install/#ios-ipa-guide"
                     onClick={onClose}
                     className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[#8B5CF6]/15 hover:bg-[#8B5CF6]/25 border border-[#8B5CF6]/40 text-xs font-medium text-white transition-colors"
                   >
@@ -334,19 +333,19 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ isOpen, onClos
                       <span className="truncate">{t('install.modalIpaGuideLinkBtn')}</span>
                     </span>
                     <ArrowRight className="w-3.5 h-3.5 text-[#c4b5fd] shrink-0" />
-                  </Link>
+                  </a>
                 </div>
               </div>
 
               {/* Footer: Dedicated /install page + Unobtrusive Support Link */}
               <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                <Link
-                  href="/install"
+                <a
+                  href="/install/"
                   onClick={onClose}
                   className="text-xs font-mono text-white/70 hover:text-white underline underline-offset-4 transition-colors"
                 >
                   {t('install.openInstallPageBtn')}
-                </Link>
+                </a>
                 <div className="flex items-center gap-2">
                   <span className="hidden sm:inline text-xs font-mono text-white/65">
                     {t('support.installFooterHint')}

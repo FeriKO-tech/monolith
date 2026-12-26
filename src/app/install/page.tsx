@@ -10,11 +10,11 @@ export const metadata: Metadata = {
   title: 'Install ECHOLITH',
   description: INSTALL_DESCRIPTION,
   alternates: {
-    canonical: '/install',
+    canonical: '/install/',
   },
   openGraph: {
     type: 'website',
-    url: '/install',
+    url: '/install/',
     siteName: SITE_NAME,
     title: INSTALL_TITLE,
     description: INSTALL_DESCRIPTION,

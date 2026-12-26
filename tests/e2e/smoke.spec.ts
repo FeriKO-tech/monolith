@@ -1,4 +1,5 @@
 import { expect, test, type Page } from 'playwright/test';
+import { waitForServiceWorkerShellReady } from './helpers';
 
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -1014,6 +1015,59 @@ test.describe('ECHOLITH E2E Smoke Suite (Mocked Static Bundle)', () => {
       .poll(() => page.evaluate(() => document.documentElement.lang))
       .toBe('en');
     await expect(page.locator('aside')).toContainText('Library');
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('8. Footer links (/about/, /privacy/) and non-slash redirects work with active Service Worker', async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { pageErrors, consoleErrors } = attachErrorCollectors(page);
+    await installDeterministicApiMocks(page, 'en');
+
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await expect(page.locator('input[type="search"]').first()).toBeVisible();
+
+    const swReady = await waitForServiceWorkerShellReady(page);
+    if (testInfo.project.name === 'chromium') {
+      expect(swReady).toBe(true);
+    }
+
+    // Click footer "About & FAQ" link (must navigate to /about/ with real About content)
+    const aboutLink = page.locator('footer a[href="/about/"]').first();
+    await expect(aboutLink).toBeVisible();
+    await aboutLink.click();
+    await page.waitForURL(/\/about\/$/);
+    await expect(page.locator('h1')).toContainText(/ECHOLITH: Music Player/i);
+
+    // Click "Privacy" link inside /about/ footer -> /privacy/
+    await page.locator('footer a[href="/privacy/"]').first().click();
+    await page.waitForURL(/\/privacy\/$/);
+    await expect(page.locator('h1')).toContainText(/Privacy Policy/i);
+
+    // Return home and click footer "Privacy" link directly from player footer
+    await page.goto('/', { waitUntil: 'networkidle' });
+    const privacyLink = page.locator('footer a[href="/privacy/"]').first();
+    await expect(privacyLink).toBeVisible();
+    await privacyLink.click();
+    await page.waitForURL(/\/privacy\/$/);
+    await expect(page.locator('h1')).toContainText(/Privacy Policy/i);
+
+    // Direct navigation WITHOUT trailing slash while Service Worker is active must follow 301 redirect
+    await page.goto('/about', { waitUntil: 'networkidle' });
+    expect(new URL(page.url()).pathname).toBe('/about/');
+    await expect(page.locator('h1')).toContainText(/ECHOLITH: Music Player/i);
+
+    await page.goto('/privacy', { waitUntil: 'networkidle' });
+    expect(new URL(page.url()).pathname).toBe('/privacy/');
+    await expect(page.locator('h1')).toContainText(/Privacy Policy/i);
+
+    await page.goto('/install', { waitUntil: 'networkidle' });
+    expect(new URL(page.url()).pathname).toBe('/install/');
+    await expect(page.locator('h1')).toBeVisible();
+    await expect(page.locator('input[type="search"]')).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

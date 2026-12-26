@@ -1803,7 +1803,7 @@ const MonolitikGuideModalContent: React.FC<{ guideTopicId: string | null }> = ({
                       ECHOLITH Audio Lab
                     </span>
                     <a
-                      href="/about"
+                      href="/about/"
                       onClick={() => markSeenAndClose()}
                       className="inline-flex items-center gap-1 text-white/70 hover:text-[var(--accent)] transition-colors"
                     >

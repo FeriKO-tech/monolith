@@ -219,10 +219,11 @@ function handleMockApiRequest(req, res, parsedUrl) {
   res.end(json);
 }
 
-function resolveFilePath(urlPath) {
+function resolveRouteTarget(urlPath) {
+  const [rawPath, rawQuery] = urlPath.split('?');
   let decoded;
   try {
-    decoded = decodeURIComponent(urlPath.split('?')[0]);
+    decoded = decodeURIComponent(rawPath);
   } catch {
     return null;
   }
@@ -231,21 +232,36 @@ function resolveFilePath(urlPath) {
   if (normalized.includes('..')) return null;
 
   const rel = normalized.replace(/^\/+/, '');
-  const candidates = [];
   if (!rel) {
-    candidates.push(path.join(outDir, 'index.html'));
-  } else {
-    candidates.push(path.join(outDir, rel));
-    candidates.push(path.join(outDir, rel, 'index.html'));
-    candidates.push(path.join(outDir, `${rel}.html`));
+    const rootIndex = path.join(outDir, 'index.html');
+    return fs.existsSync(rootIndex) ? { type: 'file', filePath: rootIndex } : null;
   }
+
+  // Match Firebase Hosting trailingSlash: true behavior for directory routes (e.g. /about -> 301 /about/)
+  const dirIndex = path.resolve(path.join(outDir, rel, 'index.html'));
+  if (!decoded.endsWith('/') && dirIndex.startsWith(outDir)) {
+    try {
+      if (fs.statSync(dirIndex).isFile()) {
+        const location = `${normalized}/${rawQuery ? `?${rawQuery}` : ''}`;
+        return { type: 'redirect', location };
+      }
+    } catch {
+      // Not a directory route; continue normal resolution
+    }
+  }
+
+  const candidates = [
+    path.join(outDir, rel),
+    path.join(outDir, rel, 'index.html'),
+    path.join(outDir, `${rel}.html`),
+  ];
 
   for (const candidate of candidates) {
     const resolved = path.resolve(candidate);
     if (!resolved.startsWith(outDir)) continue;
     try {
       const stat = fs.statSync(resolved);
-      if (stat.isFile()) return resolved;
+      if (stat.isFile()) return { type: 'file', filePath: resolved };
     } catch {
       // Try next candidate
     }
@@ -273,12 +289,24 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const filePath = resolveFilePath(req.url || '/');
-  if (!filePath) {
+  const target = resolveRouteTarget(req.url || '/');
+  if (!target) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
     return;
   }
+
+  if (target.type === 'redirect') {
+    res.writeHead(301, {
+      Location: target.location,
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-cache, must-revalidate',
+    });
+    res.end();
+    return;
+  }
+
+  const filePath = target.filePath;
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';

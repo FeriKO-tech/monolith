@@ -642,9 +642,9 @@ export const InstallPageClient: React.FC = () => {
             <Link href="/" className="hover:text-white transition-colors">
               {t('install.pageOpenPlayerBtn')}
             </Link>
-            <Link href="/about" className="hover:text-white transition-colors">
+            <a href="/about/" className="hover:text-white transition-colors">
               About &amp; FAQ
-            </Link>
+            </a>
             <a
               href={RELEASES_LATEST_URL}
               target="_blank"

@@ -46,10 +46,17 @@ function resolveBuildAppVersion() {
 function resolveSwBuildHash() {
   try {
     const indexHtmlPath = path.join(outDir, 'index.html');
+    const swPath = path.join(outDir, 'sw.js');
     if (fs.existsSync(indexHtmlPath)) {
       const html = fs.readFileSync(indexHtmlPath);
+      const swBytes = fs.existsSync(swPath) ? fs.readFileSync(swPath) : Buffer.alloc(0);
       if (html.length > 0) {
-        return crypto.createHash('sha256').update(html).digest('hex').slice(0, 8);
+        return crypto
+          .createHash('sha256')
+          .update(html)
+          .update(swBytes)
+          .digest('hex')
+          .slice(0, 8);
       }
     }
   } catch {

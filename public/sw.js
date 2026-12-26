@@ -1,6 +1,6 @@
 // ECHOLITH: Progressive Web App & Mobile WebView Service Worker
 // Production App Shell, Guaranteed First-Visit Chunk Caching, Offline Launch & Cover SWR
-const CACHE_NAME = 'monolith-shell-v17';
+const CACHE_NAME = 'monolith-shell-v18';
 const COVER_CACHE_NAME = 'monolith-covers-v10';
 const MAX_COVER_ENTRIES = 180;
 const NAV_TIMEOUT_MS = 4500;
@@ -238,11 +238,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isStandaloneStaticRoute = (pathname) =>
+    /^\/(?:about|privacy|install)(?:\/(?:index\.html)?)?$/i.test(pathname);
+
+  const isRedirectResponse = (res) =>
+    Boolean(res && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)));
+
   // 1. HTML Navigation: Fast network race (1.4s when cached shell exists, 4.5s on cold visit)
   // with guaranteed instant cached shell fallback + background cache refresh so iOS PWA never hangs on flaky LTE.
   // Normalize cache key strictly to url.pathname so deep links (/?jam=..., /?track=..., /?invite=...) never pollute cache or overwrite '/'
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
     const navCacheKey = url.pathname || '/';
+    const standaloneRoute = isStandaloneStaticRoute(navCacheKey);
+    const canonicalRouteKey = navCacheKey.endsWith('/') ? navCacheKey : `${navCacheKey}/`;
     let networkReq = req;
     try {
       networkReq = new Request(req, {
@@ -254,7 +262,7 @@ self.addEventListener('fetch', (event) => {
     }
 
     const persistFreshNavResponse = (res) => {
-      if (!res || res.status !== 200) return;
+      if (!res || res.status !== 200 || res.redirected) return;
       const copyForPath = res.clone();
       const copyForIndex = navCacheKey === '/' ? res.clone() : null;
       const copyForHtmlScan = res.clone();
@@ -279,17 +287,22 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const cachedShell =
-          (await cache.match(navCacheKey)) ||
-          (await cache.match('/')) ||
-          (await cache.match('/index.html')) ||
-          (await caches.match('/')) ||
-          (await caches.match('/index.html'));
+        // Dedicated static pages (/about/, /privacy/, /install/) must never silently fall back to the root player '/'
+        const cachedShell = standaloneRoute
+          ? await cache.match(navCacheKey)
+          : (await cache.match(navCacheKey)) ||
+            (await cache.match('/')) ||
+            (await cache.match('/index.html')) ||
+            (await caches.match('/')) ||
+            (await caches.match('/index.html'));
 
         if (cachedShell) {
           // Race network briefly (1.4s) so fresh deploys load fast on Wi-Fi, while slow LTE opens immediately from cache
           const networkPromise = fetch(networkReq)
             .then((res) => {
+              if (isRedirectResponse(res)) {
+                return res;
+              }
               if (res && res.status === 200) {
                 persistFreshNavResponse(res);
                 return res;
@@ -315,9 +328,18 @@ self.addEventListener('fetch', (event) => {
 
         try {
           const res = await fetchWithTimeout(networkReq, NAV_TIMEOUT_MS);
+          if (isRedirectResponse(res)) {
+            return res;
+          }
           persistFreshNavResponse(res);
           return res;
         } catch {
+          if (standaloneRoute) {
+            const offlineRoute = await cache.match(canonicalRouteKey);
+            if (offlineRoute) {
+              return offlineRoute;
+            }
+          }
           return new Response(OFFLINE_FALLBACK_HTML, {
             status: 200,
             headers: { 'Content-Type': 'text/html; charset=utf-8' },

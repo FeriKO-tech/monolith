@@ -48,9 +48,15 @@ interface FirebaseHostingHeaderRule {
   headers: FirebaseHostingHeader[];
 }
 
+interface FirebaseHostingRewrite {
+  source: string;
+  destination: string;
+}
+
 interface FirebaseHostingSite {
   site?: string;
   headers?: FirebaseHostingHeaderRule[];
+  rewrites?: FirebaseHostingRewrite[];
 }
 
 interface FirebaseJsonConfig {
@@ -192,7 +198,38 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
         `missing ${COOP_HEADER_NAME} on site ${site.site ?? '(default)'}`
       ).toBeDefined();
       expect(coopHeader?.value).toBe(COOP_HEADER_VALUE);
+
+      // Verify static HTML routes (/about, /privacy, /install) have rewrites before ** and no-cache headers
+      const rewrites = site.rewrites || [];
+      const fallbackIdx = rewrites.findIndex((r) => r.source === '**');
+      expect(fallbackIdx, `missing ** rewrite on site ${site.site ?? '(default)'}`).toBeGreaterThan(-1);
+
+      for (const routeName of ['about', 'privacy', 'install']) {
+        const expectedDest = `/${routeName}/index.html`;
+        for (const src of [`/${routeName}`, `/${routeName}/`]) {
+          const idx = rewrites.findIndex((r) => r.source === src && r.destination === expectedDest);
+          expect(idx, `missing rewrite ${src} -> ${expectedDest} on ${site.site ?? '(default)'}`).toBeGreaterThan(-1);
+          expect(idx, `rewrite ${src} must precede ** on ${site.site ?? '(default)'}`).toBeLessThan(fallbackIdx);
+        }
+
+        for (const hdrSrc of [`/${routeName}`, `/${routeName}/`, `/${routeName}/index.html`]) {
+          const hdrRule = (site.headers || []).find((r) => r.source === hdrSrc);
+          const cc = hdrRule?.headers.find((h) => h.key === 'Cache-Control');
+          expect(
+            cc?.value,
+            `missing no-cache header for ${hdrSrc} on ${site.site ?? '(default)'}`
+          ).toBe('no-cache, must-revalidate');
+        }
+      }
     }
+  });
+
+  it('passes through navigation redirects in public/sw.js and isolates static subpage cache fallback', () => {
+    const swPath = path.resolve(process.cwd(), 'public', 'sw.js');
+    const swSource = fs.readFileSync(swPath, 'utf8');
+    expect(swSource).toContain("res.type === 'opaqueredirect'");
+    expect(swSource).toContain('isStandaloneStaticRoute');
+    expect(swSource).toContain('isRedirectResponse');
   });
 
   it('wires the exact same CSP-Report-Only header in next.config.ts server mode and omits headers on STATIC_EXPORT=1', async () => {

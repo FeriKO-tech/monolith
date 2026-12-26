@@ -13,11 +13,11 @@ export const metadata: Metadata = {
   title: 'Privacy Policy',
   description: PRIVACY_DESCRIPTION,
   alternates: {
-    canonical: '/privacy',
+    canonical: '/privacy/',
   },
   openGraph: {
     type: 'website',
-    url: '/privacy',
+    url: '/privacy/',
     siteName: SITE_NAME,
     title: PRIVACY_TITLE,
     description: PRIVACY_DESCRIPTION,
@@ -111,12 +111,12 @@ export default function PrivacyPage() {
           </Link>
 
           <nav aria-label="Privacy navigation" className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <Link
-              href="/about"
+            <a
+              href="/about/"
               className="px-3.5 py-2 rounded-xl text-xs font-mono text-white/80 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-colors"
             >
               About &amp; FAQ
-            </Link>
+            </a>
             <Link
               href="/"
               className="px-4 py-2 rounded-xl text-xs font-display font-bold bg-white text-black hover:opacity-90 transition-opacity"
@@ -197,9 +197,9 @@ export default function PrivacyPage() {
             <Link href="/" className="hover:text-white transition-colors">
               Player
             </Link>
-            <Link href="/about" className="hover:text-white transition-colors">
+            <a href="/about/" className="hover:text-white transition-colors">
               About &amp; FAQ
-            </Link>
+            </a>
             <a
               href={ECHOLITH_DISCORD_URL}
               target="_blank"

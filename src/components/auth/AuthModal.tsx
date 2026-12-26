@@ -347,7 +347,7 @@ export const AuthModal: React.FC = () => {
                 </div>
 
                 <a
-                  href="/privacy"
+                  href="/privacy/"
                   className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[var(--radius-md)] bg-white/[0.03] hover:bg-white/[0.07] border border-[var(--border-subtle)] text-xs font-mono text-white/80 hover:text-white transition-colors"
                 >
                   <span>{t('auth.privacyPolicyLink')}</span>

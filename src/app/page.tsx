@@ -760,13 +760,13 @@ function MonolithMainApp() {
                       <span>ECHOLITH</span>
                       <div className="flex items-center gap-3">
                         <a
-                          href="/about"
+                          href="/about/"
                           className="inline-flex items-center min-h-[44px] md:min-h-[24px] px-1 hover:text-white transition-[color] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           About &amp; FAQ
                         </a>
                         <a
-                          href="/privacy"
+                          href="/privacy/"
                           className="inline-flex items-center min-h-[44px] md:min-h-[24px] px-1 hover:text-white transition-[color] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           Privacy
