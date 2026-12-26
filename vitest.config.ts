@@ -22,10 +22,10 @@ export default defineConfig({
       exclude: ['**/*.d.ts', '**/tests/**'],
       reporter: ['text', 'json-summary'],
       thresholds: {
-        lines: 12,
-        statements: 12,
-        functions: 11,
-        branches: 10,
+        lines: 17,
+        statements: 16,
+        functions: 16,
+        branches: 14,
         'src/lib/mp4IosFix.ts': {
           lines: 80,
           statements: 80,
@@ -41,6 +41,38 @@ export default defineConfig({
         'src/lib/tasteEngine.ts': {
           lines: 80,
           statements: 80,
+        },
+        'src/lib/coverUrl.ts': {
+          lines: 85,
+          statements: 85,
+        },
+        'src/lib/security/csp.ts': {
+          lines: 90,
+          statements: 90,
+        },
+        'src/lib/security/cspReports.ts': {
+          lines: 85,
+          statements: 80,
+        },
+        'src/lib/music/circuitBreaker.ts': {
+          lines: 85,
+          statements: 85,
+        },
+        'src/lib/validation/apiSchemas.ts': {
+          lines: 80,
+          statements: 80,
+        },
+        'src/lib/store/slices/uiSlice.ts': {
+          lines: 65,
+          statements: 65,
+        },
+        'src/components/discover/trackTableHelpers.ts': {
+          lines: 85,
+          statements: 85,
+        },
+        'src/components/shell/discordPresenceHelpers.ts': {
+          lines: 85,
+          statements: 85,
         },
       },
     },

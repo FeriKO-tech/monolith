@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { getCspReportOnlyHeaderEntry } from "./src/lib/security/csp";
+import { getCoopHeaderEntry, getCspReportOnlyHeaderEntry } from "./src/lib/security/csp";
 
 const isStaticExport = process.env.STATIC_EXPORT === '1';
 
@@ -104,7 +104,7 @@ const nextConfig: NextConfig = {
           return [
             {
               source: '/:path*',
-              headers: [getCspReportOnlyHeaderEntry()],
+              headers: [getCoopHeaderEntry(), getCspReportOnlyHeaderEntry()],
             },
           ];
         },

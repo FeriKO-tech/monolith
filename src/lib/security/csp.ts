@@ -3,6 +3,9 @@
 
 export const CSP_REPORT_ONLY_HEADER_NAME = 'Content-Security-Policy-Report-Only' as const;
 
+export const COOP_HEADER_NAME = 'Cross-Origin-Opener-Policy' as const;
+export const COOP_HEADER_VALUE = 'same-origin-allow-popups' as const;
+
 export const CSP_REPORT_URI = 'https://monolith-node.duckdns.org/api/csp-report' as const;
 
 export interface CspDirectiveMap {
@@ -43,18 +46,7 @@ export const CSP_REPORT_ONLY_DIRECTIVES: CspDirectiveMap = {
     "'self'",
     'data:',
     'blob:',
-    'https://monolith-node.duckdns.org',
-    'https://i.ytimg.com',
-    'https://img.youtube.com',
-    'https://lh3.googleusercontent.com',
-    'https://yt3.ggpht.com',
-    'https://yt3.googleusercontent.com',
-    'https://*.sndcdn.com',
-    'https://*.audius.co',
-    'https://*.audius.org',
-    'https://*.mzstatic.com',
-    'https://*.dzcdn.net',
-    'https://i.scdn.co',
+    'https:',
   ],
   'media-src': [
     "'self'",
@@ -114,5 +106,15 @@ export function getCspReportOnlyHeaderEntry(): {
   return {
     key: CSP_REPORT_ONLY_HEADER_NAME,
     value: buildCspReportOnlyHeader(),
+  };
+}
+
+export function getCoopHeaderEntry(): {
+  key: typeof COOP_HEADER_NAME;
+  value: typeof COOP_HEADER_VALUE;
+} {
+  return {
+    key: COOP_HEADER_NAME,
+    value: COOP_HEADER_VALUE,
   };
 }

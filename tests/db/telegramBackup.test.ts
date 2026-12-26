@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -134,5 +135,31 @@ describe('telegramBackup AES-256-GCM encryption and restore', () => {
     } finally {
       restoredDb.close();
     }
+
+    // Verify the standalone disaster-recovery CLI script (scripts/decrypt-backup.mjs) end-to-end
+    const encFilePath = path.join(tmpDir, 'echolith-backup.db.gz.enc');
+    const cliOutPath = path.join(tmpDir, 'cli-restored.db');
+    fs.writeFileSync(encFilePath, encrypted);
+
+    const cliScript = path.resolve(process.cwd(), 'scripts', 'decrypt-backup.mjs');
+    const cliStdout = execFileSync(process.execPath, [cliScript, encFilePath, cliOutPath], {
+      env: { ...process.env, BACKUP_ENCRYPTION_KEY: validKey },
+      encoding: 'utf8',
+    });
+    expect(cliStdout).toContain('integrity_check=ok');
+    expect(cliStdout).toContain('allowed_emails');
+    expect(fs.readFileSync(cliOutPath).equals(originalDbBuf)).toBe(true);
+
+    // CLI must reject wrong keys with a non-zero exit code
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [cliScript, encFilePath, path.join(tmpDir, 'wrong-key.db')],
+        {
+          env: { ...process.env, BACKUP_ENCRYPTION_KEY: wrongKey },
+          stdio: 'pipe',
+        }
+      )
+    ).toThrow();
   });
 });

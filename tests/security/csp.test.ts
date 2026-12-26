@@ -22,9 +22,12 @@ async function importApiRoute(
 }
 import {
   buildCspReportOnlyHeader,
+  COOP_HEADER_NAME,
+  COOP_HEADER_VALUE,
   CSP_REPORT_ONLY_DIRECTIVES,
   CSP_REPORT_ONLY_HEADER_NAME,
   CSP_REPORT_URI,
+  getCoopHeaderEntry,
   getCspReportOnlyHeaderEntry,
 } from '@/lib/security/csp';
 import {
@@ -82,6 +85,11 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
 
     expect(entry.key).toBe('Content-Security-Policy-Report-Only');
     expect(entry.value).toBe(header);
+    expect(getCoopHeaderEntry()).toEqual({
+      key: COOP_HEADER_NAME,
+      value: COOP_HEADER_VALUE,
+    });
+    expect(CSP_REPORT_ONLY_DIRECTIVES['img-src']).toContain('https:');
 
     expect(CSP_REPORT_ONLY_DIRECTIVES['default-src']).toContain("'self'");
     expect(CSP_REPORT_ONLY_DIRECTIVES['object-src']).toEqual(["'none'"]);
@@ -177,6 +185,13 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
         `missing ${CSP_REPORT_ONLY_HEADER_NAME} on site ${site.site ?? '(default)'}`
       ).toBeDefined();
       expect(cspHeader?.value).toBe(expectedValue);
+
+      const coopHeader = catchAllRule?.headers.find((h) => h.key === COOP_HEADER_NAME);
+      expect(
+        coopHeader,
+        `missing ${COOP_HEADER_NAME} on site ${site.site ?? '(default)'}`
+      ).toBeDefined();
+      expect(coopHeader?.value).toBe(COOP_HEADER_VALUE);
     }
   });
 
@@ -192,6 +207,8 @@ describe('Content-Security-Policy-Report-Only policy and config synchronization'
       const catchAll = headerEntries.find((r) => r.source === '/:path*');
       const cspHeader = catchAll?.headers.find((h) => h.key === CSP_REPORT_ONLY_HEADER_NAME);
       expect(cspHeader?.value).toBe(buildCspReportOnlyHeader());
+      const coopHeader = catchAll?.headers.find((h) => h.key === COOP_HEADER_NAME);
+      expect(coopHeader?.value).toBe(COOP_HEADER_VALUE);
 
       vi.resetModules();
       process.env.STATIC_EXPORT = '1';

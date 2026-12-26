@@ -31,16 +31,42 @@ function deriveKey(rawKey) {
   return crypto.createHash('sha256').update(trimmed, 'utf8').digest();
 }
 
-function main() {
+async function verifyRestoredSqlite(dbPath) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const checkRow = db.prepare('PRAGMA integrity_check').get();
+    const status = checkRow && typeof checkRow.integrity_check === 'string'
+      ? checkRow.integrity_check
+      : String(checkRow ? Object.values(checkRow)[0] : '');
+    if (status.toLowerCase() !== 'ok') {
+      throw new Error(`SQLite integrity_check failed: ${status}`);
+    }
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all()
+      .map((row) => String(row.name));
+    return { status: 'ok', tables };
+  } finally {
+    db.close();
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2);
   let inputPath = '';
   let outputPath = '';
   let rawKey = process.env.BACKUP_ENCRYPTION_KEY || '';
+  let verifyIntegrity = true;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === '--key' && args[i + 1]) {
       rawKey = args[++i];
+    } else if (arg === '--no-verify') {
+      verifyIntegrity = false;
+    } else if (arg === '--verify') {
+      verifyIntegrity = true;
     } else if (!inputPath) {
       inputPath = arg;
     } else if (!outputPath) {
@@ -50,7 +76,7 @@ function main() {
 
   if (!inputPath || !outputPath) {
     console.error(
-      'Usage: BACKUP_ENCRYPTION_KEY=<key> node scripts/decrypt-backup.mjs <input.db.gz.enc> <output.db>'
+      'Usage: BACKUP_ENCRYPTION_KEY=<key> node scripts/decrypt-backup.mjs <input.db.gz.enc> <output.db> [--no-verify]'
     );
     process.exit(1);
   }
@@ -88,12 +114,18 @@ function main() {
   const resolvedOut = path.resolve(outputPath);
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
   fs.writeFileSync(resolvedOut, dbBuffer);
-  console.log(`Restored SQLite backup (${dbBuffer.length} bytes) -> ${resolvedOut}`);
+
+  if (verifyIntegrity) {
+    const verification = await verifyRestoredSqlite(resolvedOut);
+    console.log(
+      `Restored SQLite backup (${dbBuffer.length} bytes, integrity_check=${verification.status}, tables=${verification.tables.join(',') || 'none'}) -> ${resolvedOut}`
+    );
+  } else {
+    console.log(`Restored SQLite backup (${dbBuffer.length} bytes) -> ${resolvedOut}`);
+  }
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error('[DECRYPT BACKUP ERROR]', err instanceof Error ? err.message : String(err));
   process.exit(1);
-}
+});

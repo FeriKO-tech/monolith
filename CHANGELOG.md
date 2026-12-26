@@ -7,12 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Static SSR Hero shell (`src/components/shell/StaticShell.tsx`) matching `HeroSection` geometry and typography for immediate Mobile LCP (`0.9s`) and `0` CLS in production Lighthouse runs.
+- SoundCloud (`-t500x500` -> `-t200x200`) and Audius (official and decentralized content nodes `480x480`/`1000x1000` -> `150x150`) cover sizing for small slots (`<= 200px`) with automatic full-resolution fallback in `src/lib/coverUrl.ts`, `src/lib/coverArt.ts`, and `src/components/ui/CoverArt.tsx`.
+- `Cross-Origin-Opener-Policy: same-origin-allow-popups` header synchronized across `src/lib/security/csp.ts`, `firebase.json` (both hosting targets), and `next.config.ts`, verified by unit tests.
+- Built-in SQLite `PRAGMA integrity_check` verification in `scripts/decrypt-backup.mjs` with an end-to-end CLI encryption/decryption roundtrip test in `tests/db/telegramBackup.test.ts`.
+- Persistent SQLite WAL CSP violation telemetry (`src/lib/security/cspReports.ts`), authenticated `/api/account/delete` endpoint with RS256 Firebase ID token verification, AES-256-GCM encrypted Telegram SQLite backups, and `/privacy` policy page.
+- Dedicated unit test suites covering `uiSlice`, `librarySlice`, `socialSlice`, `streamNode`, `trackTableHelpers`, and `discordPresenceHelpers`, raising global Vitest thresholds (`17%` lines / `16%` statements / `16%` functions / `14%` branches) and enforcing 12 per-file coverage gates.
 - Unified `MusicSource` provider interface (`youtube`, `soundcloud`, `spotify`, `audius`) and reusable 3-state `CircuitBreaker` (`src/lib/music/`) wired into `/api/music/search` with `providerBreakers` telemetry in `/api/health` and `/api/admin/status`.
-- Scoped ESLint layer boundary rules (`no-restricted-imports`) in `eslint.config.mjs` preventing `src/lib/**` from importing UI/App Router modules and `src/components/**` from importing API routes or server-only Node packages.
-- Single-source `Content-Security-Policy-Report-Only` policy in `src/lib/security/csp.ts`, applied in `firebase.json` (both hosting targets) and `next.config.ts` (server mode), with sync verification tests.
+- Scoped ESLint layer boundary rules (`no-restricted-imports`, `max-lines: 800`) in `eslint.config.mjs` preventing `src/lib/**` from importing UI/App Router modules and `src/components/**` from importing API routes or server-only Node packages.
 - Open-source and release documentation: `LICENSE` (MIT), `SECURITY.md`, `CHANGELOG.md`, Zero-Config local startup guide, and unit tests for zero-config Firebase startup, `CircuitBreaker`, `MusicSource`, SoundCloud helpers, and YouTube Music node parsers.
 
 ### Changed
+- Removed `framer-motion` from all eager first-paint components (`Sidebar`, `Header`, `RightPanel`, `DockPlayer`, `TrackTable`, `UpdateBanner`), replacing them with `prefers-reduced-motion`-aware CSS animations and enforcing `MotionConfig`/`LayoutGroup` exclusion in `scripts/check-bundle-budget.mjs`.
+- Decomposed `src/app/page.tsx` (2275 -> 879 lines), `src/components/layout/Header.tsx` (1354 -> 589 lines), and `src/components/discover/TrackTable.tsx` (1935 -> 707 lines) into modular components with lazy-loaded `MobileMenuSheet`, `TrackContextMenu`, and desktop-only `DesktopPresenceBridges`.
+- Updated `img-src` in `Content-Security-Policy-Report-Only` to allow decentralized HTTPS cover art nodes (`img-src 'self' data: blob: https:`) while keeping script, frame, object, and connect directives strict.
+- Pinned all GitHub Actions by commit SHA, grouped Dependabot updates with global `semver-major` ignores in `.github/dependabot.yml`, and switched CI to blocking `ci-gate -> deploy-node`.
 - Decomposed `PlaylistsView.tsx` (3516 -> 308 lines) and `DiscoverSearch.tsx` (2724 -> 261 lines) into modular components, custom hooks, and pure helpers under `src/components/playlists/` and `src/components/discover/`.
 - Decomposed `src/lib/soundcloud.ts` (2465 -> 61 lines) into `src/lib/soundcloud/*` and `src/lib/yt-music-helpers.ts` (2612 -> 49 lines) into `src/lib/youtube/music/*` while preserving 100% backward-compatible facade exports.
 - Restored Shuffle and Repeat controls directly on the desktop `DockPlayer` transport bar.
