@@ -53,6 +53,23 @@ jobs:
             echo "::error::Missing required Firebase secrets for PR preview: ${MISSING[*]}"
             exit 1
           fi
+          node -e '
+            const clientChecks = [
+              ["NEXT_PUBLIC_FIREBASE_API_KEY", /^AIza[0-9A-Za-z_-]{20,}$/],
+              ["NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", /^[a-z0-9.-]+\.[a-z]{2,}$/i],
+              ["NEXT_PUBLIC_FIREBASE_PROJECT_ID", /^[a-z0-9-]{4,64}$/],
+              ["NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET", /^[a-z0-9.-]+\.[a-z]{2,}$/i],
+              ["NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID", /^\d{6,20}$/],
+              ["NEXT_PUBLIC_FIREBASE_APP_ID", /^\d+:\d+:web:[0-9a-f]+$/i],
+            ];
+            for (const [name, pattern] of clientChecks) {
+              const val = (process.env[name] || "").trim();
+              if (/[\r\n=]/.test(val) || !pattern.test(val)) {
+                console.error(`::error::Secret ${name} has invalid format (expected single value without newlines or KEY= prefix).`);
+                process.exit(1);
+              }
+            }
+          '
 
       - name: Checkout PR branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
