@@ -9,7 +9,7 @@ import { logger } from '@/lib/logger';
 export type ErrorBoundaryVariant = 'card' | 'inline' | 'fullscreen';
 
 export interface ErrorBoundaryProps {
-  children: React.ReactNode;
+  children?: React.ReactNode;
   moduleName?: string;
   variant?: ErrorBoundaryVariant;
   title?: string;

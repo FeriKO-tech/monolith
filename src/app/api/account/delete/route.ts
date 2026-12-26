@@ -2,14 +2,8 @@ import { NextRequest } from 'next/server';
 import { corsJson, corsOptionsResponse } from '@/lib/cors';
 import { guardApiRequest, RATE_LIMITS } from '@/lib/rateLimit';
 import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
-import { verifyFirebaseIdToken } from '@/lib/security/firebaseIdToken';
+import { extractBearerToken, verifyFirebaseIdToken } from '@/lib/security/firebaseIdToken';
 import { deleteUserAccountRecords } from '@/lib/usageStore';
-
-function extractBearerToken(req: NextRequest): string {
-  const header = req.headers.get('authorization') || '';
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim() || '';
-}
 
 function maskEmailForLog(email: string): string {
   const [local, domain] = email.split('@');

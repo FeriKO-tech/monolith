@@ -98,7 +98,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     const wrongSameLen = verifyAdminRequest(
       makeAdminReq({
         authorization: 'Bearer exact-secret-123457',
-        'x-monolith-client-ip': '203.0.113.11',
+        'x-forwarded-for': '203.0.113.11',
       }),
       'admin-metrics'
     );
@@ -108,7 +108,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     const wrongDiffLen = verifyAdminRequest(
       makeAdminReq({
         authorization: 'Bearer short',
-        'x-monolith-client-ip': '203.0.113.11',
+        'x-forwarded-for': '203.0.113.11',
       }),
       'admin-metrics'
     );
@@ -121,7 +121,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     const resStandard = verifyAdminRequest(
       makeAdminReq({
         authorization: 'Bearer my-real-token-999',
-        'x-monolith-client-ip': '203.0.113.20',
+        'x-forwarded-for': '203.0.113.20',
       }),
       'admin-metrics'
     );
@@ -130,7 +130,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     const resLower = verifyAdminRequest(
       makeAdminReq({
         authorization: 'bearer   my-real-token-999   ',
-        'x-monolith-client-ip': '203.0.113.20',
+        'x-forwarded-for': '203.0.113.20',
       }),
       'admin-health'
     );
@@ -156,7 +156,7 @@ describe('adminAuth - verifyAdminRequest', () => {
 
     for (let i = 0; i < 4; i++) {
       const res = verifyAdminRequest(
-        makeAdminReq({ authorization: 'Bearer wrong', 'x-monolith-client-ip': ip }),
+        makeAdminReq({ authorization: 'Bearer wrong', 'x-forwarded-for': ip }),
         'admin-metrics'
       );
       expect(res?.status).toBe(401);
@@ -165,7 +165,7 @@ describe('adminAuth - verifyAdminRequest', () => {
 
     // 5th failure within 60s triggers the alert
     const fifth = verifyAdminRequest(
-      makeAdminReq({ authorization: 'Bearer wrong', 'x-monolith-client-ip': ip }),
+      makeAdminReq({ authorization: 'Bearer wrong', 'x-forwarded-for': ip }),
       'admin-metrics'
     );
     expect(fifth?.status).toBe(401);
@@ -178,7 +178,7 @@ describe('adminAuth - verifyAdminRequest', () => {
 
     // 6th failure inside 10-minute cooldown does NOT re-alert
     const sixth = verifyAdminRequest(
-      makeAdminReq({ authorization: 'Bearer wrong', 'x-monolith-client-ip': ip }),
+      makeAdminReq({ authorization: 'Bearer wrong', 'x-forwarded-for': ip }),
       'admin-metrics'
     );
     expect(sixth?.status).toBe(401);
@@ -188,7 +188,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     vi.advanceTimersByTime(11 * 60 * 1000);
     for (let i = 0; i < 5; i++) {
       verifyAdminRequest(
-        makeAdminReq({ authorization: 'Bearer wrong-again', 'x-monolith-client-ip': ip }),
+        makeAdminReq({ authorization: 'Bearer wrong-again', 'x-forwarded-for': ip }),
         'admin-metrics'
       );
     }
@@ -203,7 +203,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     for (let i = 0; i < 10; i++) {
       expect(
         verifyAdminRequest(
-          makeAdminReq({ authorization: 'Bearer secret-token', 'x-monolith-client-ip': ip }),
+          makeAdminReq({ authorization: 'Bearer secret-token', 'x-forwarded-for': ip }),
           'admin-route-a'
         )
       ).toBeNull();
@@ -211,7 +211,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     for (let i = 0; i < 10; i++) {
       expect(
         verifyAdminRequest(
-          makeAdminReq({ authorization: 'Bearer secret-token', 'x-monolith-client-ip': ip }),
+          makeAdminReq({ authorization: 'Bearer secret-token', 'x-forwarded-for': ip }),
           'admin-route-b'
         )
       ).toBeNull();
@@ -219,7 +219,7 @@ describe('adminAuth - verifyAdminRequest', () => {
 
     // 21st request on yet another admin route is rate-limited with 429
     const blocked = verifyAdminRequest(
-      makeAdminReq({ authorization: 'Bearer secret-token', 'x-monolith-client-ip': ip }),
+      makeAdminReq({ authorization: 'Bearer secret-token', 'x-forwarded-for': ip }),
       'admin-route-c'
     );
     expect(blocked?.status).toBe(429);
@@ -235,7 +235,7 @@ describe('adminAuth - verifyAdminRequest', () => {
       const res = verifyAdminRequest(
         makeAdminReq({
           authorization: 'Bearer wrong',
-          'x-monolith-client-ip': `198.51.${a}.${b}`,
+          'x-forwarded-for': `198.51.${a}.${b}`,
         }),
         'admin-metrics'
       );
@@ -252,7 +252,7 @@ describe('adminAuth - verifyAdminRequest', () => {
     verifyAdminRequest(
       makeAdminReq({
         authorization: 'Bearer wrong',
-        'x-monolith-client-ip': '203.0.113.251',
+        'x-forwarded-for': '203.0.113.251',
       }),
       'admin-metrics'
     );

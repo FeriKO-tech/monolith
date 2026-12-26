@@ -10,6 +10,7 @@ import {
 } from '@/lib/requestGuard';
 import { redeemInviteCode } from '@/lib/accessStore';
 import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { extractBearerToken, verifyFirebaseIdToken } from '@/lib/security/firebaseIdToken';
 import { parseAccessRedeemBody } from '@/lib/validation/apiSchemas';
 
 export async function OPTIONS(req: NextRequest) {
@@ -22,6 +23,24 @@ export async function POST(req: NextRequest) {
 
   const blocked = guardApiRequest(req, 'access-redeem', RATE_LIMITS.accessRedeem);
   if (blocked) return blocked;
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    return corsJson(
+      { ok: false, error: 'Authorization Bearer token is required.', requestId },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  const verification = await verifyFirebaseIdToken(token);
+  if (!verification.ok) {
+    return corsJson(
+      { ok: false, error: verification.error, requestId },
+      { status: verification.status, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
 
   let body: unknown;
   try {
@@ -38,7 +57,16 @@ export async function POST(req: NextRequest) {
     return validationErrorResponse(req, parsed.error, parsed.issues, { includeOkFalse: true });
   }
 
-  const result = await redeemInviteCode(parsed.data.code, parsed.data.email);
+  const verifiedEmail = verification.claims.email;
+  if (parsed.data.email && parsed.data.email !== verifiedEmail) {
+    return corsJson(
+      { ok: false, error: 'Authenticated email does not match invite redemption email.', requestId },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  const result = await redeemInviteCode(parsed.data.code, verifiedEmail);
   if (!result.ok) {
     serverLog.warn({
       event: 'invite_redeem_rejected',
@@ -46,7 +74,7 @@ export async function POST(req: NextRequest) {
       route: '/api/access/redeem',
       status: result.status,
       durationMs: Date.now() - startedAt,
-      meta: { code: parsed.data.code, email: parsed.data.email, reason: result.error },
+      meta: { code: parsed.data.code, uid: verification.claims.uid, reason: result.error },
     });
     return corsJson(
       { ok: false, error: result.error || 'Failed to redeem invite.', requestId },
@@ -61,7 +89,7 @@ export async function POST(req: NextRequest) {
     route: '/api/access/redeem',
     status: 200,
     durationMs: Date.now() - startedAt,
-    meta: { code: parsed.data.code, email: result.email, alreadyAllowed: Boolean(result.alreadyAllowed) },
+    meta: { code: parsed.data.code, uid: verification.claims.uid, alreadyAllowed: Boolean(result.alreadyAllowed) },
   });
 
   return corsJson(

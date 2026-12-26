@@ -48,8 +48,10 @@ COPY --from=builder /app/scripts/recognize_audio.py ./scripts/recognize_audio.py
 COPY --from=builder /app/scripts/transcribe_audio.py ./scripts/transcribe_audio.py
 COPY --from=builder /app/scripts/server-entry.mjs ./scripts/server-entry.mjs
 
-RUN mkdir -p /app/data \
-    && chmod 777 /app/data
+RUN mkdir -p /app/data /tmp/yt-dlp-cache \
+    && chown -R node:node /app /tmp/yt-dlp-cache
+
+USER node
 
 EXPOSE 3000
 

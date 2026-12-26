@@ -367,18 +367,18 @@ service cloud.firestore {
           );
       }
 
+      // Legacy parent-doc array append is capped to strictly +1 track per write so every
+      // appended item has its addedByUid verified (bulk additions use the v2 trackItems subcollection).
       function validMemberTracksAppend() {
         return validTracksBound()
           && resource.data.tracks is list
-          && request.resource.data.tracks.size() > resource.data.tracks.size()
+          && request.resource.data.tracks.size() == resource.data.tracks.size() + 1
           && (
             resource.data.tracks.size() == 0
             || request.resource.data.tracks[0:resource.data.tracks.size()] == resource.data.tracks
           )
           && request.resource.data.tracks[resource.data.tracks.size()] is map
-          && request.resource.data.tracks[resource.data.tracks.size()].addedByUid == request.auth.uid
-          && request.resource.data.tracks[request.resource.data.tracks.size() - 1] is map
-          && request.resource.data.tracks[request.resource.data.tracks.size() - 1].addedByUid == request.auth.uid;
+          && request.resource.data.tracks[resource.data.tracks.size()].addedByUid == request.auth.uid;
       }
 
       function memberTrackEdit() {

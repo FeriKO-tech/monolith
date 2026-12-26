@@ -27,7 +27,28 @@ function getGlobalBucketCount(): number {
 }
 
 describe('rateLimit - getClientIp & spoofing defense', () => {
-  it('prefers trusted x-monolith-client-ip over forged x-real-ip and x-forwarded-for', () => {
+  const prevTrustHeader = process.env.TRUST_CADDY_CLIENT_IP_HEADER;
+
+  afterEach(() => {
+    if (prevTrustHeader === undefined) {
+      delete process.env.TRUST_CADDY_CLIENT_IP_HEADER;
+    } else {
+      process.env.TRUST_CADDY_CLIENT_IP_HEADER = prevTrustHeader;
+    }
+  });
+
+  it('ignores spoofed x-monolith-client-ip and x-real-ip by default and uses rightmost peer IP from x-forwarded-for', () => {
+    delete process.env.TRUST_CADDY_CLIENT_IP_HEADER;
+    const req = makeReq({
+      'x-monolith-client-ip': '198.51.100.42',
+      'x-real-ip': '203.0.113.9',
+      'x-forwarded-for': '192.0.2.1, 203.0.113.88',
+    });
+    expect(getClientIp(req)).toBe('203.0.113.88');
+  });
+
+  it('prefers trusted x-monolith-client-ip only when TRUST_CADDY_CLIENT_IP_HEADER=1', () => {
+    process.env.TRUST_CADDY_CLIENT_IP_HEADER = '1';
     const req = makeReq({
       'x-monolith-client-ip': '198.51.100.42',
       'x-real-ip': '203.0.113.9',
@@ -37,6 +58,7 @@ describe('rateLimit - getClientIp & spoofing defense', () => {
   });
 
   it('rejects invalid x-monolith-client-ip values and falls back safely', () => {
+    process.env.TRUST_CADDY_CLIENT_IP_HEADER = '1';
     const req = makeReq({
       'x-monolith-client-ip': '999.999.1.1; rm -rf /',
       'x-real-ip': '203.0.113.10',
@@ -81,13 +103,21 @@ describe('rateLimit - getClientIp & spoofing defense', () => {
 });
 
 describe('rateLimit - windowing, isolation, peek, CORS guard, and memory bounds', () => {
+  const prevTrustHeader = process.env.TRUST_CADDY_CLIENT_IP_HEADER;
+
   beforeEach(() => {
+    process.env.TRUST_CADDY_CLIENT_IP_HEADER = '1';
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     resetGlobalRateLimitStore();
   });
 
   afterEach(() => {
+    if (prevTrustHeader === undefined) {
+      delete process.env.TRUST_CADDY_CLIENT_IP_HEADER;
+    } else {
+      process.env.TRUST_CADDY_CLIENT_IP_HEADER = prevTrustHeader;
+    }
     vi.useRealTimers();
     resetGlobalRateLimitStore();
   });

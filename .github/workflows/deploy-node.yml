@@ -133,6 +133,11 @@ jobs:
             # Stop live monolith before pulling image to prevent OOM/swap storm on 1 GB VPS
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose stop monolith || true
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose pull monolith
+            # Ensure bind-mounted SQLite data, cookies, and cache volume are writable by non-root node (uid 1000)
+            mkdir -p ~/monolith/data
+            sudo chown -R 1000:1000 ~/monolith/data
+            if [ -f ~/monolith/cookies.txt ]; then sudo chown 1000:1000 ~/monolith/cookies.txt; fi
+            sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose run --rm --user 0 --no-deps --entrypoint "" monolith chown -R node:node /tmp/yt-dlp-cache || true
             sudo env MONOLITH_IMAGE='$IMAGE_NAME' docker compose up -d --remove-orphans
 
             HEALTHY=0

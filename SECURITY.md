@@ -28,7 +28,8 @@ Include as much of the following as possible so the issue can be reproduced and 
 
 The following surfaces are in scope for security reports:
 
-- **Stream Node HTTP API (`/api/*`)**: authentication and authorization on `/api/admin/*` (`MONOLITH_ADMIN_TOKEN`), rate limiting (`src/lib/rateLimit.ts`), CORS policy (`src/lib/cors.ts`), input validation (`src/lib/validation/apiSchemas.ts`), and SSRF/redirect guards.
+- **Stream Node HTTP API (`/api/*`)**: authentication and authorization on `/api/admin/*` (`MONOLITH_ADMIN_TOKEN`), RS256 Firebase ID token verification on `/api/account/delete`, `/api/usage/heartbeat`, `/api/access/redeem`, and authenticated `/api/access/check`, anti-spoofing IP rate limiting (`src/lib/rateLimit.ts`, `deploy/Caddyfile.example`), CORS policy (`src/lib/cors.ts`), input validation (`src/lib/validation/apiSchemas.ts`), and SSRF/redirect guards.
+- **Anonymous Guest Endpoints**: `/api/music/stream`, `/api/music/search`, `/api/music/recognize`, and `/api/music/transcribe` intentionally allow local-first guest listening without an account, bounded by unspoofable rightmost-`X-Forwarded-For` IP rate limits, 2 MB upload caps, and single-concurrency resolver limits on the VPS.
 - **Signed HLS Proxy (`/api/music/sc-hls`)**: HMAC token generation, expiry enforcement, and secret handling (`SC_HLS_TOKEN_SECRET`).
 - **Firestore Security Rules (`firestore.rules`)**: access control boundaries across `users`, `publicProfiles`, `friendCodes`, `friendRequests`, `jamRooms`, `collabPlaylists`, and `sharedPlaylists`.
 - **Desktop and Mobile Bridges**: Electron main/preload IPC boundaries (`electron/main.js`, `electron/preload.js`), Capacitor native plugin and Android/iOS patch configurations (`scripts/mobile/`), and Tauri bridge code (`src/lib/tauriBridge.ts`, `src-tauri/`).

@@ -1,0 +1,20 @@
+# ECHOLITH Stream Node - Production Caddy Reverse Proxy Reference
+# Copy to /etc/caddy/Caddyfile on the VPS and replace the domain if self-hosting.
+#
+# Security guarantees:
+# - Overwrites X-Monolith-Client-Ip with the real TCP peer IP ({remote_host})
+# - Strips any client-supplied X-Real-Ip header so clients cannot spoof rate-limit buckets
+# - Buffers short container restarts cleanly via lb_try_duration to avoid 502 Bad Gateway
+# - Disables response buffering (flush_interval -1) for low-latency audio streaming
+
+monolith-node.duckdns.org {
+	reverse_proxy 127.0.0.1:3000 {
+		flush_interval -1
+		lb_try_duration 15s
+		lb_try_interval 500ms
+
+		# Prevent client header spoofing on IP-based rate limits (pair with TRUST_CADDY_CLIENT_IP_HEADER=1)
+		header_up X-Monolith-Client-Ip {remote_host}
+		header_up -X-Real-Ip
+	}
+}

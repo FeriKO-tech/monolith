@@ -172,6 +172,7 @@ function withAuthTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
 }
 
 async function runDynamicAccessCheck(
+  user: User,
   normalized: string,
   mode: 'interactive' | 'restore'
 ): Promise<{ allowed: boolean; reason?: string }> {
@@ -185,8 +186,15 @@ async function runDynamicAccessCheck(
     return { allowed: true };
   }
 
+  let idToken: string | null = null;
+  try {
+    idToken = await user.getIdToken();
+  } catch {
+    idToken = null;
+  }
+
   const pendingInvite = getPendingInviteCode();
-  const nodeCheckPromise = checkEmailAccessWithNode(normalized, pendingInvite);
+  const nodeCheckPromise = checkEmailAccessWithNode(normalized, pendingInvite, { idToken });
   const nodeCheck =
     mode === 'restore'
       ? await withAuthTimeout(nodeCheckPromise, STARTUP_AUTH_TIMEOUT_MS, {
@@ -213,7 +221,7 @@ async function runDynamicAccessCheck(
   }
 
   if (pendingInvite) {
-    const redeemRes = await redeemInviteWithNode(pendingInvite, normalized);
+    const redeemRes = await redeemInviteWithNode(pendingInvite, normalized, idToken);
     if (redeemRes.ok) {
       setPendingInviteCode(null);
       return { allowed: true };
@@ -234,11 +242,11 @@ async function runDynamicAccessCheck(
 }
 
 async function verifyDynamicAccessAfterAuth(
-  email: string | null | undefined,
+  user: User | null | undefined,
   mode: 'interactive' | 'restore'
 ): Promise<{ allowed: boolean; reason?: string }> {
-  const normalized = (email || '').trim().toLowerCase();
-  if (!normalized) {
+  const normalized = (user?.email || '').trim().toLowerCase();
+  if (!user || !normalized) {
     return { allowed: false, reason: 'Account does not have a valid email address.' };
   }
 
@@ -248,7 +256,7 @@ async function verifyDynamicAccessAfterAuth(
     return existing;
   }
 
-  const promise = runDynamicAccessCheck(normalized, mode).finally(() => {
+  const promise = runDynamicAccessCheck(user, normalized, mode).finally(() => {
     inflightAccessChecks.delete(key);
   });
   inflightAccessChecks.set(key, promise);
@@ -281,7 +289,7 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
 
   try {
     const result = await signInWithPopup(auth, googleProvider);
-    const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+    const access = await verifyDynamicAccessAfterAuth(result.user, 'interactive');
     if (!access.allowed) {
       await signOut(auth);
       markAuthSessionHint(false);
@@ -329,7 +337,7 @@ export function consumeGoogleRedirectResult(): Promise<RedirectAuthOutcome> {
       getPendingInviteCode();
 
       const normalized = (result.user.email || '').trim().toLowerCase();
-      const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+      const access = await verifyDynamicAccessAfterAuth(result.user, 'interactive');
       if (normalized) {
         verifiedRedirectEmails.set(normalized, access);
       }
@@ -360,7 +368,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     throw new Error('Firebase Auth is not configured');
   }
   const result = await signInWithEmailAndPassword(auth, email.trim(), password);
-  const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+  const access = await verifyDynamicAccessAfterAuth(result.user, 'interactive');
   if (!access.allowed) {
     await signOut(auth);
     markAuthSessionHint(false);
@@ -376,16 +384,16 @@ export async function signUpWithEmail(email: string, password: string): Promise<
   }
   const normalized = email.trim().toLowerCase();
 
-  // Pre-verify dynamic access or invite before creating Firebase user to avoid orphan accounts
+  // Pre-verify global openAccess or invite code without leaking per-email whitelist status
   if (!isSuperAdminEmail(normalized)) {
     const pendingInvite = getPendingInviteCode();
-    const preCheck = await checkEmailAccessWithNode(normalized, pendingInvite);
+    const preCheck = await checkEmailAccessWithNode('', pendingInvite, { anonymousOnly: true });
     if (!preCheck.reachable) {
       throw new Error(
         'Stream Node is offline. Registration requires an active node to check whitelist or invite.'
       );
     }
-    if (!preCheck.allowed && (!pendingInvite || !preCheck.inviteValid)) {
+    if (!preCheck.openAccess && pendingInvite && preCheck.inviteValid === false) {
       throw new Error(
         preCheck.inviteReason ||
           'Registration is invite-only. Open a ?invite= link or ask the admin to whitelist your email.'
@@ -394,9 +402,13 @@ export async function signUpWithEmail(email: string, password: string): Promise<
   }
 
   const result = await createUserWithEmailAndPassword(auth, normalized, password);
-  const access = await verifyDynamicAccessAfterAuth(result.user.email, 'interactive');
+  const access = await verifyDynamicAccessAfterAuth(result.user, 'interactive');
   if (!access.allowed) {
-    await signOut(auth);
+    try {
+      await deleteUser(result.user);
+    } catch {
+      await signOut(auth).catch(() => {});
+    }
     markAuthSessionHint(false);
     throw new Error(access.reason || 'Access restricted to invited accounts');
   }
@@ -619,7 +631,7 @@ export function subscribeToAuthChanges(
       return;
     }
 
-    const access = await verifyDynamicAccessAfterAuth(user.email, 'restore');
+    const access = await verifyDynamicAccessAfterAuth(user, 'restore');
     if (isStaleForUser(user.uid)) return;
     if (!access.allowed) {
       try {

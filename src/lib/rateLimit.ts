@@ -30,8 +30,8 @@ export const RATE_LIMITS = {
   metadataBatch: 30,
   shareOgOembed: 30,
   videoClip: 30,
-  recognize: 10,
-  transcribe: 12,
+  recognize: 6,
+  transcribe: 6,
   cspReport: 30,
   accountDelete: 5,
 } as const;
@@ -94,16 +94,15 @@ function extractValidIp(raw: string | null | undefined): string | null {
 }
 
 export function getClientIp(req: NextRequest | Request): string {
-  // 1) Trusted reverse-proxy header explicitly injected by Caddy
-  const caddyIp = extractValidIp(req.headers.get('x-monolith-client-ip'));
-  if (caddyIp) return caddyIp;
+  // 1) Explicit opt-in header overwritten by Caddy (see deploy/Caddyfile.example).
+  //    Ignored unless TRUST_CADDY_CLIENT_IP_HEADER=1 so spoofed headers cannot bypass limits.
+  if (process.env.TRUST_CADDY_CLIENT_IP_HEADER === '1') {
+    const caddyIp = extractValidIp(req.headers.get('x-monolith-client-ip'));
+    if (caddyIp) return caddyIp;
+  }
 
-  // 2) Standard reverse-proxy real IP header
-  const realIp = extractValidIp(req.headers.get('x-real-ip'));
-  if (realIp && !isLoopbackIp(realIp)) return realIp;
-
-  // 3) Rightmost non-loopback IP in X-Forwarded-For (appended by Caddy from real TCP peer;
-  //    leftmost entries can be forged by the client)
+  // 2) Rightmost non-loopback IP in X-Forwarded-For (appended by Caddy from real TCP peer;
+  //    leftmost entries and unstripped X-Real-Ip headers can be forged by clients)
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
     const parts = forwarded
@@ -120,7 +119,10 @@ export function getClientIp(req: NextRequest | Request): string {
     }
   }
 
+  // 3) Fallback to X-Real-Ip only when X-Forwarded-For is absent
+  const realIp = extractValidIp(req.headers.get('x-real-ip'));
   if (realIp) return realIp;
+
   return '127.0.0.1';
 }
 

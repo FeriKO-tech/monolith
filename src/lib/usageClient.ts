@@ -18,8 +18,22 @@ const INITIAL_PING_DELAY_MS = 4_000;
 const TRACK_COMPLETION_THRESHOLD_SEC = 20;
 const MAX_PENDING_SEC_BUFFER = 120;
 const MAX_PENDING_TRACKS_BUFFER = 5;
+const TOKEN_REFRESH_TTL_MS = 45 * 60_000;
 
 let heartbeatRequestInFlight = false;
+
+async function fetchCurrentFirebaseIdToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const { auth } = await import('./firebase');
+    const user = auth?.currentUser;
+    if (!user) return null;
+    const token = await user.getIdToken();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
 
 export function detectClientUsagePlatform(): ClientUsagePlatform {
   if (isDesktopApp()) return 'desktop';
@@ -47,6 +61,8 @@ export function useUsageTracker(): void {
     let currentEmail: string | null = null;
     let currentDisplayName: string | undefined;
     let currentPhotoUrl: string | undefined;
+    let cachedIdToken: string | null = null;
+    let cachedIdTokenAt = 0;
 
     let pendingActiveSec = 0;
     let pendingListeningSec = 0;
@@ -116,6 +132,19 @@ export function useUsageTracker(): void {
         }
 
         const targetEmail = currentEmail;
+        let authToken = cachedIdToken;
+        if (!useKeepalive && (!authToken || Date.now() - cachedIdTokenAt > TOKEN_REFRESH_TTL_MS)) {
+          authToken = await fetchCurrentFirebaseIdToken();
+          if (disposed || currentEmail !== targetEmail) return;
+          if (authToken) {
+            cachedIdToken = authToken;
+            cachedIdTokenAt = Date.now();
+          }
+        }
+        if (!authToken) {
+          return;
+        }
+
         const snapshotActive = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingActiveSec));
         const snapshotListening = Math.min(MAX_PENDING_SEC_BUFFER, Math.round(pendingListeningSec));
         const snapshotTracks = Math.min(MAX_PENDING_TRACKS_BUFFER, Math.round(pendingTracks));
@@ -159,11 +188,18 @@ export function useUsageTracker(): void {
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
             body,
             keepalive: useKeepalive,
           });
-          if (!res.ok && res.status !== 400 && res.status !== 403) {
+          if (res.status === 401) {
+            cachedIdToken = null;
+            cachedIdTokenAt = 0;
+            restoreOnTransientFailure();
+          } else if (!res.ok && res.status !== 400 && res.status !== 403) {
             restoreOnTransientFailure();
           }
         } catch {
@@ -253,12 +289,21 @@ export function useUsageTracker(): void {
         }
         resetBuffers();
         currentEmail = nextEmail;
+        cachedIdToken = null;
+        cachedIdTokenAt = 0;
         currentDisplayName = authUser?.displayName || undefined;
         currentPhotoUrl = authUser?.photoURL || undefined;
         trackedTrackId = currentTrack?.id || null;
         lastTickMs = Date.now();
 
         if (currentEmail) {
+          const expectedEmail = currentEmail;
+          void fetchCurrentFirebaseIdToken().then((token) => {
+            if (!disposed && currentEmail === expectedEmail && token) {
+              cachedIdToken = token;
+              cachedIdTokenAt = Date.now();
+            }
+          });
           startTimers();
           pendingNewSession = true;
           scheduleInitialPing();

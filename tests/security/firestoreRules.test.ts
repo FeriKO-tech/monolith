@@ -587,7 +587,7 @@ describe('firestore.rules strict security model', () => {
       await assertSucceeds(deleteDoc(doc(ownerDb, 'collabPlaylists', 'cpl_test_1')));
     });
 
-    it('restricts tracks editing to members/owner and enforces max 200 tracks', async () => {
+    it('restricts legacy tracks array append to +1 own track, blocks middle-item spoofing, and enforces max 200 tracks', async () => {
       const ownerDb = asDb(testEnv.authenticatedContext('owner').firestore());
       const memberDb = asDb(testEnv.authenticatedContext('member').firestore());
       const outsiderDb = asDb(testEnv.authenticatedContext('outsider').firestore());
@@ -600,27 +600,52 @@ describe('firestore.rules strict security model', () => {
         })
       );
 
-      // Member can append own tracks up to 200 preserving existing prefix
-      const memberAppended200 = [
-        makeTrack(1),
-        ...Array.from({ length: 199 }, (_, i) => ({
-          ...makeTrack(i + 2),
-          addedByUid: 'member',
-          addedByName: 'Member',
-        })),
-      ];
-      await assertSucceeds(
+      // Member CANNOT append multiple tracks in one legacy array write (closes middle-item spoofing)
+      await assertFails(
         updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
-          tracks: memberAppended200,
+          tracks: [
+            makeTrack(1),
+            { ...makeTrack(2), addedByUid: 'member', addedByName: 'Member' },
+            { ...makeTrack(3), addedByUid: 'owner', addedByName: 'Spoofed Owner' },
+            { ...makeTrack(4), addedByUid: 'member', addedByName: 'Member' },
+          ],
+          updatedAt: 1_700_000_001_000,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [
+            makeTrack(1),
+            { ...makeTrack(2), addedByUid: 'member', addedByName: 'Member' },
+            { ...makeTrack(3), addedByUid: 'member', addedByName: 'Member' },
+          ],
           updatedAt: 1_700_000_001_000,
         })
       );
 
-      // Member cannot exceed 200 tracks or mutate metadata
+      // Member CAN append strictly +1 own track preserving existing prefix
+      await assertSucceeds(
+        updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: [
+            makeTrack(1),
+            { ...makeTrack(2), addedByUid: 'member', addedByName: 'Member' },
+          ],
+          updatedAt: 1_700_000_001_000,
+        })
+      );
+
+      // Owner can write up to 200 tracks, and neither member nor owner can exceed 200
+      const owner200 = makeTracks(200);
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'collabPlaylists', 'cpl_test_1'), {
+          tracks: owner200,
+          updatedAt: 1_700_000_001_050,
+        })
+      );
       await assertFails(
         updateDoc(doc(memberDb, 'collabPlaylists', 'cpl_test_1'), {
           tracks: [
-            ...memberAppended200,
+            ...owner200,
             { ...makeTrack(201), addedByUid: 'member', addedByName: 'Member' },
           ],
           updatedAt: 1_700_000_001_100,

@@ -11,6 +11,7 @@ import {
 import { checkEmailAccess } from '@/lib/accessStore';
 import { recordUsageHeartbeat } from '@/lib/usageStore';
 import { getRequestId, serverLog } from '@/lib/observability/serverLogger';
+import { extractBearerToken, verifyFirebaseIdToken } from '@/lib/security/firebaseIdToken';
 import { parseUsageHeartbeatBody } from '@/lib/validation/apiSchemas';
 
 export async function OPTIONS(req: NextRequest) {
@@ -23,6 +24,24 @@ export async function POST(req: NextRequest) {
 
   const blocked = guardApiRequest(req, 'usage-heartbeat', RATE_LIMITS.usageHeartbeat);
   if (blocked) return blocked;
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    return corsJson(
+      { error: 'Authorization Bearer token is required.', requestId },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  const verification = await verifyFirebaseIdToken(token);
+  if (!verification.ok) {
+    return corsJson(
+      { error: verification.error, requestId },
+      { status: verification.status, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
 
   let rawText = '';
   try {
@@ -46,10 +65,19 @@ export async function POST(req: NextRequest) {
     return validationErrorResponse(req, parsed.error, parsed.issues);
   }
 
-  const { email, displayName, photoUrl, deltaActiveSec, deltaListeningSec, tracksDelta, platform, newSession } =
+  const verifiedEmail = verification.claims.email;
+  if (parsed.data.email && parsed.data.email !== verifiedEmail) {
+    return corsJson(
+      { error: 'Authenticated email does not match payload email.', requestId },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+      req
+    );
+  }
+
+  const { displayName, photoUrl, deltaActiveSec, deltaListeningSec, tracksDelta, platform, newSession } =
     parsed.data;
 
-  const access = await checkEmailAccess(email);
+  const access = await checkEmailAccess(verifiedEmail);
   if (!access.allowed) {
     return corsJson(
       { error: 'Access denied for this user.', requestId },
@@ -60,7 +88,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const record = await recordUsageHeartbeat({
-      email,
+      email: verifiedEmail,
       displayName,
       photoUrl,
       deltaActiveSec,

@@ -82,9 +82,28 @@ export interface NodeAccessCheckResult {
   inviteReason?: string;
 }
 
+export interface NodeAccessCheckOptions {
+  idToken?: string | null;
+  anonymousOnly?: boolean;
+}
+
+async function resolveCurrentFirebaseIdToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const { auth } = await import('./firebase');
+    const currentUser = auth?.currentUser;
+    if (!currentUser) return null;
+    const token = await currentUser.getIdToken();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkEmailAccessWithNode(
   email: string,
-  inviteCode?: string | null
+  inviteCode?: string | null,
+  options?: NodeAccessCheckOptions
 ): Promise<NodeAccessCheckResult> {
   const node = await awaitStreamNodeResolution(4500);
   const canCallNode = isLocalOrigin() || (node.status === 'online' && Boolean(node.activeUrl));
@@ -98,13 +117,22 @@ export async function checkEmailAccessWithNode(
   }
 
   try {
-    const qs = new URLSearchParams({ email: email.trim().toLowerCase() });
+    const qs = new URLSearchParams();
     if (inviteCode && inviteCode.trim()) {
       qs.set('code', inviteCode.trim().toUpperCase());
     }
-    const res = await fetch(resolveApiUrl(`/api/access/check?${qs.toString()}`), {
+    const headers: Record<string, string> = {};
+    if (!options?.anonymousOnly) {
+      const token = options?.idToken ?? (email ? await resolveCurrentFirebaseIdToken() : null);
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+    const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(resolveApiUrl(`/api/access/check${querySuffix}`), {
       method: 'GET',
       cache: 'no-store',
+      headers,
     });
     if (!res.ok) {
       return {
@@ -134,7 +162,8 @@ export async function checkEmailAccessWithNode(
 
 export async function redeemInviteWithNode(
   code: string,
-  email: string
+  email: string,
+  idToken?: string | null
 ): Promise<{ ok: boolean; error?: string; status?: number }> {
   const cleanCode = code.trim().toUpperCase();
   const cleanEmail = email.trim().toLowerCase();
@@ -151,11 +180,21 @@ export async function redeemInviteWithNode(
     };
   }
 
+  const resolvedToken = idToken ?? (await resolveCurrentFirebaseIdToken());
+  if (!resolvedToken) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Authentication token is required to redeem an invite.',
+    };
+  }
+
   try {
     const res = await fetch(resolveApiUrl('/api/access/redeem'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${resolvedToken}`,
       },
       body: JSON.stringify({
         code: cleanCode,

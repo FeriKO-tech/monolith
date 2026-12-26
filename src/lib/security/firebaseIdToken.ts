@@ -106,6 +106,12 @@ async function fetchFirebasePublicCerts(forceRefresh = false): Promise<Record<st
   }
 }
 
+export function extractBearerToken(req: Request): string {
+  const header = req.headers.get('authorization') || '';
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || '';
+}
+
 export function resolveServerFirebaseProjectId(): string {
   return (
     process.env.FIREBASE_PROJECT_ID ||
